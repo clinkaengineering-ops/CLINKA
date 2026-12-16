@@ -18,6 +18,8 @@ import { ProjectInvitationsPanel } from "./ProjectInvitationsPanel";
 import { EditProjectModal } from "./EditProjectModal";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { STATUS_LABEL_KEYS } from "../utils/projectStatus";
+import { ProjectStepsTracker } from "./ProjectStepsTracker";
+import { checkoutPath } from "@/features/escrow/utils/goToCheckout";
 
 const SERVICE_TYPE_LABELS: Record<ServiceType, string> = {
   DESIGN: "service.design",
@@ -89,6 +91,12 @@ export function ProjectDetailPanel({
   const bidCount = project._count?.bids ?? project.bids?.length ?? 0;
   const isOwner = user?.id === project.clientId;
   const hasAcceptedBid = project.bids?.some((b) => b.status === "ACCEPTED");
+  // Hired via an accepted bid or an accepted invitation.
+  const isAcceptedEngineer =
+    !!user &&
+    (project.acceptedEngineerUserId === user.id ||
+      !!project.bids?.some((b) => b.status === "ACCEPTED" && b.engineer.user.id === user.id));
+  const hasHiredEngineer = !!hasAcceptedBid || !!project.acceptedEngineerUserId;
   const showNextSteps =
     (project.status === "IN_PROGRESS" ||
       project.status === "AWAITING_PAYMENT" ||
@@ -180,6 +188,28 @@ export function ProjectDetailPanel({
         </div>
 
         <div className="p-5 space-y-5">
+          {/* Steps + "what you need to do now", for the two people in the deal */}
+          {(isOwner || isAcceptedEngineer) && (
+            <ProjectStepsTracker
+              viewer={isOwner ? "client" : "engineer"}
+              status={project.status}
+              paymentStatus={project.payment?.status ?? null}
+              manualPaymentPending={project.payment?.manualSubmissions?.some((s) => s.status === "PENDING")}
+              hasReview={!!project.review}
+              reviewDeadline={project.disputeWindowClosesAt}
+              action={
+                isOwner &&
+                hasHiredEngineer &&
+                !project.payment?.manualSubmissions?.some((s) => s.status === "PENDING") &&
+                (project.payment?.status ?? "PENDING") === "PENDING" ? (
+                  <Link href={checkoutPath(project.id)}>
+                    <Button size="sm">{t("stage.payNow")}</Button>
+                  </Link>
+                ) : undefined
+              }
+            />
+          )}
+
           {/* ─── Edit-Lock UI ─── */}
           {isOwner && permissions && (
             <div className="space-y-3">

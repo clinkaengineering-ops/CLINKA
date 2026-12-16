@@ -11,6 +11,7 @@ import {
   unbanUserAdmin,
   type AdminBan,
 } from "../api/admin.api";
+import { useI18n } from "@/i18n";
 
 function axiosMessage(err: unknown): string {
   const e = err as { response?: { data?: { message?: string } }; message?: string };
@@ -44,6 +45,7 @@ function reviewText(ban: AdminBan): string | null {
 }
 
 export function BanManagementPanel() {
+  const { t } = useI18n();
   const [bans, setBans] = useState<AdminBan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -165,11 +167,11 @@ export function BanManagementPanel() {
               onClick={(e) => e.stopPropagation()}
             >
               <h3 id="ban-user-title" className="font-bold text-lg">
-                Ban user for 30 days
+                {t("adx.bn.modalTitle")}
               </h3>
               <div>
                 <label className="text-xs font-semibold text-slate-500 uppercase">
-                  User ID, email, or name
+                  {t("adx.ud.searchPh")}
                 </label>
                 <div className="flex gap-2 mt-1">
                   <input
@@ -177,7 +179,7 @@ export function BanManagementPanel() {
                     onChange={(e) => setIdentifier(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
                     className="flex-1 h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                    placeholder="Search user..."
+                    placeholder={t("adx.bn.searchPh")}
                   />
                   <Button onClick={handleSearch} disabled={actionUserId === -1 || !identifier.trim()}>
                     {actionUserId === -1 ? "Searching..." : "Search"}
@@ -187,7 +189,7 @@ export function BanManagementPanel() {
 
               {searchResults.length > 0 && (
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold text-slate-500 uppercase">Select User</label>
+                  <label className="text-xs font-semibold text-slate-500 uppercase">{t("adx.bn.select")}</label>
                   <div className="max-h-48 overflow-y-auto space-y-2 border border-slate-200 dark:border-slate-800 rounded-lg p-2 bg-slate-50 dark:bg-slate-900/50">
                     {searchResults.map((u) => (
                       <div
@@ -212,7 +214,7 @@ export function BanManagementPanel() {
               {selectedUser && (
                 <div>
                   <label className="text-xs font-semibold text-slate-500 uppercase">
-                    Note (optional)
+                    {t("adx.noteOptional")}
                   </label>
                   <textarea
                     value={note}
@@ -225,7 +227,7 @@ export function BanManagementPanel() {
               {banError && <p className="text-sm text-rose-500">{banError}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="ghost" onClick={() => setModalOpen(false)}>
-                  Cancel
+                  {t("common.cancel")}
                 </Button>
                 <Button onClick={handleBanSubmit} disabled={!selectedUser || actionUserId === -2} variant="danger">
                   {actionUserId === -2 ? "Banning…" : "Confirm ban"}
@@ -242,13 +244,13 @@ export function BanManagementPanel() {
     <Card className="p-0 overflow-hidden">
       <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center gap-3">
         <div>
-          <h2 className="font-bold">Ban management</h2>
+          <h2 className="font-bold">{t("adm.tab.bans")}</h2>
           <p className="text-sm text-slate-500 mt-0.5">
             30-day suspensions for policy violations
           </p>
         </div>
         <Button size="sm" onClick={() => setModalOpen(true)}>
-          Ban user
+          {t("adx.bn.ban")}
         </Button>
       </div>
 
@@ -261,21 +263,21 @@ export function BanManagementPanel() {
       {loading ? (
         <p className="p-8 text-center text-slate-500 text-sm">Loading bans…</p>
       ) : bans.length === 0 ? (
-        <p className="p-8 text-center text-slate-500 text-sm">No ban records yet.</p>
+        <p className="p-8 text-center text-slate-500 text-sm">{t("adx.bn.none")}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs uppercase">
-                <th className="text-start p-3 font-semibold">User</th>
-                <th className="text-start p-3 font-semibold">Role</th>
-                <th className="text-start p-3 font-semibold min-w-[140px]">Reason</th>
+                <th className="text-start p-3 font-semibold">{t("adm.warn.user")}</th>
+                <th className="text-start p-3 font-semibold">{t("adm.warn.role")}</th>
+                <th className="text-start p-3 font-semibold min-w-[140px]">{t("adx.reason")}</th>
                 <th className="text-start p-3 font-semibold min-w-[220px]">
-                  Flagged message
+                  {t("adx.bn.flagged")}
                 </th>
-                <th className="text-start p-3 font-semibold">Banned</th>
-                <th className="text-start p-3 font-semibold">Expires</th>
-                <th className="text-start p-3 font-semibold">Status</th>
+                <th className="text-start p-3 font-semibold">{t("adx.bn.banned")}</th>
+                <th className="text-start p-3 font-semibold">{t("adx.bn.expires")}</th>
+                <th className="text-start p-3 font-semibold">{t("common.status")}</th>
                 <th className="p-3" />
               </tr>
             </thead>

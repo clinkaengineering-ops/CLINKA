@@ -50,7 +50,7 @@ export function RoleSelectionForm() {
     return (
       <Card className="p-6 sm:p-8 text-center">
         <p className="text-rose-500 font-medium">Invalid or missing session token. Please try signing in again.</p>
-        <Button className="mt-4" onClick={() => router.push("/login")}>Go to Login</Button>
+        <Button className="mt-4" onClick={() => router.push("/login")}>{t("role.goLogin")}</Button>
       </Card>
     );
   }
@@ -97,8 +97,8 @@ export function RoleSelectionForm() {
 
   return (
     <Card className="p-6 sm:p-8">
-      <h1 className="text-2xl font-bold">Select Your Role</h1>
-      <p className="text-slate-500 mt-1">Please select a role to complete your Google registration.</p>
+      <h1 className="text-2xl font-bold">{t("role.title")}</h1>
+      <p className="text-slate-500 mt-1">{t("role.desc")}</p>
 
       {error && <p className="text-rose-500 text-sm mt-3">{error}</p>}
 

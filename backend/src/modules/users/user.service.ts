@@ -4,6 +4,7 @@ import db from "../../config/db";
 import { calculateProfessionalScore } from "../../utils/ranking";
 import ApiError from "../../utils/ApiError";
 import { z } from "zod";
+import { assertNoContactInfo, redactContactInfo } from "../messages/content.scanner";
 
 // ── Helper: strip password from any user object ───────────────────────────────
 function stripPassword<T extends { password: string }>({
@@ -11,6 +12,56 @@ function stripPassword<T extends { password: string }>({
   ...safe
 }: T) {
   return safe;
+}
+
+// ── Public engineer view ──────────────────────────────────────────────────────
+// Engineer list/profile endpoints are public. Never send private fields
+// (email, Google id, notification settings, national ID), and hide contact
+// details written in free-text fields before the contact filter existed.
+const PROFILE_TEXT_FIELDS = [
+  "bio",
+  "about",
+  "professionalHeadline",
+  "currentPosition",
+  "currentCompany",
+] as const;
+
+function toPublicEngineer<
+  T extends {
+    password: string;
+    email?: unknown;
+    googleId?: unknown;
+    notificationPrefs?: unknown;
+    profile?: ({ nationalId?: unknown; portfolio?: unknown[] } & Record<string, unknown>) | null;
+  },
+>(engineer: T) {
+  const {
+    password: _password,
+    email: _email,
+    googleId: _googleId,
+    notificationPrefs: _notificationPrefs,
+    profile,
+    ...rest
+  } = engineer;
+  if (!profile) return { ...rest, profile };
+
+  const { nationalId: _nationalId, ...publicProfile } = profile;
+  for (const field of PROFILE_TEXT_FIELDS) {
+    const value = publicProfile[field];
+    if (typeof value === "string") publicProfile[field] = redactContactInfo(value);
+  }
+  if (Array.isArray(publicProfile.portfolio)) {
+    publicProfile.portfolio = publicProfile.portfolio.map((item) => {
+      const p = item as Record<string, unknown>;
+      return {
+        ...p,
+        title: redactContactInfo(p.title as string | null | undefined),
+        description: redactContactInfo(p.description as string | null | undefined),
+        clientName: redactContactInfo(p.clientName as string | null | undefined),
+      };
+    });
+  }
+  return { ...rest, profile: publicProfile };
 }
 
 // ── getMe ─────────────────────────────────────────────────────────────────────
@@ -61,6 +112,16 @@ export async function updateMe(userId: string, data: updateProfileInput) {
     certifications, 
     ...profileData 
   } = data;
+
+  // Engineers must not put phone numbers, emails or links in their public profile.
+  assertNoContactInfo({
+    name,
+    bio: profileData.bio,
+    about: profileData.about,
+    professionalHeadline: profileData.professionalHeadline,
+    currentPosition: profileData.currentPosition,
+    currentCompany: profileData.currentCompany,
+  });
 
   const user = await db.user.findUnique({
     where: { id: userId },
@@ -362,9 +423,8 @@ export async function getEngineers(query: z.infer<typeof searchQuerySchema>) {
     engineers: pageRows.flatMap((row) => {
       const eng = hydratedById.get(row.id);
       if (!eng) return [];
-      const { password: _, ...safe } = eng;
       return [{
-        ...safe,
+        ...toPublicEngineer(eng),
         completedProjects: row.completedProjects,
         professionalScore: row.professionalScore,
       }];
@@ -437,7 +497,7 @@ export async function getEngineerById(idOrSlug: string | number) {
 
   const professionalScore = engineer.profile ? calculateProfessionalScore(engineer.profile, completedProjects) : 0;
 
-  return { ...stripPassword(engineer), completedProjects, professionalScore };
+  return { ...toPublicEngineer(engineer), completedProjects, professionalScore };
 }
 
 // ── addPortfolioItem ──────────────────────────────────────────────────────────
@@ -449,6 +509,12 @@ export async function addPortfolioItem(
   if (!profile) throw new ApiError(404, "Engineer profile not found");
 
   const { skillIds, files, ...projectData } = data;
+  assertNoContactInfo({
+    title: projectData.title,
+    description: projectData.description,
+    clientName: projectData.clientName,
+    ...Object.fromEntries((files ?? []).map((f, i) => [`file${i}`, f.title])),
+  });
 
   return db.portfolioProject.create({
     data: {

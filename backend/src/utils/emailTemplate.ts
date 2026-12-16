@@ -417,7 +417,7 @@ export function notificationEmailHtml(input: {
   actionLabel?: string;
 }): string {
   const bodyHtml = input.body
-    ? `<p style="margin:0 0 20px;color:${BRAND.text};white-space:pre-wrap;">${escapeHtml(input.body)}</p>`
+    ? `<p dir="auto" style="margin:0 0 20px;color:${BRAND.text};white-space:pre-wrap;">${escapeHtml(input.body)}</p>`
     : "";
 
   return buildEmailHtml({

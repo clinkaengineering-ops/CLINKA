@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Card, Button, Badge } from "@/components/UI";
 import { IconSearch } from "@/components/Icons";
 import { lookupAdminUser, impersonateUserAdmin, updateProfileAdmin } from "../api/admin.api";
+import { useI18n } from "@/i18n";
 
 function axiosMessage(err: unknown): string {
   const e = err as { response?: { data?: { message?: string } }; message?: string };
@@ -11,6 +12,7 @@ function axiosMessage(err: unknown): string {
 }
 
 export function AdminUserDirectory() {
+  const { t } = useI18n();
   const [identifier, setIdentifier] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,9 +75,9 @@ export function AdminUserDirectory() {
   return (
     <Card className="p-0 overflow-hidden">
       <div className="p-4 border-b border-slate-200 dark:border-slate-800">
-        <h2 className="font-bold">User Directory & Impersonation</h2>
+        <h2 className="font-bold">{t("adx.ud.title")}</h2>
         <p className="text-sm text-slate-500 mt-0.5">
-          Lookup users to view details, update profiles, or log in as them.
+          {t("adx.ud.sub")}
         </p>
       </div>
 
@@ -90,7 +92,7 @@ export function AdminUserDirectory() {
             <input
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="Enter User ID, Email, or Name"
+              placeholder={t("adx.ud.searchPh")}
               className="w-full h-10 ps-9 pe-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
             />
           </div>
@@ -132,7 +134,7 @@ export function AdminUserDirectory() {
         <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-4">
             <h3 className="font-semibold border-b border-slate-200 dark:border-slate-800 pb-2">
-              User Details
+              {t("adx.ud.details")}
             </h3>
             <div className="text-sm space-y-2">
               <p><span className="font-semibold">ID:</span> {user.id}</p>
@@ -143,14 +145,14 @@ export function AdminUserDirectory() {
             
             {user.wallet && (
               <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                <h4 className="font-semibold text-sm">Wallet Balances</h4>
+                <h4 className="font-semibold text-sm">{t("adx.ud.wallet")}</h4>
                 <div className="grid grid-cols-3 gap-2">
                   <div className="bg-slate-50 dark:bg-slate-900/50 p-2 rounded">
-                    <div className="text-xs text-slate-500 uppercase">Available</div>
+                    <div className="text-xs text-slate-500 uppercase">{t("adx.ud.available")}</div>
                     <div className="font-mono text-emerald-600 dark:text-emerald-400 font-medium">${Number(user.wallet.availableBalance).toFixed(2)}</div>
                   </div>
                   <div className="bg-slate-50 dark:bg-slate-900/50 p-2 rounded">
-                    <div className="text-xs text-slate-500 uppercase">Pending</div>
+                    <div className="text-xs text-slate-500 uppercase">{t("adx.ud.pending")}</div>
                     <div className="font-mono text-amber-600 dark:text-amber-400 font-medium">${Number(user.wallet.pendingBalance).toFixed(2)}</div>
                   </div>
                   <div className="bg-slate-50 dark:bg-slate-900/50 p-2 rounded">
@@ -174,12 +176,12 @@ export function AdminUserDirectory() {
           {user.role === "ENGINEER" && (
             <div className="space-y-4 border-s border-slate-200 dark:border-slate-800 ps-6">
               <h3 className="font-semibold border-b border-slate-200 dark:border-slate-800 pb-2">
-                Update Engineer Profile
+                {t("adx.ud.update")}
               </h3>
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-500 mb-1">
-                    Specialty
+                    {t("adm.bc.specialty")}
                   </label>
                   <select
                     value={specialty}
@@ -192,7 +194,7 @@ export function AdminUserDirectory() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-500 mb-1">
-                    Bio
+                    {t("set.bio")}
                   </label>
                   <textarea
                     value={bio}
@@ -207,7 +209,7 @@ export function AdminUserDirectory() {
               </div>
 
               <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                <h4 className="text-xs font-semibold text-rose-500">Disputes & Operations</h4>
+                <h4 className="text-xs font-semibold text-rose-500">{t("adx.ud.ops")}</h4>
                 <Button 
                   variant="danger" 
                   size="sm" 
@@ -229,7 +231,7 @@ export function AdminUserDirectory() {
                     });
                   }}
                 >
-                  Manually Freeze Balance
+                  {t("adx.ud.freeze")}
                 </Button>
               </div>
             </div>

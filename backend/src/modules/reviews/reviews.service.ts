@@ -1,6 +1,7 @@
 import db from "../../config/db";
 import ApiError from "../../utils/ApiError";
 import { CreateReviewInput } from "./reviews.validation";
+import { createNotification } from "../../utils/notifications";
 
 const reviewInclude = {
   client: { select: { id: true, name: true } },
@@ -89,6 +90,16 @@ export async function createProjectReview(
   });
 
   await recalculateEngineerRating(bid.engineerId);
+
+  // Tell the engineer about the new review on their profile.
+  await createNotification(
+    bid.engineer.user.id,
+    "NEW_REVIEW",
+    "You received a new review",
+    `The client rated your work on "${project.title}" ${data.rating}/5.`,
+    `/engineers/${bid.engineer.user.id}`,
+  ).catch(console.error);
+
   return review;
 }
 

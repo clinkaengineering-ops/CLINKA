@@ -52,13 +52,13 @@ export function CompletePayoutModal({ isOpen, onClose, onSubmit, amount }: Compl
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <Card className="w-full max-w-md p-6">
-        <h2 className="mb-4 text-lg font-bold">Confirm Money Sent</h2>
+        <h2 className="mb-4 text-lg font-bold">{t("adx.cp.title")}</h2>
         <p className="mb-4 text-sm text-slate-500">
           You are confirming that <strong>${amount}</strong> has been transferred.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <Field label="Transaction / Transfer Reference *">
+          <Field label={t("adx.cp.ref")}>
             <Input
               value={transferReference}
               onChange={(e) => setTransferReference(e.target.value)}
@@ -67,11 +67,11 @@ export function CompletePayoutModal({ isOpen, onClose, onSubmit, amount }: Compl
               disabled={loading}
             />
           </Field>
-          <Field label="Optional Note">
+          <Field label={t("adx.noteOptional")}>
             <Input
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Any extra details"
+              placeholder={t("adx.extraPh")}
               disabled={loading}
             />
           </Field>
@@ -96,17 +96,17 @@ export function CompletePayoutModal({ isOpen, onClose, onSubmit, amount }: Compl
               disabled={loading}
               className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
             />
-            I confirm that I have sent this payout to the engineer.
+            {t("adx.cp.check")}
           </label>
 
           {error && <p className="text-sm text-rose-500">{error}</p>}
 
           <div className="flex justify-end gap-2 pt-4">
             <Button type="button" variant="ghost" onClick={onClose} disabled={loading}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button type="submit" disabled={loading || !confirmed || !transferReference.trim()}>
-              Confirm Money Sent
+              {t("adx.cp.title")}
             </Button>
           </div>
         </form>

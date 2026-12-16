@@ -3,6 +3,7 @@
 import { Card } from "../../../components/UI";
 import type { Project } from "../api/project.api";
 import { ProjectCard } from "./ProjectCard";
+import { useI18n } from "@/i18n";
 
 interface ProjectListPanelProps {
   projects: Project[];
@@ -19,6 +20,7 @@ export function ProjectListPanel({
   selectedId,
   onSelect,
 }: ProjectListPanelProps) {
+  const { t } = useI18n();
   if (loading) {
     return (
       <div className="space-y-4">
@@ -36,7 +38,7 @@ export function ProjectListPanel({
   if (error) {
     return (
       <Card className="p-8 text-center">
-        <p className="text-rose-500 font-medium">Failed to load projects</p>
+        <p className="text-rose-500 font-medium">{t("pm.failedLoadProjects")}</p>
         <p className="mt-1 text-sm text-slate-500">{error}</p>
       </Card>
     );
@@ -45,7 +47,7 @@ export function ProjectListPanel({
   if (!projects.length) {
     return (
       <Card className="p-8 text-center">
-        <p className="text-slate-500">No projects match your filters.</p>
+        <p className="text-slate-500">{t("pm.noMatch")}</p>
       </Card>
     );
   }

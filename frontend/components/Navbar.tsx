@@ -19,7 +19,8 @@ const navItems = [
 ];
 
 export function Navbar() {
-  const pathname = usePathname();
+  // Compare without the /ar or /en prefix so the current page is highlighted.
+  const pathname = usePathname()?.replace(/^\/(ar|en)(?=\/|$)/, "") || "/";
   const { t } = useI18n();
   const [mobileOpen, setMobileOpen] = useState(false);
 

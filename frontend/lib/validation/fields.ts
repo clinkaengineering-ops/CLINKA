@@ -81,7 +81,7 @@ export const projectDescriptionField = z
   .string()
   .trim()
   .min(10, "Description must be at least 10 characters")
-  .max(500, "Description must be at most 500 characters");
+  .max(2000, "Description must be at most 2000 characters");
 
 export const budgetField = z.coerce
   .number({ error: "Budget must be a number" })

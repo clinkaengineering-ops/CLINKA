@@ -12,6 +12,7 @@ import {
 } from "react";
 import { cn } from "@/utils/cn";
 import { IconMoon, IconSun } from "@/components/Icons";
+import { useI18n } from "@/i18n";
 
 export type Theme = "light" | "dark";
 
@@ -110,6 +111,7 @@ export function ThemeToggle({
   className?: string;
 }) {
   const ctx = useContext(ThemeContext);
+  const { t } = useI18n();
 
   if (!ctx) return null;
 
@@ -129,7 +131,8 @@ export function ThemeToggle({
           : "gap-2 px-3 py-1.5 text-xs font-semibold",
         className,
       )}
-      aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      aria-label={isDark ? t("theme.toLight") : t("theme.toDark")}
+      title={isDark ? t("theme.toLight") : t("theme.toDark")}
       aria-pressed={isDark}
       suppressHydrationWarning
     >
@@ -138,7 +141,7 @@ export function ThemeToggle({
       ) : (
         <IconMoon width={18} height={18} aria-hidden />
       )}
-      {!compact && <span>{isDark ? "Light" : "Dark"}</span>}
+      {!compact && <span>{isDark ? t("theme.light") : t("theme.dark")}</span>}
     </button>
   );
 }

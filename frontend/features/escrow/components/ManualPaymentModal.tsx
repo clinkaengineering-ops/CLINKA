@@ -278,12 +278,12 @@ export function ManualPaymentModal({
         <div className="p-5 border-b border-slate-100 dark:border-slate-800 bg-gradient-to-r from-electric-600 to-brand-teal text-white">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-lg font-bold">Manual Payment</h3>
+              <h3 className="text-lg font-bold">{t("manual.title")}</h3>
               <p className="text-sm text-white/70 mt-0.5">{projectTitle}</p>
             </div>
             <div className="text-right">
               <p className="text-xl font-bold">{formatMoney(amount)}</p>
-              <p className="text-[10px] uppercase tracking-wider text-white/50">Amount Due</p>
+              <p className="text-[10px] uppercase tracking-wider text-white/50">{t("manual.amountDue")}</p>
             </div>
           </div>
           {/* Step indicator */}
@@ -385,6 +385,7 @@ function StepChooseMethod({
   onSelect: (m: PaymentMethod) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const methods: { key: PaymentMethod; available: boolean }[] = [
     { key: "bank_transfer", available: hasBankAccounts },
     { key: "instapay", available: hasInstapay },
@@ -394,7 +395,7 @@ function StepChooseMethod({
   return (
     <div className="space-y-4">
       <h4 className="text-base font-bold text-slate-900 dark:text-white">
-        Choose Payment Method
+        {t("manual.chooseMethod")}
       </h4>
       <div className="space-y-3">
         {methods.map(({ key, available }) => (
@@ -414,7 +415,7 @@ function StepChooseMethod({
                 {METHOD_LABELS[key]}
               </p>
               {!available && (
-                <p className="text-xs text-slate-400">Not configured</p>
+                <p className="text-xs text-slate-400">{t("manual.notConfigured")}</p>
               )}
             </div>
             {available && (
@@ -581,19 +582,19 @@ function StepSubmitProof({
 
       {/* Destination details card */}
       <div className="p-4 bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-800/50 dark:to-slate-800/30 rounded-xl border border-slate-200 dark:border-slate-700">
-        <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Transfer To</p>
+        <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">{t("manual.transferTo")}</p>
         {method === "bank_transfer" && selectedBank && (
           <div className="space-y-2 text-sm">
             <div className="flex justify-between">
-              <span className="text-slate-500">Country</span>
+              <span className="text-slate-500">{t("manual.country")}</span>
               <span className="font-medium">{countryFlag(selectedBank.country)} {selectedBank.country}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500">Bank</span>
+              <span className="text-slate-500">{t("manual.bank")}</span>
               <span className="font-medium">{selectedBank.bankName}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500">Account Holder</span>
+              <span className="text-slate-500">{t("manual.accountHolder")}</span>
               <span className="font-medium">{selectedBank.accountHolder}</span>
             </div>
             {selectedBank.iban && (
@@ -604,7 +605,7 @@ function StepSubmitProof({
             )}
             {selectedBank.accountNumber && !selectedBank.iban && (
               <div className="flex justify-between">
-                <span className="text-slate-500">Account No.</span>
+                <span className="text-slate-500">{t("manual.accountNo")}</span>
                 <span className="font-mono text-xs">{selectedBank.accountNumber}</span>
               </div>
             )}
@@ -616,7 +617,7 @@ function StepSubmitProof({
             )}
             {selectedBank.currency && (
               <div className="flex justify-between">
-                <span className="text-slate-500">Currency</span>
+                <span className="text-slate-500">{t("manual.currency")}</span>
                 <span className="font-medium">{selectedBank.currency}</span>
               </div>
             )}
@@ -625,12 +626,12 @@ function StepSubmitProof({
         {method === "instapay" && selectedInstapay && (
           <div className="space-y-2 text-sm">
             <div className="flex justify-between">
-              <span className="text-slate-500">InstaPay Account</span>
+              <span className="text-slate-500">{t("manual.instapay")}</span>
               <span className="font-mono font-semibold select-all">{selectedInstapay.account}</span>
             </div>
             {selectedInstapay.accountHolder && (
               <div className="flex justify-between">
-                <span className="text-slate-500">Account Holder</span>
+                <span className="text-slate-500">{t("manual.accountHolder")}</span>
                 <span className="font-medium">{selectedInstapay.accountHolder}</span>
               </div>
             )}
@@ -639,16 +640,16 @@ function StepSubmitProof({
         {method === "ewallet" && selectedWallet && (
           <div className="space-y-2 text-sm">
             <div className="flex justify-between">
-              <span className="text-slate-500">Provider</span>
+              <span className="text-slate-500">{t("manual.provider")}</span>
               <span className="font-medium">{selectedWallet.provider}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500">Wallet Number</span>
+              <span className="text-slate-500">{t("manual.walletNumber")}</span>
               <span className="font-mono font-semibold select-all">{selectedWallet.number}</span>
             </div>
             {selectedWallet.accountHolder && (
               <div className="flex justify-between">
-                <span className="text-slate-500">Account Holder</span>
+                <span className="text-slate-500">{t("manual.accountHolder")}</span>
                 <span className="font-medium">{selectedWallet.accountHolder}</span>
               </div>
             )}
@@ -663,7 +664,7 @@ function StepSubmitProof({
       )}
 
       {/* Transaction Reference */}
-      <Field label="Transaction Reference *" error={error && !reference.trim() ? "Required" : undefined}>
+      <Field label={t("manual.reference")} error={error && !reference.trim() ? "Required" : undefined}>
         <Input
           placeholder="e.g. ABC123456789"
           value={reference}
@@ -676,7 +677,7 @@ function StepSubmitProof({
         <label className="text-sm font-semibold text-slate-800 dark:text-slate-200">
           Payment Screenshot *
         </label>
-        <p className="text-xs text-slate-500">Upload a screenshot of your transaction confirmation.</p>
+        <p className="text-xs text-slate-500">{t("manual.uploadProof")}</p>
 
         {!file ? (
           <div
@@ -697,7 +698,7 @@ function StepSubmitProof({
             <div className="flex flex-col items-center gap-2">
               <span className="text-3xl">📷</span>
               <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
-                Click or drag to upload
+                {t("manual.dragUpload")}
               </p>
               <p className="text-xs text-slate-400">
                 JPG, PNG, WEBP, PDF — max 5 MB
@@ -768,9 +769,9 @@ function StepSubmitProof({
       </div>
 
       {/* Optional Note */}
-      <Field label="Note (Optional)">
+      <Field label={t("manual.note")}>
         <Input
-          placeholder="Any additional info about this payment"
+          placeholder={t("manual.notesPh")}
           value={note}
           onChange={(e) => setNote(e.target.value)}
         />

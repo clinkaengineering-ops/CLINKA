@@ -5,6 +5,7 @@ import { IconPlay, IconPause, IconMic } from "@/components/Icons";
 import { cn } from "@/utils/cn";
 
 import type { ChatMessage } from "../types";
+import { useI18n } from "@/i18n";
 
 interface VoiceMessagePlayerProps {
   url: string;
@@ -55,6 +56,7 @@ export function VoiceMessagePlayer({
   storedDuration,
   message,
 }: VoiceMessagePlayerProps) {
+  const { t } = useI18n();
   const initialDuration = explicitDuration ?? storedDuration ?? message?.attachmentDuration ?? null;
   const effectiveFilename = filename ?? name ?? message?.attachmentName;
 
@@ -361,7 +363,7 @@ export function VoiceMessagePlayer({
               <button
                 type="button"
                 onClick={cycleSpeed}
-                title="Change playback speed"
+                title={t("msg.playbackSpeed")}
                 aria-label={`Playback speed ${playbackSpeed}x`}
                 className={cn(
                   "px-1.5 py-0.5 rounded-full text-[10px] font-bold transition",

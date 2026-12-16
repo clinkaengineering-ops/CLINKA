@@ -23,6 +23,7 @@ import {
   STATUS_LABEL_KEYS,
 } from "@/features/projects/utils/projectStatus";
 import { MessagesPolicyNotice } from "./MessagesPolicyNotice";
+import { ProjectStepsTracker } from "@/features/projects/components/ProjectStepsTracker";
 import { formatMoney } from "@/features/escrow/utils/formatMoney";
 
 interface ProjectPayment {
@@ -138,7 +139,7 @@ export function ProjectContextPanel({
   if (!conversation) {
     return (
       <aside className="border-s border-slate-200 dark:border-slate-800 hidden lg:flex flex-col p-4">
-        <p className="text-sm text-slate-500">Select a conversation</p>
+        <p className="text-sm text-slate-500">{t("msg.selectConversation")}</p>
       </aside>
     );
   }
@@ -199,7 +200,7 @@ export function ProjectContextPanel({
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
           <div>
             <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold">
-              Project
+              {t("common.project")}
             </p>
             <p className="mt-1 font-bold text-sm">{conversation.projectTitle}</p>
             <div className="mt-2">
@@ -220,7 +221,7 @@ export function ProjectContextPanel({
 
       <div className="p-4 border-b border-slate-200 dark:border-slate-800">
         <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-2">
-          {isClient ? "Engineer" : "Client"}
+          {isClient ? t("adm.role.ENGINEER") : t("adm.role.CLIENT")}
         </p>
         <p className="text-sm font-medium">{conversation.participantName}</p>
       </div>
@@ -231,6 +232,28 @@ export function ProjectContextPanel({
 
       {!conversation.projectId ? null : (
         <>
+          {!loadingPayment && (isClient || isEngineer) && (
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800">
+              <ProjectStepsTracker
+                compact
+                viewer={isClient ? "client" : "engineer"}
+                status={projectStatus}
+                paymentStatus={paymentStatus}
+                manualPaymentPending={!!hasPendingPayment}
+                action={
+                  showPayButton ? (
+                    <button
+                      type="button"
+                      onClick={handlePay}
+                      className="h-9 rounded-lg bg-brand-teal px-4 text-sm font-bold text-white hover:opacity-90"
+                    >
+                      {t("stage.payNow")}
+                    </button>
+                  ) : undefined
+                }
+              />
+            </div>
+          )}
           {latestSubmission && (
             <div className="p-4 border-b border-slate-200 dark:border-slate-800">
           <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-2">
@@ -271,7 +294,7 @@ export function ProjectContextPanel({
 
       <div className="p-4 flex flex-col gap-3">
         <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold">
-          Payment
+          {t("stage.step.payment")}
         </p>
 
         {loadingPayment && (
@@ -290,9 +313,9 @@ export function ProjectContextPanel({
         {!loadingPayment && hasPendingPayment && (
           <div className="rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3">
             <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-              Awaiting Admin Verification
+              {t("pay.awaitingAdmin")}
             </p>
-            <p className="text-xs text-slate-500 mt-0.5">Your payment was submitted and is waiting for admin verification.</p>
+            <p className="text-xs text-slate-500 mt-0.5">{t("stage.paymentReview.client")}</p>
           </div>
         )}
 

@@ -17,6 +17,7 @@ import { useI18n } from "@/i18n";
 import useAuthStore from "@/store/authStore";
 import { featureFlags } from "@/lib/featureFlags";
 import { ProUpgradeCard } from "@/features/upgrade/components/ProUpgradeCard";
+import { hasPendingProjectDraft } from "@/features/projects/utils/pendingProjectDraft";
 
 const navItems = [
   // Discover
@@ -67,6 +68,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
 
     return navItems.filter((item) => {
       if (item.href === "/admin") return false;
+      // Visitors who are not signed in only see the public pages.
+      if (!user && item.section !== "side.discover") return false;
       if (item.href === "/reviews" && user?.role !== "CLIENT") return false;
       if (item.href === "/balance" && user?.role !== "ENGINEER") return false;
       const roleScope = (item as { roles?: readonly string[] }).roles;
@@ -91,9 +94,18 @@ function AppShell({ children }: { children: React.ReactNode }) {
     router.push("/login");
   }
 
+  // A client who wrote a project as a guest and just signed in / signed up
+  // lands here (e.g. on the dashboard): take them to publish it.
+  useEffect(() => {
+    if (!sessionReady || user?.role !== "CLIENT") return;
+    if (pathname?.includes("/projects")) return;
+    if (hasPendingProjectDraft()) router.replace("/projects?create=1");
+  }, [sessionReady, user?.role, pathname, router]);
+
   function handleNewProject() {
     if (!user) {
-      router.push("/login?next=/projects?create=1");
+      // Guests can write the project first and sign in only to publish it.
+      router.push("/projects?create=1");
       return;
     }
     if (user.role === "ADMIN") {
@@ -137,7 +149,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
 
             {/* Nav */}
             <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-              {sections.map(section => (
+              {sections.filter(section => visibleNavItems.some(n => n.section === section)).map(section => (
                 <div key={section}>
                   <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400 dark:text-slate-500">
                     {t(section)}
@@ -145,7 +157,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
                   <div className="space-y-0.5">
                     {visibleNavItems.filter(n => n.section === section).map(item => {
                       const Icon = item.icon;
-                      const active = pathname === item.href;
+                      const active = (pathname?.replace(/^\/(ar|en)(?=\/|$)/, "") || "/") === item.href;
                       return (
                         <Link
                           key={item.href}
@@ -171,7 +183,20 @@ function AppShell({ children }: { children: React.ReactNode }) {
 
             {featureFlags.proUpgrade && <ProUpgradeCard />}
 
+            {/* Visitors: sign in / create account instead of a "Guest" profile */}
+            {sessionReady && !user && (
+              <div className="border-t border-slate-200 dark:border-slate-900 p-3 flex flex-col gap-2">
+                <Link href="/register" onClick={() => setMobileOpen(false)}>
+                  <Button className="w-full">{t("auth.create")}</Button>
+                </Link>
+                <Link href="/login" onClick={() => setMobileOpen(false)}>
+                  <Button variant="secondary" className="w-full">{t("auth.signin")}</Button>
+                </Link>
+              </div>
+            )}
+
             {/* User footer */}
+            {user && (
             <div className="border-t border-slate-200 dark:border-slate-900 p-3 flex items-center gap-3">
               <Avatar
                 name={displayName}
@@ -189,6 +214,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
                 <IconLogout width={16} height={16} />
               </button>
             </div>
+            )}
           </aside>
 
           {mobileOpen && (

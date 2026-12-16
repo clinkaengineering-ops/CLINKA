@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 const locales = ["en", "ar"];
-const defaultLocale = "en";
+// Arabic is the main language; visitors can switch to English from the header.
+const defaultLocale = "ar";
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;

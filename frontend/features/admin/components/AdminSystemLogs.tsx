@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Card, Button, Badge } from "@/components/UI";
 import { cn } from "@/utils/cn";
 import { fetchSystemLogs, type SystemLog } from "../api/admin.api";
+import { useI18n } from "@/i18n";
 
 function axiosMessage(err: unknown): string {
   const e = err as { response?: { data?: { message?: string } }; message?: string };
@@ -26,6 +27,7 @@ function getLevelColor(level: string) {
 }
 
 export function AdminSystemLogs() {
+  const { t } = useI18n();
   const [logs, setLogs] = useState<SystemLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -68,9 +70,9 @@ export function AdminSystemLogs() {
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h2 className="text-xl font-bold">System Audit Logs</h2>
+          <h2 className="text-xl font-bold">{t("adm.tab.logs")}</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Detailed chronological record of all system events and admin actions.
+            {t("adx.lg.sub")}
           </p>
         </div>
         <Button size="sm" variant="secondary" onClick={load} disabled={loading}>
@@ -79,25 +81,25 @@ export function AdminSystemLogs() {
       </div>
 
       <Card className="p-4 space-y-4">
-        <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-200">Filters</h3>
+        <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-200">{t("adx.filters")}</h3>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <input
             type="number"
-            placeholder="Actor User ID"
+            placeholder={t("adx.lg.actorPh")}
             className="w-full px-3 py-2 text-sm border rounded-md dark:bg-slate-800 dark:border-slate-700"
             value={userIdFilter}
             onChange={(e) => setUserIdFilter(e.target.value)}
           />
           <input
             type="text"
-            placeholder="Target ID"
+            placeholder={t("adx.lg.targetPh")}
             className="w-full px-3 py-2 text-sm border rounded-md dark:bg-slate-800 dark:border-slate-700"
             value={targetIdFilter}
             onChange={(e) => setTargetIdFilter(e.target.value)}
           />
           <input
             type="text"
-            placeholder="Action (e.g., auth.login)"
+            placeholder={t("adx.lg.actionPh")}
             className="w-full px-3 py-2 text-sm border rounded-md dark:bg-slate-800 dark:border-slate-700"
             value={actionFilter}
             onChange={(e) => setActionFilter(e.target.value)}
@@ -128,7 +130,7 @@ export function AdminSystemLogs() {
               setPage(1);
             }}
           >
-            Clear Filters
+            {t("adx.clearFilters")}
           </Button>
         </div>
       </Card>
@@ -144,19 +146,19 @@ export function AdminSystemLogs() {
           <p className="p-8 text-center text-slate-500 text-sm">Loading system logs…</p>
         ) : logs.length === 0 ? (
           <p className="p-8 text-center text-slate-500 text-sm">
-            No logs match the current filters.
+            {t("adx.lg.none")}
           </p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800 overflow-x-auto">
             <table className="w-full text-left text-sm whitespace-nowrap">
               <thead className="bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Timestamp</th>
-                  <th className="px-4 py-3 font-semibold">Level</th>
-                  <th className="px-4 py-3 font-semibold">Action</th>
-                  <th className="px-4 py-3 font-semibold">Actor ID</th>
-                  <th className="px-4 py-3 font-semibold">Target ID</th>
-                  <th className="px-4 py-3 font-semibold w-full">Message</th>
+                  <th className="px-4 py-3 font-semibold">{t("adx.date")}</th>
+                  <th className="px-4 py-3 font-semibold">{t("adx.lg.level")}</th>
+                  <th className="px-4 py-3 font-semibold">{t("adx.lg.action")}</th>
+                  <th className="px-4 py-3 font-semibold">{t("adx.lg.actor")}</th>
+                  <th className="px-4 py-3 font-semibold">{t("adx.lg.target")}</th>
+                  <th className="px-4 py-3 font-semibold w-full">{t("adx.lg.message")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -206,7 +208,7 @@ export function AdminSystemLogs() {
               disabled={page === 1}
               onClick={() => setPage(page - 1)}
             >
-              Previous
+              {t("adx.prev")}
             </Button>
             <Button
               size="sm"
@@ -214,7 +216,7 @@ export function AdminSystemLogs() {
               disabled={logs.length < limit}
               onClick={() => setPage(page + 1)}
             >
-              Next
+              {t("adx.next")}
             </Button>
           </div>
         </div>

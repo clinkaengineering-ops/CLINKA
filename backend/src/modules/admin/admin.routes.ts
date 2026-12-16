@@ -42,6 +42,11 @@ import {
   adminRecordCompletionController,
 } from "./admin.controller";
 import { createUploadMiddleware } from "../../config/upload";
+import {
+  getContactWarningsController,
+  previewBroadcastController,
+  sendBroadcastController,
+} from "./admin.broadcast";
 
 const PROOF_MIME_TYPES = new Set([
   "image/jpeg",
@@ -77,6 +82,12 @@ router.get(
   "/conversations/:conversationId/messages",
   getConversationMessagesController,
 );
+
+router.get("/contact-warnings", getContactWarningsController);
+
+// Messaging center: announcements to engineers / clients (email + in-app)
+router.post("/broadcast/preview", previewBroadcastController);
+router.post("/broadcast", ...t2Limiters, sendBroadcastController);
 
 router.post("/impersonate/:userId", impersonateUserController);
 router.patch("/profiles/:userId", updateProfileByAdminController);

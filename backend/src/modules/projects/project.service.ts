@@ -1,6 +1,7 @@
 import { CreateProjectInput, UpdateProjectInput } from "./project.validation";
 import db from "../../config/db";
 import ApiError from "../../utils/ApiError";
+import { redactContactInfo } from "../messages/content.scanner";
 import { assertProjectTransition } from "./project.status";
 import {
   assertCanEditContent,
@@ -105,15 +106,26 @@ export async function getProjects(query?: { q?: string; serviceType?: string }) 
   return projects;
 }
 
+// Public engineer fields sent with a bid. Bids are shown to clients and to
+// other engineers, so private fields (e.g. nationalId) must never be added here.
+export const publicBidEngineerSelect = {
+  id: true,
+  slug: true,
+  specialty: true,
+  professionalHeadline: true,
+  averageRating: true,
+  totalReviews: true,
+  verificationStatus: true,
+  user: { select: { id: true, name: true } },
+} as const;
+
 export async function getMyProjects(clientId: string) {
   const projects = await db.project.findMany({
     where: { clientId },
     include: {
       bids: {
         include: {
-          engineer: {
-            include: { user: { select: { id: true, name: true } } },
-          },
+          engineer: { select: publicBidEngineerSelect },
         },
         orderBy: { createdAt: "desc" },
       },
@@ -151,10 +163,9 @@ export async function getProjectById(
       },
       bids: {
         include: {
-          engineer: {
-            include: { user: { select: { id: true, name: true } } },
-          },
+          engineer: { select: publicBidEngineerSelect },
         },
+        orderBy: { createdAt: "desc" },
       },
       review: {
         include: {
@@ -187,11 +198,21 @@ export async function getProjectById(
   );
 
   const isClient = Boolean(requestingUserId && project.clientId === requestingUserId);
+  // The hired engineer: through an accepted bid, or through an accepted
+  // invitation (that flow creates no bid).
+  const acceptedBidEngineerId =
+    project.bids?.find((b) => b.status === "ACCEPTED")?.engineer?.user?.id ?? null;
+  const acceptedEngineerUserId =
+    acceptedBidEngineerId ??
+    (
+      await db.projectInvitation.findFirst({
+        where: { projectId, status: "ACCEPTED" },
+        select: { engineerId: true },
+      })
+    )?.engineerId ??
+    null;
   const isAcceptedEngineer = Boolean(
-    requestingUserId &&
-      project.bids?.some(
-        (b) => b.status === "ACCEPTED" && b.engineer?.user?.id === requestingUserId,
-      ),
+    requestingUserId && acceptedEngineerUserId === requestingUserId,
   );
   const isAdmin = requestingUserRole === "ADMIN";
   const isAuthorizedParticipant = isClient || isAcceptedEngineer || isAdmin;
@@ -200,8 +221,12 @@ export async function getProjectById(
   const sanitizedPayment = isAuthorizedParticipant ? project.payment : null;
   const sanitizedSubmissions = isAuthorizedParticipant ? project.submissions : [];
 
+  // Clients (owner), admins and engineers see every bid on the project, so
+  // engineers can compare offers. Guests and other clients see only the
+  // accepted bid; the total count is still returned in `_count`.
+  const isEngineer = requestingUserRole === "ENGINEER";
   let filteredBids = project.bids;
-  if (!isClient && !isAdmin) {
+  if (!isClient && !isAdmin && !isEngineer) {
     filteredBids = project.bids.filter(
       (b) =>
         b.status === "ACCEPTED" ||
@@ -211,7 +236,16 @@ export async function getProjectById(
 
   return {
     ...project,
-    bids: filteredBids,
+    // Hide any contact details left in older bids from before the filter existed.
+    bids: filteredBids.map((b) => ({
+      ...b,
+      description: redactContactInfo(b.description),
+    })),
+    // Total bid count for every viewer. `bids` above is filtered for privacy,
+    // so its length is not the real count for guests or other engineers.
+    _count: { bids: bidCount },
+    // Only told to the two people in the deal (and admins).
+    acceptedEngineerUserId: isAuthorizedParticipant ? acceptedEngineerUserId : null,
     payment: sanitizedPayment,
     submissions: sanitizedSubmissions,
     permissions,

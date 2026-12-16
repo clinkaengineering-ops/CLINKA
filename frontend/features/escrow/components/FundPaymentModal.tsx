@@ -140,9 +140,9 @@ export function FundPaymentModal({
             />
           </Field>
           
-          <Field label="Address" error={fieldErrors.address}>
+          <Field label={t("pay.address")} error={fieldErrors.address}>
             <Input
-              placeholder="Your billing address"
+              placeholder={t("pay.billingAddressPh")}
               value={address}
               error={!!fieldErrors.address}
               onChange={(e) => setAddress(e.target.value)}

@@ -9,8 +9,11 @@ import { cn } from "@/utils/cn";
 import useAuthStore from "@/store/authStore";
 import { useNotifications } from "@/features/notifications/hooks/useNotifications";
 import { fetchUnreadMessagesCount } from "@/features/messages/api/messages.api";
+import { useI18n } from "@/i18n";
+import { localizeNotification } from "@/features/notifications/utils/localizeNotification";
 
 export function NavbarActions({ showInbox = true, stacked = false }: { showInbox?: boolean, stacked?: boolean }) {
+  const { t, lang } = useI18n();
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const { items, unread, markRead, markAllRead } = useNotifications();
@@ -49,7 +52,7 @@ export function NavbarActions({ showInbox = true, stacked = false }: { showInbox
         <Link
           href="/messages"
           className="relative h-10 w-10 rounded-lg border border-transparent hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 transition-colors"
-          aria-label="Messages"
+          aria-label={t("nav.messages")}
         >
           <IconMessage width={18} height={18} />
           {msgUnread > 0 && (
@@ -63,7 +66,7 @@ export function NavbarActions({ showInbox = true, stacked = false }: { showInbox
           type="button"
           onClick={() => setNotifOpen(!notifOpen)}
           className="relative h-10 w-10 rounded-lg border border-transparent hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 transition-colors"
-          aria-label="Notifications"
+          aria-label={t("notif.title")}
         >
           <IconBell width={18} height={18} />
           {unread > 0 && (
@@ -81,22 +84,24 @@ export function NavbarActions({ showInbox = true, stacked = false }: { showInbox
             )}
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800 shrink-0">
-              <span className="text-sm font-semibold">Notifications</span>
+              <span className="text-sm font-semibold">{t("notif.title")}</span>
               {unread > 0 && (
                 <button
                   type="button"
                   className="text-xs text-electric-600 hover:underline"
                   onClick={() => markAllRead()}
                 >
-                  Mark all read
+                  {t("notif.markAll")}
                 </button>
               )}
             </div>
             {items.length === 0 ? (
-              <p className="px-4 py-6 text-sm text-slate-500 text-center">No notifications</p>
+              <p className="px-4 py-6 text-sm text-slate-500 text-center">{t("notif.none")}</p>
             ) : (
               <ul>
-                {items.map((n) => (
+                {items.map((n) => {
+                  const shown = localizeNotification(n, t, lang);
+                  return (
                   <li key={n.id}>
                     <button
                       type="button"
@@ -110,16 +115,17 @@ export function NavbarActions({ showInbox = true, stacked = false }: { showInbox
                         if (n.link) router.push(n.link);
                       }}
                     >
-                      <p className="text-sm font-medium">{n.title}</p>
-                      {n.body && (
-                        <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{n.body}</p>
+                      <p className="text-sm font-medium">{shown.title}</p>
+                      {shown.body && (
+                        <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{shown.body}</p>
                       )}
                       <p className="text-[10px] text-slate-400 mt-1">
-                        {new Date(n.createdAt).toLocaleString()}
+                        {new Date(n.createdAt).toLocaleString(lang === "ar" ? "ar-EG" : "en-US")}
                       </p>
                     </button>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
           </div>

@@ -495,7 +495,7 @@ function CheckoutForm({ projectId }: { projectId: string }) {
               {t("checkout.manualPaymentDesc")}
             </p>
             <Button onClick={() => setManualModalOpen(true)}>
-              View Instructions
+              {t("pay.viewInstructions")}
             </Button>
           </div>
         )}

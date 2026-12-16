@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { IconTrash, IconSend, IconPlay, IconPause, IconSquare } from "@/components/Icons";
+import { useI18n } from "@/i18n";
 
 interface VoiceMessageRecorderProps {
   onSend: (file: File, duration?: number) => Promise<void> | void;
@@ -73,6 +74,7 @@ export function VoiceMessageRecorder({
   onError,
   disabled = false,
 }: VoiceMessageRecorderProps) {
+  const { t } = useI18n();
   const [isPausedForPreview, setIsPausedForPreview] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [sending, setSending] = useState(false);
@@ -471,7 +473,7 @@ export function VoiceMessageRecorder({
         type="button"
         onClick={handleDiscard}
         disabled={sending}
-        title="Discard recording"
+        title={t("msg.discardRecording")}
         className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition shrink-0"
       >
         <IconTrash width={16} height={16} />
@@ -507,7 +509,7 @@ export function VoiceMessageRecorder({
             <button
               type="button"
               onClick={handlePauseForPreview}
-              title="Pause and review"
+              title={t("msg.pauseReview")}
               className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 transition shrink-0"
             >
               <IconSquare width={14} height={14} className="fill-current text-slate-600 dark:text-slate-300" />
@@ -534,7 +536,7 @@ export function VoiceMessageRecorder({
             </span>
 
             <span className="text-xs text-slate-400 truncate">
-              Voice message preview
+              {t("msg.voicePreview")}
             </span>
           </>
         )}
@@ -545,7 +547,7 @@ export function VoiceMessageRecorder({
         type="button"
         onClick={handleFinalSend}
         disabled={sending || disabled}
-        title="Send voice message"
+        title={t("msg.sendVoice")}
         className="h-9 w-9 rounded-lg bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white flex items-center justify-center shrink-0 shadow-md shadow-emerald-500/30 transition-transform active:scale-95"
       >
         <IconSend width={16} height={16} />

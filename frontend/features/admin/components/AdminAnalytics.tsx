@@ -69,9 +69,9 @@ export function AdminAnalytics() {
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h2 className="text-xl font-bold">Platform analytics</h2>
+          <h2 className="text-xl font-bold">{t("adx.an.title")}</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Last 30 days of activity and 6-month trends from live database records.
+            {t("adx.an.sub")}
           </p>
         </div>
         <Button size="sm" variant="secondary" onClick={load} disabled={loading}>
@@ -91,14 +91,14 @@ export function AdminAnalytics() {
         <>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
-              label="Signups (30d)"
+              label={t("adx.an.signups30")}
               value={String(totalSignups30d)}
               change={`${analytics.totalSignups} total users`}
               accent="up"
               icon={<IconUsers width={20} height={20} />}
             />
             <StatCard
-              label="GMV (30d)"
+              label={t("adx.an.gmv30")}
               value={formatMoney(totalGmv30d)}
               change={`${formatMoney(analytics.totalGmv)} all time`}
               accent="up"
@@ -124,7 +124,7 @@ export function AdminAnalytics() {
             <Card className="p-5">
               <div className="flex items-start justify-between gap-3 mb-4">
                 <div>
-                  <h3 className="font-bold">Daily signups</h3>
+                  <h3 className="font-bold">{t("adx.an.dailySignups")}</h3>
                   <p className="text-sm text-slate-500">Last 30 days</p>
                 </div>
                 <Badge color="blue">{totalSignups30d} new</Badge>
@@ -153,8 +153,8 @@ export function AdminAnalytics() {
             <Card className="p-5">
               <div className="flex items-start justify-between gap-3 mb-4">
                 <div>
-                  <h3 className="font-bold">Daily GMV</h3>
-                  <p className="text-sm text-slate-500">Funded & released payments</p>
+                  <h3 className="font-bold">{t("adx.an.dailyGmv")}</h3>
+                  <p className="text-sm text-slate-500">{t("adx.an.funded")}</p>
                 </div>
                 <Badge color="green">{formatMoney(totalGmv30d)}</Badge>
               </div>
@@ -184,7 +184,7 @@ export function AdminAnalytics() {
             <Card className="p-5">
               <div className="flex items-start justify-between gap-3 mb-4">
                 <div>
-                  <h3 className="font-bold">Platform revenue</h3>
+                  <h3 className="font-bold">{t("adx.an.revenue")}</h3>
                   <p className="text-sm text-slate-500">Daily service fees (30d)</p>
                 </div>
                 <Badge color="violet">{formatMoney(analytics.revenueYtd)} YTD</Badge>
@@ -246,17 +246,17 @@ export function AdminAnalytics() {
 
           <Card className="p-0 overflow-hidden">
             <div className="p-4 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="font-bold">Daily breakdown</h3>
+              <h3 className="font-bold">{t("adx.an.breakdown")}</h3>
               <p className="text-sm text-slate-500 mt-0.5">Signups and GMV per day (last 30 days)</p>
             </div>
             <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
               <table className="w-full text-sm">
                 <thead className="sticky top-0 bg-white dark:bg-slate-950">
                   <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-500 text-xs uppercase">
-                    <th className="text-start p-3 font-semibold">Date</th>
-                    <th className="text-start p-3 font-semibold">Signups</th>
-                    <th className="text-start p-3 font-semibold">GMV</th>
-                    <th className="text-start p-3 font-semibold">Revenue</th>
+                    <th className="text-start p-3 font-semibold">{t("adx.date")}</th>
+                    <th className="text-start p-3 font-semibold">{t("adx.an.signups")}</th>
+                    <th className="text-start p-3 font-semibold">{t("adx.an.gmv")}</th>
+                    <th className="text-start p-3 font-semibold">{t("adx.an.rev")}</th>
                   </tr>
                 </thead>
                 <tbody>

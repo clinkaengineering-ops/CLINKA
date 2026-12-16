@@ -79,7 +79,7 @@ export function ProjectPaymentCard({ project, onUpdated }: ProjectPaymentCardPro
           )}
           {isClient && hasPendingPayment && (
             <div className="shrink-0">
-              <Badge color="slate">Awaiting Admin Verification</Badge>
+              <Badge color="slate">{t("pay.awaitingAdmin")}</Badge>
             </div>
           )}
         </div>

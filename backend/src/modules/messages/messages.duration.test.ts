@@ -617,12 +617,18 @@ describe("Message Attachment Duration", () => {
         },
       ];
 
-      (db.message.findMany as jest.Mock).mockResolvedValue(mockMessages);
+      // The admin viewer asks the database for the NEWEST messages first and
+      // returns them in reading order, so the mock answers newest-first.
+      (db.message.findMany as jest.Mock).mockResolvedValue([...mockMessages].reverse());
       (db.message.count as jest.Mock).mockResolvedValue(2);
 
       const result = await getConversationMessages(10, 1, 50);
 
+      expect(db.message.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ orderBy: { createdAt: "desc" }, skip: 0, take: 50 }),
+      );
       expect(result.messages).toHaveLength(2);
+      expect(result.messages.map((m) => m.id)).toEqual([1, 2]);
       expect(result.messages[0].attachmentDuration).toBe(45);
       expect(result.messages[1].attachmentDuration).toBeNull();
     });

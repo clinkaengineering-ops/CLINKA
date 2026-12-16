@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -26,10 +27,17 @@ type Ctx = {
   dir: "ltr" | "rtl";
 };
 
+// Only used outside <I18nProvider> (e.g. isolated component tests): English text.
 const I18nCtx = createContext<Ctx>({
   lang: "en",
   setLang: () => {},
-  t: (k) => k,
+  t: (k, params) => {
+    let str = dicts.en[k] ?? k;
+    for (const [key, value] of Object.entries(params ?? {})) {
+      str = str.replace(new RegExp(`{${key}}`, "g"), String(value));
+    }
+    return str;
+  },
   dir: "ltr",
 });
 
@@ -39,8 +47,25 @@ const isValidLang = (l: unknown): l is Lang => l === "en" || l === "ar";
 
 export function I18nProvider({ children, serverLocale }: { children: ReactNode; serverLocale?: Lang }) {
   const [lang, setLangState] = useState<Lang>(
-    isValidLang(serverLocale) ? serverLocale : "en"
+    isValidLang(serverLocale) ? serverLocale : "ar"
   );
+
+  // Switching language also moves the URL to /ar/... or /en/... and remembers
+  // the choice in a cookie, so every page (and the next visit) keeps it.
+  const setLang = useCallback((next: Lang) => {
+    setLangState(next);
+    try {
+      document.cookie = `${LANG_KEY}=${next}; path=/; max-age=31536000; samesite=lax`;
+      const { pathname, search, hash } = window.location;
+      const swapped = pathname.replace(/^\/(ar|en)(?=\/|$)/, `/${next}`);
+      const target = swapped === pathname && !/^\/(ar|en)(\/|$)/.test(pathname)
+        ? `/${next}${pathname}`
+        : swapped;
+      if (target !== pathname) window.history.replaceState(null, "", target + search + hash);
+    } catch {
+      // cookies or history unavailable: the in-page switch still works
+    }
+  }, []);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -65,7 +90,7 @@ export function I18nProvider({ children, serverLocale }: { children: ReactNode; 
   const value = useMemo<Ctx>(
     () => ({
       lang,
-      setLang: setLangState,
+      setLang,
       dir,
       t: (k: string, params?: Record<string, string | number>) => {
         const dict = dicts[lang] ?? dicts.en ?? {};
@@ -79,7 +104,7 @@ export function I18nProvider({ children, serverLocale }: { children: ReactNode; 
         return str;
       },
     }),
-    [lang, dir],
+    [lang, dir, setLang],
   );
 
   return <I18nCtx.Provider value={value}>{children}</I18nCtx.Provider>;

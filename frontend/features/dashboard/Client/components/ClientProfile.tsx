@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Card, Badge, Avatar, Button } from "@/components/UI";
 import { IconMail, IconSettings } from "@/components/Icons";
 import type { Me } from "@/types";
+import { useI18n } from "@/i18n";
 
 interface Props {
   me: Me | null;
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export function ClientProfile({ me, loading, error }: Props) {
+  const { t } = useI18n();
   if (loading) {
     return (
       <Card className="p-6 animate-pulse">
@@ -53,7 +55,7 @@ export function ClientProfile({ me, loading, error }: Props) {
             variant="secondary"
             icon={<IconSettings width={14} height={14} />}
           >
-            Edit in Settings
+            {t("cp.editInSettings")}
           </Button>
         </Link>
       </div>
@@ -69,7 +71,7 @@ export function ClientProfile({ me, loading, error }: Props) {
         </div>
         <div className="space-y-1">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Member since
+            {t("cp.memberSince")}
           </p>
           <p className="font-medium">
             {me?.createdAt
@@ -86,7 +88,7 @@ export function ClientProfile({ me, loading, error }: Props) {
             Bio
           </p>
           <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-            {me?.profile?.bio || "No bio yet. Add one in Settings."}
+            {me?.profile?.bio || t("ui.noBioClient")}
           </p>
         </div>
       </div>

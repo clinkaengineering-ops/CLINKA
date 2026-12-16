@@ -44,13 +44,13 @@ export function RejectPayoutModal({ isOpen, onClose, onSubmit, amount }: RejectP
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <Card className="w-full max-w-md p-6 border-t-4 border-t-rose-500">
-        <h2 className="mb-4 text-lg font-bold text-rose-600">Reject Payout</h2>
+        <h2 className="mb-4 text-lg font-bold text-rose-600">{t("adx.rp.title")}</h2>
         <p className="mb-4 text-sm text-slate-500">
           You are rejecting a withdrawal request for <strong>${amount}</strong>. This will release the funds back to the engineer&apos;s available balance.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <Field label="Rejection Reason *">
+          <Field label={t("adx.rp.reason")}>
             <Input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -59,11 +59,11 @@ export function RejectPayoutModal({ isOpen, onClose, onSubmit, amount }: RejectP
               disabled={loading}
             />
           </Field>
-          <Field label="Optional Note (Internal)">
+          <Field label={t("adx.rp.note")}>
             <Input
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Any extra details for admin reference"
+              placeholder={t("adx.extraPh")}
               disabled={loading}
             />
           </Field>
@@ -72,10 +72,10 @@ export function RejectPayoutModal({ isOpen, onClose, onSubmit, amount }: RejectP
 
           <div className="flex justify-end gap-2 pt-4">
             <Button type="button" variant="ghost" onClick={onClose} disabled={loading}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button type="submit" disabled={loading || !reason.trim()} className="bg-rose-600 hover:bg-rose-700 text-white">
-              Reject Payout
+              {t("adx.rp.title")}
             </Button>
           </div>
         </form>
