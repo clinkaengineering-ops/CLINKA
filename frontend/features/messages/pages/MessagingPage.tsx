@@ -35,6 +35,8 @@ import { MessageAttachment } from "../components/MessageAttachment";
 import { VoiceMessageRecorder } from "../components/VoiceMessageRecorder";
 import { ProjectContextPanel } from "../components/ProjectContextPanel";
 import { MessagesPolicyModal } from "../components/MessagesPolicyModal";
+import { ImagePreviewDialog } from "../components/ImagePreviewDialog";
+import { isEditableImage } from "../lib/imageProcessing";
 import {
   groupConversationsByParticipant,
   type ParticipantInboxGroup,
@@ -333,6 +335,7 @@ export function MessagingPage() {
   const [banAlert, setBanAlert] = useState<string | null>(null);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [previewImageFile, setPreviewImageFile] = useState<File | null>(null);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -685,7 +688,48 @@ export function MessagingPage() {
     }
 
     setSendError(null);
+
+    // If image is editable (JPEG, PNG, WebP), open ImagePreviewDialog instead of staging right away:
+    if (isEditableImage(file)) {
+      setPreviewImageFile(file);
+      return;
+    }
+
+    // Non-editable files (GIF, PDF, Audio, CAD, BIM, archives) follow existing staging path:
     setPendingFile(file);
+  };
+
+  const handleSendPreviewImage = async (file: File, caption?: string) => {
+    setPreviewImageFile(null);
+    if (activeId == null || !user) return;
+
+    const content = caption?.trim() || "";
+    setSending(true);
+    setSendError(null);
+    emitTypingStop();
+
+    try {
+      const msg = await sendMessageWithAttachment(
+        activeId,
+        file,
+        content || undefined,
+      );
+      handleNewSocketMessage(msg);
+      if (content && draft.trim() === content) {
+        setDraft("");
+      }
+    } catch (e: unknown) {
+      const { message } = parseApiValidation(e);
+      if (message.toLowerCase().includes("suspended")) {
+        setBanAlert(message);
+      } else {
+        setSendError(message);
+      }
+      setDraft(content);
+      setPendingFile(file);
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleSend = async () => {
@@ -702,7 +746,7 @@ export function MessagingPage() {
     if (!hasFile) {
       const result = validateForm(sendMessageFormSchema, { content: draft });
       if (!result.success) {
-        setSendError(result.errors.content ?? "Message cannot be empty");
+        setSendError(result.errors.content ?? t("msg.empty"));
         return;
       }
     }
@@ -793,7 +837,7 @@ export function MessagingPage() {
   if (!user) {
     return (
       <div className="max-w-7xl mx-auto py-20 text-center text-slate-500">
-        <p>Sign in to view your messages.</p>
+        <p>{t("msg.signInToView")}</p>
       </div>
     );
   }
@@ -828,7 +872,7 @@ export function MessagingPage() {
                 <p className="p-4 text-sm text-rose-500">{listError}</p>
               ) : filteredGroups.length === 0 ? (
                 <div className="p-6 text-center text-sm text-slate-500">
-                  <p className="font-medium">No conversations yet</p>
+                  <p className="font-medium">{t("msg.noConversations")}</p>
                   <p className="mt-2 text-xs">
                     A chat opens when an engineer bids on your project (or when
                     you accept their bid).
@@ -948,7 +992,7 @@ export function MessagingPage() {
                     </p>
                   ) : messages.length === 0 ? (
                     <p className="text-center text-sm text-slate-500">
-                      No messages yet. Say hello!
+                      {t("msg.sayHello")}
                     </p>
                   ) : (
                     groupedMessages.map((group) => (
@@ -1021,7 +1065,7 @@ export function MessagingPage() {
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={sending}
-                        title="Attach file (Images, Audio, PDF, CAD, BIM, Archives, max 50 MB)"
+                        title={t("msg.attachTitle")}
                         className="h-9 w-9 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500 disabled:opacity-50"
                       >
                         <IconPaperclip width={16} height={16} />
@@ -1045,10 +1089,15 @@ export function MessagingPage() {
                           type="button"
                           onClick={() => {
                             setSendError(null);
+                            window.dispatchEvent(
+                              new CustomEvent("clinka:voice-message:play", {
+                                detail: { playerId: "recording-start" },
+                              }),
+                            );
                             setIsRecordingVoice(true);
                           }}
                           disabled={sending}
-                          title="Record voice message"
+                          title={t("msg.recordVoice")}
                           aria-label="Record voice message"
                           className="h-9 w-9 rounded-lg bg-electric-500 hover:bg-electric-400 disabled:opacity-50 text-white flex items-center justify-center shadow-md shadow-electric-500/30 transition-transform active:scale-95"
                         >
@@ -1059,7 +1108,7 @@ export function MessagingPage() {
                           type="button"
                           onClick={handleSend}
                           disabled={sending || (!draft.trim() && !pendingFile)}
-                          title="Send message"
+                          title={t("msg.send")}
                           aria-label="Send message"
                           className="h-9 w-9 rounded-lg bg-electric-500 hover:bg-electric-400 disabled:opacity-50 text-white flex items-center justify-center shadow-md shadow-electric-500/30 transition-transform active:scale-95"
                         >
@@ -1096,6 +1145,15 @@ export function MessagingPage() {
         onClose={handleClosePolicyModal}
       />
 
+      <ImagePreviewDialog
+        file={previewImageFile}
+        open={previewImageFile != null}
+        onClose={() => setPreviewImageFile(null)}
+        onSend={handleSendPreviewImage}
+        initialCaption={draft}
+        isSending={sending}
+      />
+
       {banAlert && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl max-w-md w-full p-6 text-center space-y-4 border border-slate-200 dark:border-slate-800 animate-scale-in">
@@ -1104,12 +1162,12 @@ export function MessagingPage() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
               </svg>
             </div>
-            <h2 className="text-xl font-bold">Account Suspended</h2>
+            <h2 className="text-xl font-bold">{t("msg.suspended")}</h2>
             <p className="text-sm text-slate-500 whitespace-pre-wrap">{banAlert}</p>
             <p className="text-sm text-slate-500">If you believe this is a mistake or that you did not do anything wrong, please contact our support team to appeal this decision.</p>
             <div className="pt-4 flex flex-col gap-2">
               <Link href="/help" className="w-full flex items-center justify-center py-2.5 px-4 rounded-xl bg-electric-500 hover:bg-electric-400 text-white font-semibold transition">
-                Contact Support
+                {t("msg.contactSupport")}
               </Link>
               <button onClick={() => setBanAlert(null)} className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition">
                 Dismiss

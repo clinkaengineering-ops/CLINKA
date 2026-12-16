@@ -271,19 +271,19 @@ export function AdminPayoutPanel() {
         {loading && withdrawals.length === 0 ? (
           <p className="p-8 text-center text-slate-500 text-sm">Loading payouts…</p>
         ) : withdrawals.length === 0 ? (
-          <p className="p-8 text-center text-slate-500 text-sm">No payouts found.</p>
+          <p className="p-8 text-center text-slate-500 text-sm">{t("adx.po.none")}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs uppercase">
-                  <th className="text-start p-3 font-semibold">Engineer</th>
-                  <th className="text-start p-3 font-semibold">Amount</th>
-                  <th className="text-start p-3 font-semibold">Type</th>
-                  <th className="text-start p-3 font-semibold">Method</th>
-                  <th className="text-start p-3 font-semibold">Status</th>
-                  <th className="text-start p-3 font-semibold">Details</th>
-                  <th className="text-start p-3 font-semibold">Actions</th>
+                  <th className="text-start p-3 font-semibold">{t("adm.role.ENGINEER")}</th>
+                  <th className="text-start p-3 font-semibold">{t("adx.amount")}</th>
+                  <th className="text-start p-3 font-semibold">{t("adx.type")}</th>
+                  <th className="text-start p-3 font-semibold">{t("adx.method")}</th>
+                  <th className="text-start p-3 font-semibold">{t("common.status")}</th>
+                  <th className="text-start p-3 font-semibold">{t("adx.details")}</th>
+                  <th className="text-start p-3 font-semibold">{t("adx.actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -325,7 +325,7 @@ export function AdminPayoutPanel() {
                           {w.paymobTransactionId.slice(0, 12)}…
                         </span>
                       ) : w.method === "IBAN" ? (
-                        <span className="text-slate-400">Manual</span>
+                        <span className="text-slate-400">{t("adx.po.manual")}</span>
                       ) : (
                         "—"
                       )}
@@ -349,7 +349,7 @@ export function AdminPayoutPanel() {
                           onClick={() => handleRevealBankDetails(w.id)}
                           disabled={actionLoading}
                         >
-                          View Details
+                          {t("adx.po.viewDetails")}
                         </Button>
                         {w.status === "PENDING_REVIEW" && (
                           <>
@@ -359,7 +359,7 @@ export function AdminPayoutPanel() {
                               onClick={() => setCompleteModalOpen(w)}
                               disabled={actionLoading}
                             >
-                              Money Sent
+                              {t("adx.po.sent")}
                             </Button>
                             <Button
                               size="sm"
@@ -368,7 +368,7 @@ export function AdminPayoutPanel() {
                               onClick={() => setRejectModalOpen(w)}
                               disabled={actionLoading}
                             >
-                              Reject
+                              {t("adx.reject")}
                             </Button>
                           </>
                         )}
@@ -432,7 +432,7 @@ export function AdminPayoutPanel() {
             </div>
             <div className="overflow-y-auto p-4 space-y-3 text-sm">
               {auditEntries.length === 0 ? (
-                <p className="text-slate-500">No audit entries.</p>
+                <p className="text-slate-500">{t("adx.po.noAudit")}</p>
               ) : (
                 auditEntries.map((entry) => (
                   <div
@@ -481,9 +481,9 @@ export function AdminPayoutPanel() {
             <div className="p-4 space-y-3 text-sm">
               <div className="rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 p-3 text-xs text-amber-700 dark:text-amber-400 flex items-start gap-2">
                 <span className="mt-0.5">⚠️</span>
-                <span>This access has been logged in the audit trail.</span>
+                <span>{t("adx.po.logged")}</span>
               </div>
-              {(["accountHolderName", "iban", "swiftBic", "bankAddress", "instapayAccount", "walletProvider", "walletNumber", "accountNumber"] as const).map((field) => (
+              {(["accountHolderName", "iban", "swiftBic", "bankAddress", "instapayNumber", "walletProvider", "walletNumber", "accountNumber"] as const).map((field) => (
                 bankDetails.data[field] && (
                   <div key={field}>
                     <p className="text-xs font-medium text-slate-500 uppercase">

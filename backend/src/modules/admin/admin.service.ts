@@ -396,30 +396,39 @@ export async function updateEngineerProfileByAdmin(
   return stripPassword(updated.user);
 }
 
-export async function getAllConversations(page = 1, limit = 20) {
-  const skip = (page - 1) * limit;
+/**
+ * All conversations, most recently active first, optionally filtered by a
+ * search over project title and client / engineer names (whole platform,
+ * not just the loaded page).
+ */
+export async function getAllConversations(page = 1, limit = 20, q?: string) {
+  const search = q?.trim();
+  const where = search
+    ? {
+        OR: [
+          { project: { title: { contains: search, mode: "insensitive" as const } } },
+          { client: { name: { contains: search, mode: "insensitive" as const } } },
+          { engineer: { name: { contains: search, mode: "insensitive" as const } } },
+        ],
+      }
+    : {};
 
-  const [conversations, total] = await Promise.all([
-    db.conversation.findMany({
-      skip,
-      take: limit,
-      orderBy: { createdAt: "desc" },
-      include: {
-        project: { select: { id: true, title: true } },
-        client: { select: { id: true, name: true } },
-        engineer: { select: { id: true, name: true } },
-        messages: {
-          orderBy: { createdAt: "desc" },
-          take: 1,
-        },
-        _count: { select: { messages: true } },
+  const conversations = await db.conversation.findMany({
+    where,
+    include: {
+      project: { select: { id: true, title: true } },
+      client: { select: { id: true, name: true } },
+      engineer: { select: { id: true, name: true } },
+      messages: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
       },
-    }),
-    db.conversation.count(),
-  ]);
+      _count: { select: { messages: true } },
+    },
+  });
 
-  return {
-    conversations: conversations.map((conv) => {
+  const rows = conversations
+    .map((conv) => {
       const last = conv.messages[0] ?? null;
       return {
         id: conv.id,
@@ -433,12 +442,34 @@ export async function getAllConversations(page = 1, limit = 20) {
         lastMessageAt: last?.createdAt ?? conv.createdAt,
         messageCount: conv._count.messages,
       };
-    }),
+    })
+    // Most recent activity first (not creation date), so live chats stay on top.
+    .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime());
+
+  const total = rows.length;
+  const skip = (page - 1) * limit;
+  return {
+    conversations: rows.slice(skip, skip + limit),
     total,
     page,
     limit,
     totalPages: Math.ceil(total / limit),
   };
+}
+
+/** Recent attempts to share contact details in chat (first-strike warnings). */
+export async function getContactWarnings(limit = 100) {
+  const warnings = await db.notification.findMany({
+    where: { type: "CONTACT_INFO_WARNING" },
+    orderBy: { createdAt: "desc" },
+    take: limit,
+    select: {
+      id: true,
+      createdAt: true,
+      user: { select: { id: true, name: true, role: true, email: true } },
+    },
+  });
+  return warnings;
 }
 
 export async function getConversationMessages(
@@ -453,18 +484,21 @@ export async function getConversationMessages(
 
   const skip = (page - 1) * limit;
 
-  const [messages, total] = await Promise.all([
+  // Page 1 = the NEWEST messages (page 2 = the ones before them, …). Fetched
+  // newest-first, then put back in reading order (oldest at the top).
+  const [newestFirst, total] = await Promise.all([
     db.message.findMany({
       where: { conversationId },
       include: {
         sender: { select: { id: true, name: true, role: true } },
       },
-      orderBy: { createdAt: "asc" },
+      orderBy: { createdAt: "desc" },
       skip,
       take: limit,
     }),
     db.message.count({ where: { conversationId } }),
   ]);
+  const messages = [...newestFirst].reverse();
 
   return {
     messages: messages.map((m) => ({
@@ -1482,7 +1516,7 @@ export async function revealWithdrawalBankDetails(
     decrypted.swiftBic = item.swiftBicEncrypted ? decryptSensitiveField(item.swiftBicEncrypted) : null;
     decrypted.bankAddress = item.bankAddressEncrypted ? decryptSensitiveField(item.bankAddressEncrypted) : null;
   } else if (item.payoutType === "INSTAPAY") {
-    decrypted.instapayAccount = item.accountNumber;
+    decrypted.instapayNumber = item.accountNumber;
   } else if (item.payoutType === "E_WALLET") {
     decrypted.walletProvider = item.bankName;
     decrypted.walletNumber = item.accountNumber;

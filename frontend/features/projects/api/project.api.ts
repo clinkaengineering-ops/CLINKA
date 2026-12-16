@@ -69,6 +69,8 @@ export interface Project {
   payment?: { id: number; status: string; amountUsd: number; commission: number; manualSubmissions?: { status: string }[]; } | null;
   submissions?: ProjectSubmission[];
   _count?: { bids: number };
+  /** Hired engineer's user id (via accepted bid or invitation); only sent to participants */
+  acceptedEngineerUserId?: string | null;
   permissions?: ProjectPermissions;
 }
 

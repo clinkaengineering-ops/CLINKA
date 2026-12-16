@@ -76,7 +76,7 @@ export function EngineerProfilePage({ id }: { id: string }) {
   if (error || !engineer) {
     return (
       <div className="text-center py-20 text-rose-500">
-        {error || "Engineer not found"}
+        {error || t("ui.engineerNotFound")}
       </div>
     );
   }
@@ -180,7 +180,7 @@ export function EngineerProfilePage({ id }: { id: string }) {
           <Card className="p-6">
             <h2 className="text-lg font-bold">{t("ep.about")}</h2>
             <p className="mt-3 text-slate-600 dark:text-slate-400 leading-relaxed">
-              {profile?.bio || "No bio yet."}
+              {profile?.bio || t("ui.noBio")}
             </p>
           </Card>
 
@@ -219,7 +219,7 @@ export function EngineerProfilePage({ id }: { id: string }) {
                             <div className="w-14 h-14 rounded-xl bg-electric-500/10 flex items-center justify-center">
                               <IconFile width={28} height={28} className="text-electric-400" />
                             </div>
-                            <span className="text-xs font-bold tracking-wider uppercase text-electric-400">PDF Document</span>
+                            <span className="text-xs font-bold tracking-wider uppercase text-electric-400">{t("ep.pdfDoc")}</span>
                           </div>
                         ) : (
                           <img
@@ -259,7 +259,7 @@ export function EngineerProfilePage({ id }: { id: string }) {
                     className="border-navy-700/50 hover:bg-navy-800/50 text-slate-300 dark:text-slate-400"
                     onClick={() => setVisiblePortfolioCount(prev => prev + 6)}
                   >
-                    View More Projects
+                    {t("ep.moreProjects")}
                   </Button>
                 </div>
               )}
@@ -323,7 +323,7 @@ export function EngineerProfilePage({ id }: { id: string }) {
                     className="w-full sm:w-auto"
                     onClick={() => setVisibleReviewCount(prev => prev + 5)}
                   >
-                    View More Reviews
+                    {t("ep.moreReviews")}
                   </Button>
                 </div>
               )}
@@ -344,7 +344,7 @@ export function EngineerProfilePage({ id }: { id: string }) {
           <div className="grid grid-cols-2 gap-4">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Hourly Rate
+                {t("ep.hourlyRate")}
               </p>
               <p className="mt-1 font-semibold">
                 {profile?.hourlyRateUSD ? `$${profile.hourlyRateUSD}/hr` : "—"}
@@ -352,7 +352,7 @@ export function EngineerProfilePage({ id }: { id: string }) {
             </div>
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Starting Budget
+                {t("ep.startingBudget")}
               </p>
               <p className="mt-1 font-semibold">
                 {profile?.startingProjectPriceUSD ? `$${profile.startingProjectPriceUSD}+` : "—"}
@@ -389,7 +389,7 @@ export function EngineerProfilePage({ id }: { id: string }) {
           )}
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Completed projects
+              {t("ep.completedProjects")}
             </p>
             <p className="mt-1 text-2xl font-bold text-electric-600">
               {completed}

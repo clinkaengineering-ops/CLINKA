@@ -23,8 +23,10 @@ export function LangToggle({ compact = false }: { compact?: boolean }) {
       aria-label={t("common.language")}
       title={t("common.language")}
     >
-      <span className="uppercase tracking-wide">{lang === "en" ? "EN" : "AR"}</span>
-      {!compact && <span className="text-slate-500 dark:text-slate-400">→ {label}</span>}
+      {/* Shows the language you switch TO, the common convention */}
+      <span className="tracking-wide">
+        {compact ? (lang === "en" ? "ع" : "EN") : label}
+      </span>
     </button>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { IconTrash, IconSend, IconPlay, IconPause, IconSquare } from "@/components/Icons";
+import { useI18n } from "@/i18n";
 
 interface VoiceMessageRecorderProps {
   onSend: (file: File, duration?: number) => Promise<void> | void;
@@ -21,12 +22,27 @@ function getBestMimeType(): { mimeType: string; ext: string } {
     return { mimeType: "audio/webm", ext: ".webm" };
   }
 
-  const types = [
-    { mimeType: "audio/webm;codecs=opus", ext: ".webm" },
-    { mimeType: "audio/webm", ext: ".webm" },
-    { mimeType: "audio/mp4", ext: ".m4a" },
-    { mimeType: "audio/ogg;codecs=opus", ext: ".ogg" },
-  ];
+  // On Apple/iOS devices (iOS Safari, iPadOS, macOS Safari), audio/mp4 (AAC) is the native hardware format.
+  // Safari's experimental audio/webm implementation is buggy and produces broken audio on mobile.
+  const isApple =
+    typeof navigator !== "undefined" &&
+    (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ||
+      /^((?!chrome|android).)*safari/i.test(navigator.userAgent));
+
+  const types = isApple
+    ? [
+        { mimeType: "audio/mp4", ext: ".m4a" },
+        { mimeType: "audio/mp4;codecs=mp4a.40.2", ext: ".m4a" },
+        { mimeType: "audio/webm;codecs=opus", ext: ".webm" },
+        { mimeType: "audio/webm", ext: ".webm" },
+      ]
+    : [
+        { mimeType: "audio/webm;codecs=opus", ext: ".webm" },
+        { mimeType: "audio/webm", ext: ".webm" },
+        { mimeType: "audio/mp4", ext: ".m4a" },
+        { mimeType: "audio/ogg;codecs=opus", ext: ".ogg" },
+      ];
 
   for (const t of types) {
     if (MediaRecorder.isTypeSupported(t.mimeType)) {
@@ -34,8 +50,23 @@ function getBestMimeType(): { mimeType: string; ext: string } {
     }
   }
 
-  return { mimeType: "audio/webm", ext: ".webm" };
+  return isApple
+    ? { mimeType: "audio/mp4", ext: ".m4a" }
+    : { mimeType: "audio/webm", ext: ".webm" };
 }
+
+function setAudioSessionType(type: "playback" | "play-and-record") {
+  if (typeof navigator !== "undefined" && "audioSession" in navigator) {
+    try {
+      (navigator as any).audioSession.type = type;
+    } catch {
+      // ignore unsupported or restricted environments
+    }
+  }
+}
+
+/** Must match the constant in VoiceMessagePlayer so both participate in the same pause system. */
+const GLOBAL_AUDIO_EVENT = "clinka:voice-message:play";
 
 export function VoiceMessageRecorder({
   onSend,
@@ -43,6 +74,7 @@ export function VoiceMessageRecorder({
   onError,
   disabled = false,
 }: VoiceMessageRecorderProps) {
+  const { t } = useI18n();
   const [isPausedForPreview, setIsPausedForPreview] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [sending, setSending] = useState(false);
@@ -58,6 +90,7 @@ export function VoiceMessageRecorder({
 
   const streamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const startTimeRef = useRef<number>(0);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -65,6 +98,9 @@ export function VoiceMessageRecorder({
   const animFrameRef = useRef<number | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const mimeConfigRef = useRef(getBestMimeType());
+
+  // Unique ID so the global pause system can distinguish this recorder
+  const recorderId = useId();
 
   // Cleanup helper
   const cleanupStream = useCallback(() => {
@@ -84,6 +120,8 @@ export function VoiceMessageRecorder({
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    // Reset mobile audio routing back to media playback (loudspeaker)
+    setAudioSessionType("playback");
   }, []);
 
   const previewUrlRef = useRef<string | null>(null);
@@ -100,9 +138,13 @@ export function VoiceMessageRecorder({
 
   // Handle Pause & Preview
   const handlePauseForPreview = useCallback(() => {
-    if (!mediaRecorderRef.current || mediaRecorderRef.current.state === "inactive") return;
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
 
-    mediaRecorderRef.current.onstop = () => {
+    recorder.onstop = () => {
+      // Clean up mic tracks and audio context only after recorder finishes and emits chunks
+      cleanupStream();
+
       const blob = new Blob(chunksRef.current, {
         type: mimeConfigRef.current.mimeType,
       });
@@ -116,14 +158,45 @@ export function VoiceMessageRecorder({
       setIsPausedForPreview(true);
     };
 
-    mediaRecorderRef.current.stop();
-    cleanupStream();
+    recorder.stop();
   }, [cleanupStream]);
 
   const handlePauseForPreviewRef = useRef(handlePauseForPreview);
   useEffect(() => {
     handlePauseForPreviewRef.current = handlePauseForPreview;
   }, [handlePauseForPreview]);
+
+  // On mount: pause every other voice message that may be playing.
+  // This prevents echo/feedback when the microphone starts capturing.
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent(GLOBAL_AUDIO_EVENT, { detail: { playerId: recorderId } }),
+    );
+  }, [recorderId]);
+
+  // If another voice player starts playing or recording starts elsewhere:
+  // 1. If actively recording: stop recording and transition to preview to avoid capturing speaker audio
+  // 2. If previewing audio: pause preview playback
+  useEffect(() => {
+    const handleGlobalPlay = (e: Event) => {
+      const customEvent = e as CustomEvent<{ playerId: string }>;
+      if (customEvent.detail?.playerId !== recorderId) {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+          handlePauseForPreviewRef.current();
+        }
+        const audio = previewAudioRef.current;
+        if (audio && !audio.paused) {
+          audio.pause();
+          setIsPlayingPreview(false);
+        }
+      }
+    };
+
+    window.addEventListener(GLOBAL_AUDIO_EVENT, handleGlobalPlay as EventListener);
+    return () => {
+      window.removeEventListener(GLOBAL_AUDIO_EVENT, handleGlobalPlay as EventListener);
+    };
+  }, [recorderId]);
 
   // Start recording on mount
   useEffect(() => {
@@ -166,24 +239,22 @@ export function VoiceMessageRecorder({
         };
 
         mediaRecorderRef.current = recorder;
-        recorder.start(100);
+        startTimeRef.current = Date.now();
+        // Record continuously without rapid 100ms slicing to prevent dropped frames and audio stuttering on mobile
+        recorder.start();
 
         // Start duration timer with 300s limit
         timerRef.current = setInterval(() => {
-          setSeconds((prev) => {
-            if (prev >= 300) return 300;
-            const next = prev + 1;
-            if (next >= 300) {
-              if (timerRef.current) {
-                clearInterval(timerRef.current);
-                timerRef.current = null;
-              }
-              handlePauseForPreviewRef.current();
-              return 300;
+          const elapsed = Math.min(300, Math.floor((Date.now() - startTimeRef.current) / 1000));
+          setSeconds(elapsed);
+          if (elapsed >= 300) {
+            if (timerRef.current) {
+              clearInterval(timerRef.current);
+              timerRef.current = null;
             }
-            return next;
-          });
-        }, 1000);
+            handlePauseForPreviewRef.current();
+          }
+        }, 500);
 
         // Start live audio visualizer
         try {
@@ -203,9 +274,16 @@ export function VoiceMessageRecorder({
 
             const bufferLength = analyser.frequencyBinCount;
             const dataArray = new Uint8Array(bufferLength);
+            let lastVisualizerUpdate = 0;
 
-            const updateVisualizer = () => {
+            const updateVisualizer = (timestamp: number) => {
               if (!analyserRef.current || !isMounted) return;
+              animFrameRef.current = requestAnimationFrame(updateVisualizer);
+
+              // Throttle React re-renders to ~60ms (~16fps) to prevent mobile CPU overload and audio dropouts
+              if (timestamp - lastVisualizerUpdate < 60) return;
+              lastVisualizerUpdate = timestamp;
+
               analyserRef.current.getByteFrequencyData(dataArray);
 
               // Downsample to 16 bars
@@ -217,7 +295,6 @@ export function VoiceMessageRecorder({
                 newLevels.push(Math.max(0.15, Math.min(1, val / 180)));
               }
               setVolumeLevels(newLevels);
-              animFrameRef.current = requestAnimationFrame(updateVisualizer);
             };
 
             animFrameRef.current = requestAnimationFrame(updateVisualizer);
@@ -247,6 +324,13 @@ export function VoiceMessageRecorder({
     return () => {
       isMounted = false;
       cleanupStream();
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
       if (previewUrlRef.current) {
         URL.revokeObjectURL(previewUrlRef.current);
         previewUrlRef.current = null;
@@ -307,7 +391,8 @@ export function VoiceMessageRecorder({
       }
 
       const { ext } = mimeConfigRef.current;
-      const durationSecs = Math.max(1, Math.min(300, Math.round(seconds)));
+      const elapsedWallSecs = startTimeRef.current > 0 ? (Date.now() - startTimeRef.current) / 1000 : seconds;
+      const durationSecs = Math.max(1, Math.min(300, Math.round(Math.max(seconds, elapsedWallSecs))));
       const filename = `voice-message-${Date.now()}${ext}`;
       const file = new File([finalBlob], filename, {
         type: mimeConfigRef.current.mimeType,
@@ -335,6 +420,19 @@ export function VoiceMessageRecorder({
       audio.pause();
       setIsPlayingPreview(false);
     } else {
+      // Ensure audio routes through main speaker and overrides silent switch on mobile
+      setAudioSessionType("playback");
+
+      // If preview finished or at/near the end, rewind
+      if (seconds > 0 && audio.currentTime >= seconds - 0.2) {
+        audio.currentTime = 0;
+        setPreviewTime(0);
+      }
+
+      // Pause any other voice message that's playing
+      window.dispatchEvent(
+        new CustomEvent(GLOBAL_AUDIO_EVENT, { detail: { playerId: recorderId } }),
+      );
       audio
         .play()
         .then(() => setIsPlayingPreview(true))
@@ -348,10 +446,24 @@ export function VoiceMessageRecorder({
         <audio
           ref={previewAudioRef}
           src={previewUrl}
-          onTimeUpdate={(e) => setPreviewTime(e.currentTarget.currentTime)}
+          preload="auto"
+          playsInline
+          onTimeUpdate={(e) => {
+            const ct = e.currentTarget.currentTime;
+            // Force-stop preview if currentTime exceeds recorded seconds (allowing small buffer for frame alignment)
+            if (seconds > 0 && ct >= seconds + 0.6) {
+              e.currentTarget.pause();
+              e.currentTarget.currentTime = 0;
+              setIsPlayingPreview(false);
+              setPreviewTime(0);
+              return;
+            }
+            setPreviewTime(ct);
+          }}
           onEnded={() => {
             setIsPlayingPreview(false);
             setPreviewTime(0);
+            if (previewAudioRef.current) previewAudioRef.current.currentTime = 0;
           }}
         />
       )}
@@ -361,7 +473,7 @@ export function VoiceMessageRecorder({
         type="button"
         onClick={handleDiscard}
         disabled={sending}
-        title="Discard recording"
+        title={t("msg.discardRecording")}
         className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition shrink-0"
       >
         <IconTrash width={16} height={16} />
@@ -397,7 +509,7 @@ export function VoiceMessageRecorder({
             <button
               type="button"
               onClick={handlePauseForPreview}
-              title="Pause and review"
+              title={t("msg.pauseReview")}
               className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 transition shrink-0"
             >
               <IconSquare width={14} height={14} className="fill-current text-slate-600 dark:text-slate-300" />
@@ -424,7 +536,7 @@ export function VoiceMessageRecorder({
             </span>
 
             <span className="text-xs text-slate-400 truncate">
-              Voice message preview
+              {t("msg.voicePreview")}
             </span>
           </>
         )}
@@ -435,7 +547,7 @@ export function VoiceMessageRecorder({
         type="button"
         onClick={handleFinalSend}
         disabled={sending || disabled}
-        title="Send voice message"
+        title={t("msg.sendVoice")}
         className="h-9 w-9 rounded-lg bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white flex items-center justify-center shrink-0 shadow-md shadow-emerald-500/30 transition-transform active:scale-95"
       >
         <IconSend width={16} height={16} />

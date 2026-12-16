@@ -62,7 +62,7 @@ export function ReportIssueModal({
             {t("dispute.reportIssueModalDesc")}
           </p>
           <div className="mb-4">
-            <span className="text-xs font-semibold text-slate-500 uppercase">Project</span>
+            <span className="text-xs font-semibold text-slate-500 uppercase">{t("common.project")}</span>
             <div className="text-sm font-medium text-slate-800 dark:text-slate-200">{projectTitle}</div>
           </div>
 

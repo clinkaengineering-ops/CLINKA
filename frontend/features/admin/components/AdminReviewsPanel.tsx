@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Card, Button } from "@/components/UI";
 import { fetchAdminReviews, deleteAdminReview, type AdminReview } from "../api/admin.api";
+import { useI18n } from "@/i18n";
 
 function axiosMessage(err: unknown): string {
   const e = err as { response?: { data?: { message?: string } }; message?: string };
@@ -10,6 +11,7 @@ function axiosMessage(err: unknown): string {
 }
 
 export function AdminReviewsPanel() {
+  const { t } = useI18n();
   const [reviews, setReviews] = useState<AdminReview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -44,9 +46,9 @@ export function AdminReviewsPanel() {
     <Card className="p-0 overflow-hidden">
       <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center gap-3">
         <div>
-          <h2 className="font-bold">Review Moderation</h2>
+          <h2 className="font-bold">{t("adx.rv.title")}</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Monitor and remove abusive or unfair reviews.
+            {t("adx.rv.sub")}
           </p>
         </div>
         <Button size="sm" onClick={load} disabled={loading}>
@@ -59,17 +61,17 @@ export function AdminReviewsPanel() {
       {loading && reviews.length === 0 ? (
         <p className="p-8 text-center text-slate-500 text-sm">Loading reviews...</p>
       ) : reviews.length === 0 ? (
-        <p className="p-8 text-center text-slate-500 text-sm">No reviews found.</p>
+        <p className="p-8 text-center text-slate-500 text-sm">{t("adx.rv.none")}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs uppercase">
-                <th className="text-start p-3 font-semibold">Project</th>
+                <th className="text-start p-3 font-semibold">{t("common.project")}</th>
                 <th className="text-start p-3 font-semibold">Client (Reviewer)</th>
-                <th className="text-start p-3 font-semibold">Engineer</th>
-                <th className="text-start p-3 font-semibold">Rating & Comment</th>
-                <th className="text-start p-3 font-semibold">Actions</th>
+                <th className="text-start p-3 font-semibold">{t("adm.role.ENGINEER")}</th>
+                <th className="text-start p-3 font-semibold">{t("adx.rv.ratingComment")}</th>
+                <th className="text-start p-3 font-semibold">{t("adx.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -90,7 +92,7 @@ export function AdminReviewsPanel() {
                     {r.comment ? (
                       <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm whitespace-pre-wrap">{r.comment}</p>
                     ) : (
-                      <p className="text-xs text-slate-400 italic">No comment</p>
+                      <p className="text-xs text-slate-400 italic">{t("adx.rv.noComment")}</p>
                     )}
                   </td>
                   <td className="p-3">
@@ -99,7 +101,7 @@ export function AdminReviewsPanel() {
                       variant="danger" 
                       onClick={() => handleDelete(r.id)}
                     >
-                      Delete
+                      {t("adx.delete")}
                     </Button>
                   </td>
                 </tr>

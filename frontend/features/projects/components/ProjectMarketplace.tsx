@@ -24,6 +24,7 @@ export default function ProjectMarketplace() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const user = useAuthStore((s) => s.user);
+  const sessionReady = useAuthStore((s) => s.sessionReady);
 
   const [search, setSearch] = useState(searchParams.get("q") ?? "");
   const [budget, setBudget] = useState("");
@@ -31,6 +32,8 @@ export default function ProjectMarketplace() {
   const [serviceType, setServiceType] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [postOpen, setPostOpen] = useState(false);
+  // Service picked on the homepage chips (kept after the URL is cleaned up).
+  const [postCategory, setPostCategory] = useState<string | undefined>(undefined);
   const [viewMode, setViewMode] = useState<"browse" | "mine" | "contracts">(
     "browse",
   );
@@ -126,7 +129,8 @@ export default function ProjectMarketplace() {
       serviceType === "DESIGN" || serviceType === "SUPERVISION" || serviceType === "REVIEW"
         ? serviceType
         : undefined;
-    return { title, description, budget, serviceType: normalizedService };
+    const category = searchParams.get("category") ?? undefined;
+    return { title, description, budget, serviceType: normalizedService, category };
   }, [searchParams]);
 
   const handleSelect = useCallback((id: string | null) => setSelectedId(id), []);
@@ -146,8 +150,12 @@ export default function ProjectMarketplace() {
     }
 
     if (initialDraft) {
+      if (!sessionReady) return;
+      if (initialDraft.category) setPostCategory(initialDraft.category);
       if (!user) {
-        router.replace("/login?next=/projects?create=1");
+        // Guests write the project first; sign-in is asked only to publish it.
+        setPostOpen(true);
+        router.replace("/projects", { scroll: false });
         return;
       }
       if (user.role === "ADMIN") {
@@ -160,11 +168,11 @@ export default function ProjectMarketplace() {
       }
       router.replace("/projects", { scroll: false });
     }
-  }, [searchParams, user, router, isClient, isEngineer, initialDraft]);
+  }, [searchParams, user, sessionReady, router, isClient, isEngineer, initialDraft]);
 
   const handlePostClick = () => {
     if (!user) {
-      router.push("/login?next=/projects?create=1");
+      setPostOpen(true);
       return;
     }
     if (user.role === "ADMIN") {
@@ -190,6 +198,14 @@ export default function ProjectMarketplace() {
           <p className="mt-1 text-slate-500 dark:text-slate-400">{t("pm.subtitle")}</p>
         </div>
         <div className="flex gap-2 flex-wrap">
+          {sessionReady && !user && (
+            <Button
+              icon={<IconBriefcase width={16} height={16} />}
+              onClick={handlePostClick}
+            >
+              {t("common.postProject")}
+            </Button>
+          )}
           {isClient && (
             <>
               <Button
@@ -306,6 +322,7 @@ export default function ProjectMarketplace() {
       )}
 
       <PostProjectModal
+        guest={!user}
         open={postOpen}
         onClose={() => setPostOpen(false)}
         onCreated={handleRefresh}
@@ -313,6 +330,7 @@ export default function ProjectMarketplace() {
         initialDescription={initialDraft?.description}
         initialBudget={initialDraft?.budget}
         initialServiceType={initialDraft?.serviceType}
+        initialCategory={postCategory}
       />
     </div>
   );

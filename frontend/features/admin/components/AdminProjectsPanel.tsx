@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Card, Button, Badge } from "@/components/UI";
 import { formatMoney } from "@/features/escrow/utils/formatMoney";
 import { fetchAdminProjects, updateAdminProject, type AdminProject } from "../api/admin.api";
+import { useI18n } from "@/i18n";
 
 function axiosMessage(err: unknown): string {
   const e = err as { response?: { data?: { message?: string } }; message?: string };
@@ -11,6 +12,7 @@ function axiosMessage(err: unknown): string {
 }
 
 export function AdminProjectsPanel() {
+  const { t } = useI18n();
   const [projects, setProjects] = useState<AdminProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -54,9 +56,9 @@ export function AdminProjectsPanel() {
     <Card className="p-0 overflow-hidden">
       <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center gap-3">
         <div>
-          <h2 className="font-bold">Project Moderation</h2>
+          <h2 className="font-bold">{t("adx.pr.title")}</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Monitor all marketplace projects, flag spam, and cancel inappropriate ones.
+            {t("adx.pr.sub")}
           </p>
         </div>
         <Button size="sm" onClick={load} disabled={loading}>
@@ -69,17 +71,17 @@ export function AdminProjectsPanel() {
       {loading && projects.length === 0 ? (
         <p className="p-8 text-center text-slate-500 text-sm">Loading projects...</p>
       ) : projects.length === 0 ? (
-        <p className="p-8 text-center text-slate-500 text-sm">No projects found.</p>
+        <p className="p-8 text-center text-slate-500 text-sm">{t("adx.pr.none")}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs uppercase">
-                <th className="text-start p-3 font-semibold">Project Title</th>
-                <th className="text-start p-3 font-semibold">Client</th>
-                <th className="text-start p-3 font-semibold">Budget & Type</th>
-                <th className="text-start p-3 font-semibold">Status</th>
-                <th className="text-start p-3 font-semibold">Actions</th>
+                <th className="text-start p-3 font-semibold">{t("adx.pr.titleCol")}</th>
+                <th className="text-start p-3 font-semibold">{t("adm.role.CLIENT")}</th>
+                <th className="text-start p-3 font-semibold">{t("adx.pr.budgetType")}</th>
+                <th className="text-start p-3 font-semibold">{t("common.status")}</th>
+                <th className="text-start p-3 font-semibold">{t("adx.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -102,7 +104,7 @@ export function AdminProjectsPanel() {
                       <Badge color={p.status === "OPEN" ? "green" : p.status === "CANCELLED" ? "rose" : "amber"}>
                         {p.status}
                       </Badge>
-                      {p.isFlagged && <Badge color="rose">FLAGGED</Badge>}
+                      {p.isFlagged && <Badge color="rose">{t("adx.pr.flagged")}</Badge>}
                     </div>
                   </td>
                   <td className="p-3">
@@ -120,7 +122,7 @@ export function AdminProjectsPanel() {
                           variant="ghost" 
                           onClick={() => handleCancel(p.id)}
                         >
-                          Cancel
+                          {t("common.cancel")}
                         </Button>
                       )}
                     </div>

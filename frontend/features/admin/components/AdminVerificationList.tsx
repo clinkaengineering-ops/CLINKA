@@ -98,7 +98,7 @@ export function AdminVerificationList({
       {incompleteVerifications && incompleteVerifications.length > 0 && (
         <Card className="mt-6 opacity-75">
           <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <h2 className="font-bold">Incomplete Registrations</h2>
+            <h2 className="font-bold">{t("adx.vf.incomplete")}</h2>
             <Badge color="slate">
               {incompleteVerifications.length} Pending
             </Badge>
@@ -124,7 +124,7 @@ export function AdminVerificationList({
                   )}
                 </div>
                 <div>
-                  <span className="text-xs font-medium text-slate-400 border border-slate-200 dark:border-slate-800 px-2 py-1 rounded-md">Waiting for user</span>
+                  <span className="text-xs font-medium text-slate-400 border border-slate-200 dark:border-slate-800 px-2 py-1 rounded-md">{t("adx.vf.waiting")}</span>
                 </div>
               </div>
             ))}

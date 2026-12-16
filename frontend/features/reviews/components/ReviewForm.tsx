@@ -65,7 +65,7 @@ export function ReviewForm({
           <p className="mt-1 text-xs text-rose-500">{fieldErrors.rating}</p>
         )}
       </div>
-      <Field label="Comment (optional)" error={fieldErrors.comment}>
+      <Field label={t("rev.comment")} error={fieldErrors.comment}>
         <Textarea
           placeholder={t("rv.commentPlaceholder")}
           value={comment}

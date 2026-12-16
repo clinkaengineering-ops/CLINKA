@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Card, Button, Badge, StatCard } from "@/components/UI";
 import { formatMoney } from "@/features/escrow/utils/formatMoney";
 import { fetchAdminPayments, fetchPlatformSettings, updatePlatformSettings, overrideAdminPayment, type AdminPayment } from "../api/admin.api";
+import { useI18n } from "@/i18n";
 
 function axiosMessage(err: unknown): string {
   const e = err as { response?: { data?: { message?: string } }; message?: string };
@@ -11,6 +12,7 @@ function axiosMessage(err: unknown): string {
 }
 
 export function AdminFinancialsPanel() {
+  const { t } = useI18n();
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [feePercent, setFeePercent] = useState<number | "">("");
   const [loading, setLoading] = useState(true);
@@ -63,9 +65,9 @@ export function AdminFinancialsPanel() {
   return (
     <div className="space-y-6">
       <Card className="p-4 border border-electric-500/30 bg-electric-50 dark:bg-electric-900/10">
-        <h2 className="font-bold mb-1">Platform Fee Settings</h2>
+        <h2 className="font-bold mb-1">{t("adx.fin.fee")}</h2>
         <p className="text-sm text-slate-500 mb-4">
-          This commission percentage is automatically deducted from project payments.
+          {t("adx.fin.feeDesc")}
         </p>
         <div className="flex items-end gap-3 max-w-sm">
           <div className="flex-1">
@@ -88,9 +90,9 @@ export function AdminFinancialsPanel() {
       <Card className="p-0 overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center gap-3">
           <div>
-            <h2 className="font-bold">Payment & Escrow Oversight</h2>
+            <h2 className="font-bold">{t("adx.fin.title")}</h2>
             <p className="text-sm text-slate-500 mt-0.5">
-              Monitor payments and override stuck escrows to resolve disputes.
+              {t("adx.fin.sub")}
             </p>
           </div>
           <Button size="sm" onClick={load} disabled={loading} variant="secondary">
@@ -103,17 +105,17 @@ export function AdminFinancialsPanel() {
         {loading && payments.length === 0 ? (
           <p className="p-8 text-center text-slate-500 text-sm">Loading financials...</p>
         ) : payments.length === 0 ? (
-          <p className="p-8 text-center text-slate-500 text-sm">No payment records found.</p>
+          <p className="p-8 text-center text-slate-500 text-sm">{t("adx.fin.none")}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs uppercase">
-                  <th className="text-start p-3 font-semibold">Project</th>
+                  <th className="text-start p-3 font-semibold">{t("common.project")}</th>
                   <th className="text-start p-3 font-semibold">Client ↔ Engineer</th>
-                  <th className="text-start p-3 font-semibold">Amount / Fee</th>
-                  <th className="text-start p-3 font-semibold">Status</th>
-                  <th className="text-start p-3 font-semibold">Overrides</th>
+                  <th className="text-start p-3 font-semibold">{t("adx.fin.amountFee")}</th>
+                  <th className="text-start p-3 font-semibold">{t("common.status")}</th>
+                  <th className="text-start p-3 font-semibold">{t("adx.fin.overrides")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -137,7 +139,7 @@ export function AdminFinancialsPanel() {
                       </Badge>
                       {p.isAdminOverride && (
                         <Badge color="amber" className="ml-2">
-                          Override
+                          {t("adx.fin.override")}
                         </Badge>
                       )}
                     </td>
@@ -149,7 +151,7 @@ export function AdminFinancialsPanel() {
                           disabled={p.status !== "FUNDED" && p.status !== "PENDING"}
                           onClick={() => handleOverride(p.id, "RELEASED")}
                         >
-                          Force Release
+                          {t("adx.fin.release")}
                         </Button>
                         <Button 
                           size="sm" 
@@ -158,7 +160,7 @@ export function AdminFinancialsPanel() {
                           disabled={p.status !== "FUNDED" && p.status !== "PENDING"}
                           onClick={() => handleOverride(p.id, "REFUNDED")}
                         >
-                          Force Refund
+                          {t("adx.fin.refund")}
                         </Button>
                       </div>
                     </td>

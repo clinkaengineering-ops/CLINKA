@@ -5,6 +5,7 @@ import { IconPlay, IconPause, IconMic } from "@/components/Icons";
 import { cn } from "@/utils/cn";
 
 import type { ChatMessage } from "../types";
+import { useI18n } from "@/i18n";
 
 interface VoiceMessagePlayerProps {
   url: string;
@@ -55,8 +56,14 @@ export function VoiceMessagePlayer({
   storedDuration,
   message,
 }: VoiceMessagePlayerProps) {
+  const { t } = useI18n();
   const initialDuration = explicitDuration ?? storedDuration ?? message?.attachmentDuration ?? null;
   const effectiveFilename = filename ?? name ?? message?.attachmentName;
+
+  // Authoritative recording duration from the recorder/server — never overwritten by browser
+  const recordedDurationRef = useRef<number | null>(
+    typeof initialDuration === "number" && initialDuration > 0 ? initialDuration : null,
+  );
 
   const playerId = useId();
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -75,6 +82,7 @@ export function VoiceMessagePlayer({
   useEffect(() => {
     if (typeof initialDuration === "number" && initialDuration > 0) {
       setDuration(initialDuration);
+      recordedDurationRef.current = initialDuration;
     }
   }, [initialDuration]);
 
@@ -111,6 +119,14 @@ export function VoiceMessagePlayer({
     };
   }, []);
 
+  // Pre-load audio to prime the decoder and cache buffers on mobile
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio && typeof audio.load === "function") {
+      audio.load();
+    }
+  }, [url]);
+
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -119,15 +135,40 @@ export function VoiceMessagePlayer({
       audio.pause();
       setIsPlaying(false);
     } else {
+      // Force mobile audio session into playback mode (routes to main loudspeaker and overrides iPhone silent switch)
+      if (typeof navigator !== "undefined" && "audioSession" in navigator) {
+        try {
+          (navigator as any).audioSession.type = "playback";
+        } catch {
+          // ignore
+        }
+      }
+
+      // If audio already finished or is at/near the end, rewind to start
+      const limit = Math.max(recordedDurationRef.current || 0, duration || 0);
+      if (audio.ended || (limit > 0 && audio.currentTime >= limit - 0.2)) {
+        audio.currentTime = 0;
+        setCurrentTime(0);
+      }
+
       window.dispatchEvent(
         new CustomEvent(GLOBAL_AUDIO_EVENT, { detail: { playerId } }),
       );
-      audio
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => setLoadError(true));
+
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        playPromise
+          .then(() => {
+            setIsPlaying(true);
+            setLoadError(false);
+          })
+          .catch((err) => {
+            if (err?.name === "AbortError") return;
+            setLoadError(true);
+          });
+      }
     }
-  }, [isPlaying, playerId]);
+  }, [duration, isPlaying, playerId]);
 
   const cycleSpeed = useCallback(() => {
     const nextIndex = (SPEED_OPTIONS.indexOf(playbackSpeed) + 1) % SPEED_OPTIONS.length;
@@ -138,13 +179,22 @@ export function VoiceMessagePlayer({
     }
   }, [playbackSpeed]);
 
-  const handleSliderChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const newTime = Number(e.target.value);
-    setCurrentTime(newTime);
-    if (audioRef.current) {
-      audioRef.current.currentTime = newTime;
-    }
-  }, []);
+  const handleSliderChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const rawTime = Number(e.target.value);
+      const maxTime = duration > 0 ? duration : rawTime;
+      const clampedTime = Math.max(0, Math.min(rawTime, maxTime));
+      setCurrentTime(clampedTime);
+      if (audioRef.current) {
+        audioRef.current.currentTime = clampedTime;
+        if (maxTime > 0 && clampedTime >= maxTime && isPlaying) {
+          audioRef.current.pause();
+          setIsPlaying(false);
+        }
+      }
+    },
+    [duration, isPlaying],
+  );
 
   const isMe = side === "me";
   const progressRatio = duration > 0 ? Math.min(1, currentTime / duration) : 0;
@@ -181,23 +231,47 @@ export function VoiceMessagePlayer({
       <audio
         ref={audioRef}
         src={url}
-        preload="metadata"
+        preload="auto"
+        playsInline
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) {
-            setDuration(d);
+            // Only accept browser duration if we have no authoritative recording
+            // duration, or if the browser value is close to it (within 2s)
+            const known = recordedDurationRef.current;
+            if (!known || Math.abs(d - known) <= 2) {
+              setDuration(d);
+              recordedDurationRef.current = d;
+            }
           }
         }}
         onDurationChange={(e) => {
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) {
-            setDuration(d);
+            const known = recordedDurationRef.current;
+            if (!known || Math.abs(d - known) <= 2) {
+              setDuration(d);
+              recordedDurationRef.current = d;
+            }
           }
         }}
         onTimeUpdate={(e) => {
-          setCurrentTime(e.currentTarget.currentTime);
+          const ct = e.currentTarget.currentTime;
+          // Force-stop if currentTime exceeds the known recording duration or audio duration.
+          // WebM files from MediaRecorder often lack proper end-of-stream
+          // markers, so the browser may never fire 'ended' and the audio
+          // silently keeps going past the real content.
+          const limit = Math.max(recordedDurationRef.current || 0, duration || 0);
+          if (limit > 0 && ct >= limit + 0.3) {
+            e.currentTarget.pause();
+            e.currentTarget.currentTime = 0;
+            setIsPlaying(false);
+            setCurrentTime(0);
+            return;
+          }
+          setCurrentTime(ct);
         }}
         onEnded={() => {
           setIsPlaying(false);
@@ -289,7 +363,7 @@ export function VoiceMessagePlayer({
               <button
                 type="button"
                 onClick={cycleSpeed}
-                title="Change playback speed"
+                title={t("msg.playbackSpeed")}
                 aria-label={`Playback speed ${playbackSpeed}x`}
                 className={cn(
                   "px-1.5 py-0.5 rounded-full text-[10px] font-bold transition",

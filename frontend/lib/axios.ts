@@ -45,7 +45,14 @@ api.interceptors.response.use(
     }
 
     const requestUrl = String(error.config?.url ?? "");
-    const isSessionProbe = requestUrl.includes("/users/me");
+    const isSilentRequest =
+      Boolean((error.config as any)?.silent) ||
+      Boolean((error.config as any)?.skipAuthRedirect);
+    const isBackgroundRequest =
+      requestUrl.includes("/users/me") ||
+      requestUrl.includes("/notifications") ||
+      requestUrl.includes("/unread-count") ||
+      isSilentRequest;
 
     if (error.response?.status === 429) {
       if (!error.response.data) error.response.data = {};
@@ -53,19 +60,37 @@ api.interceptors.response.use(
       if (!error.response.data.message || error.response.data.message === "Too Many Requests") {
         error.response.data.message = "You are doing this too often. Please wait a moment and try again.";
       }
+      const retryAfter = Number(error.response.headers?.["retry-after"]);
+      if (Number.isFinite(retryAfter) && retryAfter > 0) {
+        const wait =
+          retryAfter >= 60
+            ? `${Math.ceil(retryAfter / 60)} minute(s)`
+            : `${Math.ceil(retryAfter)} second(s)`;
+        const current = String(error.response.data.message);
+        if (!current.includes("Wait ")) {
+          error.response.data.message = `${current} Wait ${wait}.`;
+        }
+      }
     }
 
     if (
       typeof window !== "undefined" &&
       error.response?.status === 401 &&
-      !isSessionProbe
+      !isBackgroundRequest
     ) {
-      const path = window.location.pathname;
-      const isPublic = PUBLIC_PATH_PREFIXES.some(
-        (p) => path === p || path.startsWith(`${p}/`),
-      );
+      const rawPath = window.location.pathname;
+      const pathWithoutLocale = rawPath.replace(/^\/(?:en|ar)(?=\/|$)/, "") || "/";
+      const isPublic =
+        PUBLIC_PATH_PREFIXES.some(
+          (p) => pathWithoutLocale === p || pathWithoutLocale.startsWith(`${p}/`),
+        ) ||
+        pathWithoutLocale === "/" ||
+        pathWithoutLocale.startsWith("/engineers") ||
+        pathWithoutLocale.startsWith("/projects") ||
+        pathWithoutLocale.startsWith("/about");
+
       if (!isPublic) {
-        const next = encodeURIComponent(path);
+        const next = encodeURIComponent(rawPath);
         window.location.href = `/login?next=${next}`;
       }
     }

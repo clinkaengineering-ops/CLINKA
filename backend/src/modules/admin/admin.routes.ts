@@ -42,6 +42,11 @@ import {
   adminRecordCompletionController,
 } from "./admin.controller";
 import { createUploadMiddleware } from "../../config/upload";
+import {
+  getContactWarningsController,
+  previewBroadcastController,
+  sendBroadcastController,
+} from "./admin.broadcast";
 
 const PROOF_MIME_TYPES = new Set([
   "image/jpeg",
@@ -56,12 +61,12 @@ const proofUpload = createUploadMiddleware("documents", {
   maxFiles: 1,
 });
 
-import { adminRateLimit } from "../../middlewares/adminRateLimit";
+import { adminTrafficRateLimit } from "../../middlewares/adminRateLimit";
 import { t2Limiters } from "../../middlewares/rateLimit";
 
 const router = Router();
 
-router.use(authenticate, authorize("ADMIN"), adminRateLimit);
+router.use(authenticate, authorize("ADMIN"), adminTrafficRateLimit);
 
 router.get("/stats", getAdminStatsController);
 router.get("/verifications/pending", getPendingVerificationsController);
@@ -77,6 +82,12 @@ router.get(
   "/conversations/:conversationId/messages",
   getConversationMessagesController,
 );
+
+router.get("/contact-warnings", getContactWarningsController);
+
+// Messaging center: announcements to engineers / clients (email + in-app)
+router.post("/broadcast/preview", previewBroadcastController);
+router.post("/broadcast", ...t2Limiters, sendBroadcastController);
 
 router.post("/impersonate/:userId", impersonateUserController);
 router.patch("/profiles/:userId", updateProfileByAdminController);

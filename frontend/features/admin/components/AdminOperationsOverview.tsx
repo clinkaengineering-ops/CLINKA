@@ -298,7 +298,7 @@ export function AdminOperationsOverview({
               onClick={onViewAllVerifications}
               className="text-xs font-semibold text-electric-600 dark:text-electric-400 hover:underline bg-transparent border-0 cursor-pointer"
             >
-              View all
+              {t("adx.viewAll")}
             </button>
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -378,14 +378,14 @@ export function AdminOperationsOverview({
                   <th className="px-5 py-3">{t("ad.dCols.amount")}</th>
                   <th className="px-5 py-3">{t("ad.dCols.status")}</th>
                   <th className="px-5 py-3">{t("ad.dCols.age")}</th>
-                  <th className="px-5 py-3">Actions</th>
+                  <th className="px-5 py-3">{t("adx.actions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {disputes.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
-                      No open support tickets
+                      {t("adx.ov.noTickets")}
                     </td>
                   </tr>
                 ) : (
@@ -407,7 +407,7 @@ export function AdminOperationsOverview({
                               api.escalateDisputeAdmin(d.projectId).then(() => window.location.reload());
                             });
                           }}>
-                            Escalate
+                            {t("adx.ov.escalate")}
                           </Button>
                         )}
                         {(d.status === "ESCALATED_TO_ADMIN" || d.status === "OPEN") && (
@@ -428,7 +428,7 @@ export function AdminOperationsOverview({
                                   window.location.reload();
                                 });
                               });
-                            }}>Client Favor</Button>
+                            }}>{t("adx.ov.clientFavor")}</Button>
                           </>
                         )}
                       </td>

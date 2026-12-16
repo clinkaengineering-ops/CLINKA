@@ -248,6 +248,28 @@ export async function sendMessage(
   if (content) {
     const scan = scanMessageContent(content);
     if (scan.flagged) {
+      // First time in 30 days: the message is NOT sent and the user is warned.
+      // A second attempt within 30 days suspends the account, as before.
+      // Warnings are kept as notifications, so no database change is needed.
+      const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const priorWarnings = await db.notification.count({
+        where: { userId: senderId, type: "CONTACT_INFO_WARNING", createdAt: { gte: since } },
+      });
+      if (priorWarnings === 0) {
+        await createNotification(
+          senderId,
+          "CONTACT_INFO_WARNING",
+          "Warning: contact details are not allowed",
+          "Your message was not sent because it contained a phone number, email, link or social account. A second attempt within 30 days suspends the account for 30 days.",
+          undefined,
+          { force: true, skipEmail: true },
+        );
+        throw new ApiError(
+          400,
+          "لم يتم إرسال الرسالة: ممنوع مشاركة أرقام الهواتف أو الإيميلات أو الروابط. هذا تحذير أول — تكرارها خلال 30 يوماً يؤدي لإيقاف الحساب. " +
+            "Message not sent: sharing phone numbers, emails or links is not allowed. This is your first warning — a second attempt within 30 days suspends your account.",
+        );
+      }
       await banUserFor30Days(
         senderId,
         BanReason.CONTACT_INFO_SHARING,

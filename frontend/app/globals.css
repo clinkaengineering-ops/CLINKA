@@ -74,7 +74,9 @@
 
 @layer base {
   html {
-    font-family: var(--font-display), Inter, system-ui, sans-serif;
+    /* Brand fonts: Barlow for Latin letters, IBM Plex Sans Arabic for Arabic
+       (Barlow has no Arabic glyphs, so Arabic text falls through to Plex). */
+    font-family: var(--font-brand-latin), var(--font-brand-arabic), var(--font-display), system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     color-scheme: light;
@@ -225,6 +227,139 @@
   .animate-stagger > *:nth-child(5) { animation-delay: 200ms; }
   .animate-stagger > *:nth-child(6) { animation-delay: 250ms; }
 
+  /* Blueprint hero background (components/BlueprintBackground.tsx) */
+  .bp-grid {
+    background-image:
+      linear-gradient(to right, rgba(25, 100, 129, 0.07) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(25, 100, 129, 0.07) 1px, transparent 1px),
+      linear-gradient(to right, rgba(25, 100, 129, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(25, 100, 129, 0.035) 1px, transparent 1px);
+    background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+  }
+
+  .dark .bp-grid {
+    background-image:
+      linear-gradient(to right, rgba(122, 189, 208, 0.08) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(122, 189, 208, 0.08) 1px, transparent 1px),
+      linear-gradient(to right, rgba(122, 189, 208, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(122, 189, 208, 0.035) 1px, transparent 1px);
+  }
+
+  @keyframes bpDraw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  /* Drawn once; the finished drawing is the element's own resting state. */
+  .bp-draw {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+    animation: bpDraw 2.4s cubic-bezier(0.65, 0, 0.35, 1) both;
+  }
+
+  /* Floor plan that keeps drawing itself: draw → hold → erase → again */
+  @keyframes bpDrawLoop {
+    0% {
+      stroke-dashoffset: 1;
+      opacity: 1;
+    }
+    35%,
+    75% {
+      stroke-dashoffset: 0;
+      opacity: 1;
+    }
+    92% {
+      stroke-dashoffset: 0;
+      opacity: 0;
+    }
+    100% {
+      stroke-dashoffset: 1;
+      opacity: 0;
+    }
+  }
+
+  .bp-draw-loop {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+    animation: bpDrawLoop 10s cubic-bezier(0.65, 0, 0.35, 1) infinite backwards;
+  }
+
+  /* Sections rise in as they scroll into view (see components/Reveal.tsx) */
+  .reveal {
+    transition:
+      opacity 0.7s ease-out,
+      transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* Hidden only when scripts run (html.js), so content is never lost without JS */
+  .js .reveal[data-shown="false"] {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+
+  /* Blueprint paper drifting very slowly (one grid cell per 12 s) */
+  @keyframes bpDrift {
+    from {
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      transform: translate3d(120px, 120px, 0);
+    }
+  }
+
+  .bp-drift {
+    animation: bpDrift 90s linear infinite;
+  }
+
+  /* The two halves of the CLINKA mark slide in and link together */
+  @keyframes bpLinkStart {
+    from {
+      transform: translateX(-260px);
+      opacity: 0;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes bpLinkEnd {
+    from {
+      transform: translateX(260px);
+      opacity: 0;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+
+  .bp-link-start {
+    animation: bpLinkStart 1.6s cubic-bezier(0.16, 1, 0.3, 1) 0.3s both;
+  }
+
+  .bp-link-end {
+    animation: bpLinkEnd 1.6s cubic-bezier(0.16, 1, 0.3, 1) 0.45s both;
+  }
+
+  @keyframes bpFloat {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-14px);
+    }
+  }
+
+  .bp-float {
+    animation: bpFloat 7s ease-in-out 2.2s infinite;
+  }
+
   .transition-smooth {
     transition-property: opacity, transform, box-shadow, background-color, border-color, color;
     transition-duration: 200ms;
@@ -253,5 +388,21 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  /* Show the finished blueprint at once, with no delayed start */
+  .reveal[data-shown="false"] {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .bp-draw,
+  .bp-draw-loop,
+  .bp-drift,
+  .bp-float,
+  .bp-link-start,
+  .bp-link-end {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
   }
 }

@@ -1,3 +1,6 @@
+"use client";
+
+import { useI18n } from "@/i18n";
 /* Lightweight inline SVG charts — no dependencies */
 
 function formatCompact(n: number): string {
@@ -15,6 +18,7 @@ export function ChartMeta({
   breakdown?: { label: string; value: string }[];
   note?: string;
 }) {
+  const { t } = useI18n();
   return (
     <div className="mt-4 space-y-3 border-t border-slate-100 dark:border-slate-800 pt-4">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -30,7 +34,7 @@ export function ChartMeta({
       {breakdown && breakdown.length > 0 && (
         <div className="rounded-lg bg-slate-50 dark:bg-slate-900/50 p-3">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
-            Period breakdown
+            {t("chart.breakdown")}
           </p>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 text-xs">
             {breakdown.map((row) => (
@@ -64,13 +68,14 @@ export function AreaChart({
   formatValue?: (value: number) => string;
   yAxisLabel?: string;
 }) {
+  const { t } = useI18n();
   if (data.length === 0) {
     return (
       <div
         className="flex items-center justify-center text-xs text-slate-500"
         style={{ height }}
       >
-        No data yet
+        {t("chart.noData")}
       </div>
     );
   }
@@ -194,13 +199,14 @@ export function BarChart({
   height?: number;
   formatValue?: (value: number) => string;
 }) {
+  const { t } = useI18n();
   if (data.length === 0) {
     return (
       <div
         className="flex items-center justify-center text-xs text-slate-500"
         style={{ height }}
       >
-        No data yet
+        {t("chart.noData")}
       </div>
     );
   }

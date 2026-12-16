@@ -9,6 +9,7 @@ import {
   lookupAdminUser,
   type ActiveDispute,
 } from "../api/admin.api";
+import { useI18n } from "@/i18n";
 
 function axiosMessage(err: unknown): string {
   const e = err as { response?: { data?: { message?: string } }; message?: string };
@@ -16,6 +17,7 @@ function axiosMessage(err: unknown): string {
 }
 
 export function AdminDisputesPanel() {
+  const { t } = useI18n();
   const [disputes, setDisputes] = useState<ActiveDispute[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -120,17 +122,17 @@ export function AdminDisputesPanel() {
     <div className="space-y-4" style={{ direction: (typeof document !== 'undefined' ? document.documentElement.dir : 'ltr') as "ltr" | "rtl" | undefined }}>
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold">Disputes & Escalations</h2>
+          <h2 className="text-xl font-bold">{t("adx.dp.title")}</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Manage active disputes and manual fund freezes.
+            {t("adx.dp.sub")}
           </p>
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" onClick={() => setFreezeModal({ open: true, engineerId: 0 })}>
-            Manual Freeze
+            {t("adx.dp.freeze")}
           </Button>
           <Button size="sm" variant="secondary" onClick={load} disabled={loading}>
-            Refresh
+            {t("adm.refresh")}
           </Button>
         </div>
       </div>
@@ -145,7 +147,7 @@ export function AdminDisputesPanel() {
         {loading ? (
           <div className="p-8 text-center text-slate-500">Loading disputes...</div>
         ) : disputes.length === 0 ? (
-          <div className="p-8 text-center text-slate-500">No active disputes found.</div>
+          <div className="p-8 text-center text-slate-500">{t("adx.dp.none")}</div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {disputes.map((d) => (
@@ -170,7 +172,7 @@ export function AdminDisputesPanel() {
                     className="!bg-emerald-50 dark:!bg-emerald-900/20 !text-emerald-700 dark:!text-emerald-400"
                     onClick={() => setResolveModal({ open: true, projectId: d.projectId, resolution: "CLIENT" })}
                   >
-                    Favor Client (Refund)
+                    {t("adx.dp.favorClient")}
                   </Button>
                   <Button
                     size="sm"
@@ -178,7 +180,7 @@ export function AdminDisputesPanel() {
                     className="!bg-blue-50 dark:!bg-blue-900/20 !text-blue-700 dark:!text-blue-400"
                     onClick={() => setResolveModal({ open: true, projectId: d.projectId, resolution: "ENGINEER" })}
                   >
-                    Favor Engineer (Pay)
+                    {t("adx.dp.favorEng")}
                   </Button>
                 </div>
               </div>
@@ -193,7 +195,7 @@ export function AdminDisputesPanel() {
           <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl w-full max-w-md border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
               <h3 className="font-bold text-lg text-slate-800 dark:text-white">
-                Resolve Dispute
+                {t("adx.dp.resolve")}
               </h3>
               <button
                 type="button"
@@ -208,7 +210,7 @@ export function AdminDisputesPanel() {
                 You are resolving this dispute in favor of the <strong>{resolveModal.resolution}</strong>. Please provide a reason for the audit log.
               </p>
               <form id="resolve-form" onSubmit={handleResolve}>
-                <Field label="Resolution Reason">
+                <Field label={t("adx.dp.reason")}>
                   <textarea
                     className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-white"
                     rows={3}
@@ -221,7 +223,7 @@ export function AdminDisputesPanel() {
             </div>
             <div className="px-5 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 flex justify-end gap-3">
               <Button type="button" variant="secondary" onClick={() => setResolveModal({ open: false, projectId: 0, resolution: null })}>
-                Cancel
+                {t("common.cancel")}
               </Button>
               <Button type="submit" form="resolve-form" className="!bg-electric-600 !text-white" disabled={resolving || !resolveReason.trim()}>
                 {resolving ? "Resolving..." : "Confirm Resolution"}
@@ -237,7 +239,7 @@ export function AdminDisputesPanel() {
           <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl w-full max-w-md border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
               <h3 className="font-bold text-lg text-slate-800 dark:text-white">
-                Manual Fund Freeze
+                {t("adx.dp.freezeTitle")}
               </h3>
               <button
                 type="button"
@@ -253,16 +255,16 @@ export function AdminDisputesPanel() {
             </div>
             <div className="p-5">
               <p className="text-sm text-slate-600 dark:text-slate-300 mb-4">
-                Manually freeze funds for an engineer. This moves their available/pending balance to heldByDispute.
+                {t("adx.dp.freezeDesc")}
               </p>
               
               {!lookupResult ? (
                 <div className="space-y-4">
                   <form id="lookup-form" onSubmit={handleLookup} className="space-y-4">
-                    <Field label="Engineer Name, Email, or ID">
+                    <Field label={t("adx.dp.engLookup")}>
                       <input
                         type="text"
-                        placeholder="Search engineer..."
+                        placeholder={t("adx.dp.searchEng")}
                         className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-white"
                         value={lookupIdentifier}
                         onChange={(e) => {
@@ -280,7 +282,7 @@ export function AdminDisputesPanel() {
                   </form>
                   {searchResults.length > 0 && (
                     <div className="max-h-48 overflow-y-auto space-y-2 border border-slate-200 dark:border-slate-800 rounded-lg p-2 bg-slate-50 dark:bg-slate-900/50">
-                      <p className="text-xs font-semibold text-slate-500 uppercase">Select Engineer</p>
+                      <p className="text-xs font-semibold text-slate-500 uppercase">{t("adx.dp.selectEng")}</p>
                       {searchResults.map((u) => (
                         <div
                           key={u.id}
@@ -301,31 +303,31 @@ export function AdminDisputesPanel() {
               ) : (
                 <form id="freeze-form" onSubmit={handleFreeze} className="space-y-4">
                   <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 mb-4">
-                    <p className="text-sm font-medium text-slate-900 dark:text-white">Target Engineer:</p>
+                    <p className="text-sm font-medium text-slate-900 dark:text-white">{t("adx.dp.target")}</p>
                     <p className="text-sm text-slate-600 dark:text-slate-300">{lookupResult.name} ({lookupResult.email})</p>
                     <button 
                       type="button" 
                       className="text-xs text-blue-600 mt-2 underline"
                       onClick={() => setLookupResult(null)}
                     >
-                      Change ID
+                      {t("adx.dp.change")}
                     </button>
                   </div>
                   
-                  <Field label="Amount (USD)">
+                  <Field label={t("adx.amountUsd")}>
                     <input
                       type="number"
                       step="0.01"
-                      placeholder="Amount to freeze"
+                      placeholder={t("adx.dp.amountPh")}
                       className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-white"
                       value={freezeAmount}
                       onChange={(e) => setFreezeAmount(e.target.value)}
                       required
                     />
                   </Field>
-                  <Field label="Reason">
+                  <Field label={t("adx.reason")}>
                     <textarea
-                      placeholder="Reason for freezing funds"
+                      placeholder={t("adx.dp.reasonPh")}
                       className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-white"
                       rows={2}
                       value={freezeReason}
@@ -346,7 +348,7 @@ export function AdminDisputesPanel() {
                   setLookupError(null);
                 }}
               >
-                Cancel
+                {t("common.cancel")}
               </Button>
               {!lookupResult && searchResults.length === 0 ? (
                 <Button 

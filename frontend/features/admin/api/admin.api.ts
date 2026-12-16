@@ -125,10 +125,11 @@ export interface AdminConversationsPage {
 export const fetchAdminConversations = (
   page = 1,
   limit = 20,
+  q?: string,
 ): Promise<AdminConversationsPage> =>
   unwrap(
     api.get<ApiResponse<AdminConversationsPage>>("/admin/conversations", {
-      params: { page, limit },
+      params: { page, limit, ...(q ? { q } : {}) },
     }),
   ).then((d) => {
     if (!d) throw new Error("Failed to load conversations");

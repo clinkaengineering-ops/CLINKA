@@ -88,7 +88,7 @@ export function EngineerBalancePage() {
   const [country, setCountry] = useState("");
 
   // InstaPay Fields
-  const [instapayAccount, setInstapayAccount] = useState("");
+  const [instapayNumber, setInstapayNumber] = useState("");
 
   // E-Wallet Fields
   const [walletProvider, setWalletProvider] = useState("");
@@ -118,7 +118,7 @@ export function EngineerBalancePage() {
     setSwiftBic("");
     setBankAddress("");
     setCountry("");
-    setInstapayAccount("");
+    setInstapayNumber("");
     setWalletProvider("");
     setWalletNumber("");
     setModalError("");
@@ -139,8 +139,8 @@ export function EngineerBalancePage() {
     }
 
     if (method === "INSTAPAY") {
-      if (!instapayAccount.trim()) {
-        setModalError("InstaPay account is required");
+      if (!instapayNumber.trim() || instapayNumber.trim().length < 10) {
+        setModalError("Enter a valid mobile number for InstaPay");
         return;
       }
       if (!isValidAccountHolderName(fullName)) {
@@ -198,7 +198,7 @@ export function EngineerBalancePage() {
       };
 
       if (method === "INSTAPAY") {
-        payload.instapayAccount = instapayAccount.trim();
+        payload.instapayNumber = instapayNumber.trim();
         payload.accountHolderName = fullName.trim();
       } else if (method === "E_WALLET") {
         payload.walletProvider = walletProvider.trim();
@@ -290,7 +290,7 @@ export function EngineerBalancePage() {
           icon={<IconClock width={20} height={20} className="text-purple-500" />}
         />
         <StatCard
-          label="Held by Dispute"
+          label={t("bal.heldDispute")}
           value={loading ? "…" : formatMoney(balance.heldByDispute || 0)}
           icon={<IconShield width={20} height={20} className="text-rose-500" />}
         />
@@ -369,7 +369,7 @@ export function EngineerBalancePage() {
                             <svg className="mr-1 h-3 w-3" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" d="M15.182 15.182a4.5 4.5 0 01-6.364 0M21 12a9 9 0 11-18 0 9 9 0 0118 0zM9.75 9.75c0 .414-.168.75-.375.75S9 10.164 9 9.75 9.168 9 9.375 9s.375.336.375.75zm3.646 0c0 .414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75z" />
                             </svg>
-                            View Receipt
+                            {t("bal.viewReceipt")}
                           </a>
                         )}
                       </div>
@@ -533,7 +533,7 @@ export function EngineerBalancePage() {
 
                   <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/60">
                     <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Withdrawal Method
+                      {t("bal.method")}
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <button
@@ -548,7 +548,7 @@ export function EngineerBalancePage() {
                         <span className="text-xs font-bold text-slate-950 dark:text-white">
                           InstaPay
                         </span>
-                        <span className="text-[10px] text-slate-500">Instant Transfer</span>
+                        <span className="text-[10px] text-slate-500">{t("bal.instantTransfer")}</span>
                       </button>
                       <button
                         type="button"
@@ -574,7 +574,7 @@ export function EngineerBalancePage() {
                         }`}
                       >
                         <span className="text-xs font-bold text-slate-950 dark:text-white">
-                          Bank Transfer
+                          {t("bal.bankTransfer")}
                         </span>
                         <span className="text-[10px] text-slate-500">IBAN / Swift</span>
                       </button>
@@ -585,13 +585,13 @@ export function EngineerBalancePage() {
                     <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800/60">
                       <div className="space-y-1">
                         <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                          InstaPay Account / Mobile
+                          {t("bal.instapayNumber")}
                         </label>
                         <input
-                          type="text"
-                          value={instapayAccount}
-                          onChange={(e) => setInstapayAccount(e.target.value)}
-                          placeholder="e.g. yourname@instapay"
+                          type="tel"
+                          value={instapayNumber}
+                          onChange={(e) => setInstapayNumber(e.target.value.replace(/[^0-9+]/g, ""))}
+                          placeholder="e.g. 01xxxxxxxxx"
                           required
                           className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-electric-500"
                         />
@@ -619,7 +619,7 @@ export function EngineerBalancePage() {
                     <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800/60">
                       <div className="space-y-1">
                         <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                          Wallet Provider
+                          {t("bal.walletProvider")}
                         </label>
                         <select
                           value={walletProvider}
@@ -627,7 +627,7 @@ export function EngineerBalancePage() {
                           required
                           className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-electric-500"
                         >
-                          <option value="">Select Provider</option>
+                          <option value="">{t("bal.selectProvider")}</option>
                           <option value="Vodafone Cash">Vodafone Cash</option>
                           <option value="Etisalat Cash">Etisalat Cash</option>
                           <option value="Orange Cash">Orange Cash</option>
@@ -636,7 +636,7 @@ export function EngineerBalancePage() {
                       </div>
                       <div className="space-y-1">
                         <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                          Wallet Mobile Number
+                          {t("bal.walletNumber")}
                         </label>
                         <input
                           type="text"

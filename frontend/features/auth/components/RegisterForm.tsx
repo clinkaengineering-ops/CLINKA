@@ -91,6 +91,10 @@ export function RegisterForm() {
       if (google === "1") {
         setGoogleMode(true);
       }
+    } else if (preset === "client") {
+      // e.g. a guest who wrote a project first and now signs up to publish it
+      setRole("CLIENT");
+      setStep(2);
     }
   }, [searchParams]);
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONTACT_INFO_ERROR, containsContactInfo } from "../modules/messages/content.scanner";
 
 const COMMON_PASSWORDS = new Set([
   "password",
@@ -62,6 +63,8 @@ export const optionalBioField = z
   .string()
   .trim()
   .max(2000, "Bio must be at most 2000 characters")
+  // Covers every place a bio is entered (sign-up, Google sign-up, settings, admin).
+  .refine((v) => !containsContactInfo(v), CONTACT_INFO_ERROR)
   .optional()
   .transform((v) => (v && v.length > 0 ? v : undefined));
 
@@ -74,13 +77,16 @@ export const projectTitleField = z
   .string()
   .trim()
   .min(3, "Title must be at least 3 characters")
-  .max(100, "Title must be at most 100 characters");
+  .max(100, "Title must be at most 100 characters")
+  .refine((v) => !containsContactInfo(v), CONTACT_INFO_ERROR);
 
 export const projectDescriptionField = z
   .string()
   .trim()
   .min(10, "Description must be at least 10 characters")
-  .max(500, "Description must be at most 500 characters");
+  // Room for the structured answers of the per-service project form.
+  .max(2000, "Description must be at most 2000 characters")
+  .refine((v) => !containsContactInfo(v), CONTACT_INFO_ERROR);
 
 export const budgetField = z
   .number({ error: "Budget must be a number" })

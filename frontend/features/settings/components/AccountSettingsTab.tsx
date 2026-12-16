@@ -191,7 +191,7 @@ export function AccountSettingsTab() {
             icon={<IconUpload width={14} height={14} />}
             onClick={() => coverRef.current?.click()}
           >
-            Upload cover image
+            {t("set.uploadCover")}
           </Button>
         </div>
       )}
@@ -212,7 +212,7 @@ export function AccountSettingsTab() {
           />
           {email !== me?.email && emailStep === "idle" && (
             <Button size="sm" className="mt-2" onClick={handleRequestEmailChange}>
-              Send verification code
+              {t("set.sendCode")}
             </Button>
           )}
           {emailStep === "otp" && (
@@ -367,13 +367,13 @@ export function AccountSettingsTab() {
               </Field>
             </div>
             <div className="sm:col-span-2">
-              <Field label="Bio">
+              <Field label={t("set.bio")}>
                 <textarea
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   rows={4}
                   className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-electric-500/30"
-                  placeholder="Tell others about yourself…"
+                  placeholder={t("set.bioPh")}
                 />
               </Field>
             </div>

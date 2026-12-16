@@ -48,9 +48,11 @@ describe("VoiceMessageRecorder", () => {
         }
       });
 
-      constructor() {
+      options: any;
+      constructor(_stream?: any, options?: any) {
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         mockMediaRecorder = this;
+        this.options = options;
       }
     }
 
@@ -236,5 +238,92 @@ describe("VoiceMessageRecorder", () => {
       expect.stringContaining("Microphone permission was denied"),
     );
     expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("dispatches global audio event on mount to pause any playing voice message when recording starts", async () => {
+    const dispatchSpy = vi.spyOn(window, "dispatchEvent");
+    const onSend = vi.fn();
+    const onCancel = vi.fn();
+
+    await act(async () => {
+      render(<VoiceMessageRecorder onSend={onSend} onCancel={onCancel} />);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "clinka:voice-message:play",
+      }),
+    );
+  });
+
+  it("stops active recording and transitions to preview if another voice note starts playing", async () => {
+    const onSend = vi.fn();
+    const onCancel = vi.fn();
+
+    await act(async () => {
+      render(<VoiceMessageRecorder onSend={onSend} onCancel={onCancel} />);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(mockMediaRecorder.state).toBe("recording");
+
+    // Simulate another voice note starting playback
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("clinka:voice-message:play", {
+          detail: { playerId: "other-voice-player" },
+        }),
+      );
+    });
+
+    expect(mockMediaRecorder.stop).toHaveBeenCalled();
+    expect(screen.getByText("Voice message preview")).toBeInTheDocument();
+  });
+
+  it("resets navigator.audioSession.type to playback when recording is cleaned up or discarded", async () => {
+    const mockAudioSession = { type: "play-and-record" };
+    Object.defineProperty(navigator, "audioSession", {
+      value: mockAudioSession,
+      writable: true,
+      configurable: true,
+    });
+
+    const onSend = vi.fn();
+    const onCancel = vi.fn();
+
+    await act(async () => {
+      render(<VoiceMessageRecorder onSend={onSend} onCancel={onCancel} />);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle("Discard recording"));
+    });
+
+    expect(mockAudioSession.type).toBe("playback");
+  });
+
+  it("prioritizes audio/mp4 on Apple / iOS devices for native hardware encoding", async () => {
+    const originalUserAgent = navigator.userAgent;
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+      configurable: true,
+    });
+
+    const onSend = vi.fn();
+    const onCancel = vi.fn();
+
+    await act(async () => {
+      render(<VoiceMessageRecorder onSend={onSend} onCancel={onCancel} />);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(mockMediaRecorder.options?.mimeType).toBe("audio/mp4");
+
+    Object.defineProperty(navigator, "userAgent", {
+      value: originalUserAgent,
+      configurable: true,
+    });
   });
 });

@@ -3,6 +3,8 @@ import ApiError from "../../utils/ApiError";
 import { createNotification } from "../../utils/notifications";
 import { CreateBidInput } from "./bids.validation";
 import { assertUserNotBanned } from "../messages/ban.service";
+import { assertNoContactInfo, redactContactInfo } from "../messages/content.scanner";
+import { publicBidEngineerSelect } from "../projects/project.service";
 
 export async function createBid(
   engineerUserId: string,
@@ -12,6 +14,7 @@ export async function createBid(
   await assertUserNotBanned(engineerUserId, "place bids");
 
   const { price, duration, description } = data;
+  assertNoContactInfo({ description, duration });
 
   // Check user is an engineer
   const user = await db.user.findUnique({ where: { id: engineerUserId } });
@@ -97,21 +100,28 @@ export async function getBidsForProject(
 
   const isClient = project.clientId === userId;
   const isAdmin = role === "ADMIN";
+  const isEngineer = role === "ENGINEER";
 
-  const bids = await db.bid.findMany({
+  const rawBids = await db.bid.findMany({
     where: { projectId },
     include: {
-      engineer: {
-        include: { user: { select: { id: true, name: true } } },
-      },
+      // Public fields only: bids are visible to other engineers.
+      engineer: { select: publicBidEngineerSelect },
     },
+    orderBy: { createdAt: "desc" },
   });
+  // Hide any contact details left in older bids from before the filter existed.
+  const bids = rawBids.map((b) => ({
+    ...b,
+    description: redactContactInfo(b.description),
+  }));
 
-  if (isClient || isAdmin) {
+  // Owner, admins and engineers see every bid so engineers can compare offers.
+  if (isClient || isAdmin || isEngineer) {
     return bids;
   }
 
-  // Non-owners (e.g. other engineers) can only view the accepted bid or their own bid
+  // Everyone else can only view the accepted bid or their own bid
   return bids.filter(
     (b) =>
       b.status === "ACCEPTED" ||
@@ -186,9 +196,35 @@ export async function approveBid(clientId: string, bidId: number) {
       engineerUser.id,
       "BID_ACCEPTED",
       "Bid accepted",
-      `Your bid on "${project.title}" was accepted. The client will pay to start — you'll get a message when payment is received.`,
+      `Your bid on "${project.title}" was accepted. The client has NOT paid yet — please don't start the work until you receive the "payment secured" notification.`,
       `/messages?project=${project.id}`,
     );
+  }
+
+  // Tell the client right away that payment is the next step.
+  await createNotification(
+    project.clientId,
+    "FUND_REMINDER",
+    "Next step: pay to start the project",
+    `You accepted an engineer for "${project.title}". Pay the project amount so the engineer can start — it stays held by CLINKA until you approve the work.`,
+    `/checkout?projectId=${project.id}`,
+    { force: true },
+  ).catch(console.error);
+
+  // Let the other bidders know, so they are not left waiting.
+  const otherBids = await db.bid.findMany({
+    where: { projectId: project.id, id: { not: bidId } },
+    select: { engineer: { select: { userId: true } } },
+  });
+  for (const other of otherBids) {
+    await createNotification(
+      other.engineer.userId,
+      "BID_NOT_SELECTED",
+      "Another offer was selected",
+      `The client chose another offer for "${project.title}". Keep bidding — new projects are posted every day.`,
+      "/projects",
+      { skipEmail: true },
+    ).catch(console.error);
   }
 
   return { message: "Bid approved and project assigned to engineer" };

@@ -17,6 +17,7 @@ describe("VoiceMessagePlayer", () => {
   };
 
   beforeEach(() => {
+    window.HTMLMediaElement.prototype.load = vi.fn();
     window.HTMLMediaElement.prototype.play = vi.fn().mockImplementation(function (this: HTMLMediaElement) {
       this.dispatchEvent(new Event("play"));
       return Promise.resolve();
@@ -115,5 +116,102 @@ describe("VoiceMessagePlayer", () => {
 
     // Player 1 must have been paused
     expect(audio1.pause).toHaveBeenCalled();
+  });
+
+  it("force-stops and resets to 0 when playback reaches or exceeds duration (prevents 5s continuing to 6, 7, 8)", async () => {
+    const shortMessage: ChatMessage = {
+      ...mockMessage,
+      attachmentDuration: 5,
+    };
+
+    const { container } = render(<VoiceMessagePlayer message={shortMessage} side="me" />);
+    const playBtn = screen.getByRole("button", { name: "Play voice message" });
+    const audio = container.querySelector("audio") as HTMLAudioElement;
+
+    // Start playing
+    await act(async () => {
+      fireEvent.click(playBtn);
+    });
+    expect(audio.play).toHaveBeenCalled();
+
+    // Simulate timeupdate exceeding 5 seconds (e.g. 5.4s due to WebM missing end-of-stream)
+    Object.defineProperty(audio, "currentTime", {
+      value: 5.4,
+      writable: true,
+      configurable: true,
+    });
+
+    await act(async () => {
+      fireEvent.timeUpdate(audio);
+    });
+
+    // Must have paused and reset to 0:00
+    expect(audio.pause).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Play voice message" })).toBeInTheDocument();
+    expect(screen.getByText("0:00")).toBeInTheDocument();
+  });
+
+  it("clamps seeking to duration and pauses if seeked to the end while playing", async () => {
+    const msg: ChatMessage = {
+      ...mockMessage,
+      attachmentDuration: 10,
+    };
+
+    const { container } = render(<VoiceMessagePlayer message={msg} side="me" />);
+    const audio = container.querySelector("audio") as HTMLAudioElement;
+    const slider = screen.getByRole("slider", { name: "Seek voice message" }) as HTMLInputElement;
+
+    // Seek beyond 10s should clamp to 10
+    fireEvent.change(slider, { target: { value: "15" } });
+    expect(audio.currentTime).toBe(10);
+    expect(slider.value).toBe("10");
+  });
+
+  it("calls audio.load() on mount to prime mobile decoder and buffer data", () => {
+    const { container } = render(<VoiceMessagePlayer message={mockMessage} side="me" />);
+    const audio = container.querySelector("audio") as HTMLAudioElement;
+    expect(audio.load).toHaveBeenCalled();
+    expect(audio.getAttribute("preload")).toBe("auto");
+    expect(audio.hasAttribute("playsinline")).toBe(true);
+  });
+
+  it("rewinds to beginning when playing if audio already finished or near end", async () => {
+    const msg: ChatMessage = {
+      ...mockMessage,
+      attachmentDuration: 10,
+    };
+
+    const { container } = render(<VoiceMessagePlayer message={msg} side="me" />);
+    const audio = container.querySelector("audio") as HTMLAudioElement;
+    const playBtn = screen.getByRole("button", { name: "Play voice message" });
+
+    // Simulate audio finished and sitting at the end
+    audio.currentTime = 9.9;
+    Object.defineProperty(audio, "ended", { value: true, configurable: true });
+
+    await act(async () => {
+      fireEvent.click(playBtn);
+    });
+
+    expect(audio.currentTime).toBe(0);
+    expect(audio.play).toHaveBeenCalled();
+  });
+
+  it("configures navigator.audioSession.type to playback when user plays audio on mobile Safari", async () => {
+    const mockAudioSession = { type: "auto" };
+    Object.defineProperty(navigator, "audioSession", {
+      value: mockAudioSession,
+      writable: true,
+      configurable: true,
+    });
+
+    render(<VoiceMessagePlayer message={mockMessage} side="me" />);
+    const playBtn = screen.getByRole("button", { name: "Play voice message" });
+
+    await act(async () => {
+      fireEvent.click(playBtn);
+    });
+
+    expect(mockAudioSession.type).toBe("playback");
   });
 });
