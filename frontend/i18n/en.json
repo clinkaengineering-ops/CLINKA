@@ -1931,5 +1931,13 @@
   "st.warn.flat-drop-panels": "Some columns need drop panels for punching shear",
   "st.warn.flat-punching-failed": "Some columns fail punching even with drop panels — enlarge them",
   "st.warn.flat-span-long": "Column spacing is too large for a flat slab — hourdi or solid suits this building better",
-  "st.res.system": "System"
+  "st.res.system": "System",
+  "home.st.badge": "New — beta",
+  "home.st.title": "Structural assistant: from the architectural plan to reinforcement drawings",
+  "home.st.body": "Upload the architectural plan, pick the structural system, and the platform proposes columns, beams, slabs and their reinforcement to the Egyptian code, then produces final drawings you can edit.",
+  "home.st.p1": "Solid slabs, hourdi with hidden beams, or flat slab",
+  "home.st.p2": "Starts from the architect's columns and recognises shafts and bathrooms",
+  "home.st.p3": "Arabic A1 sheets: axes and columns, foundations, slab reinforcement, beams",
+  "home.st.p4": "AutoCAD and PDF export — the file is read on your device only",
+  "home.st.cta": "Try the structural assistant"
 }

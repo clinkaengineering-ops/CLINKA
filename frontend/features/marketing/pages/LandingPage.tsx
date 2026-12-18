@@ -223,6 +223,55 @@ export function LandingPage() {
         </div>
       </section>
 
+      {/* ── STRUCTURAL ASSISTANT ─────────────────────────────── */}
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20">
+        <Reveal className="grid items-center gap-10 overflow-hidden rounded-3xl border border-[#c97a51]/30 bg-gradient-to-br from-[#c97a51]/10 via-white to-electric-50 p-8 dark:from-[#c97a51]/15 dark:via-slate-950 dark:to-slate-900 sm:p-12 lg:grid-cols-2">
+          <div>
+            <p className="inline-flex items-center gap-2 rounded-full bg-[#c97a51]/15 px-3 py-1 text-xs font-bold text-[#a85f3a] dark:text-[#e3a07c]">
+              {t("home.st.badge")}
+            </p>
+            <h2 className="mt-4 text-3xl font-extrabold leading-snug sm:text-4xl">{t("home.st.title")}</h2>
+            <p className="mt-4 leading-8 text-slate-600 dark:text-slate-300">{t("home.st.body")}</p>
+            <ul className="mt-6 space-y-2 text-sm">
+              {[1, 2, 3, 4].map((n) => (
+                <li key={n} className="flex items-start gap-2">
+                  <IconCheck width={18} height={18} className="mt-0.5 shrink-0 text-emerald-600" />
+                  <span>{t(`home.st.p${n}`)}</span>
+                </li>
+              ))}
+            </ul>
+            <Link href="/structural" className="mt-8 inline-block">
+              <Button size="lg">
+                {t("home.st.cta")} <IconArrow width={16} height={16} className="rtl:rotate-180" />
+              </Button>
+            </Link>
+          </div>
+          <svg viewBox="0 0 320 240" className="w-full text-brand-teal dark:text-electric-300" aria-hidden>
+            {/* a small framing plan: axes, columns, beams, slab bars */}
+            {[40, 140, 280].map((x, i) => (
+              <g key={`x${i}`}>
+                <line x1={x} y1={20} x2={x} y2={220} stroke="currentColor" strokeDasharray="6 4" opacity=".35" />
+                <circle cx={x} cy={12} r={9} fill="none" stroke="#c97a51" />
+              </g>
+            ))}
+            {[40, 120, 200].map((y, i) => (
+              <line key={`y${i}`} x1={20} y1={y} x2={300} y2={y} stroke="currentColor" strokeDasharray="6 4" opacity=".35" />
+            ))}
+            {[40, 120, 200].map((y) =>
+              [40, 140, 280].map((x) => <rect key={`${x}-${y}`} x={x - 7} y={y - 10} width={14} height={20} fill="currentColor" />),
+            )}
+            {[40, 120, 200].map((y) => (
+              <rect key={`b${y}`} x={40} y={y - 4} width={240} height={8} fill="currentColor" opacity=".25" />
+            ))}
+            {[40, 140, 280].map((x) => (
+              <rect key={`v${x}`} x={x - 4} y={40} width={8} height={160} fill="currentColor" opacity=".25" />
+            ))}
+            <path d="M60 80 h60 M60 160 h60 M160 80 h100 M160 160 h100" stroke="#c97a51" strokeWidth="2" />
+            <path d="M90 55 v50 M210 55 v50 M90 135 v50 M210 135 v50" stroke="#c97a51" strokeWidth="2" opacity=".7" />
+          </svg>
+        </Reveal>
+      </section>
+
       {/* ── ESCROW ───────────────────────────────────────────── */}
       <section className="bg-navy-950 text-white">
         <div className="mx-auto grid max-w-7xl gap-12 px-4 py-16 sm:px-6 sm:py-24 lg:grid-cols-2 lg:items-center">

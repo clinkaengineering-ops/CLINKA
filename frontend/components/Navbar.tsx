@@ -15,6 +15,7 @@ const navItems = [
   { href: "/", label: "side.home" },
   { href: "/engineers", label: "side.findEngineers" },
   { href: "/projects", label: "side.findProjects" },
+  { href: "/structural", label: "side.structural" },
   { href: "/about", label: "nav.about" },
 ];
 

@@ -24,6 +24,8 @@ const navItems = [
   { href: "/", label: "side.home", icon: IconHome, section: "side.discover" },
   { href: "/engineers", label: "side.findEngineers", icon: IconUsers, section: "side.discover" },
   { href: "/projects", label: "side.findProjects", icon: IconBriefcase, section: "side.discover" },
+  // Open to everyone: the drawing is read on the visitor's own device.
+  { href: "/structural", label: "side.structural", icon: IconLayers, section: "side.discover" },
   { href: "/my-projects", label: "side.myProjects", icon: IconBriefcase, section: "side.workspace" },
   { href: "/invitations", label: "side.invitations", icon: IconBriefcase, section: "side.workspace", roles: ["ENGINEER"] as const },
 
@@ -31,7 +33,6 @@ const navItems = [
   { href: "/dashboard", label: "side.clientDash", icon: IconChart, section: "side.workspace" },
   { href: "/messages", label: "side.messages", icon: IconMessage, section: "side.workspace" },
   { href: "/balance", label: "side.balance", icon: IconWallet, section: "side.workspace", roles: ["ENGINEER"] as const },
-  { href: "/structural", label: "side.structural", icon: IconLayers, section: "side.workspace", roles: ["ENGINEER"] as const },
   { href: "/reviews", label: "side.reviews", icon: IconStar, section: "side.workspace" },
 
   // Operations
@@ -62,8 +63,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
         { href: "/", label: "side.home", icon: IconHome, section: "side.discover" },
         { href: "/engineers", label: "side.findEngineers", icon: IconUsers, section: "side.discover" },
         { href: "/projects", label: "side.findProjects", icon: IconBriefcase, section: "side.discover" },
+        { href: "/structural", label: "side.structural", icon: IconLayers, section: "side.discover" },
         { href: "/admin", label: "side.admin", icon: IconShield, section: "side.workspace" },
-        { href: "/structural", label: "side.structural", icon: IconLayers, section: "side.workspace" },
         { href: "/settings", label: "side.settings", icon: IconSettings, section: "side.operations" },
       ];
     }
