@@ -168,10 +168,13 @@ describe("final drawing set", () => {
     const svg = sheetSvg(set.sheets[0], "ar");
     expect(svg).toContain("لوحة المحاور");
     expect(svg).toContain('direction="rtl"');
-    const dxf = drawingSetDxf(set.sheets);
-    expect(dxf).toContain("COLUMNS SCHEDULE");
-    expect(dxf).toContain("%%c"); // diameter symbol
-    expect(dxf).not.toMatch(/[؀-ۿ]/); // CAD text stays Latin
+    const en = drawingSetDxf(set.sheets, { lang: "en" });
+    expect(en).toContain("COLUMNS SCHEDULE");
+    const dxf = drawingSetDxf(set.sheets); // Arabic by default
+    expect(dxf).toContain("\\U+062C"); // ج of جدول الأعمدة, as an AutoCAD escape
+    expect(dxf).toContain("\\U+03A6"); // Φ
+    expect(dxf).toContain("arial.ttf");
+    expect(dxf).not.toMatch(/[^\x00-\x7F]/); // the file itself stays plain ASCII
     const back = parseDxf(dxf);
     expect(back.layers).toEqual(expect.arrayContaining(["GRID", "COLUMN", "SLAB-BOT", "FOOTING"]));
   });

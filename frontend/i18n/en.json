@@ -1892,7 +1892,7 @@
   "st.sheets.subtitle": "{n} A1 sheets: axes & columns, foundations, slab reinforcement, beam details and general notes. They update with every edit.",
   "st.sheets.pdf": "Print / save PDF",
   "st.sheets.dxf": "Download drawings (AutoCAD DXF)",
-  "st.sheets.dxfNote": "The AutoCAD file uses English text because CAD fonts do not show Arabic properly; the PDF is in Arabic. To save a PDF, choose \"Save as PDF\" in the print window.",
+  "st.sheets.dxfNote": "The AutoCAD file uses the page language (Arabic or English) in Arial and opens directly in AutoCAD 2018 or later. To save a PDF, choose \"Save as PDF\" in the print window.",
   "st.sheets.popup": "The browser blocked the print window. Allow pop-ups for this site and try again.",
   "st.warn.raft-recommended": "Isolated footings would overlap under these loads, so a raft is proposed (see the foundation sheet)",
   "st.warn.footings-overlap": "Overlapping footings at columns: {id} — use combined footings"

@@ -65,7 +65,7 @@ class Pen {
       this.text({ x: x + W / 2, y: y - 5 }, 4, title.en, title.ar, "TABLE", { bold: true });
       y -= 9;
     }
-    const rh = 7;
+    const rh = 8;
     const all = [head.map((h) => h), ...rows.map((r) => r.map((c) => (typeof c === "string" ? { en: c, ar: c } : c)))];
     this.rect(x, y - rh * all.length, W, rh * all.length, "TABLE");
     all.forEach((row, ri) => {
@@ -74,7 +74,7 @@ class Pen {
       let cx = x;
       row.forEach((cell, ci) => {
         if (ci > 0 && ri === 0) this.line({ x: cx, y: y }, { x: cx, y: y - rh * all.length }, "TABLE");
-        this.text({ x: cx + cols[ci] / 2, y: ry + rh / 2 - 1.2 }, ri === 0 ? 2.6 : 2.5, cell.en, cell.ar, "TABLE", { bold: ri === 0 || ci === 0 });
+        this.text({ x: cx + cols[ci] / 2, y: ry + rh / 2 - 1.2 }, ri === 0 ? 2.9 : 2.8, cell.en, cell.ar, "TABLE", { bold: ri === 0 || ci === 0 });
         cx += cols[ci];
       });
     });
@@ -136,10 +136,10 @@ function planMapping(layout: Layout, area: { x0: number; y0: number; x1: number;
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
   const minX = xs[0], maxX = xs[xs.length - 1], minY = ys[0], maxY = ys[ys.length - 1];
   const W = maxX - minX, H = maxY - minY;
-  const aw = area.x1 - area.x0 - 40, ah = area.y1 - area.y0 - 40; // room for bubbles & dims
+  const aw = area.x1 - area.x0 - 70, ah = area.y1 - area.y0 - 70; // room for bubbles & dims
   const scale = SCALES.find((s) => W / s <= aw && H / s <= ah) ?? SCALES[SCALES.length - 1];
-  const ox = area.x0 + 30 + (aw - W / scale) / 2;
-  const oy = area.y0 + 12 + (ah - H / scale) / 2;
+  const ox = area.x0 + 40 + (aw - W / scale) / 2;
+  const oy = area.y0 + 32 + (ah - H / scale) / 2;
   const P = (p: Pt): Pt => ({ x: ox + (p.x - minX) / scale, y: oy + (p.y - minY) / scale });
   return { P, scale, minX, maxX, minY, maxY };
 }
@@ -148,7 +148,7 @@ function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
   const xs = layout.grid.x, ys = layout.grid.y;
   const top = m.P({ x: m.minX, y: m.maxY }).y, bottom = m.P({ x: m.minX, y: m.minY }).y;
   const left = m.P({ x: m.minX, y: m.minY }).x, right = m.P({ x: m.maxX, y: m.minY }).x;
-  const ext = 10, r = 3.2;
+  const ext = 30, r = 4;
   // stagger close bubbles into rows
   const rowsOf = (pos: number[]) => {
     const rows: number[] = [];
@@ -166,28 +166,55 @@ function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
     const x = px[i], by = top + ext + r + rx[i] * 2.4 * r;
     pen.line({ x, y: bottom - 4 }, { x, y: by - r }, "GRID", true);
     pen.circle({ x, y: by }, r, "GRID");
-    pen.text({ x, y: by - 1.3 }, 3, g.id, g.id, "GRID", { bold: true });
+    pen.text({ x, y: by - 1.5 }, 4, g.id, g.id, "GRID", { bold: true });
   });
   ys.forEach((g, j) => {
     const y = py[j], bx = left - ext - r - ry[j] * 2.4 * r;
     pen.line({ x: right + 4, y }, { x: bx + r, y }, "GRID", true);
     pen.circle({ x: bx, y }, r, "GRID");
-    pen.text({ x: bx, y: y - 1.3 }, 3, g.id, g.id, "GRID", { bold: true });
+    pen.text({ x: bx, y: y - 1.5 }, 4, g.id, g.id, "GRID", { bold: true });
   });
-  // chain dimensions (m) below the plan and on the right
-  const dy = bottom - 8;
-  pen.line({ x: px[0], y: dy }, { x: px[px.length - 1], y: dy }, "DIM");
+  // Chain dimensions between axes (m) under the plan and on its right, then
+  // the overall dimension. Labels that do not fit between two axes alternate
+  // to the other side of the dimension line.
+  const DH = 3.2; // dimension text size (mm on paper)
+  const fits = (gap: number, s: string) => gap > s.length * DH * 0.58 + 1;
+  const tick = (c: Pt) => pen.line({ x: c.x - 1, y: c.y - 1 }, { x: c.x + 1, y: c.y + 1 }, "DIM");
+  const dy = bottom - 9;
+  pen.line({ x: px[0] - 2, y: dy }, { x: px[px.length - 1] + 2, y: dy }, "DIM");
+  let flip = false;
   px.forEach((x, i) => {
-    pen.line({ x, y: dy - 1.2 }, { x, y: dy + 1.2 }, "DIM");
-    if (i > 0) pen.text({ x: (px[i - 1] + x) / 2, y: dy + 1 }, 2, ((xs[i].pos - xs[i - 1].pos) / 1000).toFixed(2), undefined, "DIM");
+    pen.line({ x, y: dy - 1.5 }, { x, y: bottom - 2 }, "DIM");
+    tick({ x, y: dy });
+    if (i === 0) return;
+    const s = ((xs[i].pos - xs[i - 1].pos) / 1000).toFixed(2);
+    const room = fits(x - px[i - 1], s);
+    flip = room ? false : !flip;
+    pen.text({ x: (px[i - 1] + x) / 2, y: flip ? dy - DH - 1.2 : dy + 1 }, DH, s, undefined, "DIM");
   });
-  pen.text({ x: (px[0] + px[px.length - 1]) / 2, y: dy - 5 }, 2.5, `${((m.maxX - m.minX) / 1000).toFixed(2)} m`, undefined, "DIM", { bold: true });
-  const dx = right + 8;
-  pen.line({ x: dx, y: py[0] }, { x: dx, y: py[py.length - 1] }, "DIM");
+  const dy2 = dy - 2 * DH - 6;
+  pen.line({ x: px[0], y: dy2 }, { x: px[px.length - 1], y: dy2 }, "DIM");
+  tick({ x: px[0], y: dy2 });
+  tick({ x: px[px.length - 1], y: dy2 });
+  pen.text({ x: (px[0] + px[px.length - 1]) / 2, y: dy2 + 1 }, DH + 0.6, ((m.maxX - m.minX) / 1000).toFixed(2), undefined, "DIM", { bold: true });
+
+  const dx = right + 9;
+  pen.line({ x: dx, y: py[0] - 2 }, { x: dx, y: py[py.length - 1] + 2 }, "DIM");
+  flip = false;
   py.forEach((y, j) => {
-    pen.line({ x: dx - 1.2, y }, { x: dx + 1.2, y }, "DIM");
-    if (j > 0) pen.text({ x: dx - 1, y: (py[j - 1] + y) / 2 }, 2, ((ys[j].pos - ys[j - 1].pos) / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
+    pen.line({ x: right + 2, y }, { x: dx + 1.5, y }, "DIM");
+    tick({ x: dx, y });
+    if (j === 0) return;
+    const s = ((ys[j].pos - ys[j - 1].pos) / 1000).toFixed(2);
+    const room = fits(y - py[j - 1], s);
+    flip = room ? false : !flip;
+    pen.text({ x: flip ? dx + DH + 1.2 : dx - 1, y: (py[j - 1] + y) / 2 }, DH, s, undefined, "DIM", { rot: 90 });
   });
+  const dx2 = dx + 2 * DH + 6;
+  pen.line({ x: dx2, y: py[0] }, { x: dx2, y: py[py.length - 1] }, "DIM");
+  tick({ x: dx2, y: py[0] });
+  tick({ x: dx2, y: py[py.length - 1] });
+  pen.text({ x: dx2 - 1, y: (py[0] + py[py.length - 1]) / 2 }, DH + 0.6, ((m.maxY - m.minY) / 1000).toFixed(2), undefined, "DIM", { rot: 90, bold: true });
 }
 
 function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall[], m: ReturnType<typeof planMapping>, tags = true) {
@@ -198,7 +225,7 @@ function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall
     const r = columnRect(c, cd.b, cd.t, columnOrientation(c, walls));
     const a = m.P({ x: r.minX, y: r.minY }), b = m.P({ x: r.maxX, y: r.maxY });
     pen.rect(a.x, a.y, Math.max(b.x - a.x, 0.6), Math.max(b.y - a.y, 0.6), "COLUMN", { fill: true });
-    if (tags) pen.text({ x: b.x + 1.5, y: b.y + 0.8 }, 2.2, cd.type, cd.type, "COLUMN", { align: "l", bold: true });
+    if (tags) pen.text({ x: b.x + 1.2, y: b.y + 0.8 }, 3, cd.type, cd.type, "COLUMN", { align: "l", bold: true });
   }
 }
 
@@ -215,29 +242,41 @@ function drawBeams(pen: Pen, layout: Layout, design: DesignResult, m: ReturnType
     if (tags && bd) {
       const mid = { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 };
       const label = `${bd.type} (${bd.b / 10}×${bd.h / 10})`;
-      if (bm.axis === "X") pen.text({ x: mid.x, y: mid.y + 1 }, 1.8, label, label, "BEAM");
-      else pen.text({ x: mid.x + 2.6, y: mid.y }, 1.8, label, label, "BEAM", { rot: 90 });
+      if (bm.axis === "X") pen.text({ x: mid.x, y: mid.y + 1 }, 2.4, label, label, "BEAM");
+      else pen.text({ x: mid.x + 3.2, y: mid.y }, 2.4, label, label, "BEAM", { rot: 90 });
     }
   }
+}
+
+/**
+ * Places a plan and its schedule on the sheet: schedule beside the plan, or
+ * under it for long buildings — whichever lets the plan be drawn bigger.
+ */
+function arrange(layout: Layout, tableHeight: number) {
+  const side = { ...AREA, x1: AREA.x0 + (AREA.x1 - AREA.x0) * 0.62 };
+  const below = { ...AREA, y0: AREA.y0 + tableHeight };
+  const ms = planMapping(layout, side), mb = planMapping(layout, below);
+  if (mb.scale < ms.scale) {
+    return { planArea: below, m: mb, box: { x: AREA.x0 + 4, yTop: AREA.y0 + tableHeight - 4, w: (AREA.x1 - AREA.x0) * 0.6 } };
+  }
+  return { planArea: side, m: ms, box: { x: side.x1 + 8, yTop: AREA.y1 - 4, w: AREA.x1 - side.x1 - 8 } };
 }
 
 // ---------------------------------------------------------------- sheets
 
 function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], levels: ColumnTypeLevels[], inputs: DesignInputs): DrawingSheet {
   const pen = new Pen();
-  // plan on the left 62 %, schedule on the right
-  const planArea = { ...AREA, x1: AREA.x0 + (AREA.x1 - AREA.x0) * 0.62 };
-  const m = planMapping(layout, planArea);
+  const { planArea, m, box } = arrange(layout, (levels.length + 1) * 8 + 30);
   const title = { en: "SETTING-OUT OF AXES & COLUMNS", ar: "لوحة المحاور وتوقيع الأعمدة" };
   frame(pen, meta, "S-01", title, `1:${m.scale}`);
   drawGrid(pen, layout, m);
   drawColumns(pen, layout, design, walls, m);
-  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
 
   // column schedule by floors
   const ranges = levels[0]?.levels ?? [];
-  const x = planArea.x1 + 8;
-  const W = AREA.x1 - x;
+  const x = box.x;
+  const W = box.w;
   const first = 14, cnt = 10;
   const per = Math.max(22, (W - first - cnt) / Math.max(1, ranges.length));
   const head = [
@@ -254,7 +293,7 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
       return `${l.b / 10}×${l.t / 10}  ${l.bars.label}`;
     }),
   ]);
-  let y = AREA.y1 - 4;
+  let y = box.yTop;
   y -= pen.table(x, y, [first, cnt, ...levels[0].levels.map(() => per)], head, rows, { en: "COLUMNS SCHEDULE (cm)", ar: "جدول الأعمدة (سم)" });
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
   pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l" });
@@ -264,14 +303,14 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
 
 function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], footings: FootingDesign[], raft: RaftDesign | null, warnings: string[], inputs: DesignInputs): DrawingSheet {
   const pen = new Pen();
-  const planArea = { ...AREA, x1: AREA.x0 + (AREA.x1 - AREA.x0) * 0.62 };
-  const m = planMapping(layout, planArea);
+  const footingTypes = new Set(footings.map((f) => f.type)).size;
+  const { planArea, m, box } = arrange(layout, ((raft ? 5 : footingTypes) + 1) * 8 + 55);
   const title = { en: "FOUNDATION PLAN", ar: "لوحة الأساسات" };
   frame(pen, meta, "S-02", title, `1:${m.scale}`);
   drawGrid(pen, layout, m);
-  const x = planArea.x1 + 8;
-  const W = AREA.x1 - x;
-  let y = AREA.y1 - 4;
+  const x = box.x;
+  const W = box.w;
+  let y = box.yTop;
   const notes: { en: string; ar: string }[] = [
     { en: `Allowable net soil pressure assumed ${inputs.soilBearing} kN/m² (${(inputs.soilBearing / 100).toFixed(2)} kg/cm²) — confirm by a soil report.`, ar: `جهد التربة الصافي المسموح المفترض ${inputs.soilBearing} كن/م² (${(inputs.soilBearing / 100).toFixed(2)} كجم/سم²) — يؤكَّد بتقرير تربة.` },
     { en: `Plain concrete ${PC_THICKNESS / 10} cm thick under the foundation, ${PC_PROJECTION / 10} cm projection.`, ar: `خرسانة عادية سمك ${PC_THICKNESS / 10} سم أسفل الأساسات وبروز ${PC_PROJECTION / 10} سم من كل جانب.` },
@@ -329,7 +368,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     );
     if (warnings.some((w) => w.startsWith("footings-overlap"))) notes.push({ en: "Some footings overlap: use combined footings there.", ar: "بعض القواعد متداخلة: تُستخدم قواعد مشتركة في هذه الأماكن." });
   }
-  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
   notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l" }));
   return { no: "S-02", title, scale: m.scale, items: pen.items };
 }
@@ -357,13 +396,13 @@ function slabSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
     pen.line({ x: a.x + wx * 0.08, y: cy - wy * 0.12 + hook }, { x: a.x + wx * 0.08, y: cy - wy * 0.12 }, "SLAB-BOT");
     pen.line({ x: a.x + wx * 0.08, y: cy - wy * 0.12 }, { x: b.x - wx * 0.08, y: cy - wy * 0.12 }, "SLAB-BOT");
     pen.line({ x: b.x - wx * 0.08, y: cy - wy * 0.12 }, { x: b.x - wx * 0.08, y: cy - wy * 0.12 + hook }, "SLAB-BOT");
-    pen.text({ x: cx, y: cy - wy * 0.12 + 0.8 }, Math.min(2.2, wy / 6), lx, lx, "SLAB-BOT");
+    pen.text({ x: cx, y: cy - wy * 0.12 + 0.8 }, Math.min(2.8, wy / 5), lx, lx, "SLAB-BOT");
     // bottom bar along Y
     const hk = Math.min(1.6, wx * 0.1);
     pen.line({ x: cx + wx * 0.15 - hk, y: a.y + wy * 0.08 }, { x: cx + wx * 0.15, y: a.y + wy * 0.08 }, "SLAB-BOT");
     pen.line({ x: cx + wx * 0.15, y: a.y + wy * 0.08 }, { x: cx + wx * 0.15, y: b.y - wy * 0.08 }, "SLAB-BOT");
     pen.line({ x: cx + wx * 0.15, y: b.y - wy * 0.08 }, { x: cx + wx * 0.15 - hk, y: b.y - wy * 0.08 }, "SLAB-BOT");
-    pen.text({ x: cx + wx * 0.15 - 1, y: cy + wy * 0.15 }, Math.min(2.2, wx / 6), ly, ly, "SLAB-BOT", { rot: 90 });
+    pen.text({ x: cx + wx * 0.15 - 1, y: cy + wy * 0.15 }, Math.min(2.8, wx / 5), ly, ly, "SLAB-BOT", { rot: 90 });
     pen.text({ x: a.x + wx * 0.22, y: b.y - Math.min(4, wy * 0.2) }, Math.min(2, wy / 7), `${p.id} t=${s.thickness / 10}`, `${p.id} ب=${s.thickness / 10}`, "TEXT");
   }
   // top bars across beams with slab on both sides
@@ -386,8 +425,8 @@ function slabSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
     const p2 = m.P(bm.axis === "X" ? { x: mid.x, y: mid.y + reach } : { x: mid.x + reach, y: mid.y });
     pen.line(p1, p2, "SLAB-TOP");
     const lab = `${top.label} L=${((2 * reach) / 1000).toFixed(2)}`;
-    if (bm.axis === "X") pen.text({ x: p2.x - 1, y: (p1.y + p2.y) / 2 }, 1.8, lab, lab, "SLAB-TOP", { rot: 90 });
-    else pen.text({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 1.8, lab, lab, "SLAB-TOP");
+    if (bm.axis === "X") pen.text({ x: p2.x - 1, y: (p1.y + p2.y) / 2 }, 2.2, lab, lab, "SLAB-TOP", { rot: 90 });
+    else pen.text({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 2.2, lab, lab, "SLAB-TOP");
   }
   pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y0 + 2 }, 5, `${title.en}  1:${m.scale} — SLAB t = ${design.slabThickness / 10} cm`, `${title.ar}  1:${m.scale} — سمك البلاطة ${design.slabThickness / 10} سم`, "TEXT", { bold: true });
   pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Continuous line: bottom bars — top bars over beams marked with length L (m)", "الخط المتصل: حديد سفلي — الحديد العلوي فوق الكمرات مكتوب بطوله L (م)", "TEXT", { align: "l" });

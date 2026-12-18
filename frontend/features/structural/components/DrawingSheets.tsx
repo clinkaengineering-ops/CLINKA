@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import type { DrawingSet } from "../engine/drawings";
 import { drawingSetDxf, printableHtml, sheetSvg } from "../engine/sheetRender";
+import { canvasMeasure } from "../engine/cadArabic";
 
 interface Props {
   set: DrawingSet;
@@ -45,7 +46,7 @@ export function DrawingSheets({ set, baseName, onDownload }: Props) {
           <Button size="sm" variant="secondary" onClick={print}>
             {t("st.sheets.pdf")}
           </Button>
-          <Button size="sm" onClick={() => onDownload(`${baseName}-CLINKA-structural.dxf`, drawingSetDxf(set.sheets), "application/dxf")}>
+          <Button size="sm" onClick={() => onDownload(`${baseName}-CLINKA-structural.dxf`, drawingSetDxf(set.sheets, { lang, measure: canvasMeasure() }), "application/dxf")}>
             {t("st.sheets.dxf")}
           </Button>
         </div>

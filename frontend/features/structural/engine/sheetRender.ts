@@ -3,6 +3,7 @@
 import type { DrawingSheet, Item, Layer } from "./drawings";
 import { PAPER } from "./drawings";
 import type { Pt } from "./types";
+import { cadEscape, EM_PER_CAP, estimateWidth, layoutRtl, type Measure } from "./cadArabic";
 
 const COLOR: Record<Layer, string> = {
   FRAME: "#0f172a", TITLE: "#0f172a", GRID: "#c97a51", DIM: "#475569", COLUMN: "#0f3d50", BEAM: "#196481",
@@ -61,12 +62,19 @@ const LAYERS: [Layer, number][] = [
   ["SLAB-TOP", 1], ["FOOTING", 5], ["PC", 8], ["STEEL", 1], ["TABLE", 7], ["TEXT", 7], ["ARCH", 9],
 ];
 
-/** CAD fonts are Latin: write the English text with AutoCAD codes. */
-const cadText = (s: string) =>
-  s.replace(/Φ/g, "%%c").replace(/[×✕]/g, "x").replace(/[–—]/g, "-").replace(/≤/g, "<=").replace(/≥/g, ">=")
-    .replace(/∥/g, "//").replace(/²/g, "2").replace(/³/g, "3").replace(/[^\x20-\x7E]/g, "");
+/** Characters Arial may lack are swapped for safe ones. */
+const cadClean = (s: string) => s.replace(/∥/g, "//").replace(/✕/g, "×");
 
-export function drawingSetDxf(sheets: DrawingSheet[]): string {
+export interface DxfOptions {
+  /** text language; Arabic uses Arial and is laid out right to left by us */
+  lang?: "ar" | "en";
+  /** width of a text in paper mm for a cap height in paper mm (Arial) */
+  measure?: Measure;
+}
+
+export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): string {
+  const lang = opts.lang ?? "ar";
+  const measure = opts.measure ?? estimateWidth;
   const out: string[] = [];
   let ox = 0;
   for (const sheet of sheets) {
@@ -109,12 +117,28 @@ export function drawingSetDxf(sheets: DrawingSheet[]): string {
           break;
         }
         case "text": {
-          const s = cadText(it.en);
+          const s = cadClean(lang === "ar" && it.ar !== undefined ? it.ar : it.en);
           if (!s.trim()) break;
-          const p = P(it.at);
-          const h72 = it.align === "l" ? 0 : it.align === "r" ? 2 : 1;
-          const second = h72 ? `\n72\n${h72}\n11\n${p.x.toFixed(1)}\n21\n${p.y.toFixed(1)}\n31\n0` : "";
-          out.push(`0\nTEXT\n8\n${it.layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0\n40\n${(it.h * k * 0.8).toFixed(1)}\n1\n${s}\n50\n${it.rot ?? 0}${second}`);
+          const cap = it.h / EM_PER_CAP; // same look as the SVG font size
+          const rot = it.rot ?? 0;
+          const text = (at: Pt, str: string, h72: number) => {
+            const p = P(at);
+            const second = h72 ? `\n72\n${h72}\n11\n${p.x.toFixed(1)}\n21\n${p.y.toFixed(1)}\n31\n0` : "";
+            out.push(`0\nTEXT\n8\n${it.layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0\n40\n${(cap * k).toFixed(1)}\n1\n${cadEscape(str)}\n50\n${rot}\n7\nAR${second}`);
+          };
+          if (!/[؀-ۿ]/.test(s)) {
+            text(it.at, s, it.align === "l" ? 0 : it.align === "r" ? 2 : 1);
+            break;
+          }
+          // Arabic: our own right-to-left layout, one TEXT per run
+          const { runs, width } = layoutRtl(s, cap, measure);
+          const dx = Math.cos((rot * Math.PI) / 180), dy = Math.sin((rot * Math.PI) / 180);
+          // distance from the anchor to the right end of the line
+          const right = it.align === "l" ? width : it.align === "r" ? 0 : width / 2;
+          for (const r of runs) {
+            const off = right - r.rightOffset;
+            text({ x: it.at.x + dx * off, y: it.at.y + dy * off }, r.text, 2);
+          }
           break;
         }
       }
@@ -124,7 +148,8 @@ export function drawingSetDxf(sheets: DrawingSheet[]): string {
   const layerTable = LAYERS.map(([n, c]) => `0\nLAYER\n2\n${n}\n70\n0\n62\n${c}\n6\nCONTINUOUS`).join("\n");
   return [
     "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC",
-    `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n${LAYERS.length}\n${layerTable}\n0\nENDTAB\n0\nENDSEC`,
+    `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n${LAYERS.length}\n${layerTable}\n0\nENDTAB\n` +
+      `0\nTABLE\n2\nSTYLE\n70\n1\n0\nSTYLE\n2\nAR\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\narial.ttf\n4\n\n0\nENDTAB\n0\nENDSEC`,
     "0\nSECTION\n2\nENTITIES",
     ...out,
     "0\nENDSEC\n0\nEOF\n",
