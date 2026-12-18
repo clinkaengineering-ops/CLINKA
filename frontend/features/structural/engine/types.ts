@@ -65,8 +65,12 @@ export interface DesignInputs {
   system?: SlabSystem;
   /** where the soil pressure comes from */
   soilSource?: "report" | "sand" | "clay" | "fill" | "rock";
-  /** Egyptian seismic zone (ECP 201): 1, 2, 3, 4, 5 — recorded on the drawings, not designed for yet */
-  seismicZone?: 1 | 2 | 3 | 4 | 5;
+  /** Egyptian seismic zone (ECP 201): 1, 2, 3, 4, 5A, 5B */
+  seismicZone?: 1 | 2 | 3 | 4 | "5A" | "5B";
+  /** ECP 201 soil class A (rock) … D (loose / soft); from the soil type when missing */
+  soilClass?: "A" | "B" | "C" | "D";
+  /** basic wind speed, m/s (ECP 201 map; 33 m/s for most of Egypt) */
+  windSpeed?: number;
   /** hollow block height for hourdi slabs (mm): 150, 200, 250, 300 — auto when missing */
   blockHeight?: number;
 }
@@ -206,4 +210,6 @@ export interface DesignResult {
   system?: SlabSystem;
   /** flat slab punching checks per column */
   punching?: { id: string; ratio: number; drop: boolean; ok: boolean }[];
+  /** earthquake + wind (ECP 201) and core shear walls */
+  lateral?: import("./lateral").LateralResult;
 }

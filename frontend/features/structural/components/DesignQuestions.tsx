@@ -5,6 +5,7 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import { DEFAULT_INPUTS, PRESETS } from "../engine/design";
 import type { DesignInputs, SlabSystem } from "../engine/types";
+import { soilClassFor } from "../engine/lateral";
 
 const TYPES: DesignInputs["buildingType"][] = ["villa", "residential", "office", "hospital", "factory"];
 const SYSTEMS: SlabSystem[] = ["solid", "hourdi", "flat"];
@@ -146,7 +147,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
               key={ty}
               on={inputs.buildingType === ty}
               onClick={() =>
-                setInputs((s) => ({ ...s, ...DEFAULT_INPUTS, ...PRESETS[ty], buildingType: ty, system: suggestedSystem(ty), soilSource: s.soilSource, soilBearing: s.soilBearing, seismicZone: s.seismicZone }))
+                setInputs((s) => ({ ...s, ...DEFAULT_INPUTS, ...PRESETS[ty], buildingType: ty, system: suggestedSystem(ty), soilSource: s.soilSource, soilBearing: s.soilBearing, seismicZone: s.seismicZone, soilClass: s.soilClass, windSpeed: s.windSpeed }))
               }
             >
               {t(`st.type.${ty}`)}
@@ -209,11 +210,22 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
 
       <Question n={5} title={t("st.q.seismic")} hint={t("st.q.seismicHint")}>
         <div className="flex flex-wrap gap-2">
-          {([1, 2, 3, 4, 5] as const).map((z) => (
+          {([1, 2, 3, 4, "5A", "5B"] as const).map((z) => (
             <Choice key={z} on={(inputs.seismicZone ?? 3) === z} onClick={() => set("seismicZone", z)}>
               {t("st.q.zone", { z })}
             </Choice>
           ))}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-slate-600 dark:text-slate-300">{t("st.q.soilClass")}</span>
+          {(["A", "B", "C", "D"] as const).map((c) => (
+            <Choice key={c} on={(inputs.soilClass ?? soilClassFor(inputs.soilSource)) === c} onClick={() => set("soilClass", c)}>
+              {t(`st.soilClass.${c}`)}
+            </Choice>
+          ))}
+        </div>
+        <div className="mt-4 max-w-xs">
+          <Num label={t("st.q.wind")} value={inputs.windSpeed ?? 33} step={1} min={20} max={50} onChange={(v) => set("windSpeed", v)} suffix={t("st.unit.ms")} />
         </div>
       </Question>
 

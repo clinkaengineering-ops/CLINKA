@@ -3,6 +3,7 @@
 // sections every `floorsPerGroup` floors (keeping its width for formwork).
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { columnBars, designColumns } from "./design";
+import { columnSteelWithMoments } from "./columnPM";
 
 export interface ColumnLevel {
   fromFloor: number; // 1 = lowest floor
@@ -49,7 +50,19 @@ export function columnLevels(layout: Layout, design: DesignResult, inputs: Desig
         return col?.arch ? Math.max(col.arch.w, col.arch.h) : 400;
       }));
       const t = Math.min(baseT, Math.max(400, archT, needT));
-      const asReq = Math.max(0, (pu * 1000 - 0.35 * inputs.fcu * b * t) / (0.67 * inputs.fy));
+      let asReq = Math.max(0, (pu * 1000 - 0.35 * inputs.fcu * b * t) / (0.67 * inputs.fy));
+      // earthquake / wind moments of the frames at this storey (they shrink going up)
+      const L = design.lateral;
+      if (L) {
+        const ratio = L.shearRatio[start - 1] ?? 1;
+        const ms = L.columnMoments.filter((m) => base.some((c) => c.id === m.id));
+        const strong = Math.max(0, ...ms.map((m) => m.strong)) * ratio;
+        const weak = Math.max(0, ...ms.map((m) => m.weak)) * ratio;
+        if (strong > 0 || weak > 0) {
+          const pm = columnSteelWithMoments(b, t, pu, strong, weak, inputs.fcu, inputs.fy);
+          asReq = Math.max(asReq, pm ?? 0.04 * b * t);
+        }
+      }
       const bars = columnBars(asReq, b, t);
       const ties = `Φ8 @ ${Math.floor(Math.min(200, 15 * bars.dia, b) / 25) * 25}`;
       // every type gets the same floor ranges so the schedule lines up

@@ -13,6 +13,8 @@ import type {
   SlabPanel,
 } from "./types";
 import { designFlatSlab, designHourdi } from "./systems";
+import { designLateral, soilClassFor } from "./lateral";
+import { columnSteelWithMoments } from "./columnPM";
 
 const GAMMA_C = 1.5;
 const GAMMA_S = 1.15;
@@ -493,7 +495,41 @@ export function standardizeColumns(columns: ColumnDesign[], maxTypes = 6) {
   });
 }
 
+/** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
 export function designStructure(layout: Layout, inputs: DesignInputs): DesignResult {
+  const r = designGravity(layout, inputs);
+  if (!layout.slabs.length) return r;
+  const lateral = designLateral(layout, r, inputs, {
+    zone: inputs.seismicZone ?? 3,
+    soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
+    windSpeed: inputs.windSpeed ?? 33,
+  });
+  const warnings = [...r.warnings];
+  // Columns for axial load + the earthquake / wind moments of the frames (ground storey).
+  const mOf = new Map(lateral.columnMoments.map((m) => [m.id, m]));
+  const columns = r.columns.map((c) => {
+    const m = mOf.get(c.id);
+    if (!m || (m.strong <= 0 && m.weak <= 0)) return c;
+    const as = columnSteelWithMoments(c.b, c.t, c.pu, m.strong, m.weak, inputs.fcu, inputs.fy);
+    if (as === null) {
+      if (!warnings.some((w) => w.startsWith("column-pm-failed"))) warnings.push("column-pm-failed");
+      return { ...c, ok: false, notes: [...c.notes, "pm"] };
+    }
+    if (as <= c.bars.area) return c;
+    return { ...c, bars: columnBars(as, c.b, c.t), notes: [...c.notes, "pm"] };
+  });
+  // one reinforcement per column type: the heaviest member decides
+  const heaviest = new Map<string, BarSet>();
+  for (const c of columns) if (!heaviest.has(c.type) || heaviest.get(c.type)!.area < c.bars.area) heaviest.set(c.type, c.bars);
+  for (const c of columns) c.bars = heaviest.get(c.type) ?? c.bars;
+  if (columns.some((c) => c.notes.includes("pm"))) warnings.push("lateral-column-moment");
+  if (lateral.needsDynamic) warnings.push("lateral-dynamic");
+  for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
+  for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
+  return { ...r, columns, lateral, warnings };
+}
+
+function designGravity(layout: Layout, inputs: DesignInputs): DesignResult {
   if (inputs.system === "hourdi") return designHourdi(layout, inputs);
   if (inputs.system === "flat") return designFlatSlab(layout, inputs);
   const warnings: string[] = [];
