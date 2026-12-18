@@ -1,0 +1,256 @@
+// Minimal ASCII DXF reader for architectural plans (AutoCAD "Save As → DXF").
+// Reads LINE, LWPOLYLINE, POLYLINE/VERTEX, ARC, CIRCLE, TEXT/MTEXT and expands
+// INSERT block references (doors, windows, furniture) with their transform.
+// Everything is converted to millimetres.
+import type { Arc, DrawingText, ParsedDrawing, Pt, Segment } from "./types";
+
+type Pair = { code: number; value: string };
+
+interface RawEntity {
+  type: string;
+  pairs: Pair[];
+}
+
+interface Transform {
+  dx: number;
+  dy: number;
+  sx: number;
+  sy: number;
+  rot: number; // radians
+}
+
+const IDENTITY: Transform = { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0 };
+
+export class DxfError extends Error {}
+
+function readPairs(text: string): Pair[] {
+  const lines = text.split(/\r?\n/);
+  const pairs: Pair[] = [];
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = parseInt(lines[i].trim(), 10);
+    if (Number.isNaN(code)) continue;
+    pairs.push({ code, value: lines[i + 1].trim() });
+  }
+  return pairs;
+}
+
+/** Splits a run of pairs into entities (each starts at a group-code 0). */
+function splitEntities(pairs: Pair[]): RawEntity[] {
+  const out: RawEntity[] = [];
+  let cur: RawEntity | null = null;
+  for (const p of pairs) {
+    if (p.code === 0) {
+      if (cur) out.push(cur);
+      cur = { type: p.value, pairs: [] };
+    } else if (cur) {
+      cur.pairs.push(p);
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function sections(pairs: Pair[]): Record<string, Pair[]> {
+  const out: Record<string, Pair[]> = {};
+  for (let i = 0; i < pairs.length; i++) {
+    if (pairs[i].code === 0 && pairs[i].value === "SECTION" && pairs[i + 1]?.code === 2) {
+      const name = pairs[i + 1].value;
+      const start = i + 2;
+      let j = start;
+      while (j < pairs.length && !(pairs[j].code === 0 && pairs[j].value === "ENDSEC")) j++;
+      out[name] = pairs.slice(start, j);
+      i = j;
+    }
+  }
+  return out;
+}
+
+const num = (e: RawEntity, code: number, def = 0) => {
+  const p = e.pairs.find((q) => q.code === code);
+  return p ? parseFloat(p.value) : def;
+};
+const str = (e: RawEntity, code: number, def = "") => e.pairs.find((q) => q.code === code)?.value ?? def;
+
+function apply(t: Transform, p: Pt): Pt {
+  const x = p.x * t.sx;
+  const y = p.y * t.sy;
+  const c = Math.cos(t.rot);
+  const s = Math.sin(t.rot);
+  return { x: x * c - y * s + t.dx, y: x * s + y * c + t.dy };
+}
+
+function compose(outer: Transform, inner: Transform): Transform {
+  // apply inner first, then outer
+  const o = apply(outer, { x: inner.dx, y: inner.dy });
+  return { dx: o.x, dy: o.y, sx: outer.sx * inner.sx, sy: outer.sy * inner.sy, rot: outer.rot + inner.rot };
+}
+
+/** $INSUNITS → mm factor. 0 = unitless. */
+const UNIT_TO_MM: Record<number, number> = { 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 };
+
+export function parseDxf(text: string): ParsedDrawing {
+  if (text.startsWith("AutoCAD Binary DXF")) {
+    throw new DxfError("binary");
+  }
+  const pairs = readPairs(text);
+  const secs = sections(pairs);
+  if (!secs.ENTITIES) throw new DxfError("no-entities");
+
+  // Header units
+  let unitScale = 1;
+  let unitSource: ParsedDrawing["unitSource"] = "guessed";
+  const header = secs.HEADER ?? [];
+  const ui = header.findIndex((p) => p.code === 9 && p.value === "$INSUNITS");
+  if (ui >= 0 && header[ui + 1]) {
+    const u = parseInt(header[ui + 1].value, 10);
+    if (UNIT_TO_MM[u]) {
+      unitScale = UNIT_TO_MM[u];
+      unitSource = "header";
+    }
+  }
+
+  // Blocks
+  const blocks = new Map<string, RawEntity[]>();
+  if (secs.BLOCKS) {
+    const ents = splitEntities(secs.BLOCKS);
+    let name: string | null = null;
+    let base: Pt = { x: 0, y: 0 };
+    let body: RawEntity[] = [];
+    for (const e of ents) {
+      if (e.type === "BLOCK") {
+        name = str(e, 2);
+        base = { x: num(e, 10), y: num(e, 20) };
+        body = [];
+      } else if (e.type === "ENDBLK") {
+        if (name) {
+          // shift so the base point is the origin
+          blocks.set(
+            name,
+            body.map((b) => ({ ...b, pairs: b.pairs, base } as RawEntity & { base: Pt })),
+          );
+        }
+        name = null;
+      } else if (name) {
+        body.push(e);
+      }
+    }
+  }
+
+  const segments: Segment[] = [];
+  const arcs: Arc[] = [];
+  const texts: DrawingText[] = [];
+  const layers = new Set<string>();
+
+  const addSeg = (t: Transform, a: Pt, b: Pt, layer: string) => {
+    segments.push({ a: apply(t, a), b: apply(t, b), layer });
+  };
+
+  function walk(entities: RawEntity[], t: Transform, depth: number, parentLayer?: string) {
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i];
+      let layer = str(e, 8, parentLayer ?? "0");
+      if (layer === "0" && parentLayer) layer = parentLayer; // block entities on layer 0 inherit
+      layers.add(layer);
+      const base = (e as RawEntity & { base?: Pt }).base ?? { x: 0, y: 0 };
+      const local = (p: Pt): Pt => ({ x: p.x - base.x, y: p.y - base.y });
+      switch (e.type) {
+        case "LINE":
+          addSeg(t, local({ x: num(e, 10), y: num(e, 20) }), local({ x: num(e, 11), y: num(e, 21) }), layer);
+          break;
+        case "LWPOLYLINE": {
+          const xs = e.pairs.filter((p) => p.code === 10).map((p) => parseFloat(p.value));
+          const ys = e.pairs.filter((p) => p.code === 20).map((p) => parseFloat(p.value));
+          const closed = (num(e, 70) & 1) === 1;
+          const pts = xs.map((x, k) => local({ x, y: ys[k] ?? 0 }));
+          for (let k = 0; k + 1 < pts.length; k++) addSeg(t, pts[k], pts[k + 1], layer);
+          if (closed && pts.length > 2) addSeg(t, pts[pts.length - 1], pts[0], layer);
+          break;
+        }
+        case "POLYLINE": {
+          const closed = (num(e, 70) & 1) === 1;
+          const pts: Pt[] = [];
+          let j = i + 1;
+          while (j < entities.length && entities[j].type === "VERTEX") {
+            pts.push(local({ x: num(entities[j], 10), y: num(entities[j], 20) }));
+            j++;
+          }
+          if (entities[j]?.type === "SEQEND") j++;
+          for (let k = 0; k + 1 < pts.length; k++) addSeg(t, pts[k], pts[k + 1], layer);
+          if (closed && pts.length > 2) addSeg(t, pts[pts.length - 1], pts[0], layer);
+          i = j - 1;
+          break;
+        }
+        case "ARC":
+        case "CIRCLE": {
+          const c = apply(t, local({ x: num(e, 10), y: num(e, 20) }));
+          const r = num(e, 40) * Math.abs(t.sx);
+          const rotDeg = (t.rot * 180) / Math.PI;
+          arcs.push({
+            c,
+            r,
+            start: e.type === "ARC" ? num(e, 50) + rotDeg : 0,
+            end: e.type === "ARC" ? num(e, 51) + rotDeg : 360,
+            layer,
+          });
+          break;
+        }
+        case "TEXT":
+        case "MTEXT": {
+          const raw = str(e, 1);
+          texts.push({
+            at: apply(t, local({ x: num(e, 10), y: num(e, 20) })),
+            text: raw.replace(/\\P/g, " ").replace(/\{\\[^;]*;|\}/g, ""),
+            height: num(e, 40) * Math.abs(t.sy),
+            layer,
+          });
+          break;
+        }
+        case "INSERT": {
+          if (depth > 4) break;
+          const block = blocks.get(str(e, 2));
+          if (!block) break;
+          const inner: Transform = {
+            dx: num(e, 10) - base.x,
+            dy: num(e, 20) - base.y,
+            sx: num(e, 41, 1),
+            sy: num(e, 42, 1),
+            rot: (num(e, 50) * Math.PI) / 180,
+          };
+          walk(block, compose(t, inner), depth + 1, layer);
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  }
+
+  walk(splitEntities(secs.ENTITIES), IDENTITY, 0);
+
+  if (segments.length === 0) throw new DxfError("empty");
+
+  // Guess units when the header does not say: typical buildings are 8–80 m.
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const s of segments) {
+    for (const p of [s.a, s.b]) {
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+    }
+  }
+  if (unitSource === "guessed") {
+    const size = Math.max(maxX - minX, maxY - minY);
+    unitScale = size < 300 ? 1000 : size < 8000 ? 10 : 1; // m, cm or mm
+  }
+
+  const k = unitScale;
+  const sc = (p: Pt): Pt => ({ x: p.x * k, y: p.y * k });
+  return {
+    segments: segments.map((s) => ({ a: sc(s.a), b: sc(s.b), layer: s.layer })),
+    arcs: arcs.map((a) => ({ ...a, c: sc(a.c), r: a.r * k })),
+    texts: texts.map((tx) => ({ ...tx, at: sc(tx.at), height: tx.height * k })),
+    layers: [...layers],
+    unitScale: k,
+    unitSource,
+    bounds: { min: { x: minX * k, y: minY * k }, max: { x: maxX * k, y: maxY * k } },
+  };
+}

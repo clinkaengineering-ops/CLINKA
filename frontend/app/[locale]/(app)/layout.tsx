@@ -9,7 +9,7 @@ import { cn } from "@/utils/cn";
 import {
   IconHome, IconUsers, IconBriefcase, IconChart, IconWallet, IconMessage, IconStar,
   IconShield, IconSettings, IconMenu, IconClose,
-  IconLogout,
+  IconLogout, IconLayers,
 } from "@/components/Icons";
 import { BrandLink } from "@/components/BrandLogo";
 import { Avatar, Button } from "@/components/UI";
@@ -31,6 +31,7 @@ const navItems = [
   { href: "/dashboard", label: "side.clientDash", icon: IconChart, section: "side.workspace" },
   { href: "/messages", label: "side.messages", icon: IconMessage, section: "side.workspace" },
   { href: "/balance", label: "side.balance", icon: IconWallet, section: "side.workspace", roles: ["ENGINEER"] as const },
+  { href: "/structural", label: "side.structural", icon: IconLayers, section: "side.workspace", roles: ["ENGINEER"] as const },
   { href: "/reviews", label: "side.reviews", icon: IconStar, section: "side.workspace" },
 
   // Operations
@@ -62,6 +63,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
         { href: "/engineers", label: "side.findEngineers", icon: IconUsers, section: "side.discover" },
         { href: "/projects", label: "side.findProjects", icon: IconBriefcase, section: "side.discover" },
         { href: "/admin", label: "side.admin", icon: IconShield, section: "side.workspace" },
+        { href: "/structural", label: "side.structural", icon: IconLayers, section: "side.workspace" },
         { href: "/settings", label: "side.settings", icon: IconSettings, section: "side.operations" },
       ];
     }

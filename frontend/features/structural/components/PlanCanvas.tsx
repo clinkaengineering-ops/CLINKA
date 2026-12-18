@@ -1,0 +1,420 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DesignResult, Layout, ParsedDrawing, Wall } from "../engine/types";
+import { columnOrientation, columnRect } from "../engine/orientation";
+import { useI18n } from "@/i18n";
+
+const TEAL = "#196481";
+const COPPER = "#c97a51";
+
+interface View {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type CanvasMode = "layout" | "slab";
+
+interface Props {
+  drawing: ParsedDrawing;
+  walls: Wall[];
+  layout: Layout;
+  design: DesignResult;
+  mode: CanvasMode;
+  showArch: boolean;
+  onToggleColumn: (xi: number, yi: number) => void;
+  onMoveGrid: (axis: "X" | "Y", index: number, pos: number) => void;
+}
+
+type Drag =
+  | { kind: "pan"; cx: number; cy: number; view: View; moved: boolean }
+  | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
+
+/** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid }: Props) {
+  const { t } = useI18n();
+  const svgRef = useRef<SVGSVGElement>(null);
+  const xs = layout.grid.x.map((g) => g.pos);
+  const ys = layout.grid.y.map((g) => g.pos);
+
+  const extent = useMemo(() => {
+    const minX = Math.min(xs[0] ?? 0, drawing.bounds.min.x);
+    const maxX = Math.max(xs[xs.length - 1] ?? 0, drawing.bounds.max.x);
+    const minY = Math.min(ys[0] ?? 0, drawing.bounds.min.y);
+    const maxY = Math.max(ys[ys.length - 1] ?? 0, drawing.bounds.max.y);
+    // Use the structural grid when the sheet has far-away clutter.
+    const gx0 = xs[0] ?? minX, gx1 = xs[xs.length - 1] ?? maxX;
+    const gy0 = ys[0] ?? minY, gy1 = ys[ys.length - 1] ?? maxY;
+    const span = Math.max(gx1 - gx0, gy1 - gy0, 1000);
+    const pad = span * 0.18 + 1500;
+    return { x: gx0 - pad, y: -(gy1 + pad), w: gx1 - gx0 + 2 * pad, h: gy1 - gy0 + 2 * pad, span };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawing]);
+
+  const [view, setView] = useState<View>(extent);
+  useEffect(() => setView(extent), [extent]);
+  const [drag, setDrag] = useState<Drag | null>(null);
+
+  // Sizes in drawing units (mm), scaled to the building.
+  const u = Math.max(extent.span / 42, 150);
+  const bubbleR = u * 1.6;
+  const textH = u * 1.2;
+  const gridExt = u * 6;
+
+  const toWorld = useCallback((clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    const ctm = svg?.getScreenCTM();
+    if (!svg || !ctm) return { x: 0, y: 0 };
+    const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+    return { x: p.x, y: -p.y };
+  }, []);
+
+  // Wheel zoom around the pointer (non-passive so the page does not scroll).
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const ctm = svg.getScreenCTM();
+      if (!ctm) return;
+      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+      const k = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+      setView((v) => {
+        const w = Math.min(Math.max(v.w * k, extent.w / 20), extent.w * 4);
+        const f = w / v.w;
+        return { x: p.x - (p.x - v.x) * f, y: p.y - (p.y - v.y) * f, w, h: v.h * f };
+      });
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, [extent]);
+
+  const zoom = (k: number) =>
+    setView((v) => {
+      const cx = v.x + v.w / 2, cy = v.y + v.h / 2;
+      return { x: cx - (v.w * k) / 2, y: cy - (v.h * k) / 2, w: v.w * k, h: v.h * k };
+    });
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    setDrag({ kind: "pan", cx: e.clientX, cy: e.clientY, view, moved: false });
+  };
+  const startGridDrag = (e: React.PointerEvent, axis: "X" | "Y", index: number) => {
+    e.stopPropagation();
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    setDrag({ kind: "grid", axis, index, pos: axis === "X" ? xs[index] : ys[index] });
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag;
+    if (!d) return;
+    if (d.kind === "pan") {
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const scale = d.view.w / rect.width;
+      const dx = (e.clientX - d.cx) * scale;
+      const dy = (e.clientY - d.cy) * scale;
+      if (Math.abs(e.clientX - d.cx) + Math.abs(e.clientY - d.cy) > 3) {
+        setView({ ...d.view, x: d.view.x - dx, y: d.view.y - dy });
+        if (!d.moved) setDrag({ ...d, moved: true });
+      }
+    } else {
+      const w = toWorld(e.clientX, e.clientY);
+      const arr = d.axis === "X" ? xs : ys;
+      const lo = (arr[d.index - 1] ?? -Infinity) + 500;
+      const hi = (arr[d.index + 1] ?? Infinity) - 500;
+      const raw = d.axis === "X" ? w.x : w.y;
+      const pos = Math.min(hi, Math.max(lo, Math.round(raw / 50) * 50));
+      setDrag({ ...d, pos });
+    }
+  };
+  const onPointerUp = () => {
+    const d = drag;
+    if (d?.kind === "grid") onMoveGrid(d.axis, d.index, d.pos);
+    setDrag(null);
+  };
+
+  // Grid positions including a line being dragged.
+  const gx = xs.map((p, i) => (drag?.kind === "grid" && drag.axis === "X" && drag.index === i ? drag.pos : p));
+  const gy = ys.map((p, i) => (drag?.kind === "grid" && drag.axis === "Y" && drag.index === i ? drag.pos : p));
+  const X0 = gx[0], X1 = gx[gx.length - 1], Y0 = gy[0], Y1 = gy[gy.length - 1];
+
+  const colDesign = new Map(design.columns.map((c) => [c.id, c]));
+  const beamDesign = new Map(design.beams.map((b) => [b.id, b]));
+  const slabDesign = new Map(design.slabs.map((s) => [s.id, s]));
+  const hasCol = new Set(layout.columns.map((c) => `${c.xi},${c.yi}`));
+  const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
+
+  return (
+    <div className="relative h-full w-full">
+      <svg
+        ref={svgRef}
+        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+        className="h-full w-full touch-none select-none bg-[#f7fafb] dark:bg-slate-950"
+        style={{ cursor: drag?.kind === "pan" && drag.moved ? "grabbing" : "grab" }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        role="img"
+        aria-label={t("st.step.result")}
+      >
+        {/* architectural reference */}
+        {showArch && (
+          <g className="stroke-slate-300 dark:stroke-slate-700" strokeWidth={u * 0.12} fill="none">
+            {drawing.segments.map((s, i) => (
+              <line key={i} x1={s.a.x} y1={-s.a.y} x2={s.b.x} y2={-s.b.y} />
+            ))}
+          </g>
+        )}
+
+        {/* walls (detected) */}
+        <g className="fill-slate-300/70 dark:fill-slate-700/70">
+          {walls.map((w, i) =>
+            w.orientation === "H" ? (
+              <rect key={i} x={Math.min(w.a.x, w.b.x)} y={-w.a.y - w.thickness / 2} width={Math.abs(w.b.x - w.a.x)} height={w.thickness} />
+            ) : (
+              <rect key={i} x={w.a.x - w.thickness / 2} y={-Math.max(w.a.y, w.b.y)} width={w.thickness} height={Math.abs(w.b.y - w.a.y)} />
+            ),
+          )}
+        </g>
+
+        {/* slab panels */}
+        {layout.slabs.map((p) => {
+          const x0 = gx[p.xi], x1 = gx[p.xi + 1], y0 = gy[p.yi], y1 = gy[p.yi + 1];
+          return (
+            <rect
+              key={p.id}
+              x={x0}
+              y={-y1}
+              width={x1 - x0}
+              height={y1 - y0}
+              fill={mode === "slab" ? "rgba(25,100,129,0.07)" : "rgba(25,100,129,0.035)"}
+            />
+          );
+        })}
+
+        {/* grid */}
+        <g stroke={COPPER} strokeWidth={u * 0.1} strokeDasharray={`${u * 1.5} ${u * 0.6} ${u * 0.3} ${u * 0.6}`}>
+          {gx.map((x, i) => (
+            <line key={`gx${i}`} x1={x} y1={-(Y1 + gridExt)} x2={x} y2={-(Y0 - gridExt)} />
+          ))}
+          {gy.map((y, j) => (
+            <line key={`gy${j}`} x1={X0 - gridExt} y1={-y} x2={X1 + gridExt} y2={-y} />
+          ))}
+        </g>
+        {/* grid spacing */}
+        <g className="fill-slate-500 dark:fill-slate-400" fontSize={textH * 0.75} textAnchor="middle">
+          {gx.slice(1).map((x, i) => (
+            <text key={`dx${i}`} x={(gx[i] + x) / 2} y={-(Y1 + gridExt * 0.55)}>
+              {((x - gx[i]) / 1000).toFixed(2)}
+            </text>
+          ))}
+          {gy.slice(1).map((y, j) => (
+            <text
+              key={`dy${j}`}
+              x={X0 - gridExt * 0.55}
+              y={-(gy[j] + y) / 2}
+              transform={`rotate(-90 ${X0 - gridExt * 0.55} ${-(gy[j] + y) / 2})`}
+            >
+              {((y - gy[j]) / 1000).toFixed(2)}
+            </text>
+          ))}
+        </g>
+
+        {/* beams */}
+        {mode === "layout" &&
+          layout.beams.map((bm) => {
+            const d = beamDesign.get(bm.id);
+            const hw = (d?.b ?? 250) / 2;
+            const ax = bm.axis === "X" ? gx[bm.from] : gx[bm.line];
+            const bx = bm.axis === "X" ? gx[bm.to] : gx[bm.line];
+            const ay = bm.axis === "X" ? gy[bm.line] : gy[bm.from];
+            const by = bm.axis === "X" ? gy[bm.line] : gy[bm.to];
+            const label = d ? `${d.type} ${d.b}×${d.h}` : bm.id;
+            const failed = d && !d.ok;
+            return (
+              <g key={bm.id}>
+                <title>{d ? `${d.type}: ${d.b}×${d.h} — ${t("st.col.bottom")} ${d.bottom.label} / ${t("st.col.top")} ${d.top.label} / ${d.stirrups}` : bm.id}</title>
+                {bm.axis === "X" ? (
+                  <rect x={ax} y={-ay - hw} width={bx - ax} height={2 * hw} fill={failed ? "rgba(225,29,72,.35)" : "rgba(25,100,129,.28)"} stroke={TEAL} strokeWidth={u * 0.08} />
+                ) : (
+                  <rect x={ax - hw} y={-by} width={2 * hw} height={by - ay} fill={failed ? "rgba(225,29,72,.35)" : "rgba(25,100,129,.28)"} stroke={TEAL} strokeWidth={u * 0.08} />
+                )}
+                {bm.axis === "X" ? (
+                  <text x={(ax + bx) / 2} y={-ay - hw - u * 0.5} fontSize={textH * 0.7} textAnchor="middle" className="fill-slate-700 dark:fill-slate-300">
+                    {label}
+                  </text>
+                ) : (
+                  <text
+                    x={ax - hw - u * 0.5}
+                    y={-(ay + by) / 2}
+                    fontSize={textH * 0.7}
+                    textAnchor="middle"
+                    transform={`rotate(-90 ${ax - hw - u * 0.5} ${-(ay + by) / 2})`}
+                    className="fill-slate-700 dark:fill-slate-300"
+                  >
+                    {label}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+
+        {/* slab reinforcement */}
+        {mode === "slab" &&
+          layout.slabs.map((p) => {
+            const s = slabDesign.get(p.id);
+            if (!s) return null;
+            const x0 = gx[p.xi], x1 = gx[p.xi + 1], y0 = gy[p.yi], y1 = gy[p.yi + 1];
+            const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            const shortIsX = x1 - x0 <= y1 - y0;
+            const labX = shortIsX ? s.bottomShort.label : s.bottomLong.label;
+            const labY = shortIsX ? s.bottomLong.label : s.bottomShort.label;
+            const m = u * 1.2;
+            const fs = Math.min(textH * 0.8, (Math.min(x1 - x0, y1 - y0) / 9));
+            return (
+              <g key={p.id}>
+                {/* bottom bars along X and Y with hooks */}
+                <path d={`M${x0 + m} ${-cy + u * 0.6} v${-u * 0.6} H${x1 - m} v${u * 0.6}`} fill="none" stroke={TEAL} strokeWidth={u * 0.14} className="dark:stroke-[#7cc4de]" />
+                <text x={cx} y={-cy - u * 0.5} fontSize={fs} textAnchor="middle" fill={TEAL} fontWeight={600} className="dark:fill-[#7cc4de]">
+                  {labX}
+                </text>
+                <path d={`M${cx + u * 0.6} ${-(y0 + m)} h${-u * 0.6} V${-(y1 - m)} h${u * 0.6}`} fill="none" stroke={TEAL} strokeWidth={u * 0.14} className="dark:stroke-[#7cc4de]" />
+                <text
+                  x={cx - u * 0.8}
+                  y={-(cy + (y1 - y0) * 0.22)}
+                  fontSize={fs}
+                  textAnchor="middle"
+                  fill={TEAL}
+                  fontWeight={600}
+                  className="dark:fill-[#7cc4de]"
+                  transform={`rotate(-90 ${cx - u * 0.8} ${-(cy + (y1 - y0) * 0.22)})`}
+                >
+                  {labY}
+                </text>
+                {/* panel tag */}
+                <text x={x0 + (x1 - x0) * 0.25} y={-(cy - (y1 - y0) * 0.25)} fontSize={fs * 0.9} textAnchor="middle" className="fill-slate-500 dark:fill-slate-400">
+                  {p.id} · {s.thickness} {t("st.unit.mm")}
+                </text>
+                {/* top bars across continuous edges */}
+                {p.cont.right && (
+                  <g>
+                    <line x1={x1 - (x1 - x0) * 0.25} y1={-(cy + (y1 - y0) * 0.3)} x2={x1} y2={-(cy + (y1 - y0) * 0.3)} stroke={COPPER} strokeWidth={u * 0.14} strokeDasharray={`${u} ${u * 0.4}`} />
+                    <text x={x1 - (x1 - x0) * 0.13} y={-(cy + (y1 - y0) * 0.3) - u * 0.4} fontSize={fs * 0.8} textAnchor="middle" fill={COPPER}>
+                      {s.top.label}
+                    </text>
+                  </g>
+                )}
+                {p.cont.top && (
+                  <g>
+                    <line x1={cx + (x1 - x0) * 0.3} y1={-(y1 - (y1 - y0) * 0.25)} x2={cx + (x1 - x0) * 0.3} y2={-y1} stroke={COPPER} strokeWidth={u * 0.14} strokeDasharray={`${u} ${u * 0.4}`} />
+                    <text
+                      x={cx + (x1 - x0) * 0.3 - u * 0.5}
+                      y={-(y1 - (y1 - y0) * 0.13)}
+                      fontSize={fs * 0.8}
+                      textAnchor="middle"
+                      fill={COPPER}
+                      transform={`rotate(-90 ${cx + (x1 - x0) * 0.3 - u * 0.5} ${-(y1 - (y1 - y0) * 0.13)})`}
+                    >
+                      {s.top.label}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+
+        {/* intersections: click to add/remove a column */}
+        {mode === "layout" &&
+          gx.map((x, i) =>
+            gy.map((y, j) => {
+              const touches = cellIn(i - 1, j - 1) || cellIn(i, j - 1) || cellIn(i - 1, j) || cellIn(i, j);
+              if (!touches || hasCol.has(`${i},${j}`)) return null;
+              return (
+                <circle
+                  key={`ix${i},${j}`}
+                  cx={x}
+                  cy={-y}
+                  r={u * 1.1}
+                  className="fill-transparent stroke-slate-400/60 hover:fill-[rgba(201,122,81,0.25)] cursor-pointer"
+                  strokeWidth={u * 0.08}
+                  strokeDasharray={`${u * 0.3} ${u * 0.3}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => onToggleColumn(i, j)}
+                />
+              );
+            }),
+          )}
+
+        {/* columns */}
+        {layout.columns.map((c) => {
+          const d = colDesign.get(c.id);
+          if (!d) return null;
+          const at = { ...c, at: { x: gx[c.xi], y: gy[c.yi] } };
+          const r = columnRect(at, d.b, d.t, columnOrientation(c, walls));
+          return (
+            <g
+              key={c.id}
+              className={mode === "layout" ? "cursor-pointer" : undefined}
+              onPointerDown={(e) => mode === "layout" && e.stopPropagation()}
+              onClick={() => mode === "layout" && onToggleColumn(c.xi, c.yi)}
+            >
+              <title>{`${d.type}: ${d.b}×${d.t} — ${d.bars.label}, ${d.ties} — Pu ${Math.round(d.pu)} kN`}</title>
+              <rect
+                x={r.minX}
+                y={-r.maxY}
+                width={r.maxX - r.minX}
+                height={r.maxY - r.minY}
+                fill={c.inRoom ? COPPER : "#0f3d50"}
+                className={c.inRoom ? undefined : "dark:fill-[#5fb3d1]"}
+              />
+              <text x={r.maxX + u * 0.4} y={-r.maxY - u * 0.3} fontSize={textH * 0.75} className="fill-slate-800 dark:fill-slate-200" fontWeight={700}>
+                {d.type}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* grid bubbles (draggable) */}
+        {gx.map((x, i) => (
+          <g key={`bx${i}`} className="cursor-ew-resize" onPointerDown={(e) => startGridDrag(e, "X", i)}>
+            <circle cx={x} cy={-(Y1 + gridExt + bubbleR)} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
+            <text x={x} y={-(Y1 + gridExt + bubbleR)} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
+              {layout.grid.x[i]?.id}
+            </text>
+          </g>
+        ))}
+        {gy.map((y, j) => (
+          <g key={`by${j}`} className="cursor-ns-resize" onPointerDown={(e) => startGridDrag(e, "Y", j)}>
+            <circle cx={X0 - gridExt - bubbleR} cy={-y} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
+            <text x={X0 - gridExt - bubbleR} y={-y} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
+              {layout.grid.y[j]?.id}
+            </text>
+          </g>
+        ))}
+      </svg>
+
+      <div className="absolute bottom-3 end-3 flex flex-col gap-1">
+        {[
+          { k: "+", label: t("st.edit.zoomIn"), f: () => zoom(1 / 1.3) },
+          { k: "−", label: t("st.edit.zoomOut"), f: () => zoom(1.3) },
+          { k: "⤢", label: t("st.edit.fit"), f: () => setView(extent) },
+        ].map((b) => (
+          <button
+            key={b.k}
+            type="button"
+            title={b.label}
+            aria-label={b.label}
+            onClick={b.f}
+            className="h-9 w-9 rounded-lg border border-slate-200 bg-white/90 text-lg font-semibold text-slate-700 shadow-sm hover:bg-white dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200"
+          >
+            {b.k}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

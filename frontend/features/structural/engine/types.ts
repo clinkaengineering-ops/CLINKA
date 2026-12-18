@@ -1,0 +1,176 @@
+// Shared types for the structural assistant engine. All lengths are in
+// millimetres, forces in kN, moments in kN·m, stresses in N/mm² (MPa).
+
+export interface Pt {
+  x: number;
+  y: number;
+}
+
+export interface Segment {
+  a: Pt;
+  b: Pt;
+  layer: string;
+}
+
+export interface Arc {
+  c: Pt;
+  r: number;
+  /** degrees */
+  start: number;
+  end: number;
+  layer: string;
+}
+
+export interface DrawingText {
+  at: Pt;
+  text: string;
+  height: number;
+  layer: string;
+}
+
+export interface ParsedDrawing {
+  segments: Segment[];
+  arcs: Arc[];
+  texts: DrawingText[];
+  layers: string[];
+  /** how drawing units were converted to mm */
+  unitScale: number;
+  unitSource: "header" | "guessed";
+  bounds: { min: Pt; max: Pt };
+}
+
+/** A wall found from two parallel lines: centreline + thickness. */
+export interface Wall {
+  a: Pt;
+  b: Pt;
+  thickness: number;
+  orientation: "H" | "V";
+}
+
+export interface DesignInputs {
+  buildingType: "villa" | "residential" | "office" | "hospital" | "factory";
+  floors: number;
+  floorHeight: number; // mm
+  fcu: number; // MPa
+  fy: number; // MPa
+  liveLoad: number; // kN/m²
+  floorCover: number; // kN/m² (finishes)
+  wallUnitWeight: number; // kN/m³
+  cover: number; // mm, clear cover to slab bars
+  maxSpan: number; // mm, preferred max distance between columns
+  minSpan: number; // mm
+}
+
+export interface GridLine {
+  id: string; // "A", "B", … for X lines and "1", "2", … for Y lines
+  axis: "X" | "Y"; // X line = vertical line at x; Y line = horizontal line at y
+  pos: number;
+}
+
+export interface Column {
+  id: string;
+  xi: number; // index into X grid lines
+  yi: number; // index into Y grid lines
+  at: Pt;
+  /** column placed away from walls (needs architect review) */
+  inRoom: boolean;
+  /** set by the engineer */
+  manual?: boolean;
+}
+
+export interface Beam {
+  id: string;
+  a: Pt;
+  b: Pt;
+  axis: "X" | "Y"; // runs along X direction (horizontal) or Y (vertical)
+  line: number; // grid line index it sits on
+  from: number; // index along the perpendicular grid
+  to: number;
+  length: number;
+  /** a wall sits on this beam */
+  carriesWall: boolean;
+  wallThickness: number;
+  contStart: boolean;
+  contEnd: boolean;
+}
+
+export interface SlabPanel {
+  id: string;
+  xi: number; // left X grid index
+  yi: number; // bottom Y grid index
+  min: Pt;
+  max: Pt;
+  /** neighbours exist on each side (continuity) */
+  cont: { left: boolean; right: boolean; bottom: boolean; top: boolean };
+}
+
+export interface Layout {
+  grid: { x: GridLine[]; y: GridLine[] };
+  /** inside[xi][yi]: is grid cell (xi, yi) part of the building */
+  inside: boolean[][];
+  columns: Column[];
+  beams: Beam[];
+  slabs: SlabPanel[];
+  warnings: string[];
+}
+
+export interface BarSet {
+  count: number;
+  dia: number;
+  label: string; // e.g. "5Φ10/m'" or "3Φ16"
+  area: number; // mm² provided
+}
+
+export interface SlabDesign {
+  id: string;
+  la: number; // short span mm
+  lb: number; // long span mm
+  type: "two-way" | "one-way";
+  thickness: number;
+  wu: number; // kN/m²
+  /** bottom steel along short span / long span, top steel over supports */
+  bottomShort: BarSet;
+  bottomLong: BarSet;
+  top: BarSet;
+  ok: boolean;
+  notes: string[];
+}
+
+export interface BeamDesign {
+  id: string;
+  type: string; // B1, B2 … after grouping
+  b: number;
+  h: number;
+  length: number;
+  wu: number; // kN/m
+  mPos: number;
+  mNeg: number;
+  vu: number;
+  bottom: BarSet;
+  top: BarSet;
+  stirrups: string;
+  ok: boolean;
+  notes: string[];
+}
+
+export interface ColumnDesign {
+  id: string;
+  type: string; // C1, C2 …
+  b: number;
+  t: number;
+  pu: number; // kN (total, all floors)
+  tribArea: number; // m² per floor
+  bars: BarSet;
+  ties: string;
+  ok: boolean;
+  notes: string[];
+}
+
+export interface DesignResult {
+  slabThickness: number; // uniform thickness used for the floor
+  slabs: SlabDesign[];
+  beams: BeamDesign[];
+  columns: ColumnDesign[];
+  quantities: { concrete: number; steel: number }; // m³ and tonnes, one typical floor
+  warnings: string[];
+}

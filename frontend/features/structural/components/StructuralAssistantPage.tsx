@@ -1,0 +1,590 @@
+"use client";
+
+import { useMemo, useRef, useState } from "react";
+import { Button, Card } from "@/components/UI";
+import { IconUpload, IconLayers, IconFile } from "@/components/Icons";
+import { useI18n } from "@/i18n";
+import { cn } from "@/utils/cn";
+import { parseDxf, DxfError } from "../engine/dxfParser";
+import { detectDoors, detectWalls, type Door } from "../engine/walls";
+import { proposeLayout } from "../engine/layout";
+import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
+import { exportStructuralDxf } from "../engine/dxfExport";
+import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
+import { sampleVillaDxf } from "../engine/sampleVilla";
+import type { DesignInputs, Layout, ParsedDrawing, Wall } from "../engine/types";
+import { PlanCanvas, type CanvasMode } from "./PlanCanvas";
+
+type Stage = "upload" | "inputs" | "result";
+
+interface Loaded {
+  name: string;
+  drawing: ParsedDrawing;
+  walls: Wall[];
+  doors: Door[];
+}
+
+interface Edits {
+  gridX?: number[];
+  gridY?: number[];
+  columns: Record<string, boolean>;
+}
+
+const UNIT_NAMES: Record<number, string> = { 1: "mm", 10: "cm", 1000: "m", 25.4: "in", 304.8: "ft" };
+const TYPES: DesignInputs["buildingType"][] = ["villa", "residential", "office", "hospital", "factory"];
+
+function download(name: string, content: string, mime: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function StructuralAssistantPage() {
+  const { t } = useI18n();
+  const [stage, setStage] = useState<Stage>("upload");
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [inputs, setInputs] = useState<DesignInputs>({ ...DEFAULT_INPUTS, ...PRESETS.villa, buildingType: "villa" });
+  const [edits, setEdits] = useState<Edits>({ columns: {} });
+  const [mode, setMode] = useState<CanvasMode>("layout");
+  const [showArch, setShowArch] = useState(true);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const load = (name: string, text: string) => {
+    try {
+      const drawing = parseDxf(text);
+      const walls = detectWalls(drawing);
+      if (walls.length < 3) {
+        setError(t("st.err.noWalls"));
+        return;
+      }
+      setLoaded({ name, drawing, walls, doors: detectDoors(drawing) });
+      setEdits({ columns: {} });
+      setError(null);
+      setStage("inputs");
+    } catch (e) {
+      if (e instanceof DxfError) {
+        setError(t(e.message === "binary" ? "st.err.binary" : "st.err.empty"));
+      } else {
+        setError(t("st.err.empty"));
+      }
+    }
+  };
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    if (ext === "dwg") return setError(t("st.err.dwg"));
+    if (ext !== "dxf") return setError(t("st.err.soon"));
+    setBusy(true);
+    try {
+      load(file.name, await file.text());
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Automatic proposal, then the engineer's edits applied on top of it.
+  const auto = useMemo<Layout | null>(
+    () => (loaded && stage === "result" ? proposeLayout(loaded.walls, loaded.doors, inputs) : null),
+    [loaded, inputs, stage],
+  );
+  const layout = useMemo<Layout | null>(() => {
+    if (!loaded || !auto) return null;
+    const edited = edits.gridX || edits.gridY || Object.keys(edits.columns).length > 0;
+    if (!edited) return auto;
+    return proposeLayout(loaded.walls, loaded.doors, inputs, {
+      gridX: edits.gridX ?? auto.grid.x.map((g) => g.pos),
+      gridY: edits.gridY ?? auto.grid.y.map((g) => g.pos),
+      columnOverrides: edits.columns,
+    });
+  }, [loaded, auto, edits, inputs]);
+  const design = useMemo(() => (layout && layout.slabs.length ? designStructure(layout, inputs) : null), [layout, inputs]);
+  const isEdited = !!(edits.gridX || edits.gridY || Object.keys(edits.columns).length);
+
+  const run = () => {
+    if (!loaded) return;
+    const test = proposeLayout(loaded.walls, loaded.doors, inputs);
+    if (test.warnings.includes("no-grid") || test.slabs.length === 0) {
+      setError(t("st.err.noGrid"));
+      return;
+    }
+    setError(null);
+    setEdits({ columns: {} });
+    setStage("result");
+  };
+
+  const toggleColumn = (xi: number, yi: number) => {
+    if (!layout) return;
+    const present = layout.columns.some((c) => c.xi === xi && c.yi === yi);
+    setEdits((e) => ({ ...e, columns: { ...e.columns, [`${xi},${yi}`]: !present } }));
+  };
+  const moveGrid = (axis: "X" | "Y", index: number, pos: number) => {
+    if (!layout) return;
+    setEdits((e) => {
+      const base = (axis === "X" ? e.gridX : e.gridY) ?? (axis === "X" ? layout.grid.x : layout.grid.y).map((g) => g.pos);
+      const next = [...base];
+      next[index] = pos;
+      return axis === "X" ? { ...e, gridX: next } : { ...e, gridY: next };
+    });
+  };
+
+  const warnings = useMemo(() => {
+    if (!layout || !design) return [];
+    return [...layout.warnings, ...design.warnings].map((w) => {
+      const [k, id] = w.split(":");
+      return t(`st.warn.${k}`, { id: id ?? "" });
+    });
+  }, [layout, design, t]);
+
+  const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
+  const set = <K extends keyof DesignInputs>(k: K, v: DesignInputs[K]) => setInputs((s) => ({ ...s, [k]: v }));
+
+  const steps: { id: Stage; label: string }[] = [
+    { id: "upload", label: t("st.step.upload") },
+    { id: "inputs", label: t("st.step.inputs") },
+    { id: "result", label: t("st.step.result") },
+  ];
+  const stageIndex = steps.findIndex((s) => s.id === stage);
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-5">
+      {/* header */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-3xl font-bold tracking-tight">{t("st.title")}</h1>
+            <span className="rounded-full bg-[#c97a51]/15 px-2.5 py-0.5 text-xs font-semibold text-[#a85f3a] dark:text-[#e3a07c]">
+              {t("st.badge")}
+            </span>
+          </div>
+          <p className="mt-1 max-w-2xl text-sm text-slate-500 dark:text-slate-400">{t("st.subtitle")}</p>
+        </div>
+        <ol className="flex items-center gap-2 text-sm">
+          {steps.map((s, i) => (
+            <li key={s.id} className="flex items-center gap-2">
+              <span
+                className={cn(
+                  "flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold",
+                  i < stageIndex && "bg-emerald-500 text-white",
+                  i === stageIndex && "bg-[#c97a51] text-white",
+                  i > stageIndex && "bg-slate-200 text-slate-500 dark:bg-slate-800",
+                )}
+              >
+                {i < stageIndex ? "✓" : i + 1}
+              </span>
+              <span className={cn(i === stageIndex ? "font-semibold" : "text-slate-500")}>{s.label}</span>
+              {i < steps.length - 1 && <span className="mx-1 h-px w-6 bg-slate-300 dark:bg-slate-700" />}
+            </li>
+          ))}
+        </ol>
+      </div>
+
+      <div className="rounded-xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+        ⚠️ {t("st.disclaimer")}
+      </div>
+
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {/* 1. upload */}
+      {stage === "upload" && (
+        <div className="grid gap-5 lg:grid-cols-3">
+          <Card
+            className={cn(
+              "flex flex-col items-center justify-center gap-4 border-2 border-dashed p-10 text-center lg:col-span-2",
+              dragOver && "border-[#c97a51] bg-[#c97a51]/5",
+            )}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              void onFile(e.dataTransfer.files[0]);
+            }}
+          >
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-teal/10 text-brand-teal dark:text-electric-300">
+              <IconUpload width={30} height={30} />
+            </div>
+            <div>
+              <h2 className="text-xl font-bold">{t("st.upload.title")}</h2>
+              <p className="mt-1 text-sm text-slate-500">{t("st.upload.hint")}</p>
+            </div>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".dxf,.dwg,.ifc,.rvt,.pdf"
+              className="hidden"
+              onChange={(e) => {
+                void onFile(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button size="lg" onClick={() => fileRef.current?.click()} disabled={busy} icon={<IconFile width={18} height={18} />}>
+                {busy ? t("st.upload.reading") : t("st.upload.choose")}
+              </Button>
+              <Button size="lg" variant="outline" onClick={() => load("sample-villa.dxf", sampleVillaDxf())} icon={<IconLayers width={18} height={18} />}>
+                {t("st.upload.sample")}
+              </Button>
+            </div>
+            <p className="text-xs text-slate-400">{t("st.upload.drop")}</p>
+          </Card>
+
+          <div className="space-y-5">
+            <Card className="p-5">
+              <ul className="space-y-2.5 text-sm">
+                {[
+                  { k: "st.fmt.dxf", ok: true },
+                  { k: "st.fmt.dwg", ok: true },
+                  { k: "st.fmt.revit", ok: false },
+                  { k: "st.fmt.pdf", ok: false },
+                ].map((f) => (
+                  <li key={f.k} className="flex items-start gap-2">
+                    <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", f.ok ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600")} />
+                    <span className={f.ok ? "" : "text-slate-400"}>{t(f.k)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+            <Card className="p-5">
+              <h3 className="font-semibold">{t("st.tips.title")}</h3>
+              <ul className="mt-2 list-disc space-y-1.5 ps-5 text-sm text-slate-600 dark:text-slate-400">
+                <li>{t("st.tips.1")}</li>
+                <li>{t("st.tips.2")}</li>
+                <li>{t("st.tips.3")}</li>
+              </ul>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* 2. design inputs */}
+      {stage === "inputs" && loaded && (
+        <Card className="p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold">{t("st.in.title")}</h2>
+              <p className="text-sm text-slate-500">{t("st.in.subtitle")}</p>
+            </div>
+            <p className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300" dir="auto">
+              {loaded.name} —{" "}
+              {t("st.read.summary", {
+                walls: loaded.walls.length,
+                doors: loaded.doors.length,
+                unit: UNIT_NAMES[loaded.drawing.unitScale] ?? `×${loaded.drawing.unitScale}`,
+              })}{" "}
+              {loaded.drawing.unitSource === "guessed" && t("st.read.guessed")}
+            </p>
+          </div>
+
+          <div className="mt-5">
+            <p className="mb-2 text-sm font-medium">{t("st.in.type")}</p>
+            <div className="flex flex-wrap gap-2">
+              {TYPES.map((ty) => (
+                <button
+                  key={ty}
+                  type="button"
+                  onClick={() => setInputs((s) => ({ ...s, ...DEFAULT_INPUTS, ...PRESETS[ty], buildingType: ty }))}
+                  className={cn(
+                    "rounded-full border px-4 py-2 text-sm transition",
+                    inputs.buildingType === ty
+                      ? "border-[#c97a51] bg-[#c97a51] text-white"
+                      : "border-slate-200 hover:border-[#c97a51]/60 dark:border-slate-700",
+                  )}
+                >
+                  {t(`st.type.${ty}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <NumField label={t("st.in.floors")} value={inputs.floors} step={1} min={1} max={40} onChange={(v) => set("floors", Math.round(v))} />
+            <NumField label={t("st.in.floorHeight")} value={inputs.floorHeight / 1000} step={0.1} min={2.5} max={12} onChange={(v) => set("floorHeight", v * 1000)} />
+            <NumField label={t("st.in.live")} value={inputs.liveLoad} step={0.5} min={1} max={20} onChange={(v) => set("liveLoad", v)} />
+            <NumField label={t("st.in.cover")} value={inputs.floorCover} step={0.25} min={0.5} max={6} onChange={(v) => set("floorCover", v)} />
+            <SelectField label={t("st.in.fcu")} value={inputs.fcu} options={[20, 25, 30, 35, 40]} onChange={(v) => set("fcu", v)} />
+            <SelectField label={t("st.in.fy")} value={inputs.fy} options={[240, 360, 400]} onChange={(v) => set("fy", v)} />
+            <NumField label={t("st.in.wall")} value={inputs.wallUnitWeight} step={1} min={8} max={22} onChange={(v) => set("wallUnitWeight", v)} />
+            <NumField label={t("st.in.maxSpan")} value={inputs.maxSpan / 1000} step={0.25} min={3} max={12} onChange={(v) => set("maxSpan", v * 1000)} />
+          </div>
+
+          <div className="mt-6 flex flex-wrap justify-between gap-2">
+            <Button variant="ghost" onClick={() => setStage("upload")}>
+              {t("st.back")}
+            </Button>
+            <Button size="lg" onClick={run}>
+              {t("st.in.run")}
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {/* 3. result */}
+      {stage === "result" && loaded && layout && design && (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <Stat label={t("st.res.slabT")} value={`${design.slabThickness}`} unit={t("st.unit.mm")} />
+            <Stat label={t("st.res.columns")} value={String(design.columns.length)} />
+            <Stat label={t("st.res.beams")} value={String(design.beams.length)} />
+            <Stat label={t("st.res.slabs")} value={String(design.slabs.length)} />
+            <Stat label={t("st.res.concrete")} value={String(design.quantities.concrete)} unit={t("st.unit.m3")} />
+            <Stat label={t("st.res.steel")} value={String(design.quantities.steel)} unit={t("st.unit.t")} />
+          </div>
+
+          <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 p-3 dark:border-slate-800">
+              <div className="flex rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                {(["layout", "slab"] as CanvasMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMode(m)}
+                    className={cn(
+                      "rounded-md px-3 py-1.5 text-sm font-medium transition",
+                      mode === m ? "bg-white shadow-sm dark:bg-slate-900" : "text-slate-500",
+                    )}
+                  >
+                    {t(`st.view.${m}`)}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
+                  <input type="checkbox" checked={showArch} onChange={(e) => setShowArch(e.target.checked)} />
+                  {t("st.view.arch")}
+                </label>
+                {isEdited && (
+                  <Button size="sm" variant="ghost" onClick={() => setEdits({ columns: {} })}>
+                    {t("st.edit.reset")}
+                  </Button>
+                )}
+                <Button size="sm" variant="secondary" onClick={() => setStage("inputs")}>
+                  {t("st.editInputs")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => download(`${baseName}-schedules.csv`, schedulesCsv(design, (k) => t(k)), "text/csv;charset=utf-8")}
+                >
+                  {t("st.dl.csv")}
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    download(
+                      `${baseName}-structural.dxf`,
+                      exportStructuralDxf(loaded.drawing, loaded.walls, layout, design, `CLINKA - ${baseName}`),
+                      "application/dxf",
+                    )
+                  }
+                >
+                  {t("st.dl.dxf")}
+                </Button>
+              </div>
+            </div>
+            <div className="h-[62vh] min-h-[420px]">
+              <PlanCanvas
+                drawing={loaded.drawing}
+                walls={loaded.walls}
+                layout={layout}
+                design={design}
+                mode={mode}
+                showArch={showArch}
+                onToggleColumn={toggleColumn}
+                onMoveGrid={moveGrid}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 text-xs text-slate-500 dark:border-slate-800">
+              <span>{mode === "layout" ? t("st.edit.hint") : ""}</span>
+              <span className="flex flex-wrap gap-3">
+                {mode === "layout" ? (
+                  <>
+                    <Legend color="#0f3d50" label={t("st.legend.columns")} />
+                    <Legend color="rgba(25,100,129,.45)" label={t("st.legend.beams")} />
+                    <Legend color="#c97a51" label={t("st.legend.grid")} line />
+                    <Legend color="#cbd5e1" label={t("st.legend.walls")} />
+                  </>
+                ) : (
+                  <>
+                    <Legend color="#196481" label={t("st.legend.bottom")} line />
+                    <Legend color="#c97a51" label={t("st.legend.top")} line />
+                  </>
+                )}
+              </span>
+            </div>
+          </Card>
+
+          {warnings.length > 0 && (
+            <Card className="p-5">
+              <h3 className="font-semibold">{t("st.warn.title")}</h3>
+              <ul className="mt-2 list-disc space-y-1 ps-5 text-sm text-amber-700 dark:text-amber-300">
+                {warnings.map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
+          <div className="grid gap-5 xl:grid-cols-2">
+            <Card className="overflow-x-auto p-5">
+              <h3 className="mb-3 font-semibold">{t("st.sch.columns")}</h3>
+              <Table
+                head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.load"), t("st.col.bars"), t("st.col.ties")]}
+                rows={columnSchedule(design).map((c) => [c.type, `${c.b}×${c.t}`, c.count, Math.round(c.maxPu), c.bars.label, c.ties])}
+              />
+            </Card>
+            <Card className="overflow-x-auto p-5">
+              <h3 className="mb-3 font-semibold">{t("st.sch.beams")}</h3>
+              <Table
+                head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.span"), t("st.col.bottom"), t("st.col.top"), t("st.col.stirrups")]}
+                rows={beamSchedule(design).map((b) => [
+                  b.ok ? b.type : `${b.type} ⚠`,
+                  `${b.b}×${b.h}`,
+                  b.count,
+                  (b.maxLength / 1000).toFixed(2),
+                  b.bottom.label,
+                  b.top.label,
+                  b.stirrups,
+                ])}
+              />
+            </Card>
+            <Card className="overflow-x-auto p-5 xl:col-span-2">
+              <h3 className="mb-3 font-semibold">
+                {t("st.sch.slabs")} — t = {design.slabThickness} {t("st.unit.mm")}
+              </h3>
+              <Table
+                head={[t("st.col.panel"), t("st.col.dims"), t("st.col.kind"), t("st.col.short"), t("st.col.long"), t("st.col.top")]}
+                rows={design.slabs.map((s) => [
+                  s.id,
+                  `${(s.la / 1000).toFixed(2)} × ${(s.lb / 1000).toFixed(2)}`,
+                  t(`st.slab.${s.type}`),
+                  s.bottomShort.label,
+                  s.bottomLong.label,
+                  s.top.label,
+                ])}
+              />
+            </Card>
+          </div>
+
+          <div className="flex justify-between">
+            <Button variant="ghost" onClick={() => { setStage("upload"); setLoaded(null); }}>
+              {t("st.newFile")}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function NumField({
+  label, value, onChange, step, min, max,
+}: { label: string; value: number; onChange: (v: number) => void; step: number; min: number; max: number }) {
+  const [text, setText] = useState(String(value));
+  const [last, setLast] = useState(value);
+  if (value !== last) {
+    setLast(value);
+    setText(String(value));
+  }
+  return (
+    <label className="block">
+      <span className="mb-1 block text-sm text-slate-600 dark:text-slate-300">{label}</span>
+      <input
+        type="number"
+        inputMode="decimal"
+        dir="ltr"
+        value={text}
+        step={step}
+        min={min}
+        max={max}
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = Number(e.target.value);
+          if (e.target.value !== "" && Number.isFinite(v) && v >= min && v <= max) onChange(v);
+        }}
+        className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-brand-teal dark:border-slate-700 dark:bg-slate-900"
+      />
+    </label>
+  );
+}
+
+function SelectField({ label, value, options, onChange }: { label: string; value: number; options: number[]; onChange: (v: number) => void }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-sm text-slate-600 dark:text-slate-300">{label}</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-brand-teal dark:border-slate-700 dark:bg-slate-900"
+      >
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {o}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
+  return (
+    <Card className="p-4">
+      <p className="text-xs text-slate-500">{label}</p>
+      <p className="mt-1 text-2xl font-bold tabular-nums">
+        {value} {unit && <span className="text-sm font-medium text-slate-500">{unit}</span>}
+      </p>
+    </Card>
+  );
+}
+
+function Legend({ color, label, line }: { color: string; label: string; line?: boolean }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className={line ? "h-0.5 w-4" : "h-3 w-3 rounded-sm"} style={{ background: color }} />
+      {label}
+    </span>
+  );
+}
+
+function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+  return (
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="border-b border-slate-200 text-start text-xs text-slate-500 dark:border-slate-800">
+          {head.map((h) => (
+            <th key={h} className="whitespace-nowrap px-2 py-2 text-start font-medium">
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={i} className="border-b border-slate-100 last:border-0 dark:border-slate-800/60">
+            {r.map((c, j) => (
+              <td key={j} className={cn("whitespace-nowrap px-2 py-2", j === 0 && "font-semibold")} dir={j === 0 ? undefined : "ltr"}>
+                {c}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

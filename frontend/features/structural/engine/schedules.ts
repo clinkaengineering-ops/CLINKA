@@ -1,0 +1,62 @@
+// Groups designed members by type for the schedules, and writes them as CSV.
+import type { BeamDesign, ColumnDesign, DesignResult } from "./types";
+
+export interface ColumnRow extends ColumnDesign {
+  count: number;
+  maxPu: number;
+}
+export interface BeamRow extends BeamDesign {
+  count: number;
+  maxLength: number;
+}
+
+const byType = (a: { type: string }, b: { type: string }) =>
+  a.type.localeCompare(b.type, "en", { numeric: true });
+
+export function columnSchedule(r: DesignResult): ColumnRow[] {
+  const m = new Map<string, ColumnRow>();
+  for (const c of r.columns) {
+    const e = m.get(c.type);
+    if (e) {
+      e.count++;
+      e.maxPu = Math.max(e.maxPu, c.pu);
+    } else m.set(c.type, { ...c, count: 1, maxPu: c.pu });
+  }
+  return [...m.values()].sort(byType);
+}
+
+export function beamSchedule(r: DesignResult): BeamRow[] {
+  const m = new Map<string, BeamRow>();
+  for (const b of r.beams) {
+    const e = m.get(b.type);
+    if (e) {
+      e.count++;
+      e.maxLength = Math.max(e.maxLength, b.length);
+    } else m.set(b.type, { ...b, count: 1, maxLength: b.length });
+  }
+  return [...m.values()].sort(byType);
+}
+
+const cell = (v: string | number) => {
+  const s = String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** CSV (with BOM so Excel shows Arabic correctly). */
+export function schedulesCsv(r: DesignResult, label: (k: string) => string): string {
+  const rows: (string | number)[][] = [];
+  rows.push([label("st.sch.columns")]);
+  rows.push([label("st.col.type"), label("st.col.size"), label("st.col.count"), label("st.col.load"), label("st.col.bars"), label("st.col.ties")]);
+  for (const c of columnSchedule(r)) rows.push([c.type, `${c.b}x${c.t}`, c.count, Math.round(c.maxPu), c.bars.label, c.ties]);
+  rows.push([]);
+  rows.push([label("st.sch.beams")]);
+  rows.push([label("st.col.type"), label("st.col.size"), label("st.col.count"), label("st.col.span"), label("st.col.bottom"), label("st.col.top"), label("st.col.stirrups")]);
+  for (const b of beamSchedule(r)) rows.push([b.type, `${b.b}x${b.h}`, b.count, (b.maxLength / 1000).toFixed(2), b.bottom.label, b.top.label, b.stirrups]);
+  rows.push([]);
+  rows.push([label("st.sch.slabs"), `t = ${r.slabThickness} mm`]);
+  rows.push([label("st.col.panel"), label("st.col.dims"), label("st.col.kind"), label("st.col.short"), label("st.col.long"), label("st.col.top")]);
+  for (const s of r.slabs) {
+    rows.push([s.id, `${(s.la / 1000).toFixed(2)} x ${(s.lb / 1000).toFixed(2)}`, label(`st.slab.${s.type}`), s.bottomShort.label, s.bottomLong.label, s.top.label]);
+  }
+  return "﻿" + rows.map((row) => row.map(cell).join(",")).join("\r\n");
+}

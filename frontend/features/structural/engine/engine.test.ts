@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+import { parseDxf, DxfError } from "./dxfParser";
+import { detectDoors, detectWalls } from "./walls";
+import { chooseLines, proposeLayout } from "./layout";
+import { DEFAULT_INPUTS, beamBars, designStructure, flexureSteel, slabBars } from "./design";
+import { sampleVillaDxf } from "./sampleVilla";
+import { exportStructuralDxf } from "./dxfExport";
+import { schedulesCsv } from "./schedules";
+
+const inputs = { ...DEFAULT_INPUTS, buildingType: "villa" as const, floors: 3 };
+
+describe("dxf parser", () => {
+  it("reads lines, arcs and units", () => {
+    const d = parseDxf(sampleVillaDxf());
+    expect(d.unitSource).toBe("header");
+    expect(d.unitScale).toBe(1);
+    expect(d.segments.length).toBeGreaterThan(15);
+    expect(d.arcs).toHaveLength(4);
+    expect(d.texts[0].text).toBe("LIVING");
+    expect(d.layers).toContain("A-WALL");
+  });
+
+  it("guesses metres when the header has no units", () => {
+    const dxf = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nW\n10\n0\n20\n0\n11\n12\n21\n0\n0\nENDSEC\n0\nEOF\n";
+    const d = parseDxf(dxf);
+    expect(d.unitScale).toBe(1000);
+    expect(d.bounds.max.x).toBe(12000);
+  });
+
+  it("expands block references with their insertion point", () => {
+    const dxf =
+      "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nWIN\n10\n0\n20\n0\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1000\n21\n0\n0\nENDBLK\n0\nENDSEC\n" +
+      "0\nSECTION\n2\nENTITIES\n0\nINSERT\n8\nA-WIN\n2\nWIN\n10\n5000\n20\n2000\n0\nLINE\n8\nW\n10\n0\n20\n0\n11\n20000\n21\n0\n0\nENDSEC\n0\nEOF\n";
+    const d = parseDxf(dxf);
+    const win = d.segments.find((s) => s.layer === "A-WIN")!;
+    expect(win.a).toEqual({ x: 5000, y: 2000 });
+    expect(win.b).toEqual({ x: 6000, y: 2000 });
+  });
+
+  it("rejects binary and empty files", () => {
+    expect(() => parseDxf("AutoCAD Binary DXF\r\n")).toThrow(DxfError);
+    expect(() => parseDxf("0\nEOF\n")).toThrow(DxfError);
+  });
+});
+
+describe("walls", () => {
+  it("finds wall centrelines and thicknesses", () => {
+    const walls = detectWalls(parseDxf(sampleVillaDxf()));
+    const v5000 = walls.find((w) => w.orientation === "V" && Math.abs(w.a.x - 5000) < 5);
+    expect(v5000?.thickness).toBe(250);
+    const h4000 = walls.find((w) => w.orientation === "H" && Math.abs(w.a.y - 4000) < 5);
+    expect(h4000?.thickness).toBe(120);
+  });
+
+  it("finds door swings", () => {
+    expect(detectDoors(parseDxf(sampleVillaDxf()))).toHaveLength(4);
+  });
+});
+
+describe("grid lines", () => {
+  it("merges close lines and fills wide gaps", () => {
+    const lines = chooseLines(
+      [
+        { pos: 0, weight: 10 },
+        { pos: 1200, weight: 1 },
+        { pos: 4000, weight: 5 },
+        { pos: 16000, weight: 10 },
+      ],
+      2500,
+      5500,
+    );
+    expect(lines[0]).toBe(0);
+    expect(lines).not.toContain(1200);
+    expect(lines).toContain(4000);
+    expect(lines[lines.length - 1]).toBe(16000);
+    for (let i = 1; i < lines.length; i++) expect(lines[i] - lines[i - 1]).toBeLessThanOrEqual(5500);
+  });
+});
+
+describe("sample villa end-to-end", () => {
+  const d = parseDxf(sampleVillaDxf());
+  const layout = proposeLayout(detectWalls(d), detectDoors(d), inputs);
+
+  it("puts grid lines on the main walls", () => {
+    const xs = layout.grid.x.map((g) => g.pos);
+    const ys = layout.grid.y.map((g) => g.pos);
+    for (const x of [0, 5000, 10000, 15000]) expect(xs.some((p) => Math.abs(p - x) < 50)).toBe(true);
+    for (const y of [0, 7000, 12000]) expect(ys.some((p) => Math.abs(p - y) < 50)).toBe(true);
+    expect(layout.grid.x[0].id).toBe("A");
+    expect(layout.grid.y[0].id).toBe("1");
+  });
+
+  it("proposes columns, beams and slabs inside the building", () => {
+    expect(layout.columns.length).toBeGreaterThanOrEqual(12);
+    expect(layout.beams.length).toBeGreaterThan(10);
+    expect(layout.slabs.length).toBeGreaterThanOrEqual(6);
+    // every column sits on the building footprint
+    for (const c of layout.columns) {
+      expect(c.at.x).toBeGreaterThanOrEqual(0);
+      expect(c.at.x).toBeLessThanOrEqual(15000);
+    }
+  });
+
+  it("designs every member", () => {
+    const r = designStructure(layout, inputs);
+    expect(r.slabThickness).toBeGreaterThanOrEqual(120);
+    expect(r.slabThickness).toBeLessThanOrEqual(180);
+    expect(r.slabs.every((s) => s.ok)).toBe(true);
+    expect(r.beams.every((b) => b.ok)).toBe(true);
+    expect(r.columns.every((c) => c.t >= 400 && c.b >= 250)).toBe(true);
+    expect(r.columns[0].type).toMatch(/^C\d+$/);
+    expect(r.beams[0].type).toMatch(/^B\d+$/);
+    expect(r.quantities.concrete).toBeGreaterThan(10);
+    expect(r.quantities.steel).toBeGreaterThan(0.5);
+  });
+
+  it("lets the engineer remove a column", () => {
+    const c = layout.columns[0];
+    const edited = proposeLayout(detectWalls(d), detectDoors(d), inputs, {
+      gridX: layout.grid.x.map((g) => g.pos),
+      gridY: layout.grid.y.map((g) => g.pos),
+      columnOverrides: { [`${c.xi},${c.yi}`]: false },
+    });
+    expect(edited.columns.length).toBe(layout.columns.length - 1);
+    expect(edited.warnings.some((w) => w.startsWith("edge-without-column:"))).toBe(true);
+    expect(layout.warnings.some((w) => w.startsWith("edge-without-column:"))).toBe(false);
+  });
+
+  it("writes schedules as CSV for Excel", () => {
+    const csv = schedulesCsv(designStructure(layout, inputs), (k) => k);
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    expect(csv).toContain("st.sch.columns");
+    expect(csv).toMatch(/C1,250x\d+/);
+  });
+});
+
+describe("dxf export", () => {
+  it("writes a CAD file that our own reader can open again", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const walls = detectWalls(d);
+    const layout = proposeLayout(walls, detectDoors(d), inputs);
+    const r = designStructure(layout, inputs);
+    const out = exportStructuralDxf(d, walls, layout, r, "TEST");
+    expect(out).toContain("S-COLUMNS");
+    expect(out).toContain("COLUMNS SCHEDULE");
+    expect(out).toContain("%%c"); // diameter symbol
+    const back = parseDxf(out);
+    expect(back.layers).toEqual(expect.arrayContaining(["S-GRID", "S-BEAMS", "ARCH-REF"]));
+  });
+});
+
+describe("design helpers", () => {
+  it("flexure steel grows with moment and fails when the section is too small", () => {
+    const a1 = flexureSteel(20, 1000, 100, 25, 360)!;
+    const a2 = flexureSteel(30, 1000, 100, 25, 360)!;
+    expect(a2).toBeGreaterThan(a1);
+    expect(flexureSteel(500, 250, 300, 25, 360)).toBeNull();
+    expect(flexureSteel(0, 250, 300, 25, 360)).toBe(0);
+  });
+
+  it("chooses practical bars", () => {
+    expect(slabBars(300).count).toBeGreaterThanOrEqual(5);
+    expect(slabBars(300).label).toMatch(/Φ10\/m'/);
+    const b = beamBars(1200, 250);
+    expect(b.area).toBeGreaterThanOrEqual(1200);
+    expect(b.count).toBeGreaterThanOrEqual(2);
+  });
+});

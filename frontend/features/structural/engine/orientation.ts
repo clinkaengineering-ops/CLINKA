@@ -1,0 +1,23 @@
+// Which way a rectangular column's long side should face: along the wall it
+// sits in, so it hides inside the wall.
+import type { Column, Wall } from "./types";
+import { distToWall } from "./walls";
+
+export function columnOrientation(c: Column, walls: Wall[]): "X" | "Y" {
+  let along = 0;
+  let across = 0;
+  for (const w of walls) {
+    if (distToWall(c.at, w) > Math.max(200, w.thickness)) continue;
+    const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+    if (w.orientation === "H") along += len;
+    else across += len;
+  }
+  return along >= across ? "X" : "Y";
+}
+
+/** Rectangle corners of a column (mm), long side `t` along the chosen axis. */
+export function columnRect(c: Column, b: number, t: number, orient: "X" | "Y") {
+  const hx = (orient === "X" ? t : b) / 2;
+  const hy = (orient === "X" ? b : t) / 2;
+  return { minX: c.at.x - hx, minY: c.at.y - hy, maxX: c.at.x + hx, maxY: c.at.y + hy };
+}
