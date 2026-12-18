@@ -61,7 +61,17 @@ export interface DesignInputs {
   minSpan: number; // mm
   soilBearing: number; // kN/m², allowable (net) soil pressure
   floorsPerGroup: number; // column sections change every N floors
+  /** slab system: solid slab on dropped beams, hollow-block ribbed (هوردي) with hidden beams, flat slab */
+  system?: SlabSystem;
+  /** where the soil pressure comes from */
+  soilSource?: "report" | "sand" | "clay" | "fill" | "rock";
+  /** Egyptian seismic zone (ECP 201): 1, 2, 3, 4, 5 — recorded on the drawings, not designed for yet */
+  seismicZone?: 1 | 2 | 3 | 4 | 5;
+  /** hollow block height for hourdi slabs (mm): 150, 200, 250, 300 — auto when missing */
+  blockHeight?: number;
 }
+
+export type SlabSystem = "solid" | "hourdi" | "flat";
 
 export interface GridLine {
   id: string; // "A", "B", … for X lines and "1", "2", … for Y lines
@@ -79,7 +89,7 @@ export interface Column {
   /** set by the engineer */
   manual?: boolean;
   /** drawn by the architect: size along X (w) and Y (h), mm */
-  arch?: { w: number; h: number };
+  arch?: { w: number; h: number; round?: boolean };
 }
 
 export interface Beam {
@@ -110,6 +120,8 @@ export interface SlabPanel {
   max: Pt;
   /** neighbours exist on each side (continuity) */
   cont: { left: boolean; right: boolean; bottom: boolean; top: boolean };
+  /** a wet room (bathroom, kitchen) from the architect's room names: solid slab, lowered */
+  wet?: boolean;
 }
 
 export interface Layout {
@@ -120,6 +132,8 @@ export interface Layout {
   beams: Beam[];
   slabs: SlabPanel[];
   warnings: string[];
+  /** elevator shafts / light wells: openings in the slab */
+  openings?: { at: Pt; w: number; h: number }[];
 }
 
 export interface BarSet {
@@ -142,6 +156,12 @@ export interface SlabDesign {
   top: BarSet;
   ok: boolean;
   notes: string[];
+  /** how this panel is built */
+  kind?: "solid" | "ribbed" | "flat";
+  /** hourdi: ribs */
+  rib?: { dir: "X" | "Y" | "both"; bars: string; blockH: number; spacing: number; width: number };
+  /** flat slab: column strip / middle strip steel per metre */
+  strips?: { csTop: BarSet; csBot: BarSet; msTop: BarSet; msBot: BarSet };
 }
 
 export interface BeamDesign {
@@ -159,6 +179,8 @@ export interface BeamDesign {
   stirrups: string;
   ok: boolean;
   notes: string[];
+  /** hidden in the slab depth (hourdi) instead of dropped */
+  hidden?: boolean;
 }
 
 export interface ColumnDesign {
@@ -181,4 +203,7 @@ export interface DesignResult {
   columns: ColumnDesign[];
   quantities: { concrete: number; steel: number }; // m³ and tonnes, one typical floor
   warnings: string[];
+  system?: SlabSystem;
+  /** flat slab punching checks per column */
+  punching?: { id: string; ratio: number; drop: boolean; ok: boolean }[];
 }

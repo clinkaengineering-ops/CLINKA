@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import { parseDxf } from "./dxfParser";
+import { detectDoors, detectWalls } from "./walls";
+import { proposeLayout } from "./layout";
+import { DEFAULT_INPUTS, designStructure } from "./design";
+import { isPerimeterBeam, markWetPanels } from "./systems";
+import { sampleVillaDxf } from "./sampleVilla";
+import { findArchColumns, findShafts } from "./archColumns";
+import { buildDrawingSet, arLabel } from "./drawings";
+import type { ParsedDrawing } from "./types";
+
+const d = parseDxf(sampleVillaDxf());
+const walls = detectWalls(d);
+const layout = proposeLayout(walls, detectDoors(d), { ...DEFAULT_INPUTS, floors: 4 });
+
+describe("hourdi (hollow-block ribbed) system", () => {
+  const inputs = { ...DEFAULT_INPUTS, floors: 4, system: "hourdi" as const };
+  const r = designStructure(layout, inputs);
+
+  it("uses ribbed slabs 25 cm (20 block + 5 topping) with ribs", () => {
+    expect(r.system).toBe("hourdi");
+    expect(r.slabThickness).toBeGreaterThanOrEqual(250);
+    const ribbed = r.slabs.filter((s) => s.kind === "ribbed");
+    expect(ribbed.length).toBe(r.slabs.length);
+    for (const s of ribbed) {
+      expect(s.rib?.spacing).toBe(500);
+      expect(s.rib?.bars).toMatch(/straight \+ 1Φ\d+ bent \/rib/);
+    }
+  });
+
+  it("hides the interior beams in the slab depth and drops the façade beams", () => {
+    for (const bm of layout.beams) {
+      const bd = r.beams.find((b) => b.id === bm.id)!;
+      if (isPerimeterBeam(layout, bm)) {
+        expect(bd.hidden).toBe(false);
+        expect(bd.h).toBeGreaterThan(r.slabThickness);
+      } else {
+        expect(bd.hidden).toBe(true);
+        expect(bd.h).toBe(r.slabThickness);
+        expect(bd.b).toBeGreaterThanOrEqual(400);
+      }
+    }
+  });
+
+  it("makes bathrooms and kitchens solid and lowered", () => {
+    const p = layout.slabs[0];
+    const wet = markWetPanels(layout, [{ at: { x: (p.min.x + p.max.x) / 2, y: (p.min.y + p.max.y) / 2 }, text: "حمام" }]);
+    const rw = designStructure(wet, inputs);
+    const s = rw.slabs.find((q) => q.id === p.id)!;
+    expect(s.kind).toBe("solid");
+    expect(s.notes).toContain("wet-lowered");
+  });
+
+  it("draws blocks and hidden beams on the slab sheet", () => {
+    const set = buildDrawingSet(layout, r, walls, inputs, { project: "x", date: "-" });
+    const slab = set.sheets[2];
+    expect(slab.items.filter((i) => i.k === "rect" && i.layer === "SLAB-BOT").length).toBeGreaterThan(50);
+    expect(slab.items.some((i) => i.k === "text" && /hidden/.test(i.en))).toBe(true);
+    expect(slab.items.some((i) => i.k === "text" && /RIB SECTION/.test(i.en))).toBe(true);
+  });
+});
+
+describe("flat slab system", () => {
+  const inputs = { ...DEFAULT_INPUTS, floors: 4, system: "flat" as const };
+  const r = designStructure(layout, inputs);
+
+  it("keeps only edge beams and checks punching at every column", () => {
+    expect(r.system).toBe("flat");
+    expect(r.beams.length).toBe(layout.beams.filter((b) => isPerimeterBeam(layout, b)).length);
+    expect(r.punching).toHaveLength(r.columns.length);
+    expect(r.slabThickness).toBeGreaterThanOrEqual(160);
+    expect(r.slabs.every((s) => s.kind === "flat" && s.strips)).toBe(true);
+  });
+});
+
+describe("what the architect's drawing tells us", () => {
+  // a 1.5 m shaft and a round column drawn on the column layer
+  const rect = (x: number, y: number, w: number, h: number) =>
+    [[x, y, x + w, y], [x + w, y, x + w, y + h], [x + w, y + h, x, y + h], [x, y + h, x, y]].map(([x1, y1, x2, y2]) => ({ a: { x: x1, y: y1 }, b: { x: x2, y: y2 }, layer: "COL" }));
+  const drawing: ParsedDrawing = {
+    segments: [...rect(0, 0, 300, 700), ...rect(5000, 0, 300, 700), ...rect(2000, 3000, 1500, 1500)],
+    arcs: [{ c: { x: 8000, y: 0 }, r: 275, start: 0, end: 360, layer: "COL" }],
+    texts: [],
+    layers: ["COL"],
+    unitScale: 1,
+    unitSource: "header",
+    bounds: { min: { x: 0, y: 0 }, max: { x: 8300, y: 4500 } },
+  };
+
+  it("does not take an elevator shaft for a column", () => {
+    const cols = findArchColumns(drawing);
+    expect(cols.some((c) => c.w >= 1200)).toBe(false);
+    expect(findShafts(drawing)).toHaveLength(1);
+  });
+
+  it("reads round columns", () => {
+    const round = findArchColumns(drawing).filter((c) => c.round);
+    expect(round).toHaveLength(1);
+    expect(round[0].w).toBe(550);
+  });
+
+  it("writes the new labels in Arabic", () => {
+    expect(arLabel("1Φ16 straight + 1Φ16 bent /rib")).toBe("1Φ16 عدل + 1Φ16 مكسح /عصب");
+    expect(arLabel("B7 (80×25) hidden")).toBe("ك7 (80×25) مخفية");
+  });
+});

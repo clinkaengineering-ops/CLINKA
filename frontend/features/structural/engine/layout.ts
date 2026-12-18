@@ -79,14 +79,19 @@ function rayHits(p: Pt, dx: number, dy: number, s: Segment): boolean {
   return dy > 0 ? y > p.y : y < p.y;
 }
 
-/** Enclosed by any drawn wall line (slanted or curved edges included). */
+/**
+ * Enclosed by drawn wall lines (slanted or curved edges included). Façades are
+ * cut by windows that some architects draw as little ticks only, so each
+ * direction looks along a few parallel rays: a wall on any of them closes it.
+ */
 function enclosedByEdges(p: Pt, edges: Segment[]): boolean {
-  return (
-    edges.some((s) => rayHits(p, 1, 0, s)) &&
-    edges.some((s) => rayHits(p, -1, 0, s)) &&
-    edges.some((s) => rayHits(p, 0, 1, s)) &&
-    edges.some((s) => rayHits(p, 0, -1, s))
-  );
+  const offsets = [0, 600, -600, 1200, -1200, 1800, -1800];
+  const look = (dx: number, dy: number) =>
+    offsets.some((o) => {
+      const q = dx !== 0 ? { x: p.x, y: p.y + o } : { x: p.x + o, y: p.y };
+      return edges.some((s) => rayHits(q, dx, dy, s));
+    });
+  return look(1, 0) && look(-1, 0) && look(0, 1) && look(0, -1);
 }
 
 /** Groups nearby positions (mm) into single grid lines. */
@@ -269,7 +274,7 @@ export function proposeLayout(
         manual: opts.columnOverrides?.[`${i},${j}`] !== undefined,
       };
       const a = archAt(at.x, at.y);
-      if (a) col.arch = { w: a.w, h: a.h };
+      if (a) col.arch = { w: a.w, h: a.h, round: a.round };
       if (col.inRoom) warnings.push(`column-in-room:${grid.x[i].id}${grid.y[j].id}`);
       if (doors.some((d) => Math.hypot(d.c.x - at.x, d.c.y - at.y) < d.r * 0.85 && Math.hypot(d.c.x - at.x, d.c.y - at.y) > 250)) {
         warnings.push(`column-near-door:${grid.x[i].id}${grid.y[j].id}`);

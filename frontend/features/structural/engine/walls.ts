@@ -45,6 +45,26 @@ export function wallCandidateSegments(d: ParsedDrawing): Segment[] {
   return d.segments.filter((s) => !IGNORE_LAYER.test(s.layer));
 }
 
+const OPENING_LAYER = /^(d|w|dr|win)$|door|window|wind|glaz|glass|opening|باب|ابواب|أبواب|شباك|شبابيك|col|column|عمود|اعمدة|أعمدة/i;
+
+/**
+ * Lines that close the building outline: walls plus the windows, doors and
+ * columns that interrupt them on the façades. Used to tell inside from outside.
+ */
+export function outlineEdges(d: ParsedDrawing): Segment[] {
+  const walls = wallCandidateSegments(d);
+  const openings = d.segments.filter((s) => OPENING_LAYER.test(s.layer));
+  // Layers named only by numbers or letters ("2", "4", "H") say nothing about what
+  // they hold — façade walls and windows are often there — so every drawn line
+  // counts except axes, dimensions, text and hatching.
+  const unnamed = d.segments.filter((s) => /^[0-9a-z]{1,2}$/i.test(s.layer) && !/^t$/i.test(s.layer));
+  const seen = new Set<Segment>();
+  return [...walls, ...openings, ...unnamed]
+    .filter((s) => !/cen|center|centre|axis|axes|grid|dim|text|hatch|محور|ابعاد|أبعاد/i.test(s.layer))
+    .filter((s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) > 150)
+    .filter((s) => (seen.has(s) ? false : (seen.add(s), true)));
+}
+
 function pairUp(segs: AxSeg[]): { c: number; lo: number; hi: number; t: number }[] {
   const sorted = [...segs].sort((p, q) => p.c - q.c);
   const out: { c: number; lo: number; hi: number; t: number }[] = [];

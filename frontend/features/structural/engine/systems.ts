@@ -1,0 +1,255 @@
+// Structural systems other than solid slabs on dropped beams, preliminary
+// design to ECP 203:
+//  - hourdi (هوردي): hollow-block ribbed slab, ribs 10 cm @ 50 cm, 5 cm
+//    topping, hidden wide beams in the slab depth and dropped beams on the
+//    façades; wet rooms get a solid slab lowered 10 cm — the way Egyptian
+//    offices build it (see the Al-Mir tower drawings).
+//  - flat slab: no interior beams, edge beams on the outline, column and
+//    middle strips, punching shear at every column with drop panels if needed.
+import type { Beam, BarSet, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
+import {
+  designBeams,
+  designColumns,
+  designSlab,
+  flexureSteel,
+  floorQuantities,
+  slabBars,
+  standardizeBeams,
+  standardizeColumns,
+} from "./design";
+
+const CONCRETE = 25; // kN/m³
+const BLOCK_UNIT = 8; // kN/m³, hollow cement/clay blocks
+const RIB_W = 100; // mm
+const RIB_SPACING = 500; // mm centre to centre (40 cm block + 10 cm rib)
+const TOPPING = 50; // mm
+const area = (d: number) => (Math.PI * d * d) / 4;
+const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
+const sqrtFcu = (fcu: number) => Math.sqrt(fcu / 1.5);
+
+/** Is this beam on the building outline (slab on one side only)? */
+export function isPerimeterBeam(layout: Layout, bm: Beam): boolean {
+  const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
+  for (let k = bm.from; k < bm.to; k++) {
+    const a = bm.axis === "X" ? cellIn(k, bm.line - 1) : cellIn(bm.line - 1, k);
+    const b = bm.axis === "X" ? cellIn(k, bm.line) : cellIn(bm.line, k);
+    if (a !== b) return true;
+  }
+  return false;
+}
+
+const spans = (p: SlabPanel) => {
+  const wx = p.max.x - p.min.x, wy = p.max.y - p.min.y;
+  return { wx, wy, la: Math.min(wx, wy), lb: Math.max(wx, wy), shortIsX: wx <= wy };
+};
+const div = (a: boolean, b: boolean) => (a && b ? 12 : a || b ? 10 : 8);
+
+// ---------------------------------------------------------------- hourdi
+
+/** Two bars per rib: one straight, one bent up over the supports. */
+function ribBars(as: number): BarSet | null {
+  for (const dia of [10, 12, 14, 16, 18, 20]) {
+    if (2 * area(dia) >= as) return { count: 2, dia, label: `1Φ${dia} straight + 1Φ${dia} bent /rib`, area: 2 * area(dia) };
+  }
+  return null;
+}
+
+export function designHourdi(layout: Layout, inputs: DesignInputs): DesignResult {
+  const warnings: string[] = [];
+  const dry = layout.slabs.filter((p) => !p.wet);
+  // block height from the longest rib span: t ≥ L/20 simply supported, L/25 continuous
+  // 25 cm (20 cm block + 5 cm topping) is the usual minimum in Egypt
+  const need = Math.max(
+    250,
+    ...dry.map((p) => {
+      const s = spans(p);
+      const oneWay = s.lb / s.la > 1.5;
+      const L = oneWay ? s.la : s.la; // ribs carry the short span
+      const cont = s.shortIsX ? p.cont.left || p.cont.right : p.cont.bottom || p.cont.top;
+      return L / (cont ? 25 : 20);
+    }),
+  );
+  const blockH = inputs.blockHeight ?? [150, 200, 250, 300].find((b) => b + TOPPING >= need) ?? 300;
+  if (blockH + TOPPING < need) warnings.push("thick-slab");
+  const t = blockH + TOPPING;
+
+  // weight per m²: topping + ribs in concrete, blocks in between
+  const concretePerM2 = TOPPING / 1000 + (RIB_W / RIB_SPACING) * (blockH / 1000);
+  const self = CONCRETE * concretePerM2 + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (blockH / 1000);
+  const wu = 1.4 * (self + inputs.floorCover) + 1.6 * inputs.liveLoad;
+  const d = t - 30;
+  const qcu = 0.24 * sqrtFcu(inputs.fcu) * 1.1; // ribs: 10 % more than beams
+
+  const slabs: SlabDesign[] = layout.slabs.map((p) => {
+    const s = spans(p);
+    if (p.wet) {
+      // bathrooms and kitchens: solid slab, lowered 10 cm for the floor drains
+      const tw = Math.max(120, up(s.la / 35, 10));
+      const sd = designSlab(p, tw, { ...inputs, floorCover: inputs.floorCover + 1 });
+      return { ...sd, kind: "solid", notes: [...sd.notes, "wet-lowered"] };
+    }
+    const r = s.lb / s.la;
+    const twoWay = r <= 1.5;
+    const wRib = (wu * RIB_SPACING) / 1000; // kN/m per rib
+    const [c1, c2] = s.shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
+    const alpha = twoWay ? r ** 4 / (1 + r ** 4) : 1;
+    const La = s.la / 1000, Lb = s.lb / 1000;
+    const mShort = (alpha * wRib * La * La) / div(c1, c2);
+    const mLong = twoWay ? ((1 - alpha) * wRib * Lb * Lb) / div(s.shortIsX ? p.cont.bottom : p.cont.left, s.shortIsX ? p.cont.top : p.cont.right) : 0;
+    const notes: string[] = [];
+    let ok = true;
+    const steel = (m: number) => {
+      const as = flexureSteel(m, RIB_SPACING, d, inputs.fcu, inputs.fy); // T-section: 50 cm flange
+      const bars = as === null ? null : ribBars(Math.max(as, (0.6 / inputs.fy) * RIB_W * d));
+      if (!bars) {
+        ok = false;
+        notes.push("rib-too-weak");
+        return ribBars(2 * area(20))!;
+      }
+      return bars;
+    };
+    const short = steel(mShort);
+    const long = twoWay ? steel(mLong) : { count: 1, dia: 10, label: "1Φ10 distribution /rib", area: area(10) };
+    // shear in the rib web
+    const v = (alpha * wRib * La) / 2 * (c1 || c2 ? 1.15 : 1);
+    if ((v * 1000) / (RIB_W * d) > qcu) notes.push("rib-shear-solid-strip");
+    // negative moment over the beams is carried by the 10 cm rib web
+    if ((c1 || c2) && flexureSteel((alpha * wRib * La * La) / 10, RIB_W, d, inputs.fcu, inputs.fy) === null) notes.push("solid-strip-at-supports");
+    return {
+      id: p.id,
+      la: s.la,
+      lb: s.lb,
+      type: twoWay ? "two-way" : "one-way",
+      thickness: t,
+      wu,
+      bottomShort: short,
+      bottomLong: long,
+      top: slabBars((0.6 / inputs.fy) * 1000 * (TOPPING - 15)), // top mesh in the topping
+      ok,
+      notes,
+      kind: "ribbed",
+      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W },
+    };
+  });
+
+  // beams: dropped on the façades, hidden (slab depth) inside
+  const hidden = (bm: Beam) => !isPerimeterBeam(layout, bm);
+  const beams = designBeams(layout, t, inputs, { wuSlab: wu, hidden });
+  const columns = designColumns(layout, beams, t, inputs, wu);
+  standardizeColumns(columns);
+  const dropped = beams.filter((b) => !b.hidden), inside = beams.filter((b) => b.hidden);
+  standardizeBeams(dropped, 6, 1);
+  standardizeBeams(inside, 8, new Set(dropped.map((b) => b.type)).size + 1);
+  if (slabs.some((s) => !s.ok)) warnings.push("slab-failed");
+  if (beams.some((b) => !b.ok)) warnings.push("beam-failed");
+  if (slabs.some((s) => s.notes.includes("rib-shear-solid-strip"))) warnings.push("rib-shear");
+
+  return {
+    slabThickness: t,
+    slabs,
+    beams,
+    columns,
+    quantities: floorQuantities(slabs, beams, columns, inputs, (s) => (s.kind === "ribbed" ? concretePerM2 : s.thickness / 1000)),
+    warnings,
+    system: "hourdi",
+  };
+}
+
+// ---------------------------------------------------------------- flat slab
+
+export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResult {
+  const warnings: string[] = [];
+  // interior beams are not built: only edge beams on the outline
+  const edgeBeams = layout.beams.filter((bm) => isPerimeterBeam(layout, bm));
+  const flat: Layout = { ...layout, beams: edgeBeams };
+
+  // the span that matters is between neighbouring columns on a grid line
+  let longest = 4000;
+  for (const c of layout.columns) {
+    const nextX = layout.columns.filter((o) => o.yi === c.yi && o.xi > c.xi).sort((a, b) => a.xi - b.xi)[0];
+    const nextY = layout.columns.filter((o) => o.xi === c.xi && o.yi > c.yi).sort((a, b) => a.yi - b.yi)[0];
+    if (nextX) longest = Math.max(longest, nextX.at.x - c.at.x);
+    if (nextY) longest = Math.max(longest, nextY.at.y - c.at.y);
+  }
+  longest = Math.min(longest, 12000);
+  const t = Math.max(160, up(longest / 32, 10));
+  if (longest > 8000) warnings.push("flat-span-long");
+  const wu = 1.4 * ((t / 1000) * CONCRETE + inputs.floorCover) + 1.6 * inputs.liveLoad;
+  const d = t - 30;
+
+  const strip = (m: number) => slabBars(Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? (0.6 / inputs.fy) * 1000 * d * 3, (0.6 / inputs.fy) * 1000 * d));
+  const slabs: SlabDesign[] = layout.slabs.map((p) => {
+    const s = spans(p);
+    // each direction: total static moment, split to column strip (half the short span wide) and middle strip
+    let cs = { top: 0, bot: 0 }, ms = { top: 0, bot: 0 };
+    for (const [L1, L2] of [[s.wx, s.wy], [s.wy, s.wx]]) {
+      const m0 = (wu * (L2 / 1000) * (L1 / 1000) ** 2) / 8;
+      const csW = Math.min(L1, L2) / 2000, msW = Math.max(0.1, L2 / 1000 - csW);
+      cs = { top: Math.max(cs.top, (0.65 * 0.75 * m0) / csW), bot: Math.max(cs.bot, (0.35 * 0.6 * m0) / csW) };
+      ms = { top: Math.max(ms.top, (0.65 * 0.25 * m0) / msW), bot: Math.max(ms.bot, (0.35 * 0.4 * m0) / msW) };
+    }
+    const strips = { csTop: strip(cs.top), csBot: strip(cs.bot), msTop: strip(ms.top), msBot: strip(ms.bot) };
+    return {
+      id: p.id, la: s.la, lb: s.lb, type: "two-way", thickness: t, wu,
+      bottomShort: strips.csBot, bottomLong: strips.msBot, top: strips.csTop,
+      ok: true, notes: [], kind: "flat", strips,
+    };
+  });
+
+  const beams = designBeams(flat, t, inputs, { wuSlab: wu });
+  const columns = designColumns(flat, beams, t, inputs, wu);
+  standardizeColumns(columns);
+  standardizeBeams(beams, 6);
+
+  // punching shear at each column (ECP 203), per floor
+  const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
+  const k = sqrtFcu(inputs.fcu);
+  const punching = columns.map((cd) => {
+    const col = layout.columns.find((c) => c.id === cd.id)!;
+    const around = [cellIn(col.xi - 1, col.yi - 1), cellIn(col.xi, col.yi - 1), cellIn(col.xi - 1, col.yi), cellIn(col.xi, col.yi)].filter(Boolean).length;
+    const kind = around >= 4 ? "interior" : around >= 2 ? "edge" : "corner";
+    const check = (dd: number) => {
+      const a = cd.b + dd, b = cd.t + dd;
+      const b0 = kind === "interior" ? 2 * (a + b) : kind === "edge" ? 2 * (cd.b + dd / 2) + b : cd.b + dd / 2 + cd.t + dd / 2;
+      const vu = Math.max(0, cd.tribArea * wu - wu * (a / 1000) * (b / 1000)) * (kind === "interior" ? 1.15 : kind === "edge" ? 1.3 : 1.5);
+      const alpha = kind === "interior" ? 4 : kind === "edge" ? 3 : 2;
+      const qcup = Math.min(0.316 * (0.5 + cd.b / cd.t) * k, 0.8 * ((alpha * dd) / b0 + 0.2) * k, 0.316 * k);
+      return (vu * 1000) / (b0 * dd) / qcup;
+    };
+    let ratio = check(d), drop = false;
+    if (ratio > 1) {
+      drop = true; // drop panel: 1.5 × slab depth around the column
+      ratio = check(Math.round(t * 1.5) - 30);
+    }
+    return { id: cd.id, ratio: Math.round(ratio * 100) / 100, drop, ok: ratio <= 1 };
+  });
+  if (punching.some((p) => p.drop)) warnings.push("flat-drop-panels");
+  if (punching.some((p) => !p.ok)) warnings.push("flat-punching-failed");
+
+  return {
+    slabThickness: t,
+    slabs,
+    beams,
+    columns,
+    quantities: floorQuantities(slabs, beams, columns, inputs, (s) => s.thickness / 1000),
+    warnings,
+    system: "flat",
+    punching,
+  };
+}
+
+// ---------------------------------------------------------------- wet rooms
+
+const WET = /حمام|مطبخ|تواليت|توليت|دورة مياه|مطبخ|غسيل|غسالة|wc|bath|toilet|kitchen|laundry/i;
+
+/** Marks panels that contain a bathroom or kitchen label from the architect's plan. */
+export function markWetPanels(layout: Layout, rooms: { at: { x: number; y: number }; text: string }[]): Layout {
+  const wetAt = rooms.filter((r) => WET.test(r.text));
+  return {
+    ...layout,
+    slabs: layout.slabs.map((p) => ({
+      ...p,
+      wet: wetAt.some((r) => r.at.x > p.min.x && r.at.x < p.max.x && r.at.y > p.min.y && r.at.y < p.max.y),
+    })),
+  };
+}

@@ -12,6 +12,7 @@ import type {
   SlabDesign,
   SlabPanel,
 } from "./types";
+import { designFlatSlab, designHourdi } from "./systems";
 
 const GAMMA_C = 1.5;
 const GAMMA_S = 1.15;
@@ -178,8 +179,15 @@ function edgeLoad(p: SlabPanel, beamAxis: "X" | "Y", wu: number): number {
   return isLongEdge ? ((wu * la) / 2) * (1 - 1 / (3 * r * r)) : (wu * la) / 3;
 }
 
-export function designBeams(layout: Layout, t: number, inputs: DesignInputs): BeamDesign[] {
-  const wuSlab = 1.4 * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + 1.6 * inputs.liveLoad;
+export interface BeamOptions {
+  /** factored slab load (kN/m²) when the slab is not a plain solid slab of thickness t */
+  wuSlab?: number;
+  /** beams kept inside the slab depth (hourdi hidden beams): depth = t, the width grows instead */
+  hidden?: (bm: Beam) => boolean;
+}
+
+export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opts: BeamOptions = {}): BeamDesign[] {
+  const wuSlab = opts.wuSlab ?? 1.4 * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + 1.6 * inputs.liveLoad;
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
   // grid cell → the slab panel covering it
@@ -204,14 +212,19 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs): Be
       slabLoad += w * (seg / bm.length);
     }
     const L = bm.length / 1000;
-    const b = bm.length > 7000 ? 300 : 250;
+    const hidden = opts.hidden?.(bm) ?? false;
+    const b0 = bm.length > 7000 ? 300 : 250;
     const div = bm.contStart && bm.contEnd ? 12 : bm.contStart || bm.contEnd ? 10 : 8;
-    let h = Math.max(400, up(bm.length / (div + 2), 50));
+    const h0 = Math.max(400, up(bm.length / (div + 2), 50));
     const notes: string[] = [];
     let result: BeamDesign | null = null;
+    // dropped beams get deeper; hidden beams keep the slab depth and get wider
+    const sizes: { b: number; h: number }[] = [];
+    if (hidden) for (let bw = 400; bw <= 2000; bw += 50) sizes.push({ b: bw, h: t });
+    else for (let hh = h0; hh <= 1200; hh += 50) sizes.push({ b: b0, h: hh });
 
-    for (; h <= 1200; h += 50) {
-      const self = 1.4 * (b / 1000) * ((h - t) / 1000) * CONCRETE_UNIT;
+    for (const { b, h } of sizes) {
+      const self = 1.4 * (b / 1000) * (Math.max(0, h - t) / 1000) * CONCRETE_UNIT;
       const wall = bm.carriesWall
         ? 1.4 * (bm.wallThickness / 1000) * ((inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
         : 0;
@@ -260,13 +273,15 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs): Be
         stirrups,
         ok: true,
         notes,
+        hidden,
       };
       break;
     }
     if (!result) {
+      const last = sizes[sizes.length - 1];
       return {
-        id: bm.id, type: "", b, h: 1200, length: bm.length, wu: slabLoad, mPos: 0, mNeg: 0, vu: 0,
-        bottom: beamBars(0, b), top: beamBars(0, b), stirrups: "-", ok: false, notes: ["span-too-long"],
+        id: bm.id, type: "", b: last.b, h: last.h, length: bm.length, wu: slabLoad, mPos: 0, mNeg: 0, vu: 0,
+        bottom: beamBars(0, last.b), top: beamBars(0, last.b), stirrups: "-", ok: false, notes: ["span-too-long"], hidden,
       };
     }
     if (bm.carriesWall) notes.push("carries-wall");
@@ -279,8 +294,9 @@ export function designColumns(
   beams: BeamDesign[],
   t: number,
   inputs: DesignInputs,
+  wuSlabOverride?: number,
 ): ColumnDesign[] {
-  const wuSlab = 1.4 * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + 1.6 * inputs.liveLoad;
+  const wuSlab = wuSlabOverride ?? 1.4 * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + 1.6 * inputs.liveLoad;
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
   const has = new Set(layout.columns.map((c) => `${c.xi},${c.yi}`));
@@ -376,7 +392,7 @@ export function designColumns(
  * merges that add the least concrete. A type takes the biggest section and
  * the most steel of its members, so no beam gets less than it needs.
  */
-export function standardizeBeams(beams: BeamDesign[], maxTypes = 12) {
+export function standardizeBeams(beams: BeamDesign[], maxTypes = 12, firstNumber = 1) {
   type G = { b: number; h: number; members: BeamDesign[] };
   let groups: G[] = [];
   for (const bm of beams) {
@@ -408,7 +424,7 @@ export function standardizeBeams(beams: BeamDesign[], maxTypes = 12) {
     const top = beamBars(Math.max(...g.members.map((m) => m.top.area)), g.b);
     const stirrups = g.members.reduce((a, m) => (stirrupsPerM(m.stirrups) > stirrupsPerM(a) ? m.stirrups : a), g.members[0].stirrups);
     const ok = g.members.every((m) => m.ok);
-    for (const m of g.members) Object.assign(m, { type: `B${k + 1}`, b: g.b, h: g.h, bottom, top, stirrups, ok });
+    for (const m of g.members) Object.assign(m, { type: `B${k + firstNumber}`, b: g.b, h: g.h, bottom, top, stirrups, ok });
   });
 }
 
@@ -478,6 +494,8 @@ export function standardizeColumns(columns: ColumnDesign[], maxTypes = 6) {
 }
 
 export function designStructure(layout: Layout, inputs: DesignInputs): DesignResult {
+  if (inputs.system === "hourdi") return designHourdi(layout, inputs);
+  if (inputs.system === "flat") return designFlatSlab(layout, inputs);
   const warnings: string[] = [];
   const thick = layout.slabs.map(slabThicknessFor);
   const t = thick.length ? Math.max(...thick.map((s) => s.t)) : 120;
@@ -515,10 +533,39 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
 
   return {
     slabThickness: t,
-    slabs,
+    slabs: slabs.map((s) => ({ ...s, kind: "solid" as const })),
     beams,
     columns,
     quantities: { concrete: Math.round(concrete * 10) / 10, steel: Math.round(steel * STEEL_DENSITY * 100) / 100 },
     warnings,
+    system: "solid",
   };
+}
+
+/** Rough quantities for one floor (m³ concrete, t steel). */
+export function floorQuantities(
+  slabs: SlabDesign[],
+  beams: BeamDesign[],
+  columns: ColumnDesign[],
+  inputs: DesignInputs,
+  slabConcretePerM2: (s: SlabDesign) => number,
+) {
+  let concrete = 0, steel = 0;
+  for (const s of slabs) {
+    const a = (s.la / 1000) * (s.lb / 1000);
+    concrete += a * slabConcretePerM2(s);
+    steel += ((s.bottomShort.area + s.bottomLong.area + s.top.area * 0.5) / 1e6) * a;
+  }
+  for (const b of beams) {
+    const L = b.length / 1000;
+    const below = b.hidden ? 0 : b.h - (slabs[0]?.thickness ?? 0);
+    concrete += (b.b / 1000) * (Math.max(0, below) / 1000) * L;
+    steel += ((b.bottom.area + b.top.area) / 1e6) * L * 1.1 + ((2 * (b.b + b.h)) / 1000) * (area(8) / 1e6) * 5 * L;
+  }
+  for (const c of columns) {
+    const H = inputs.floorHeight / 1000;
+    concrete += (c.b / 1000) * (c.t / 1000) * H;
+    steel += (c.bars.area / 1e6) * H * 1.1 + ((2 * (c.b + c.t)) / 1000) * (area(8) / 1e6) * 6 * H;
+  }
+  return { concrete: Math.round(concrete * 10) / 10, steel: Math.round(steel * STEEL_DENSITY * 100) / 100 };
 }

@@ -29,7 +29,8 @@ const RESIDUAL: Record<string, string> = {
  *   Latin-only words (room names like "plhL" = حمام) are decoded too.
  */
 export function decodeArabic(s: string, fileIsKeyCoded = false): string {
-  const clean = s.replace(/%%[cC]|è/g, "Φ").replace(/%%229/g, "ي");
+  // runs of \\\ or ___ are letter-spacing tricks in these fonts ("p\\\l\\\HL" = حمام)
+  const clean = s.replace(/\\{2,}|_{2,}/g, "").replace(/%%[cC]|è/g, "Φ").replace(/%%229/g, "ي");
   if (/[؀-ۿ]/.test(clean)) {
     // Latin capitals glued to Arabic letters are stray key codes.
     return clean.replace(/(?<=[؀-ۿ])[XQVRJIT`]|[XQVRJIT`](?=[؀-ۿ])/g, (c) => RESIDUAL[c] ?? c);

@@ -6,9 +6,12 @@ import { IconUpload, IconLayers, IconFile } from "@/components/Icons";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import { parseDxf, DxfError } from "../engine/dxfParser";
-import { detectDoors, detectWalls, wallCandidateSegments, type Door } from "../engine/walls";
+import { detectDoors, detectWalls, outlineEdges, type Door } from "../engine/walls";
+import { markWetPanels } from "../engine/systems";
+import { decodeArabic, fileUsesKeyCodedArabic } from "../engine/arabicText";
+import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
 import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
-import { findArchColumns, type ArchColumn } from "../engine/archColumns";
+import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
 import { buildDrawingSet } from "../engine/drawings";
@@ -29,6 +32,10 @@ interface Loaded {
   archColumns: ArchColumn[];
   /** wall lines incl. slanted ones, to tell inside from outside */
   edges: ParsedDrawing["segments"];
+  /** elevator shafts / light wells drawn on the column layer */
+  openings: { at: { x: number; y: number }; w: number; h: number }[];
+  /** room names (decoded) — bathrooms and kitchens get solid lowered slabs */
+  rooms: { at: { x: number; y: number }; text: string }[];
 }
 
 interface RawFile {
@@ -44,7 +51,17 @@ interface Edits {
 }
 
 const UNIT_NAMES: Record<number, string> = { 1: "mm", 10: "cm", 1000: "m", 25.4: "in", 304.8: "ft" };
-const TYPES: DesignInputs["buildingType"][] = ["villa", "residential", "office", "hospital", "factory"];
+
+/** Room names from the plan, decoded from old Arabic CAD fonts. */
+function roomNames(drawing: ParsedDrawing) {
+  const kc = fileUsesKeyCodedArabic(drawing.texts);
+  return drawing.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) }));
+}
+
+/** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
+function finishLayout(l: Layout, ld: Loaded): Layout {
+  return markWetPanels({ ...l, openings: ld.openings }, ld.rooms);
+}
 
 function download(name: string, content: string, mime: string) {
   const url = URL.createObjectURL(new Blob([content], { type: mime }));
@@ -68,7 +85,15 @@ export function StructuralAssistantPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
-  const [inputs, setInputs] = useState<DesignInputs>({ ...DEFAULT_INPUTS, ...PRESETS.villa, buildingType: "villa" });
+  const [inputs, setInputs] = useState<DesignInputs>({
+    ...DEFAULT_INPUTS,
+    ...PRESETS.villa,
+    buildingType: "villa",
+    system: suggestedSystem("villa"),
+    soilSource: "sand",
+    soilBearing: 200, // usual for sand / gravel until the engineer says otherwise
+    seismicZone: 3,
+  });
   const [edits, setEdits] = useState<Edits>({ columns: {} });
   const [mode, setMode] = useState<CanvasMode>("layout");
   const [showArch, setShowArch] = useState(true);
@@ -90,7 +115,9 @@ export function StructuralAssistantPage() {
       walls,
       doors: detectDoors(drawing),
       archColumns,
-      edges: wallCandidateSegments(drawing).filter((s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) > 300),
+      edges: outlineEdges(drawing),
+      openings: findShafts(drawing),
+      rooms: roomNames(drawing),
     });
     setEdits({ columns: {} });
     setError(null);
@@ -138,19 +165,22 @@ export function StructuralAssistantPage() {
     [loaded, useArch],
   );
   const auto = useMemo<Layout | null>(
-    () => (loaded && stage === "result" ? proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts) : null),
+    () => (loaded && stage === "result" ? finishLayout(proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts), loaded) : null),
     [loaded, inputs, stage, baseOpts],
   );
   const layout = useMemo<Layout | null>(() => {
     if (!loaded || !auto) return null;
     const edited = edits.gridX || edits.gridY || Object.keys(edits.columns).length > 0;
     if (!edited) return auto;
-    return proposeLayout(loaded.walls, loaded.doors, inputs, {
-      ...baseOpts,
-      gridX: edits.gridX ?? auto.grid.x.map((g) => g.pos),
-      gridY: edits.gridY ?? auto.grid.y.map((g) => g.pos),
-      columnOverrides: edits.columns,
-    });
+    return finishLayout(
+      proposeLayout(loaded.walls, loaded.doors, inputs, {
+        ...baseOpts,
+        gridX: edits.gridX ?? auto.grid.x.map((g) => g.pos),
+        gridY: edits.gridY ?? auto.grid.y.map((g) => g.pos),
+        columnOverrides: edits.columns,
+      }),
+      loaded,
+    );
   }, [loaded, auto, edits, inputs, baseOpts]);
   const design = useMemo(() => (layout && layout.slabs.length ? designStructure(layout, inputs) : null), [layout, inputs]);
   const isEdited = !!(edits.gridX || edits.gridY || Object.keys(edits.columns).length);
@@ -205,7 +235,6 @@ export function StructuralAssistantPage() {
   }, [layout, design, drawingSet, t]);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
-  const set = <K extends keyof DesignInputs>(k: K, v: DesignInputs[K]) => setInputs((s) => ({ ...s, [k]: v }));
 
   const steps: { id: Stage; label: string }[] = [
     { id: "upload", label: t("st.step.upload") },
@@ -397,41 +426,16 @@ export function StructuralAssistantPage() {
             </label>
           )}
 
-          <div className="mt-5">
-            <p className="mb-2 text-sm font-medium">{t("st.in.type")}</p>
-            <div className="flex flex-wrap gap-2">
-              {TYPES.map((ty) => (
-                <button
-                  key={ty}
-                  type="button"
-                  onClick={() => setInputs((s) => ({ ...s, ...DEFAULT_INPUTS, ...PRESETS[ty], buildingType: ty }))}
-                  className={cn(
-                    "rounded-full border px-4 py-2 text-sm transition",
-                    inputs.buildingType === ty
-                      ? "border-[#c97a51] bg-[#c97a51] text-white"
-                      : "border-slate-200 hover:border-[#c97a51]/60 dark:border-slate-700",
-                  )}
-                >
-                  {t(`st.type.${ty}`)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <NumField label={t("st.in.floors")} value={inputs.floors} step={1} min={1} max={40} onChange={(v) => set("floors", Math.round(v))} />
-            <NumField label={t("st.in.floorHeight")} value={inputs.floorHeight / 1000} step={0.1} min={2.5} max={12} onChange={(v) => set("floorHeight", v * 1000)} />
-            <NumField label={t("st.in.live")} value={inputs.liveLoad} step={0.5} min={1} max={20} onChange={(v) => set("liveLoad", v)} />
-            <NumField label={t("st.in.cover")} value={inputs.floorCover} step={0.25} min={0.5} max={6} onChange={(v) => set("floorCover", v)} />
-            <SelectField label={t("st.in.fcu")} value={inputs.fcu} options={[20, 25, 30, 35, 40]} onChange={(v) => set("fcu", v)} />
-            <SelectField label={t("st.in.fy")} value={inputs.fy} options={[240, 360, 400]} onChange={(v) => set("fy", v)} />
-            <NumField label={t("st.in.wall")} value={inputs.wallUnitWeight} step={1} min={8} max={22} onChange={(v) => set("wallUnitWeight", v)} />
-            <NumField label={t("st.in.maxSpan")} value={inputs.maxSpan / 1000} step={0.25} min={3} max={12} onChange={(v) => set("maxSpan", v * 1000)} />
-            <NumField label={t("st.in.soil")} value={inputs.soilBearing} step={10} min={50} max={600} onChange={(v) => set("soilBearing", v)} />
-            <NumField label={t("st.in.group")} value={inputs.floorsPerGroup} step={1} min={1} max={20} onChange={(v) => set("floorsPerGroup", Math.round(v))} />
-            <TextField label={t("st.in.project")} value={project} onChange={setProject} placeholder={loaded.sheetTitle || baseName} />
-            <TextField label={t("st.in.engineer")} value={engineer} onChange={setEngineer} />
-          </div>
+          <DesignQuestions
+            inputs={inputs}
+            setInputs={setInputs}
+            extra={
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextField label={t("st.in.project")} value={project} onChange={setProject} placeholder={loaded.sheetTitle || baseName} />
+                <TextField label={t("st.in.engineer")} value={engineer} onChange={setEngineer} />
+              </div>
+            }
+          />
 
           <div className="mt-6 flex flex-wrap justify-between gap-2">
             <Button variant="ghost" onClick={() => setStage(raw ? "sheet" : "upload")}>
@@ -589,56 +593,6 @@ export function StructuralAssistantPage() {
         </>
       )}
     </div>
-  );
-}
-
-function NumField({
-  label, value, onChange, step, min, max,
-}: { label: string; value: number; onChange: (v: number) => void; step: number; min: number; max: number }) {
-  const [text, setText] = useState(String(value));
-  const [last, setLast] = useState(value);
-  if (value !== last) {
-    setLast(value);
-    setText(String(value));
-  }
-  return (
-    <label className="block">
-      <span className="mb-1 block text-sm text-slate-600 dark:text-slate-300">{label}</span>
-      <input
-        type="number"
-        inputMode="decimal"
-        dir="ltr"
-        value={text}
-        step={step}
-        min={min}
-        max={max}
-        onChange={(e) => {
-          setText(e.target.value);
-          const v = Number(e.target.value);
-          if (e.target.value !== "" && Number.isFinite(v) && v >= min && v <= max) onChange(v);
-        }}
-        className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-brand-teal dark:border-slate-700 dark:bg-slate-900"
-      />
-    </label>
-  );
-}
-
-function SelectField({ label, value, options, onChange }: { label: string; value: number; options: number[]; onChange: (v: number) => void }) {
-  return (
-    <label className="block">
-      <span className="mb-1 block text-sm text-slate-600 dark:text-slate-300">{label}</span>
-      <select
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-brand-teal dark:border-slate-700 dark:bg-slate-900"
-      >
-        {options.map((o) => (
-          <option key={o} value={o}>
-            {o}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 
