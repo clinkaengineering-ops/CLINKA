@@ -5,7 +5,8 @@ import { Button, Card } from "@/components/UI";
 import { IconUpload, IconLayers, IconFile } from "@/components/Icons";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
-import { parseDxf, DxfError } from "../engine/dxfParser";
+import { parseDxf, DxfError, decodeDxfBytes, isXrefOnly } from "../engine/dxfParser";
+import { resolveApiBaseUrl } from "@/lib/apiBaseUrl";
 import { detectDoors, detectWalls, outlineEdges, type Door } from "../engine/walls";
 import { markWetPanels } from "../engine/systems";
 import { decodeArabic, fileUsesKeyCodedArabic } from "../engine/arabicText";
@@ -138,22 +139,34 @@ export function StructuralAssistantPage() {
       setRaw(null);
       pickSheet(name, drawing, sheets[0]?.title ?? "");
     } catch (e) {
-      if (e instanceof DxfError) {
-        setError(t(e.message === "binary" ? "st.err.binary" : "st.err.empty"));
-      } else {
-        setError(t("st.err.empty"));
-      }
+      if (e instanceof DxfError && e.message === "binary") setError(t("st.err.binary"));
+      else setError(t(isXrefOnly(text) ? "st.err.xref" : "st.err.empty"));
     }
   };
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-    if (ext === "dwg") return setError(t("st.err.dwg"));
-    if (ext !== "dxf") return setError(t("st.err.soon"));
+    if (ext !== "dxf" && ext !== "dwg") return setError(t("st.err.soon"));
     setBusy(true);
+    setError(null);
     try {
-      load(file.name, await file.text());
+      if (ext === "dxf") {
+        load(file.name, decodeDxfBytes(new Uint8Array(await file.arrayBuffer())));
+        return;
+      }
+      // DWG is a closed format: the server converts it to DXF with LibreDWG.
+      const res = await fetch(`${resolveApiBaseUrl()}/cad/dwg-to-dxf`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      }).catch(() => null);
+      if (!res) return setError(t("st.err.dwgNetwork"));
+      if (!res.ok) {
+        const key = res.status === 413 ? "st.err.dwgBig" : res.status === 429 ? "st.err.dwgLimit" : res.status === 503 && (await res.text()).includes("not available") ? "st.err.dwgOff" : "st.err.dwgFailed";
+        return setError(t(key));
+      }
+      load(file.name.replace(/\.dwg$/i, ".dxf"), decodeDxfBytes(new Uint8Array(await res.arrayBuffer())));
     } finally {
       setBusy(false);
     }

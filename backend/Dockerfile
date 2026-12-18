@@ -1,3 +1,25 @@
+# ---- Stage 0: LibreDWG (DWG → DXF for the structural assistant) ----
+# Built from the official release, checked against its published SHA-256.
+# GPL-3.0: we run it as a separate program on our own server.
+FROM alpine:3.21 AS libredwg
+ARG LIBREDWG_VERSION=0.15.9622
+ARG LIBREDWG_SHA256=f0c30ee09ab512675afed15bd0e01b544ecc668ab1ce693a175bdca905340534
+# If this build ever fails, the site still deploys: /out stays empty and the
+# app answers DWG uploads with "save it as DXF" (HTTP 503) instead.
+RUN apk add --no-cache build-base curl xz
+WORKDIR /src
+RUN mkdir -p /out && ( \
+    curl -fsSL -o libredwg.tar.xz "https://github.com/LibreDWG/libredwg/releases/download/${LIBREDWG_VERSION}/libredwg-${LIBREDWG_VERSION}.tar.xz" \
+ && echo "${LIBREDWG_SHA256}  libredwg.tar.xz" | sha256sum -c - \
+ && tar -xJf libredwg.tar.xz --strip-components=1 \
+ && ./configure --disable-bindings --disable-shared --enable-static --disable-docs \
+ && make -j"$(nproc)" -C src \
+ && make -j"$(nproc)" -C programs dwg2dxf \
+ && strip programs/dwg2dxf \
+ && ./programs/dwg2dxf --version \
+ && cp programs/dwg2dxf /out/ \
+ ) || echo "WARNING: LibreDWG build failed — DWG upload will be unavailable"
+
 # ---- Stage 1: Build ----
 FROM node:22-alpine AS builder
 
@@ -34,6 +56,8 @@ COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder /app/src/generated ./src/generated
 COPY --from=builder /app/scripts ./scripts
+COPY --from=libredwg /out/ /opt/libredwg/
+ENV DWG2DXF_PATH=/opt/libredwg/dwg2dxf
 
 EXPOSE 5000
 

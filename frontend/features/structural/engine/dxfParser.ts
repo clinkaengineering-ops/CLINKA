@@ -23,15 +23,54 @@ const IDENTITY: Transform = { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0 };
 
 export class DxfError extends Error {}
 
+/** DXF writes non-ASCII characters as \U+XXXX in many files. */
+const unescapeUnicode = (v: string) =>
+  v.includes("\\U+") ? v.replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))) : v;
+
 function readPairs(text: string): Pair[] {
   const lines = text.split(/\r?\n/);
   const pairs: Pair[] = [];
   for (let i = 0; i + 1 < lines.length; i += 2) {
     const code = parseInt(lines[i].trim(), 10);
     if (Number.isNaN(code)) continue;
-    pairs.push({ code, value: lines[i + 1].trim() });
+    pairs.push({ code, value: unescapeUnicode(lines[i + 1].trim()) });
   }
   return pairs;
+}
+
+/** $DWGCODEPAGE values (ANSI_1256, DOS720…) → a TextDecoder label. */
+function codepageLabel(cp: string): string | null {
+  const m = /^(?:ANSI|DOS)_?(\d{3,4})$/i.exec(cp.trim());
+  if (!m) return null;
+  const n = m[1];
+  if (/^ANSI/i.test(cp)) return `windows-${n}`;
+  return n === "720" ? "ibm866" /* nearest the browser offers */ : `ibm${n}`;
+}
+
+/**
+ * Reads a DXF file's bytes as text. Files written by AutoCAD 2007 and later are
+ * UTF-8; older ones (and converters such as LibreDWG) keep the drawing's own
+ * Windows code page — ANSI_1256 for Arabic — so decode with that instead.
+ */
+export function decodeDxfBytes(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    // look for the header's code page in the first part of the file (ASCII)
+    const head = new TextDecoder("latin1").decode(bytes.subarray(0, Math.min(bytes.length, 200_000)));
+    const m = /\$DWGCODEPAGE\s*\r?\n\s*3\s*\r?\n([^\r\n]+)/.exec(head);
+    const label = (m && codepageLabel(m[1])) || "windows-1256";
+    try {
+      return new TextDecoder(label).decode(bytes);
+    } catch {
+      return new TextDecoder("windows-1256").decode(bytes);
+    }
+  }
+}
+
+/** A drawing that only points at other DWG files (an Xref "plot" sheet). */
+export function isXrefOnly(text: string): boolean {
+  return /\n\s*1\s*\r?\n[^\r\n]*\.dwg\s*\r?\n/i.test(text);
 }
 
 /** Splits a run of pairs into entities (each starts at a group-code 0). */

@@ -14,6 +14,7 @@ import publicRouter from "../modules/public/public.routes";
 import notificationsRouter from "../modules/notifications/notifications.routes";
 import taxonomyRouter from "../modules/taxonomy/taxonomy.routes";
 import disputesRouter from "../modules/disputes/disputes.routes";
+import cadRouter from "../modules/cad/cad.routes";
 
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 
@@ -33,6 +34,7 @@ export default function registerRoutes(app: Application) {
   app.use("/api/projects", bidRouter);
   app.use("/api/taxonomy", taxonomyRouter);
   app.use("/api/disputes", disputesRouter);
+  app.use("/api/cad", cadRouter);
 
   // Debug endpoints — disabled in production, restricted to authenticated admins in dev
   if (process.env.NODE_ENV !== "production") {
