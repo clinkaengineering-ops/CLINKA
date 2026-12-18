@@ -132,7 +132,8 @@ describe("sample villa end-to-end", () => {
     const csv = schedulesCsv(designStructure(layout, inputs), (k) => k);
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     expect(csv).toContain("st.sch.columns");
-    expect(csv).toMatch(/C1,250x\d+/);
+    // column width can grow above 250 mm when the frames need it for drift
+    expect(csv).toMatch(/C1,\d{3}x\d+/);
   });
 });
 

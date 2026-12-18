@@ -23,6 +23,9 @@ import {
   cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcu, shearQmax, stressBlock,
 } from "./codes/ecp203";
 
+/** Columns are widened at most this much (mm) to control drift before asking for walls. */
+const MAX_DRIFT_ENLARGE = 300;
+
 const STEEL_DENSITY = 7.85; // t/m³
 const STIRRUP_FY = 240; // mild steel stirrups
 
@@ -504,14 +507,28 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   // Essential data is never assumed: no design without it.
   const { missing } = checkDesignInputs(inputs);
   if (missing.length) throw new MissingDataError(missing);
-  const r = designGravity(layout, inputs);
+  let r = designGravity(layout, inputs);
   if (!layout.slabs.length) return r;
-  const lateral = designLateral(layout, r, inputs, {
-    zone: inputs.seismicZone!,
-    soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
-    windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given
-  });
+  const lateralOf = (d: DesignResult) =>
+    designLateral(layout, d, inputs, {
+      zone: inputs.seismicZone!,
+      soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
+      windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given
+    });
+  let lateral = lateralOf(r);
+  // Too much drift: stiffen the frames the way an engineer would — widen the
+  // columns 50 mm at a time (narrow side first), up to +300 mm.
+  let enlarged = 0;
+  while (lateral.warnings.includes("drift") && enlarged < MAX_DRIFT_ENLARGE) {
+    enlarged += 50;
+    r = {
+      ...r,
+      columns: r.columns.map((c) => (c.b < c.t ? { ...c, b: c.b + 50 } : { ...c, t: c.t + 50 })),
+    };
+    lateral = lateralOf(r);
+  }
   const warnings = [...r.warnings];
+  if (enlarged) warnings.push(`columns-enlarged-drift:+${enlarged / 10}`);
   // Columns for axial load + the earthquake / wind moments of the frames (ground storey).
   const mOf = new Map(lateral.columnMoments.map((m) => [m.id, m]));
   const columns = r.columns.map((c) => {

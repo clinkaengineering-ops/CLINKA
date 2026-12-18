@@ -1959,8 +1959,8 @@
   "st.warn.lateral-no-core": "No elevator shaft or stair core found in the plan to place shear walls — the building has more than 4 floors and needs them",
   "st.warn.lateral-torsion": "The shear walls are far from the centre of the building (large eccentricity) — add walls near the edges",
   "st.warn.lateral-wall-failed": "Some shear walls are not enough even at 40 cm — add more or longer walls",
-  "st.warn.lateral-drift": "Lateral drift exceeds the code limit — more or longer walls are needed",
-  "st.warn.lateral-inadequate": "The lateral system is not adequate (walls or drift) — the sheets are stamped not for construction",
+  "st.warn.lateral-drift": "Lateral drift exceeds the code limit even with columns 30 cm bigger — the building needs shear walls",
+  "st.warn.lateral-inadequate": "The lateral system is not adequate (walls or drift) — shear walls or a full analysis are needed; the sheets are stamped not for construction",
   "st.warn.lateral-column-moment": "Columns carry large earthquake moments (frame action) — designed for axial load + moment, check the column schedule",
   "st.warn.column-pm-failed": "Some columns cannot carry axial load + earthquake moment even with 4 % steel — enlarge them or add shear walls",
   "st.q.code": "Which design code?",
@@ -1996,5 +1996,9 @@
   "st.assume.wallUnitWeight": "Masonry unit weight: {v}",
   "st.assume.liveLoad": "Live load for the building use: {v}",
   "st.res.draftTitle": "Structural drawings — draft for review",
-  "st.res.draftHint": "Every sheet is marked \"draft — not for construction\" until a registered structural engineer reviews and approves it."
+  "st.res.draftHint": "Every sheet is marked \"draft — not for construction\" until a registered structural engineer reviews and approves it.",
+  "st.report.title": "Structural calculation report (draft)",
+  "st.report.hint": "Design basis, assumptions, loads and {n} calculation steps, each with its code rule and verification status — print to PDF.",
+  "st.report.open": "Open report / save PDF",
+  "st.warn.columns-enlarged-drift": "Columns were enlarged by {id} cm to keep the lateral drift within the code — check this suits the architecture"
 }

@@ -22,7 +22,7 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
   // Loads
   out.push({
     rule: ECP203_RULES.gravityCombo.id,
-    subject: "floor load",
+    subject: { en: "typical floor slab", ar: "بلاطة الدور المتكرر" },
     inputs: { finishes: inputs.floorCover, live: inputs.liveLoad, slab: design.slabThickness },
     output: { wu: r2(design.slabs[0]?.wu ?? 0) },
   });
@@ -32,7 +32,7 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
     const cap = columnAxial(inputs.fcu, inputs.fy, c.b * c.t, c.bars.area);
     out.push({
       rule: ECP203_RULES.columnAxial.id,
-      subject: `column ${c.type} (${c.id}), lowest floor`,
+      subject: { en: `column ${c.type} (${c.id}), lowest floor`, ar: `العمود ${c.type} (${c.id})، أسفل دور` },
       inputs: { b: c.b, t: c.t, fcu: inputs.fcu, fy: inputs.fy, As: Math.round(c.bars.area), bars: c.bars.label },
       output: { Pu: Math.round(c.pu), capacity: Math.round(cap) },
       check: { demand: Math.round(c.pu), capacity: Math.round(cap), unit: "kN", ok: c.pu <= cap + 1e-6 },
@@ -46,7 +46,7 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
     const qu = (b.vu * 1000) / (b.b * d);
     out.push({
       rule: ECP203_RULES.shearQmax.id,
-      subject: `beam ${b.type} (${b.id})`,
+      subject: { en: `beam ${b.type} (${b.id})`, ar: `الكمرة ${b.type} (${b.id})` },
       inputs: { b: b.b, h: b.h, Vu: Math.round(b.vu), fcu: inputs.fcu },
       output: { qu: r2(qu), qmax: r2(qmax), stirrups: b.stirrups, bottom: b.bottom.label, top: b.top.label },
       check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: qu <= qmax + 1e-9 && b.ok },
@@ -58,38 +58,38 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
   if (L) {
     out.push({
       rule: ECP201_RULES.ag.id,
-      subject: "site",
+      subject: { en: "site", ar: "الموقع" },
       inputs: { zone: String(L.zone) },
       output: { ag: L.ag },
     });
     out.push({
       rule: ECP201_RULES.period.id,
-      subject: "building",
+      subject: { en: "building", ar: "المبنى" },
       inputs: { H: L.height, Ct: L.walls.length ? ECP201.Ct.walls : ECP201.Ct.frame },
       output: { T1: L.period },
     });
     out.push({
       rule: ECP201_RULES.spectrum.id,
-      subject: "building",
+      subject: { en: "building", ar: "المبنى" },
       inputs: { T1: L.period, ag: L.ag, gammaI: L.importance, R: L.R, soil: L.soil },
       output: { Sd: L.sd },
     });
     out.push({
       rule: ECP201_RULES.baseShear.id,
-      subject: "building",
+      subject: { en: "building", ar: "المبنى" },
       inputs: { Sd: L.sd, W: L.weight },
       output: { Fb: L.baseShearSeismic, windX: L.baseShearWind.x, windY: L.baseShearWind.y },
     });
     out.push({
       rule: ECP201_RULES.drift.id,
-      subject: "building",
+      subject: { en: "building", ar: "المبنى" },
       inputs: { R: L.R, nu: ECP201.drift.nu },
       output: { driftX: L.drift.x, driftY: L.drift.y },
       check: { demand: Math.max(L.drift.x, L.drift.y), capacity: L.drift.limit, unit: "h", ok: L.drift.ok },
     });
     out.push({
       rule: ECP201_RULES.staticLimits.id,
-      subject: "building",
+      subject: { en: "building", ar: "المبنى" },
       inputs: { T1: L.period, floors: inputs.floors },
       output: { allowed: L.needsDynamic ? "no" : "yes", reasons: L.reasons.join(", ") || "—" },
       check: { demand: L.needsDynamic ? 1 : 0, capacity: 0, unit: "", ok: !L.needsDynamic },
@@ -98,7 +98,7 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
       const qu = (w.vu * 1000) / (0.8 * w.length * w.thickness);
       out.push({
         rule: ECP203_RULES.shearQmax.id,
-        subject: `shear wall ${w.id}`,
+        subject: { en: `shear wall ${w.id}`, ar: `الحائط الخرساني ${w.id}` },
         inputs: { t: w.thickness, L: w.length, Vu: w.vu, Mu: w.mu },
         output: { qu: r2(qu), web: w.web, ends: w.ends, flexure: w.notes.includes("flexure") ? "not enough" : "ok" },
         check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: w.ok },

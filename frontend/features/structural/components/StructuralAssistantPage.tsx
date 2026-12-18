@@ -16,6 +16,7 @@ import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColu
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
 import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine/codes/basis";
+import { buildCalcReport } from "../engine/codes/report";
 import { buildDrawingSet } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
@@ -77,7 +78,7 @@ function download(name: string, content: string, mime: string) {
 }
 
 export function StructuralAssistantPage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [stage, setStage] = useState<Stage>("upload");
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [raw, setRaw] = useState<RawFile | null>(null);
@@ -265,6 +266,31 @@ export function StructuralAssistantPage() {
   }, [layout, design, drawingSet, t]);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
+
+  /** The calculation report, built only from the engine's records (print → PDF). */
+  const openReport = () => {
+    if (!design || !loaded) return;
+    const w = window.open("", "_blank");
+    if (!w) {
+      setError(t("st.sheets.popup"));
+      return;
+    }
+    const html = buildCalcReport(
+      design,
+      inputs,
+      {
+        project: project.trim() || loaded.sheetTitle || baseName,
+        engineer: engineer.trim() || undefined,
+        date: new Date().toISOString().slice(0, 10),
+        source: loaded.name,
+      },
+      { warnings, assumptions: assumptions.map((a) => t(`st.assume.${a.key}`, { v: a.value })) },
+      lang === "ar" ? "ar" : "en",
+    );
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+  };
 
   const steps: { id: Stage; label: string }[] = [
     { id: "upload", label: t("st.step.upload") },
@@ -579,6 +605,16 @@ export function StructuralAssistantPage() {
                 )}
               </span>
             </div>
+          </Card>
+
+          <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
+            <div>
+              <h3 className="font-semibold">{t("st.report.title")}</h3>
+              <p className="text-sm text-slate-500">{t("st.report.hint", { n: design.records?.length ?? 0 })}</p>
+            </div>
+            <Button size="sm" variant="secondary" onClick={openReport}>
+              {t("st.report.open")}
+            </Button>
           </Card>
 
           {drawingSet && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} />}

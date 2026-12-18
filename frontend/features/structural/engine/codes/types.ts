@@ -42,7 +42,7 @@ export interface RuleInfo {
 export interface CalcRecord {
   rule: string; // RuleInfo.id
   /** what was checked, e.g. "column C3, ground storey" */
-  subject: string;
+  subject: { en: string; ar: string };
   inputs: Record<string, number | string>;
   output: Record<string, number | string>;
   /** for checks: demand / capacity and the verdict */

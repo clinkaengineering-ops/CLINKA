@@ -1,0 +1,202 @@
+// The calculation report: an A4 document (print → PDF) built ONLY from what
+// the engine produced — the design basis, the assumptions, the calculation
+// records and the rules they come from with their verification status.
+// Nothing is written into the report that the engine did not compute.
+import type { DesignInputs, DesignResult } from "../types";
+import { ALL_ASSUMPTIONS, PROFILES, ruleById, verificationSummary } from "./index";
+import type { CalcRecord, RuleInfo, RuleStatus } from "./types";
+
+type Lang = "ar" | "en";
+type T = { en: string; ar: string };
+
+export interface ReportMeta {
+  project: string;
+  engineer?: string;
+  date: string;
+  /** file or sheet the plan came from */
+  source?: string;
+}
+
+export interface ReportNotes {
+  /** review notes, already in the report language */
+  warnings: string[];
+  /** assumptions to confirm, already in the report language */
+  assumptions: string[];
+}
+
+const esc = (s: unknown) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+const STATUS: Record<RuleStatus, T> = {
+  draft: { en: "Draft — not yet checked against the printed code", ar: "مسودة — لم تُراجع على نص الكود المطبوع" },
+  "verified-text": { en: "Checked against the printed code", ar: "تمت مراجعتها على نص الكود" },
+  "verified-example": { en: "Reproduces a published worked example", ar: "تطابق مثالاً محلولاً منشوراً" },
+  "engineer-reviewed": { en: "Reviewed by a licensed engineer", ar: "راجعها مهندس مرخّص" },
+};
+
+const L = (lang: Lang, t: T) => (lang === "ar" ? t.ar : t.en);
+
+const USE: Record<DesignInputs["buildingType"], T> = {
+  villa: { en: "Villa", ar: "فيلا" },
+  residential: { en: "Residential building", ar: "عمارة سكنية" },
+  office: { en: "Office building", ar: "مبنى إداري" },
+  hospital: { en: "Hospital", ar: "مستشفى" },
+  factory: { en: "Factory", ar: "مصنع" },
+};
+const SYSTEM: Record<NonNullable<DesignInputs["system"]>, T> = {
+  solid: { en: "Solid slabs on dropped beams", ar: "بلاطات مصمتة وكمرات ساقطة" },
+  hourdi: { en: "Hollow-block ribbed slabs (hourdi) with hidden beams", ar: "هوردي (أعصاب) وكمرات مخفية" },
+  flat: { en: "Flat slab", ar: "فلات سلاب" },
+};
+
+function kv(o: Record<string, number | string>) {
+  return Object.entries(o)
+    .map(([k, v]) => `<span class="kv"><b>${esc(k)}</b> = ${esc(v)}</span>`)
+    .join(" ");
+}
+
+function recordRow(rec: CalcRecord, lang: Lang, n: number) {
+  const rule = ruleById(rec.rule);
+  const verdict = rec.check
+    ? `<span class="${rec.check.ok ? "ok" : "bad"}">${rec.check.ok ? "✔" : "✘"} ${esc(rec.check.demand)} ${rec.check.ok ? "≤" : ">"} ${esc(rec.check.capacity)} ${esc(rec.check.unit)}</span>`
+    : "—";
+  return `<tr>
+    <td class="num">${n}</td>
+    <td>${esc(L(lang, rec.subject))}</td>
+    <td>${rule ? esc(L(lang, rule.title)) : esc(rec.rule)}<div class="eq" dir="ltr">${rule ? esc(rule.equation) : ""}</div>
+      <div class="ref">${rule ? `${esc(rule.ref.code)} — ${esc(rule.ref.edition)} — ${lang === "ar" ? "البند" : "clause"}: ${esc(rule.ref.clause ?? (lang === "ar" ? "لم يُحدد بعد" : "not yet recorded"))}` : ""}</div></td>
+    <td dir="ltr" class="vals">${kv(rec.inputs)}</td>
+    <td dir="ltr" class="vals">${kv(rec.output)}</td>
+    <td dir="ltr">${verdict}</td>
+  </tr>`;
+}
+
+export function buildCalcReport(design: DesignResult, inputs: DesignInputs, meta: ReportMeta, notes: ReportNotes, lang: Lang): string {
+  const records = design.records ?? [];
+  const profile = PROFILES.find((p) => p.id === inputs.profile);
+  const status = verificationSummary(inputs.profile ?? "EG");
+  const used = [...new Set(records.map((r) => r.rule))].map((id) => ruleById(id)).filter(Boolean) as RuleInfo[];
+  const failed = records.filter((r) => r.check && !r.check.ok);
+  const Lat = design.lateral;
+  const tr = (en: string, ar: string) => (lang === "ar" ? ar : en);
+
+  const basisRows: [string, string][] = [
+    [tr("Design codes", "أكواد التصميم"), profile ? profile.codes.filter((c, i, a) => a.findIndex((x) => x.code === c.code) === i).map((c) => `${c.code} (${c.edition})`).join(" + ") : "—"],
+    [tr("Building use", "استخدام المبنى"), L(lang, USE[inputs.buildingType])],
+    [tr("Structural system", "النظام الإنشائي"), L(lang, SYSTEM[inputs.system ?? "solid"])],
+    [tr("Floors × floor height", "عدد الأدوار × ارتفاع الدور"), `${inputs.floors} × ${inputs.floorHeight / 1000} m`],
+    [tr("Concrete / steel", "الخرسانة / الحديد"), `fcu = ${inputs.fcu} N/mm² (${profile?.concreteStrength ?? "cube"}) ; fy = ${inputs.fy} N/mm²`],
+    [tr("Soil", "التربة"), `${inputs.soilSource ?? "—"} ; ${(inputs.soilBearing / 100).toFixed(2)} kg/cm²${inputs.soilBearingFromReport ? tr(" (soil report)", " (من تقرير التربة)") : tr(" (typical value)", " (قيمة معتادة)")}`],
+    [tr("Seismic zone / soil class", "منطقة الزلازل / تصنيف التربة"), Lat ? `${Lat.zone} (ag = ${Lat.ag}g) / ${Lat.soil}` : String(inputs.seismicZone ?? "—")],
+    [tr("Basic wind speed", "سرعة الرياح الأساسية"), `${inputs.windSpeed ?? 33} m/s`],
+    [tr("Live load / finishes", "الحمل الحي / التشطيبات"), `${inputs.liveLoad} / ${inputs.floorCover} kN/m²`],
+  ];
+
+  const storeys = Lat
+    ? `<table><thead><tr><th>${tr("Floor", "الدور")}</th><th>z (m)</th><th>W (kN)</th><th>F ${tr("seismic", "زلازل")} (kN)</th><th>${tr("Wind X / Y", "رياح X / Y")} (kN)</th></tr></thead><tbody>
+      ${[...Lat.storeys].reverse().map((s) => `<tr><td class="num">${s.level}</td><td dir="ltr">${s.z.toFixed(1)}</td><td dir="ltr">${s.w}</td><td dir="ltr">${s.fx}</td><td dir="ltr">${s.wx} / ${s.wy}</td></tr>`).join("")}
+      </tbody></table>`
+    : "";
+
+  const title = tr("STRUCTURAL CALCULATION REPORT — PRELIMINARY", "تقرير الحسابات الإنشائية — مبدئي");
+  return `<!DOCTYPE html>
+<html lang="${lang}" dir="${lang === "ar" ? "rtl" : "ltr"}">
+<head>
+<meta charset="utf-8" />
+<title>${esc(meta.project)} — ${esc(title)}</title>
+<style>
+  @page { size: A4; margin: 14mm 12mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Arial, "Segoe UI", Tahoma, sans-serif; font-size: 10.5pt; color: #111; margin: 0; }
+  h1 { font-size: 17pt; margin: 0 0 4mm; }
+  h2 { font-size: 13pt; margin: 8mm 0 3mm; border-bottom: 2px solid #c97a51; padding-bottom: 1mm; }
+  table { width: 100%; border-collapse: collapse; margin: 2mm 0; page-break-inside: auto; }
+  tr { page-break-inside: avoid; }
+  th, td { border: 1px solid #999; padding: 1.4mm 2mm; vertical-align: top; text-align: start; }
+  th { background: #f1ece8; }
+  .num { text-align: center; width: 8mm; }
+  .eq { font-family: Consolas, monospace; font-size: 8.5pt; color: #333; margin-top: 1mm; }
+  .ref { font-size: 8pt; color: #a85f3a; margin-top: 1mm; }
+  .vals { font-size: 8.5pt; }
+  .kv { display: inline-block; margin-inline-end: 3mm; white-space: nowrap; }
+  .ok { color: #0a7a3c; font-weight: bold; }
+  .bad { color: #c01818; font-weight: bold; }
+  .banner { border: 3px double #c01818; color: #c01818; padding: 3mm; text-align: center; font-weight: bold; margin: 3mm 0; }
+  .muted { color: #555; font-size: 9pt; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm 6mm; }
+  ul { margin: 1mm 0; padding-inline-start: 6mm; }
+  .sig td { height: 18mm; }
+</style>
+</head>
+<body>
+  <h1>${esc(title)}</h1>
+  <div class="grid">
+    <div><b>${tr("Project", "المشروع")}:</b> ${esc(meta.project)}</div>
+    <div><b>${tr("Date", "التاريخ")}:</b> <span dir="ltr">${esc(meta.date)}</span></div>
+    <div><b>${tr("Structural engineer", "المهندس الإنشائي")}:</b> ${esc(meta.engineer || "....................")}</div>
+    <div><b>${tr("Source drawing", "اللوحة المعمارية")}:</b> ${esc(meta.source ?? "—")}</div>
+  </div>
+  <div class="banner">${tr(
+    "DRAFT FOR REVIEW — NOT FOR CONSTRUCTION. Prepared by the CLINKA structural assistant; must be reviewed, completed and approved by a registered structural engineer.",
+    "مسودة للمراجعة — غير صالحة للتنفيذ. أعدّها المساعد الإنشائي في منصة كلينكا، ويجب مراجعتها واستكمالها واعتمادها من مهندس إنشائي مقيد بالنقابة.",
+  )}</div>
+
+  <h2>1. ${tr("Summary", "الملخص")}</h2>
+  <ul>
+    <li>${tr("Calculation steps", "خطوات الحساب")}: ${records.length} — ${tr("checks failing", "فحوص غير مستوفاة")}: <span class="${failed.length ? "bad" : "ok"}">${failed.length}</span></li>
+    ${Lat ? `<li>${tr("Lateral system", "النظام الأفقي")}: ${Lat.needsDynamic ? `<span class="bad">${tr("beyond the preliminary method — full lateral analysis required", "خارج حدود الطريقة المبدئية — يلزم تحليل أفقي كامل")}</span>` : `<span class="ok">${tr("within the equivalent static method", "داخل حدود القوى الاستاتيكية المكافئة")}</span>`}</li>` : ""}
+    <li>${tr("Code rules", "قواعد الكود")}: ${status.draft} ${tr("draft (not yet checked on the printed code)", "مسودة (لم تُراجع على الكود المطبوع)")}, ${status["verified-text"] + status["verified-example"] + status["engineer-reviewed"]} ${tr("verified", "مُراجعة")}</li>
+  </ul>
+
+  <h2>2. ${tr("Design basis", "أساس التصميم")}</h2>
+  <table><tbody>${basisRows.map(([k, v]) => `<tr><th style="width:38%">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>
+
+  <h2>3. ${tr("Assumptions", "الافتراضات")}</h2>
+  <p class="muted">${tr("Values the engineer did not enter — the usual value was used and must be confirmed:", "قيم لم يُدخلها المهندس — استُخدمت القيمة المعتادة ويجب تأكيدها:")}</p>
+  <ul>${notes.assumptions.map((a) => `<li>${esc(a)}</li>`).join("") || "<li>—</li>"}</ul>
+  <p class="muted">${tr("Modelling assumptions of the platform (engineering simplifications, not code requirements):", "افتراضات النمذجة في المنصة (تبسيطات هندسية وليست من الكود):")}</p>
+  <ul>${ALL_ASSUMPTIONS.map((a) => `<li>${esc(L(lang, a.title))}: <span dir="ltr">${esc(a.equation)}</span></li>`).join("")}</ul>
+
+  ${Lat ? `<h2>4. ${tr("Lateral loads", "الأحمال الأفقية")}</h2>
+  <div class="grid">
+    <div>T1 = <span dir="ltr">${Lat.period} s</span></div><div>Sd(T1) = <span dir="ltr">${Lat.sd}g</span></div>
+    <div>W = <span dir="ltr">${Lat.weight} kN</span></div><div>Fb = <span dir="ltr">${Lat.baseShearSeismic} kN</span></div>
+    <div>${tr("Wind base shear", "قص الرياح")} = <span dir="ltr">${Lat.baseShearWind.x} / ${Lat.baseShearWind.y} kN</span></div>
+    <div>${tr("Drift", "الإزاحة")} = <span dir="ltr">${Lat.drift.x} / ${Lat.drift.y} (≤ ${Lat.drift.limit})</span></div>
+  </div>
+  ${storeys}` : ""}
+
+  <h2>${Lat ? 5 : 4}. ${tr("Calculation steps and checks", "خطوات الحساب والفحوص")}</h2>
+  <table>
+    <thead><tr><th>#</th><th>${tr("Element", "العنصر")}</th><th>${tr("Rule / equation / reference", "القاعدة / المعادلة / المرجع")}</th><th>${tr("Inputs", "المدخلات")}</th><th>${tr("Results", "النتائج")}</th><th>${tr("Check", "الفحص")}</th></tr></thead>
+    <tbody>${records.map((r, i) => recordRow(r, lang, i + 1)).join("")}</tbody>
+  </table>
+
+  <h2>${Lat ? 6 : 5}. ${tr("Review notes", "ملاحظات المراجعة")}</h2>
+  <ul>${notes.warnings.map((w) => `<li>${esc(w)}</li>`).join("") || `<li>—</li>`}</ul>
+
+  <h2>${Lat ? 7 : 6}. ${tr("Code rules used and their status", "قواعد الكود المستخدمة وحالتها")}</h2>
+  <table>
+    <thead><tr><th>${tr("Rule", "القاعدة")}</th><th>${tr("Code / edition / clause", "الكود / الإصدار / البند")}</th><th>${tr("Status", "الحالة")}</th></tr></thead>
+    <tbody>${used
+      .map(
+        (r) => `<tr><td>${esc(L(lang, r.title))}<div class="eq" dir="ltr">${esc(r.equation)}</div>${r.note ? `<div class="muted">${esc(L(lang, r.note))}</div>` : ""}</td>
+        <td dir="ltr">${esc(r.ref.code)} — ${esc(r.ref.edition)} — ${esc(r.ref.clause ?? "—")}</td>
+        <td class="${r.status === "draft" ? "bad" : "ok"}">${esc(L(lang, STATUS[r.status]))}</td></tr>`,
+      )
+      .join("")}</tbody>
+  </table>
+
+  <h2>${Lat ? 8 : 7}. ${tr("Review and approval", "المراجعة والاعتماد")}</h2>
+  <table class="sig"><tbody>
+    <tr><th style="width:38%">${tr("Reviewed by (name, syndicate no.)", "راجعه (الاسم، رقم القيد)")}</th><td></td></tr>
+    <tr><th>${tr("Signature / stamp / date", "التوقيع / الختم / التاريخ")}</th><td></td></tr>
+  </tbody></table>
+  <p class="muted">${tr(
+    "This report lists only what the engine computed. The platform never approves a design; approval is the responsibility of the reviewing engineer.",
+    "يعرض هذا التقرير ما حسبه المحرك فقط. المنصة لا تعتمد أي تصميم؛ الاعتماد مسؤولية المهندس المراجع.",
+  )}</p>
+  <script>window.addEventListener("load", function () { setTimeout(function () { window.print(); }, 300); });</script>
+</body>
+</html>`;
+}

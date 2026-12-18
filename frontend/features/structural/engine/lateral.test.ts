@@ -41,6 +41,19 @@ describe("columns under axial load + moment (ECP 203)", () => {
   });
 });
 
+describe("drift of a frame building", () => {
+  it("widens the columns of a 3-floor villa instead of asking for a dynamic analysis", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const inputs = { ...DEFAULT_INPUTS, buildingType: "villa" as const, floors: 3 };
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), inputs);
+    const r = designStructure(layout, inputs);
+    expect(r.lateral!.drift.ok).toBe(true);
+    expect(r.lateral!.needsDynamic).toBe(false);
+    expect(r.warnings.some((w) => w.startsWith("columns-enlarged-drift"))).toBe(true);
+    expect(Math.min(...r.columns.map((c) => c.b))).toBeGreaterThan(250);
+  });
+});
+
 describe("earthquake on the sample villa", () => {
   const d = parseDxf(sampleVillaDxf());
   const walls = detectWalls(d);

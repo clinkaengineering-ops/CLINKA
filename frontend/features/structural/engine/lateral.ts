@@ -248,6 +248,17 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const wallTop = (sumI: number) => (sumI > 0 ? (11 * Fb * Math.pow(H, 3)) / (60 * E * CRACKED.wall * sumI) : Infinity);
   /** combined system: walls and frames in parallel at the top; storey drift ≈ 1.5 × average */
   const driftOf = (dir: "X" | "Y", sumI: number) => {
+    if (sumI <= 0) {
+      // frames only: each storey's drift = storey shear / storey stiffness (exact for the model)
+      const k = kFrame(dir);
+      if (k <= 0) return { dr: Infinity, frame: 1 };
+      let v = 0, worst = 0;
+      for (let i = n - 1; i >= 0; i--) {
+        v += storeys[i].fx;
+        worst = Math.max(worst, v / k);
+      }
+      return { dr: (worst * R * ECP201.drift.nu) / h, frame: 1 };
+    }
     const kw = 1 / wallTop(sumI), kf = 1 / frameTop(dir);
     const top = 1 / (kw + kf);
     return { dr: (DRIFT_SHAPE * top * R * ECP201.drift.nu) / H, frame: kf / (kw + kf) };
