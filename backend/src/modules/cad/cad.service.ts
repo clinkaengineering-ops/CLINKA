@@ -34,9 +34,11 @@ async function slot(): Promise<() => void> {
   };
 }
 
-function run(bin: string, args: string[]): Promise<{ code: number | null; stderr: string }> {
+function run(bin: string, args: string[], cwd: string): Promise<{ code: number | null; stderr: string }> {
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { timeout: TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, _stdout, stderr) => {
+    // Runs inside the temp folder with plain file names: the converter cannot
+    // open paths with non-ASCII folder names on Windows.
+    execFile(bin, args, { cwd, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, _stdout, stderr) => {
       if (err && (err as NodeJS.ErrnoException).code === "ENOENT") return reject(new ApiError(503, "DWG conversion is not available on this server yet."));
       if (err && err.killed) return reject(new ApiError(504, "The drawing took too long to convert."));
       // dwg2dxf returns non-zero for warnings too; the output file decides.
@@ -51,12 +53,17 @@ export async function convertDwgToDxf(buf: Buffer, bin = process.env.DWG2DXF_PAT
   if (!dwgVersion(buf)) throw new ApiError(400, "This is not an AutoCAD DWG file (or its version is not supported).");
 
   const release = await slot();
-  const dir = await mkdtemp(path.join(tmpdir(), "clinka-dwg-"));
+  let dir: string | null = null;
   try {
-    const input = path.join(dir, "in.dwg");
+    dir = await mkdtemp(path.join(tmpdir(), "clinka-dwg-"));
     const output = path.join(dir, "out.dxf");
-    await writeFile(input, buf);
-    await run(bin, ["-y", "-o", output, input]);
+    try {
+      await writeFile(path.join(dir, "in.dwg"), buf);
+    } catch {
+      // e.g. the server's disk is full
+      throw new ApiError(503, "The converter is busy. Please try again in a minute.");
+    }
+    await run(bin, ["-y", "-o", "out.dxf", "in.dwg"], dir);
     let dxf: Buffer;
     try {
       dxf = await readFile(output);
@@ -67,6 +74,6 @@ export async function convertDwgToDxf(buf: Buffer, bin = process.env.DWG2DXF_PAT
     return dxf;
   } finally {
     release();
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
