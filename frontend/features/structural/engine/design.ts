@@ -287,7 +287,9 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       break;
     }
     if (!result) {
-      const last = sizes[sizes.length - 1];
+      // no size works — or the span is so long that even the first depth tried is past
+      // the largest one (h0 > 1200): report it as "span too long", never crash
+      const last = sizes[sizes.length - 1] ?? { b: b0, h: h0 };
       return {
         id: bm.id, type: "", b: last.b, h: last.h, length: bm.length, wu: slabLoad, mPos: 0, mNeg: 0, vu: 0,
         bottom: beamBars(0, last.b), top: beamBars(0, last.b), stirrups: "-", ok: false, notes: ["span-too-long"], hidden,

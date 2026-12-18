@@ -139,7 +139,13 @@ const median = (v: number[]) => {
  * wall faces are 0.08–0.45 m apart. Returns null when the evidence is unclear.
  */
 export function inferUnitScale(segments: Segment[], arcs: Arc[]): number | null {
-  // Door swings are drawn as arcs of roughly 60–100° (some offices draw 75°).
+  // 1) Walls on a wall layer are the strongest evidence: their thickness (80–400 mm)
+  //    fits one unit only. Door arcs can be confused with furniture and fixtures
+  //    (seen in the dataset: 12 cm walls in metres read as feet from sink arcs).
+  const wallSegs = segments.filter((s) => /wall|حائط|حوائط|^w$/i.test(s.layer));
+  const wallFit = gapScale(wallSegs, 5);
+  if (wallFit !== null) return wallFit;
+  // 2) Door swings are drawn as arcs of roughly 60–100° (some offices draw 75°).
   // When the drawing has a door layer, only its arcs count.
   const swingArcs = arcs.filter((a) => {
     let sw = (a.end - a.start) % 360;
@@ -155,25 +161,42 @@ export function inferUnitScale(segments: Segment[], arcs: Arc[]): number | null 
       .sort((a, b) => b.n - a.n);
     if (votes[0].n >= 3 && votes[0].n >= 1.5 * votes[1].n) return votes[0].s;
   }
-  // Fall back to the most common gap between close parallel horizontal lines.
-  const hs = segments
-    .filter((s) => Math.abs(s.a.y - s.b.y) <= 1e-6 * (Math.abs(s.a.x - s.b.x) + 1) && s.a.x !== s.b.x)
-    .map((s) => ({ y: s.a.y, lo: Math.min(s.a.x, s.b.x), hi: Math.max(s.a.x, s.b.x) }))
-    .sort((p, q) => p.y - q.y);
-  if (hs.length < 20) return null;
+  // 3) Fall back to the most common gap between close parallel lines of any layer.
+  return gapScale(segments, 10);
+}
+
+/**
+ * Unit from the most common gap between close parallel lines (horizontal and
+ * vertical): wall faces are 80–400 mm apart. Null unless exactly one unit fits.
+ */
+function gapScale(segments: Segment[], minGaps: number): number | null {
   const gaps: number[] = [];
-  for (let i = 0; i < hs.length && gaps.length < 4000; i++) {
-    for (let j = i + 1; j < hs.length && j < i + 12; j++) {
-      const g = hs[j].y - hs[i].y;
-      if (g <= 0) continue;
-      const ov = Math.min(hs[i].hi, hs[j].hi) - Math.max(hs[i].lo, hs[j].lo);
-      if (ov > 3 * g) {
-        gaps.push(g);
-        break;
+  for (const axis of ["h", "v"] as const) {
+    const ls = segments
+      .filter((s) =>
+        axis === "h"
+          ? Math.abs(s.a.y - s.b.y) <= 1e-6 * (Math.abs(s.a.x - s.b.x) + 1) && s.a.x !== s.b.x
+          : Math.abs(s.a.x - s.b.x) <= 1e-6 * (Math.abs(s.a.y - s.b.y) + 1) && s.a.y !== s.b.y,
+      )
+      .map((s) =>
+        axis === "h"
+          ? { c: s.a.y, lo: Math.min(s.a.x, s.b.x), hi: Math.max(s.a.x, s.b.x) }
+          : { c: s.a.x, lo: Math.min(s.a.y, s.b.y), hi: Math.max(s.a.y, s.b.y) },
+      )
+      .sort((p, q) => p.c - q.c);
+    for (let i = 0; i < ls.length && gaps.length < 4000; i++) {
+      for (let j = i + 1; j < ls.length && j < i + 12; j++) {
+        const g = ls[j].c - ls[i].c;
+        if (g <= 0) continue;
+        const ov = Math.min(ls[i].hi, ls[j].hi) - Math.max(ls[i].lo, ls[j].lo);
+        if (ov > 3 * g) {
+          gaps.push(g);
+          break;
+        }
       }
     }
   }
-  if (gaps.length < 10) return null;
+  if (gaps.length < minGaps) return null;
   const g = median(gaps);
   const fits = CANDIDATE_SCALES.filter((s) => g * s >= 80 && g * s <= 400);
   return fits.length === 1 ? fits[0] : null;

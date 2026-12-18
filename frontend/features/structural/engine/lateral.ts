@@ -270,7 +270,9 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   let frameShare = { x: 1, y: 1 };
   let ecc = { x: 0, y: 0, ok: true };
   if (!hasCore) {
-    if (n > 4) reasons.push("no-core");
+    // a moment-frame system is a valid lateral system: it is designed (drift + column
+    // moments) — the engineer is only told that no core walls were found
+    if (n > 4) warnings.push("no-core");
     const dx = driftOf("X", 0), dy = driftOf("Y", 0);
     drift = { x: dx.dr, y: dy.dr, limit: ECP201.drift.limit, ok: dx.dr <= ECP201.drift.limit && dy.dr <= ECP201.drift.limit };
     if (!drift.ok) warnings.push("drift");
@@ -303,13 +305,20 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
       frameShare = { x: dx.frame, y: dy.frame };
       if (walls.every((w) => w.ok) && drift.ok) break;
     }
-    // Torsion: centre of wall stiffness vs centre of the floor.
+    // Torsion: centre of stiffness of walls AND columns (each group weighted by its
+    // share of the lateral stiffness) vs the centre of the floor. The columns spread
+    // over the plan resist torsion too — a small core alone would overstate it.
     const t = walls[0]?.thickness ?? 250;
     const I = (w: WallDesign) => (t / 1000) * Math.pow(w.length / 1000, 3) / 12;
     const mid = (w: WallDesign) => ({ x: (w.a.x + w.b.x) / 2 / 1000, y: (w.a.y + w.b.y) / 2 / 1000 });
     const ys = walls.filter((w) => w.dir === "X"), xs = walls.filter((w) => w.dir === "Y");
-    const crY = ys.reduce((s, w) => s + I(w) * mid(w).y, 0) / Math.max(1e-9, ys.reduce((s, w) => s + I(w), 0));
-    const crX = xs.reduce((s, w) => s + I(w) * mid(w).x, 0) / Math.max(1e-9, xs.reduce((s, w) => s + I(w), 0));
+    const wallCrY = ys.reduce((s, w) => s + I(w) * mid(w).y, 0) / Math.max(1e-9, ys.reduce((s, w) => s + I(w), 0));
+    const wallCrX = xs.reduce((s, w) => s + I(w) * mid(w).x, 0) / Math.max(1e-9, xs.reduce((s, w) => s + I(w), 0));
+    const at = new Map(layout.columns.map((c) => [c.id, c.at]));
+    const colCrY = colI.reduce((s, k) => s + k.x * ((at.get(k.c.id)?.y ?? 0) / 1000), 0) / Math.max(1e-12, sumIc.X); // X-shear resisted at these y
+    const colCrX = colI.reduce((s, k) => s + k.y * ((at.get(k.c.id)?.x ?? 0) / 1000), 0) / Math.max(1e-12, sumIc.Y);
+    const crY = (1 - frameShare.x) * wallCrY + frameShare.x * colCrY;
+    const crX = (1 - frameShare.y) * wallCrX + frameShare.y * colCrX;
     ecc = { x: Math.abs(crX - plan.centre.x / 1000) / plan.lx, y: Math.abs(crY - plan.centre.y / 1000) / plan.ly, ok: true };
     ecc.ok = ecc.x <= 0.15 && ecc.y <= 0.15;
     if (!ecc.ok) reasons.push("torsion");
