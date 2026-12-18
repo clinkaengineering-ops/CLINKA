@@ -144,6 +144,8 @@ export interface LayoutOptions {
   archColumns?: ArchColumn[];
   /** all wall lines, incl. slanted/curved ones, to tell inside from outside */
   edges?: Segment[];
+  /** the architect's axes (mm): grid lines start from them when there are no columns */
+  archAxes?: { x: number[]; y: number[] };
 }
 
 const ARCH_SNAP = 450; // mm: an architect's column this close to an intersection sits on it
@@ -160,18 +162,30 @@ export function proposeLayout(
   const len = (w: Wall) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
 
   const arch = opts.archColumns && opts.archColumns.length >= 4 ? opts.archColumns : null;
+  // The architect's axes are the strongest candidates (an engineer starts from
+  // them); walls still fill in where the axes leave a gap wider than the span.
+  const AXIS_WEIGHT = 1e9;
+  const axes = !arch && opts.archAxes ? opts.archAxes : null;
   const xs =
     opts.gridX && opts.gridX.length >= 2
       ? [...opts.gridX].sort((a, b) => a - b)
       : arch
         ? clusterPositions(arch.map((c) => c.at.x), 450)
-        : chooseLines(vWalls.map((w) => ({ pos: w.a.x, weight: len(w) })), inputs.minSpan, inputs.maxSpan);
+        : chooseLines(
+            [...vWalls.map((w) => ({ pos: w.a.x, weight: len(w) })), ...(axes?.x ?? []).map((pos) => ({ pos, weight: AXIS_WEIGHT }))],
+            inputs.minSpan,
+            inputs.maxSpan,
+          );
   const ys =
     opts.gridY && opts.gridY.length >= 2
       ? [...opts.gridY].sort((a, b) => a - b)
       : arch
         ? clusterPositions(arch.map((c) => c.at.y), 450)
-        : chooseLines(hWalls.map((w) => ({ pos: w.a.y, weight: len(w) })), inputs.minSpan, inputs.maxSpan);
+        : chooseLines(
+            [...hWalls.map((w) => ({ pos: w.a.y, weight: len(w) })), ...(axes?.y ?? []).map((pos) => ({ pos, weight: AXIS_WEIGHT }))],
+            inputs.minSpan,
+            inputs.maxSpan,
+          );
   // Each architect's column sits on exactly one (its nearest) intersection.
   const archByNode = new Map<string, ArchColumn>();
   const nearest = (arr: number[], v: number) => arr.reduce((b, p, k) => (Math.abs(p - v) < Math.abs(arr[b] - v) ? k : b), 0);
@@ -247,6 +261,44 @@ export function proposeLayout(
           if (!spanOk(i, j)) present[i][j] = true; // must stay — flag for review
         }
       }
+    }
+    thinColumns();
+  }
+
+  /**
+   * An engineer does not put a column at every grid intersection: corners of the
+   * outline stay, and any other column goes if the spans to the next columns on
+   * both lines stay within the preferred span (beams then rest on beams).
+   * Seen on the dataset: without the architect's columns the platform proposed
+   * 2–3× the engineer's columns (88 vs 42, 103 vs 30).
+   */
+  function thinColumns() {
+    const corner = (i: number, j: number) => {
+      const around = [cellIn(i - 1, j - 1), cellIn(i, j - 1), cellIn(i - 1, j), cellIn(i, j)].filter(Boolean).length;
+      return around === 1 || around === 3; // convex or re-entrant corner of the outline
+    };
+    const spanWithout = (i: number, j: number) => {
+      present[i][j] = false;
+      let l = i - 1, r = i + 1, d = j - 1, u = j + 1;
+      while (l >= 0 && !present[l][j]) l--;
+      while (r < nx && !present[r][j]) r++;
+      while (d >= 0 && !present[i][d]) d--;
+      while (u < ny && !present[i][u]) u++;
+      present[i][j] = true;
+      // an open end (no column beyond) would leave a cantilever: not allowed
+      if (l < 0 || r >= nx || d < 0 || u >= ny) return Infinity;
+      return Math.max(xs[r] - xs[l], ys[u] - ys[d]);
+    };
+    for (;;) {
+      let best: { i: number; j: number; s: number } | null = null;
+      for (let i = 0; i < nx; i++)
+        for (let j = 0; j < ny; j++) {
+          if (!present[i][j] || corner(i, j)) continue;
+          const s = spanWithout(i, j);
+          if (s <= inputs.maxSpan && (!best || s < best.s)) best = { i, j, s };
+        }
+      if (!best) break;
+      present[best.i][best.j] = false;
     }
   }
 

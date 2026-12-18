@@ -13,6 +13,7 @@ import { decodeArabic, fileUsesKeyCodedArabic } from "../engine/arabicText";
 import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
 import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
+import { findAxes } from "../engine/axes";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
 import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine/codes/basis";
@@ -39,6 +40,8 @@ interface Loaded {
   openings: { at: { x: number; y: number }; w: number; h: number }[];
   /** room names (decoded) — bathrooms and kitchens get solid lowered slabs */
   rooms: { at: { x: number; y: number }; text: string }[];
+  /** the architect's axes, when the plan has an axis layer */
+  axes: { x: number[]; y: number[] } | null;
 }
 
 interface RawFile {
@@ -123,6 +126,7 @@ export function StructuralAssistantPage() {
       edges: outlineEdges(drawing),
       openings: findShafts(drawing),
       rooms: roomNames(drawing),
+      axes: findAxes(drawing),
     });
     setEdits({ columns: {} });
     setError(null);
@@ -178,7 +182,7 @@ export function StructuralAssistantPage() {
 
   // Automatic proposal, then the engineer's edits applied on top of it.
   const baseOpts = useMemo(
-    () => (loaded ? { archColumns: useArch ? loaded.archColumns : undefined, edges: loaded.edges } : {}),
+    () => (loaded ? { archColumns: useArch ? loaded.archColumns : undefined, edges: loaded.edges, archAxes: loaded.axes ?? undefined } : {}),
     [loaded, useArch],
   );
   const auto = useMemo<Layout | null>(

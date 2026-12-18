@@ -39,8 +39,9 @@ export function decodeArabic(s: string, fileIsKeyCoded = false): string {
     .replace(/%%229/g, "ي")
     // "ا%%146فقي" = الأفقي
     .replace(/%%146/g, arabicLetters ? "لأ" : "B")
-    // %%230 / %%231 are key codes too (لإ / ئ): as their key letters in key-coded text
-    .replace(/%%230/g, arabicLetters ? "لإ" : "T")
+    // %%230 / %%231 are key codes too: in key-coded text as their key letters (T = لإ,
+    // z = ئ); inside Arabic text %%230 is ف ("سق%%230" = سقف, seen in the dataset)
+    .replace(/%%230/g, arabicLetters ? "ف" : "T")
     .replace(/%%231/g, arabicLetters ? "ئ" : "z");
   if (/[؀-ۿ]/.test(clean)) {
     // Latin capitals glued to Arabic letters are stray key codes.

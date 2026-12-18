@@ -18,8 +18,9 @@ describe("old Arabic CAD fonts", () => {
     expect(decodeArabic("H%%230ka\\\\\\\\h%%231d\\\\m", true)).toBe("الإنشائية");
   });
 
-  it("decodes %%146 (لأ) inside Arabic titles", () => {
+  it("decodes %%146 (لأ) and %%230 (ف) inside Arabic titles", () => {
     expect(decodeArabic("المسقط ا%%146فقي للدور ا%%146رضي")).toBe("المسقط الأفقي للدور الأرضي");
+    expect(decodeArabic("تسليح سق%%230 الدور المتكرر")).toBe("تسليح سقف الدور المتكرر");
   });
 
   it("leaves English text alone", () => {
