@@ -100,13 +100,15 @@ const median = (v: number[]) => {
  * wall faces are 0.08–0.45 m apart. Returns null when the evidence is unclear.
  */
 export function inferUnitScale(segments: Segment[], arcs: Arc[]): number | null {
-  const swings = arcs
-    .filter((a) => {
-      let sw = (a.end - a.start) % 360;
-      if (sw < 0) sw += 360;
-      return sw > 80 && sw < 100 && a.r > 0;
-    })
-    .map((a) => a.r);
+  // Door swings are drawn as arcs of roughly 60–100° (some offices draw 75°).
+  // When the drawing has a door layer, only its arcs count.
+  const swingArcs = arcs.filter((a) => {
+    let sw = (a.end - a.start) % 360;
+    if (sw < 0) sw += 360;
+    return sw >= 60 && sw <= 100 && a.r > 0;
+  });
+  const onDoorLayer = swingArcs.filter((a) => /^(d|dr|door|doors)$|door|باب|ابواب|أبواب/i.test(a.layer));
+  const swings = (onDoorLayer.length >= 3 ? onDoorLayer : swingArcs).map((a) => a.r);
   if (swings.length >= 3) {
     // Quarter arcs also appear in sanitary fixtures and furniture, so count
     // how many arcs would be door-sized under each unit and take the clear winner.
