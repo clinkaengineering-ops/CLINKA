@@ -3,9 +3,16 @@
 import { useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
-import { DEFAULT_INPUTS, PRESETS } from "../engine/design";
+import { PRESETS } from "../engine/design";
 import type { DesignInputs, SlabSystem } from "../engine/types";
 import { soilClassFor } from "../engine/lateral";
+import { PROFILES } from "../engine/codes";
+
+/** Loads and spans of a building type — never the essential data the engineer already chose. */
+const PRESETS_ONLY_LOADS = (ty: DesignInputs["buildingType"]): Partial<DesignInputs> => {
+  const { liveLoad, maxSpan, minSpan, floors, floorHeight } = PRESETS[ty];
+  return Object.fromEntries(Object.entries({ liveLoad, maxSpan, minSpan, floors, floorHeight }).filter(([, v]) => v !== undefined));
+};
 
 const TYPES: DesignInputs["buildingType"][] = ["villa", "residential", "office", "hospital", "factory"];
 const SYSTEMS: SlabSystem[] = ["solid", "hourdi", "flat"];
@@ -59,13 +66,17 @@ function SystemSketch({ system }: { system: SlabSystem }) {
   );
 }
 
-function Question({ n, title, hint, children }: { n: number; title: string; hint?: string; children: ReactNode }) {
+function Question({ id, n, title, hint, need, children }: { id?: string; n: number; title: string; hint?: string; need?: boolean; children: ReactNode }) {
+  const { t } = useI18n();
   return (
-    <section className="rounded-2xl border border-slate-200 p-5 dark:border-slate-800">
+    <section id={id} className={cn("rounded-2xl border p-5", need ? "border-red-300 dark:border-red-900/70" : "border-slate-200 dark:border-slate-800")}>
       <div className="mb-3 flex items-start gap-3">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#c97a51]/15 text-sm font-bold text-[#a85f3a] dark:text-[#e3a07c]">{n}</span>
         <div>
-          <h3 className="font-semibold">{title}</h3>
+          <h3 className="font-semibold">
+            {title}
+            {need && <span className="ms-2 rounded-full bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-600 dark:text-red-300">{t("st.q.required")}</span>}
+          </h3>
           {hint && <p className="text-xs text-slate-500">{hint}</p>}
         </div>
       </div>
@@ -74,14 +85,15 @@ function Question({ n, title, hint, children }: { n: number; title: string; hint
   );
 }
 
-function Choice({ on, onClick, children, className }: { on: boolean; onClick: () => void; children: ReactNode; className?: string }) {
+function Choice({ on, onClick, children, className, disabled }: { on: boolean; onClick: () => void; children: ReactNode; className?: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       aria-pressed={on}
       className={cn(
-        "rounded-xl border px-4 py-2 text-sm transition text-start",
+        "rounded-xl border px-4 py-2 text-sm transition text-start disabled:cursor-not-allowed disabled:opacity-50",
         on ? "border-[#c97a51] bg-[#c97a51]/10 ring-1 ring-[#c97a51]" : "border-slate-200 hover:border-[#c97a51]/60 dark:border-slate-700",
         className,
       )}
@@ -91,12 +103,12 @@ function Choice({ on, onClick, children, className }: { on: boolean; onClick: ()
   );
 }
 
-function Num({ label, value, onChange, step, min, max, suffix }: { label: string; value: number; onChange: (v: number) => void; step: number; min: number; max: number; suffix?: string }) {
-  const [text, setText] = useState(String(value));
+function Num({ label, value, onChange, step, min, max, suffix, placeholder }: { label: string; value: number | undefined; onChange: (v: number) => void; step: number; min: number; max: number; suffix?: string; placeholder?: string }) {
+  const [text, setText] = useState(value === undefined ? "" : String(value));
   const [last, setLast] = useState(value);
   if (value !== last) {
     setLast(value);
-    setText(String(value));
+    setText(value === undefined ? "" : String(value));
   }
   return (
     <label className="block">
@@ -107,6 +119,7 @@ function Num({ label, value, onChange, step, min, max, suffix }: { label: string
           inputMode="decimal"
           dir="ltr"
           value={text}
+          placeholder={placeholder}
           step={step}
           min={min}
           max={max}
@@ -129,25 +142,57 @@ interface Props {
   extra?: ReactNode; // project / engineer names
 }
 
-/** The engineer's questions, one friendly card each, every value pre-filled with the usual one. */
+/**
+ * The engineer's questions, one card each. Essential data (code, materials,
+ * soil, seismic zone) starts empty and is marked "required"; secondary values
+ * show the usual one and are listed as assumptions in the review.
+ */
 export function DesignQuestions({ inputs, setInputs, extra }: Props) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [advanced, setAdvanced] = useState(false);
   const set = <K extends keyof DesignInputs>(k: K, v: DesignInputs[K]) => setInputs((s) => ({ ...s, [k]: v }));
   const system = inputs.system ?? "solid";
-  const soil = inputs.soilSource ?? "sand";
+  const soil = inputs.soilSource;
+  // concrete and steel grades are confirmed only when the engineer picked both
+  const [picked, setPicked] = useState({ fcu: !!inputs.materialsConfirmed, fy: !!inputs.materialsConfirmed });
+  const pick = (k: "fcu" | "fy", v: number) => {
+    const next = { ...picked, [k]: true };
+    setPicked(next);
+    setInputs((s) => ({ ...s, [k]: v, materialsConfirmed: next.fcu && next.fy }));
+  };
   const suggested = suggestedSystem(inputs.buildingType);
 
   return (
     <div className="mt-5 space-y-4">
-      <Question n={1} title={t("st.q.type")}>
+      <Question id="q-profile" n={1} title={t("st.q.code")} hint={t("st.q.codeHint")} need={!inputs.profile}>
+        <div className="flex flex-wrap gap-2" id="q-profile-unavailable">
+          {PROFILES.map((p) => (
+            <Choice key={p.id} on={inputs.profile === p.id} disabled={!p.available} onClick={() => set("profile", p.id)}>
+              {lang === "ar" ? p.name.ar : p.name.en}
+              {!p.available && <span className="ms-2 text-[11px] text-slate-500">{t("st.q.soon")}</span>}
+            </Choice>
+          ))}
+        </div>
+        {inputs.profile && (
+          <p className="mt-3 text-xs text-slate-500">
+            {PROFILES.find((p) => p.id === inputs.profile)!.codes.filter((c, i, all) => all.findIndex((x) => x.code === c.code) === i).map((c) => `${c.code} (${c.edition})`).join(" + ")}
+          </p>
+        )}
+      </Question>
+
+      <Question n={2} title={t("st.q.type")}>
         <div className="flex flex-wrap gap-2">
           {TYPES.map((ty) => (
             <Choice
               key={ty}
               on={inputs.buildingType === ty}
               onClick={() =>
-                setInputs((s) => ({ ...s, ...DEFAULT_INPUTS, ...PRESETS[ty], buildingType: ty, system: suggestedSystem(ty), soilSource: s.soilSource, soilBearing: s.soilBearing, seismicZone: s.seismicZone, soilClass: s.soilClass, windSpeed: s.windSpeed }))
+                setInputs((s) => ({
+                  ...s,
+                  ...PRESETS_ONLY_LOADS(ty),
+                  buildingType: ty,
+                  system: suggestedSystem(ty),
+                }))
               }
             >
               {t(`st.type.${ty}`)}
@@ -156,7 +201,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
         </div>
       </Question>
 
-      <Question n={2} title={t("st.q.system")} hint={t("st.q.systemHint")}>
+      <Question n={3} title={t("st.q.system")} hint={t("st.q.systemHint")}>
         <div className="grid gap-3 md:grid-cols-3">
           {SYSTEMS.map((sy) => (
             <Choice key={sy} on={system === sy} onClick={() => set("system", sy)} className="p-4">
@@ -181,37 +226,63 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
         )}
       </Question>
 
-      <Question n={3} title={t("st.q.floors")}>
-        <div className="grid gap-4 sm:grid-cols-3">
+      <Question id="q-floors" n={4} title={t("st.q.floors")}>
+        <div className="grid gap-4 sm:grid-cols-3" id="q-floorHeight">
           <Num label={t("st.in.floors")} value={inputs.floors} step={1} min={1} max={40} onChange={(v) => set("floors", Math.round(v))} />
           <Num label={t("st.in.floorHeight")} value={inputs.floorHeight / 1000} step={0.1} min={2.5} max={12} onChange={(v) => set("floorHeight", v * 1000)} suffix={t("st.unit.m")} />
           <Num label={t("st.in.group")} value={inputs.floorsPerGroup} step={1} min={1} max={20} onChange={(v) => set("floorsPerGroup", Math.round(v))} />
         </div>
       </Question>
 
-      <Question n={4} title={t("st.q.soil")} hint={t("st.q.soilHint")}>
+      <Question id="q-materials" n={5} title={t("st.q.materials")} hint={t("st.q.materialsHint")} need={!inputs.materialsConfirmed}>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="w-28 text-slate-600 dark:text-slate-300">{t("st.q.fcu")}</span>
+          {[20, 25, 30, 35, 40].map((v) => (
+            <Choice key={v} on={picked.fcu && inputs.fcu === v} onClick={() => pick("fcu", v)}>
+              {v} {t("st.unit.mpa")}
+            </Choice>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="w-28 text-slate-600 dark:text-slate-300">{t("st.q.fy")}</span>
+          {[240, 360, 400].map((v) => (
+            <Choice key={v} on={picked.fy && inputs.fy === v} onClick={() => pick("fy", v)}>
+              {t(`st.steel.${v}`)}
+            </Choice>
+          ))}
+        </div>
+      </Question>
+
+      <Question id="q-soil" n={6} title={t("st.q.soil")} hint={t("st.q.soilHint")} need={!soil || (soil === "report" && !inputs.soilBearingFromReport)}>
         <div className="flex flex-wrap gap-2">
-          <Choice on={soil === "report"} onClick={() => set("soilSource", "report")}>{t("st.soil.report")}</Choice>
+          <Choice on={soil === "report"} onClick={() => setInputs((s) => ({ ...s, soilSource: "report", soilBearingFromReport: false }))}>{t("st.soil.report")}</Choice>
           {(Object.keys(SOIL_DEFAULT) as Exclude<Soil, "report">[]).map((k) => (
-            <Choice key={k} on={soil === k} onClick={() => setInputs((s) => ({ ...s, soilSource: k, soilBearing: SOIL_DEFAULT[k] }))}>
+            <Choice key={k} on={soil === k} onClick={() => setInputs((s) => ({ ...s, soilSource: k, soilBearing: SOIL_DEFAULT[k], soilBearingFromReport: false }))}>
               {t(`st.soil.${k}`)}
             </Choice>
           ))}
         </div>
-        {soil === "report" ? (
-          <div className="mt-3 max-w-xs">
-            <Num label={t("st.q.bearing")} value={inputs.soilBearing / 100} step={0.1} min={0.3} max={8} onChange={(v) => set("soilBearing", Math.round(v * 100))} suffix={t("st.unit.kgcm2")} />
+        {soil === "report" && (
+          <div className="mt-3 max-w-xs" id="q-soilBearing">
+            <Num
+              label={t("st.q.bearing")}
+              value={inputs.soilBearingFromReport ? inputs.soilBearing / 100 : undefined}
+              step={0.1}
+              min={0.3}
+              max={8}
+              onChange={(v) => setInputs((s) => ({ ...s, soilBearing: Math.round(v * 100), soilBearingFromReport: true }))}
+              suffix={t("st.unit.kgcm2")}
+            />
           </div>
-        ) : (
-          <p className="mt-3 text-xs text-slate-500">{t("st.q.soilUsed", { q: (inputs.soilBearing / 100).toFixed(1) })}</p>
         )}
+        {soil && soil !== "report" && <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">{t("st.q.soilUsed", { q: (inputs.soilBearing / 100).toFixed(1) })}</p>}
         {soil === "fill" && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{t("st.soil.fillWarn")}</p>}
       </Question>
 
-      <Question n={5} title={t("st.q.seismic")} hint={t("st.q.seismicHint")}>
+      <Question id="q-seismicZone" n={7} title={t("st.q.seismic")} hint={t("st.q.seismicHint")} need={inputs.seismicZone === undefined}>
         <div className="flex flex-wrap gap-2">
           {([1, 2, 3, 4, "5A", "5B"] as const).map((z) => (
-            <Choice key={z} on={(inputs.seismicZone ?? 3) === z} onClick={() => set("seismicZone", z)}>
+            <Choice key={z} on={inputs.seismicZone === z} onClick={() => set("seismicZone", z)}>
               {t("st.q.zone", { z })}
             </Choice>
           ))}
@@ -219,17 +290,20 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
         <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-slate-600 dark:text-slate-300">{t("st.q.soilClass")}</span>
           {(["A", "B", "C", "D"] as const).map((c) => (
-            <Choice key={c} on={(inputs.soilClass ?? soilClassFor(inputs.soilSource)) === c} onClick={() => set("soilClass", c)}>
+            <Choice key={c} on={inputs.soilClass === c} onClick={() => set("soilClass", c)}>
               {t(`st.soilClass.${c}`)}
             </Choice>
           ))}
         </div>
+        {inputs.soilClass === undefined && inputs.soilSource && (
+          <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{t("st.q.soilClassAssumed", { c: soilClassFor(inputs.soilSource) })}</p>
+        )}
         <div className="mt-4 max-w-xs">
-          <Num label={t("st.q.wind")} value={inputs.windSpeed ?? 33} step={1} min={20} max={50} onChange={(v) => set("windSpeed", v)} suffix={t("st.unit.ms")} />
+          <Num label={t("st.q.wind")} value={inputs.windSpeed} placeholder="33" step={1} min={20} max={50} onChange={(v) => set("windSpeed", v)} suffix={t("st.unit.ms")} />
         </div>
       </Question>
 
-      {extra && <Question n={6} title={t("st.q.names")}>{extra}</Question>}
+      {extra && <Question n={8} title={t("st.q.names")}>{extra}</Question>}
 
       <div>
         <button type="button" onClick={() => setAdvanced((a) => !a)} className="text-sm font-medium text-brand-teal hover:underline dark:text-electric-300">
@@ -240,8 +314,6 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
             <Num label={t("st.in.live")} value={inputs.liveLoad} step={0.5} min={1} max={20} onChange={(v) => set("liveLoad", v)} />
             <Num label={t("st.in.cover")} value={inputs.floorCover} step={0.25} min={0.5} max={6} onChange={(v) => set("floorCover", v)} />
             <Num label={t("st.in.wall")} value={inputs.wallUnitWeight} step={1} min={8} max={22} onChange={(v) => set("wallUnitWeight", v)} />
-            <Num label={t("st.in.fcu")} value={inputs.fcu} step={5} min={20} max={50} onChange={(v) => set("fcu", v)} />
-            <Num label={t("st.in.fy")} value={inputs.fy} step={40} min={240} max={420} onChange={(v) => set("fy", v)} />
             <Num label={t("st.in.maxSpan")} value={inputs.maxSpan / 1000} step={0.25} min={3} max={12} onChange={(v) => set("maxSpan", v * 1000)} suffix={t("st.unit.m")} />
           </div>
         )}

@@ -15,6 +15,7 @@ import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
+import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine/codes/basis";
 import { buildDrawingSet } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
@@ -91,10 +92,12 @@ export function StructuralAssistantPage() {
     ...PRESETS.villa,
     buildingType: "villa",
     system: suggestedSystem("villa"),
-    soilSource: "sand",
-    soilBearing: 200, // usual for sand / gravel until the engineer says otherwise
-    seismicZone: 3,
+    // essential data (code, seismic zone, soil, materials) starts empty: the engineer chooses it
   });
+  const [missing, setMissing] = useState<MissingItem[]>([]);
+  // once the engineer pressed "design", the list follows what is still missing
+  const stillMissing = missing.length ? checkDesignInputs(inputs).missing : missing;
+  const assumptions = useMemo(() => checkDesignInputs(inputs).assumptions, [inputs]);
   const [edits, setEdits] = useState<Edits>({ columns: {} });
   const [mode, setMode] = useState<CanvasMode>("layout");
   const [showArch, setShowArch] = useState(true);
@@ -195,7 +198,15 @@ export function StructuralAssistantPage() {
       loaded,
     );
   }, [loaded, auto, edits, inputs, baseOpts]);
-  const design = useMemo(() => (layout && layout.slabs.length ? designStructure(layout, inputs) : null), [layout, inputs]);
+  const design = useMemo(() => {
+    if (!layout || !layout.slabs.length) return null;
+    try {
+      return designStructure(layout, inputs);
+    } catch (e) {
+      if (e instanceof MissingDataError) return null; // the gate: no design without essential data
+      throw e;
+    }
+  }, [layout, inputs]);
   const isEdited = !!(edits.gridX || edits.gridY || Object.keys(edits.columns).length);
   // The final sheets follow every edit of columns and axes.
   const drawingSet = useMemo(() => {
@@ -209,6 +220,12 @@ export function StructuralAssistantPage() {
 
   const run = () => {
     if (!loaded) return;
+    const gate = checkDesignInputs(inputs);
+    setMissing(gate.missing);
+    if (gate.missing.length) {
+      document.getElementById(`q-${gate.missing[0].key}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     const test = proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts);
     if (test.warnings.includes("no-grid") || test.slabs.length === 0) {
       setError(t("st.err.noGrid"));
@@ -450,6 +467,26 @@ export function StructuralAssistantPage() {
             }
           />
 
+          {stillMissing.length > 0 && (
+            <div role="alert" className="mt-6 rounded-2xl border border-red-300 bg-red-50 p-5 dark:border-red-900 dark:bg-red-950/40">
+              <p className="font-bold text-red-700 dark:text-red-300">{t("st.gate.title", { n: stillMissing.length })}</p>
+              <ol className="mt-3 list-decimal space-y-2 ps-5 text-sm">
+                {stillMissing.map((m) => (
+                  <li key={m.key}>
+                    <button
+                      type="button"
+                      className="text-start underline decoration-dotted hover:text-red-700 dark:hover:text-red-300"
+                      onClick={() => document.getElementById(`q-${m.key}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                    >
+                      {t(`st.gate.${m.key}`)}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              <p className="mt-3 text-xs text-slate-600 dark:text-slate-400">{t("st.gate.why")}</p>
+            </div>
+          )}
+
           <div className="mt-6 flex flex-wrap justify-between gap-2">
             <Button variant="ghost" onClick={() => setStage(raw ? "sheet" : "upload")}>
               {t("st.back")}
@@ -545,6 +582,18 @@ export function StructuralAssistantPage() {
           </Card>
 
           {drawingSet && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} />}
+
+          {assumptions.length > 0 && (
+            <Card className="border-amber-300 p-5 dark:border-amber-900">
+              <h3 className="font-semibold">{t("st.assume.title")}</h3>
+              <p className="mt-1 text-xs text-slate-500">{t("st.assume.hint")}</p>
+              <ul className="mt-2 list-disc space-y-1 ps-5 text-sm">
+                {assumptions.map((a) => (
+                  <li key={a.key}>{t(`st.assume.${a.key}`, { v: a.value })}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           {warnings.length > 0 && (
             <Card className="p-5">

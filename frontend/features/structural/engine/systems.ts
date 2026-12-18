@@ -17,15 +17,15 @@ import {
   standardizeBeams,
   standardizeColumns,
 } from "./design";
+import { CONCRETE_UNIT, gravityUltimate, punchingQcup, ribShearQcu } from "./codes/ecp203";
 
-const CONCRETE = 25; // kN/m³
+const CONCRETE = CONCRETE_UNIT; // kN/m³
 const BLOCK_UNIT = 8; // kN/m³, hollow cement/clay blocks
 const RIB_W = 100; // mm
 const RIB_SPACING = 500; // mm centre to centre (40 cm block + 10 cm rib)
 const TOPPING = 50; // mm
 const area = (d: number) => (Math.PI * d * d) / 4;
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
-const sqrtFcu = (fcu: number) => Math.sqrt(fcu / 1.5);
 
 /** Is this beam on the building outline (slab on one side only)? */
 export function isPerimeterBeam(layout: Layout, bm: Beam): boolean {
@@ -76,9 +76,9 @@ export function designHourdi(layout: Layout, inputs: DesignInputs): DesignResult
   // weight per m²: topping + ribs in concrete, blocks in between
   const concretePerM2 = TOPPING / 1000 + (RIB_W / RIB_SPACING) * (blockH / 1000);
   const self = CONCRETE * concretePerM2 + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (blockH / 1000);
-  const wu = 1.4 * (self + inputs.floorCover) + 1.6 * inputs.liveLoad;
+  const wu = gravityUltimate(self + inputs.floorCover, inputs.liveLoad);
   const d = t - 30;
-  const qcu = 0.24 * sqrtFcu(inputs.fcu) * 1.1; // ribs: 10 % more than beams
+  const qcu = ribShearQcu(inputs.fcu); // ribs: 10 % more than beams
 
   const slabs: SlabDesign[] = layout.slabs.map((p) => {
     const s = spans(p);
@@ -174,7 +174,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResu
   longest = Math.min(longest, 12000);
   const t = Math.max(160, up(longest / 32, 10));
   if (longest > 8000) warnings.push("flat-span-long");
-  const wu = 1.4 * ((t / 1000) * CONCRETE + inputs.floorCover) + 1.6 * inputs.liveLoad;
+  const wu = gravityUltimate((t / 1000) * CONCRETE + inputs.floorCover, inputs.liveLoad);
   const d = t - 30;
 
   const strip = (m: number) => slabBars(Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? (0.6 / inputs.fy) * 1000 * d * 3, (0.6 / inputs.fy) * 1000 * d));
@@ -203,7 +203,6 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResu
 
   // punching shear at each column (ECP 203), per floor
   const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
-  const k = sqrtFcu(inputs.fcu);
   const punching = columns.map((cd) => {
     const col = layout.columns.find((c) => c.id === cd.id)!;
     const around = [cellIn(col.xi - 1, col.yi - 1), cellIn(col.xi, col.yi - 1), cellIn(col.xi - 1, col.yi), cellIn(col.xi, col.yi)].filter(Boolean).length;
@@ -213,7 +212,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResu
       const b0 = kind === "interior" ? 2 * (a + b) : kind === "edge" ? 2 * (cd.b + dd / 2) + b : cd.b + dd / 2 + cd.t + dd / 2;
       const vu = Math.max(0, cd.tribArea * wu - wu * (a / 1000) * (b / 1000)) * (kind === "interior" ? 1.15 : kind === "edge" ? 1.3 : 1.5);
       const alpha = kind === "interior" ? 4 : kind === "edge" ? 3 : 2;
-      const qcup = Math.min(0.316 * (0.5 + cd.b / cd.t) * k, 0.8 * ((alpha * dd) / b0 + 0.2) * k, 0.316 * k);
+      const qcup = punchingQcup(inputs.fcu, cd.b, cd.t, alpha, dd, b0);
       return (vu * 1000) / (b0 * dd) / qcup;
     };
     let ratio = check(d), drop = false;

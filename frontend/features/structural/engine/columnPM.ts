@@ -2,8 +2,7 @@
 // compatibility with the rectangular stress block, steel equal on the two
 // faces. Used for the moments the frames take from earthquakes and wind.
 
-const GAMMA_C = 1.5;
-const GAMMA_S = 1.15;
+import { COLUMN_MIN_STEEL, SEISMIC_AXIAL, columnAxial, fyd as designYield, stressBlock } from "./codes/ecp203";
 const ES = 200_000; // N/mm²
 const EPS_CU = 0.003;
 const EDGE = 50; // mm, centre of the bars from the face
@@ -11,8 +10,8 @@ const EDGE = 50; // mm, centre of the bars from the face
 /** Axial capacity (kN) and moment capacity (kN·m) for a neutral-axis depth c (mm). */
 function section(c: number, b: number, t: number, as: number, fcu: number, fy: number) {
   const a = Math.min(0.8 * c, t);
-  const cc = ((0.67 * fcu) / GAMMA_C) * a * b; // N
-  const fyd = fy / GAMMA_S;
+  const cc = stressBlock(fcu) * a * b; // N
+  const fyd = designYield(fy);
   const d = t - EDGE;
   const stress = (eps: number) => Math.max(-fyd, Math.min(fyd, ES * eps));
   const fsc = stress((EPS_CU * (c - EDGE)) / c); // compression face bars (+ = compression)
@@ -26,7 +25,7 @@ function section(c: number, b: number, t: number, as: number, fcu: number, fy: n
 /** Does the section carry Pu (kN, compression +) with Mu (kN·m)? */
 export function pmOk(b: number, t: number, as: number, fcu: number, fy: number, pu: number, mu: number): boolean {
   // ECP 203 upper limit on axial load for columns
-  const pMax = (0.35 * fcu * b * t + 0.67 * fy * as) / 1000;
+  const pMax = columnAxial(fcu, fy, b * t, as);
   if (pu > pMax) return false;
   // find the neutral axis that gives N = Pu (N grows with c), then compare moments
   let lo = 1, hi = 3 * t;
@@ -47,7 +46,7 @@ export function pmOk(b: number, t: number, as: number, fcu: number, fy: number, 
  */
 export function pmSteel(width: number, depth: number, fcu: number, fy: number, cases: { pu: number; mu: number }[]): number | null {
   const ac = width * depth;
-  for (let ratio = 0.008; ratio <= 0.04 + 1e-9; ratio += 0.002) {
+  for (let ratio = COLUMN_MIN_STEEL; ratio <= 0.04 + 1e-9; ratio += 0.002) {
     const as = ratio * ac;
     if (cases.every((k) => pmOk(width, depth, as, fcu, fy, k.pu, k.mu))) return as;
   }
@@ -61,7 +60,7 @@ export function pmSteel(width: number, depth: number, fcu: number, fy: number, c
  * 0.55·Pu (0.9D) with the moment.
  */
 export function columnSteelWithMoments(b: number, t: number, pu: number, mStrong: number, mWeak: number, fcu: number, fy: number): number | null {
-  const cases = (m: number) => [{ pu: 0.75 * pu, mu: m }, { pu: 0.55 * pu, mu: m }];
+  const cases = (m: number) => [{ pu: SEISMIC_AXIAL.high * pu, mu: m }, { pu: SEISMIC_AXIAL.low * pu, mu: m }];
   const small = Math.min(b, t), big = Math.max(b, t);
   const s1 = pmSteel(small, big, fcu, fy, cases(mStrong));
   const s2 = pmSteel(big, small, fcu, fy, cases(mWeak));

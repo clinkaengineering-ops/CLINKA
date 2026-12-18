@@ -7,7 +7,8 @@ import { cropToSheet, findSheets } from "./sheets";
 import { findArchColumns } from "./archColumns";
 import { detectDoors, detectWalls, wallCandidateSegments } from "./walls";
 import { proposeLayout } from "./layout";
-import { DEFAULT_INPUTS, designStructure, standardizeColumns } from "./design";
+import { designStructure, standardizeColumns } from "./design";
+import { TEST_INPUTS as DEFAULT_INPUTS } from "./testInputs";
 import type { Arc, ColumnDesign, Segment } from "./types";
 
 describe("legacy Arabic fonts", () => {

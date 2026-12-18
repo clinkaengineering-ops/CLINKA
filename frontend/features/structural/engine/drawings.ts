@@ -8,6 +8,8 @@ import { columnOrientation, columnRect } from "./orientation";
 import { columnLevels, floorRange, type ColumnTypeLevels } from "./levels";
 import { designFootings, designRaft, PC_PROJECTION, PC_THICKNESS, type FootingDesign, type RaftDesign } from "./footings";
 import { beamSchedule } from "./schedules";
+import { verificationSummary } from "./codes";
+import { checkDesignInputs } from "./codes/basis";
 
 export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
@@ -869,6 +871,21 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
       ar: "عزوم الأعمدة من عمل الإطارات والتحليل الأفقي ثلاثي الأبعاد الكامل مسؤولية المهندس الإنشائي.",
     });
   }
+  // what the design rests on: code status and assumptions, stated openly
+  const status = verificationSummary(inputs.profile ?? "EG");
+  notes.push({
+    en: `Code values: ECP 203 and ECP 201 (editions to be confirmed). ${status.draft} rules are still DRAFT — not yet checked against the printed code.`,
+    ar: `قيم الكود: ECP 203 وECP 201 (الإصدارات لسه هتتأكد). ${status.draft} قاعدة لسه مسودة — متراجعتش على نص الكود المطبوع.`,
+  });
+  const assumed = checkDesignInputs(inputs).assumptions;
+  if (assumed.length) {
+    const en: Record<string, string> = { windSpeed: "wind speed", soilClass: "soil class", soilBearingTypical: "soil pressure (no report)", floorCover: "finishes", wallUnitWeight: "masonry", liveLoad: "live load" };
+    const ar: Record<string, string> = { windSpeed: "سرعة الرياح", soilClass: "تصنيف التربة", soilBearingTypical: "جهد التربة (من غير تقرير)", floorCover: "التشطيبات", wallUnitWeight: "الطوب", liveLoad: "الحمل الحي" };
+    notes.push({
+      en: `Assumptions to confirm: ${assumed.map((a) => `${en[a.key]} ${a.value}`).join("; ")}.`,
+      ar: `افتراضات لازم تتأكد: ${assumed.map((a) => `${ar[a.key]} ${a.value}`).join("؛ ")}.`,
+    });
+  }
   pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y1 - 10 }, 7, title.en, title.ar, "TEXT", { bold: true });
   const gap = Math.min(12, (AREA.y1 - AREA.y0 - 40) / Math.max(1, notes.length));
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 20, y: AREA.y1 - 30 - i * gap }, 4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x1 - 20 }));
@@ -937,17 +954,27 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   return { no, title, scale: m.scale, items: pen.items };
 }
 
-/** A boxed warning in the title block of every sheet when the preliminary method is not enough. */
-function stampDynamic(sheet: DrawingSheet) {
+/**
+ * Every sheet carries a boxed status in its title block. Until a registered
+ * structural engineer approves the design (not possible on the platform yet),
+ * the status is always DRAFT — NOT FOR CONSTRUCTION; when the preliminary
+ * method is not enough it also says a full lateral analysis is required.
+ */
+function stampStatus(sheet: DrawingSheet, dynamic: boolean) {
   const pen = new Pen();
   const x0 = FRAME.x1 - TB_W + 6, w = TB_W - 12, top = FRAME.y0 + 110;
   pen.rect(x0, top - 44, w, 44, "TEXT");
   pen.rect(x0 + 1.5, top - 42.5, w - 3, 41, "TEXT");
   const cx = x0 + w / 2;
-  pen.text({ x: cx, y: top - 12 }, 6.5, "NOT FOR", "غير صالح", "TEXT", { bold: true });
-  pen.text({ x: cx, y: top - 21 }, 6.5, "CONSTRUCTION", "للتنفيذ", "TEXT", { bold: true });
-  pen.text({ x: cx, y: top - 31 }, 3.2, "FULL LATERAL ANALYSIS REQUIRED", "يلزم تحليل أفقي كامل", "TEXT");
-  pen.text({ x: cx, y: top - 38 }, 3.2, "(ETABS / SAP)", "(ETABS / SAP)", "TEXT");
+  pen.text({ x: cx, y: top - 10 }, 5, "DRAFT FOR REVIEW", "مسودة للمراجعة", "TEXT", { bold: true });
+  pen.text({ x: cx, y: top - 19 }, 5.5, "NOT FOR CONSTRUCTION", "غير صالحة للتنفيذ", "TEXT", { bold: true });
+  if (dynamic) {
+    pen.text({ x: cx, y: top - 29 }, 3.2, "FULL LATERAL ANALYSIS REQUIRED", "يلزم تحليل أفقي كامل", "TEXT", { bold: true });
+    pen.text({ x: cx, y: top - 36 }, 3.2, "(ETABS / SAP)", "(ETABS / SAP)", "TEXT");
+  } else {
+    pen.text({ x: cx, y: top - 29 }, 3, "UNTIL REVIEWED AND APPROVED BY", "لحين مراجعتها واعتمادها من", "TEXT");
+    pen.text({ x: cx, y: top - 36 }, 3, "A REGISTERED STRUCTURAL ENGINEER", "مهندس إنشائي مقيد بالنقابة", "TEXT");
+  }
   sheet.items.push(...pen.items);
 }
 
@@ -976,6 +1003,6 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
   }
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
-  if (design.lateral?.needsDynamic) sheets.forEach(stampDynamic);
+  sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic));
   return { sheets, levels, footings, raft, warnings };
 }

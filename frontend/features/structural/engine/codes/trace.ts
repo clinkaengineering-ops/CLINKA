@@ -1,0 +1,109 @@
+// Calculation records: every result of a design run, tied to the code rule
+// that produced it, with its inputs, outputs and the check verdict. The
+// calculation report and the review screen are built from these records
+// only, so nothing appears in a report that the engine did not compute.
+import type { DesignInputs, DesignResult } from "../types";
+import type { CalcRecord } from "./types";
+import { ECP203_RULES, columnAxial, shearQmax } from "./ecp203";
+import { ECP201, ECP201_RULES } from "./ecp201";
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
+/** The heaviest member of every type (what the schedule is designed for). */
+function worstOfType<T extends { type: string }>(items: T[], key: (t: T) => number): T[] {
+  const m = new Map<string, T>();
+  for (const it of items) if (!m.has(it.type) || key(it) > key(m.get(it.type)!)) m.set(it.type, it);
+  return [...m.values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
+}
+
+export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRecord[] {
+  const out: CalcRecord[] = [];
+
+  // Loads
+  out.push({
+    rule: ECP203_RULES.gravityCombo.id,
+    subject: "floor load",
+    inputs: { finishes: inputs.floorCover, live: inputs.liveLoad, slab: design.slabThickness },
+    output: { wu: r2(design.slabs[0]?.wu ?? 0) },
+  });
+
+  // Columns: axial capacity of the governing member of each type
+  for (const c of worstOfType(design.columns, (k) => k.pu)) {
+    const cap = columnAxial(inputs.fcu, inputs.fy, c.b * c.t, c.bars.area);
+    out.push({
+      rule: ECP203_RULES.columnAxial.id,
+      subject: `column ${c.type} (${c.id}), lowest floor`,
+      inputs: { b: c.b, t: c.t, fcu: inputs.fcu, fy: inputs.fy, As: Math.round(c.bars.area), bars: c.bars.label },
+      output: { Pu: Math.round(c.pu), capacity: Math.round(cap) },
+      check: { demand: Math.round(c.pu), capacity: Math.round(cap), unit: "kN", ok: c.pu <= cap + 1e-6 },
+    });
+  }
+
+  // Beams: shear stress against the code maximum
+  const qmax = shearQmax(inputs.fcu);
+  for (const b of worstOfType(design.beams, (k) => k.vu)) {
+    const d = b.h - 50;
+    const qu = (b.vu * 1000) / (b.b * d);
+    out.push({
+      rule: ECP203_RULES.shearQmax.id,
+      subject: `beam ${b.type} (${b.id})`,
+      inputs: { b: b.b, h: b.h, Vu: Math.round(b.vu), fcu: inputs.fcu },
+      output: { qu: r2(qu), qmax: r2(qmax), stirrups: b.stirrups, bottom: b.bottom.label, top: b.top.label },
+      check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: qu <= qmax + 1e-9 && b.ok },
+    });
+  }
+
+  // Lateral loads
+  const L = design.lateral;
+  if (L) {
+    out.push({
+      rule: ECP201_RULES.ag.id,
+      subject: "site",
+      inputs: { zone: String(L.zone) },
+      output: { ag: L.ag },
+    });
+    out.push({
+      rule: ECP201_RULES.period.id,
+      subject: "building",
+      inputs: { H: L.height, Ct: L.walls.length ? ECP201.Ct.walls : ECP201.Ct.frame },
+      output: { T1: L.period },
+    });
+    out.push({
+      rule: ECP201_RULES.spectrum.id,
+      subject: "building",
+      inputs: { T1: L.period, ag: L.ag, gammaI: L.importance, R: L.R, soil: L.soil },
+      output: { Sd: L.sd },
+    });
+    out.push({
+      rule: ECP201_RULES.baseShear.id,
+      subject: "building",
+      inputs: { Sd: L.sd, W: L.weight },
+      output: { Fb: L.baseShearSeismic, windX: L.baseShearWind.x, windY: L.baseShearWind.y },
+    });
+    out.push({
+      rule: ECP201_RULES.drift.id,
+      subject: "building",
+      inputs: { R: L.R, nu: ECP201.drift.nu },
+      output: { driftX: L.drift.x, driftY: L.drift.y },
+      check: { demand: Math.max(L.drift.x, L.drift.y), capacity: L.drift.limit, unit: "h", ok: L.drift.ok },
+    });
+    out.push({
+      rule: ECP201_RULES.staticLimits.id,
+      subject: "building",
+      inputs: { T1: L.period, floors: inputs.floors },
+      output: { allowed: L.needsDynamic ? "no" : "yes", reasons: L.reasons.join(", ") || "—" },
+      check: { demand: L.needsDynamic ? 1 : 0, capacity: 0, unit: "", ok: !L.needsDynamic },
+    });
+    for (const w of L.walls) {
+      const qu = (w.vu * 1000) / (0.8 * w.length * w.thickness);
+      out.push({
+        rule: ECP203_RULES.shearQmax.id,
+        subject: `shear wall ${w.id}`,
+        inputs: { t: w.thickness, L: w.length, Vu: w.vu, Mu: w.mu },
+        output: { qu: r2(qu), web: w.web, ends: w.ends, flexure: w.notes.includes("flexure") ? "not enough" : "ok" },
+        check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: w.ok },
+      });
+    }
+  }
+  return out;
+}

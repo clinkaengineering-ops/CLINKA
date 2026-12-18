@@ -1,0 +1,107 @@
+// ECP 203 — Egyptian Code for Design and Construction of Concrete Structures.
+// Ultimate limit state values used by the engine. Every value appears here
+// only, as a rule with its status. Clause numbers are filled in only after
+// checking the official printed edition (none yet: all "draft").
+import type { CodeRef, RuleInfo } from "./types";
+
+const REF: CodeRef = { code: "ECP 203", edition: "unconfirmed", clause: null };
+const rule = (id: string, en: string, ar: string, equation: string, note?: RuleInfo["note"]): RuleInfo => ({
+  id: `ECP203.${id}`,
+  ref: REF,
+  title: { en, ar },
+  equation,
+  status: "draft",
+  note,
+});
+
+export const ECP203_RULES = {
+  gammaC: rule("material.gammaC", "Material factor for concrete", "معامل أمان الخرسانة", "γc = 1.5"),
+  gammaS: rule("material.gammaS", "Material factor for steel", "معامل أمان الحديد", "γs = 1.15"),
+  unitWeight: rule("loads.concreteUnitWeight", "Unit weight of reinforced concrete", "وزن وحدة الحجوم للخرسانة المسلحة", "25 kN/m³"),
+  gravityCombo: rule("loads.gravity", "Ultimate gravity load combination", "تجميعة الأحمال القصوى الرأسية", "U = 1.4 D + 1.6 L"),
+  seismicCombo: rule(
+    "loads.seismic",
+    "Load combinations with earthquake",
+    "تجميعات الأحمال مع الزلازل",
+    "U = 1.12 D + α L + S ;  U = 0.9 D + S",
+    {
+      en: "Columns use 0.75·Pu and 0.55·Pu of the gravity Pu as an approximation of these two combinations.",
+      ar: "الأعمدة بتستخدم 0.75 و0.55 من الحمل الرأسي الأقصى كتقريب للتجميعتين.",
+    },
+  ),
+  windCombo: rule("loads.wind", "Load combination with wind", "تجميعة الأحمال مع الرياح", "U = 0.8 (1.4 D + 1.6 L + 1.6 W) → wind × 1.28"),
+  stressBlock: rule("flexure.stressBlock", "Rectangular stress block", "مستطيل الإجهادات المكافئ", "0.67 fcu / γc over a = 0.8 c"),
+  cMax: rule("flexure.cMax", "Maximum neutral axis depth (ductility)", "أقصى عمق لمحور التعادل", "c ≤ (2/3)·600/(600 + fy/γs)·d"),
+  shearQcu: rule("shear.qcu", "Concrete shear strength of beams", "مقاومة الخرسانة للقص في الكمرات", "qcu = 0.24 √(fcu/γc)"),
+  shearQmax: rule(
+    "shear.qmax",
+    "Maximum ultimate shear stress",
+    "أقصى إجهاد قص أقصى",
+    "qu,max = 0.7 √(fcu/γc) ≤ 4 N/mm²",
+    {
+      en: "The engine used 4.4 N/mm² for beams and 4.0 for walls before the library; unified to 4.0 (the lower) until checked on the printed code.",
+      ar: "كان مكتوب 4.4 في الكمرات و4.0 في الحوائط؛ اتوحّد على 4.0 (الأقل) لحد المراجعة على الكود المطبوع.",
+    },
+  ),
+  ribShear: rule("shear.ribs", "Concrete shear strength of ribs (ribbed slabs)", "مقاومة الخرسانة للقص في الأعصاب", "qcu,rib = 1.1 × 0.24 √(fcu/γc)"),
+  punching: rule(
+    "punching.qcup",
+    "Punching shear strength",
+    "مقاومة القص الثاقب",
+    "qcup = min(0.316(0.5 + a/b)√(fcu/γc), 0.8(αd/b0 + 0.2)√(fcu/γc), 0.316√(fcu/γc))",
+  ),
+  columnAxial: rule("columns.axial", "Axially loaded short column capacity", "حمل العمود القصير المحوري", "Pu = 0.35 fcu Ac + 0.67 fy As"),
+  columnPM: rule(
+    "columns.pm",
+    "Column under axial load and bending (strain compatibility)",
+    "العمود تحت ضغط وعزم (توافق الانفعالات)",
+    "εcu = 0.003, Es = 200 GPa, bars equal on both faces at 50 mm",
+  ),
+  columnMinSteel: rule("columns.minSteel", "Minimum column steel used by the platform", "أقل تسليح للأعمدة في المنصة", "As ≥ 0.8 % Ac"),
+} as const;
+
+// ---- values (the only place they are written) ----
+export const GAMMA_C = 1.5;
+export const GAMMA_S = 1.15;
+export const CONCRETE_UNIT = 25; // kN/m³
+
+/** Intensity of the rectangular stress block, N/mm². */
+export const stressBlock = (fcu: number) => (0.67 * fcu) / GAMMA_C;
+/** Maximum neutral-axis depth / d for under-reinforced sections. */
+export const cMaxRatio = (fy: number) => (2 / 3) * (600 / (600 + fy / GAMMA_S));
+/** Design yield stress, N/mm². */
+export const fyd = (fy: number) => fy / GAMMA_S;
+/** Load factors of U = 1.4 D + 1.6 L. */
+export const DEAD_FACTOR = 1.4;
+export const LIVE_FACTOR = 1.6;
+/** Ultimate gravity load, same units as D and L. */
+export const gravityUltimate = (dead: number, live: number) => DEAD_FACTOR * dead + LIVE_FACTOR * live;
+/** Factor on the wind force in 0.8(1.4D + 1.6L + 1.6W). */
+export const WIND_FACTOR = 0.8 * 1.6;
+/** Seismic combinations as fractions of the gravity Pu (approximation, see rule note). */
+export const SEISMIC_AXIAL = { high: 0.75, low: 0.55 } as const;
+/** Concrete shear strength of beams, N/mm². */
+export const shearQcu = (fcu: number) => 0.24 * Math.sqrt(fcu / GAMMA_C);
+/** Concrete shear strength of hourdi ribs, N/mm² (10 % above beams). */
+export const ribShearQcu = (fcu: number) => 1.1 * shearQcu(fcu);
+/** Maximum ultimate shear stress, N/mm². */
+export const shearQmax = (fcu: number) => Math.min(0.7 * Math.sqrt(fcu / GAMMA_C), 4);
+/** Basic punching strength factor √(fcu/γc). */
+export const punchingRoot = (fcu: number) => Math.sqrt(fcu / GAMMA_C);
+/** Punching strength, N/mm² (a, b column sides; alpha 4/3/2; d depth; b0 critical perimeter). */
+export const punchingQcup = (fcu: number, a: number, b: number, alpha: number, d: number, b0: number) => {
+  const k = punchingRoot(fcu);
+  return Math.min(0.316 * (0.5 + a / b) * k, 0.8 * ((alpha * d) / b0 + 0.2) * k, 0.316 * k);
+};
+/** Punching strength for footings and rafts (column shape term only), N/mm². */
+export const punchingQcupFooting = (fcu: number, a: number, b: number) => {
+  const k = punchingRoot(fcu);
+  return Math.min(0.316 * k, 0.316 * (0.5 + a / b) * k);
+};
+/** Axial capacity of a short column, kN (Ac, As in mm²). */
+export const columnAxial = (fcu: number, fy: number, ac: number, as: number) => (0.35 * fcu * ac + 0.67 * fy * as) / 1000;
+/** Steel needed for an axial load Pu (kN) on Ac (mm²), mm² (may be ≤ 0). */
+export const columnAxialSteel = (pu: number, fcu: number, fy: number, ac: number) => (pu * 1000 - 0.35 * fcu * ac) / (0.67 * fy);
+/** Concrete area for Pu (kN) with 1 % steel, mm². */
+export const columnAreaFor = (pu: number, fcu: number, fy: number) => (pu * 1000) / (0.35 * fcu + 0.67 * fy * 0.01);
+export const COLUMN_MIN_STEEL = 0.008;

@@ -2,6 +2,7 @@
 // pressure, depth from punching shear, bottom mesh from bending.
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
+import { punchingQcupFooting } from "./codes/ecp203";
 
 export interface FootingDesign {
   id: string; // column id it carries
@@ -51,14 +52,13 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
   const sumPu = design.columns.reduce((s, c) => s + c.pu, 0);
   const qWork = (1.1 * sumPu) / 1.45 / A;
   const qu = sumPu / A;
-  const qcu = 0.316 * Math.sqrt(inputs.fcu / 1.5);
   let h = 600;
   for (; h < 3000; h += 50) {
     const d = h - 80;
     const ok = design.columns.every((c) => {
       const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
       const qp = ((c.pu - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d);
-      return qp <= Math.min(qcu, 0.316 * (0.5 + c.b / c.t) * Math.sqrt(inputs.fcu / 1.5));
+      return qp <= punchingQcupFooting(inputs.fcu, c.b, c.t);
     });
     if (ok) break;
   }
@@ -97,7 +97,6 @@ export function designFootings(
   orient: (c: Column) => "X" | "Y",
 ): { footings: FootingDesign[]; warnings: string[] } {
   const q = Math.max(50, inputs.soilBearing); // kN/m²
-  const qcu = 0.316 * Math.sqrt(inputs.fcu / 1.5);
   const byId = new Map(layout.columns.map((c) => [c.id, c]));
   const out: FootingDesign[] = [];
 
@@ -121,7 +120,7 @@ export function designFootings(
       const pa = (cd.t + d) / 1000, pb = (cd.b + d) / 1000;
       const Qp = cd.pu - qu * pa * pb;
       const qp = (Qp * 1000) / (2 * (pa + pb) * 1000 * d);
-      const lim = Math.min(qcu, 0.316 * (0.5 + cd.b / cd.t) * Math.sqrt(inputs.fcu / 1.5));
+      const lim = punchingQcupFooting(inputs.fcu, cd.b, cd.t);
       if (qp <= lim) break;
     }
     const d = h - 70;

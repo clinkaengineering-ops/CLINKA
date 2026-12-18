@@ -15,10 +15,14 @@ import type {
 import { designFlatSlab, designHourdi } from "./systems";
 import { designLateral, soilClassFor } from "./lateral";
 import { columnSteelWithMoments } from "./columnPM";
+import { traceDesign } from "./codes/trace";
+import { MissingDataError, checkDesignInputs } from "./codes/basis";
 
-const GAMMA_C = 1.5;
-const GAMMA_S = 1.15;
-const CONCRETE_UNIT = 25; // kN/m³
+import {
+  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR,
+  cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcu, shearQmax, stressBlock,
+} from "./codes/ecp203";
+
 const STEEL_DENSITY = 7.85; // t/m³
 const STIRRUP_FY = 240; // mild steel stirrups
 
@@ -57,14 +61,14 @@ export const PRESETS: Record<DesignInputs["buildingType"], Partial<DesignInputs>
 export function flexureSteel(mu: number, b: number, d: number, fcu: number, fy: number): number | null {
   if (mu <= 0) return 0;
   const m = mu * 1e6; // N·mm
-  const k = (0.67 * fcu) / GAMMA_C; // stress block intensity
+  const k = stressBlock(fcu); // stress block intensity
   const disc = d * d - (2 * m) / (k * b);
   if (disc <= 0) return null;
   const a = d - Math.sqrt(disc);
   const c = a / 0.8;
-  const cMax = (2 / 3) * (600 / (600 + fy / GAMMA_S)) * d;
+  const cMax = cMaxRatio(fy) * d;
   if (c > cMax) return null;
-  return m / ((fy / GAMMA_S) * (d - a / 2));
+  return m / (fyd(fy) * (d - a / 2));
 }
 
 /** Slab bars per metre: at least 5 bars/m, spacing ≤ 200 mm. */
@@ -125,7 +129,7 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
   const oneWay = r > 2;
   const [cs1, cs2] = shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
   const [cl1, cl2] = shortIsX ? [p.cont.bottom, p.cont.top] : [p.cont.left, p.cont.right];
-  const wu = 1.4 * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + 1.6 * inputs.liveLoad; // kN/m²
+  const wu = DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad; // kN/m²
   const d = t - inputs.cover - 6;
   const asMin = (0.6 / inputs.fy) * 1000 * d;
   const notes: string[] = [];
@@ -189,7 +193,7 @@ export interface BeamOptions {
 }
 
 export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opts: BeamOptions = {}): BeamDesign[] {
-  const wuSlab = opts.wuSlab ?? 1.4 * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + 1.6 * inputs.liveLoad;
+  const wuSlab = opts.wuSlab ?? DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
   // grid cell → the slab panel covering it
@@ -226,9 +230,9 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     else for (let hh = h0; hh <= 1200; hh += 50) sizes.push({ b: b0, h: hh });
 
     for (const { b, h } of sizes) {
-      const self = 1.4 * (b / 1000) * (Math.max(0, h - t) / 1000) * CONCRETE_UNIT;
+      const self = DEAD_FACTOR * (b / 1000) * (Math.max(0, h - t) / 1000) * CONCRETE_UNIT;
       const wall = bm.carriesWall
-        ? 1.4 * (bm.wallThickness / 1000) * ((inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
+        ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
         : 0;
       const wu = slabLoad + self + wall;
       const mPos = (wu * L * L) / div;
@@ -238,8 +242,8 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const asNeg = flexureSteel(mNeg, b, d, inputs.fcu, inputs.fy);
       const vu = (wu * L) / 2 * (bm.contStart || bm.contEnd ? 1.15 : 1);
       const qu = (vu * 1000) / (b * d);
-      const qcu = 0.24 * Math.sqrt(inputs.fcu / GAMMA_C);
-      const quMax = Math.min(0.7 * Math.sqrt(inputs.fcu / GAMMA_C), 4.4);
+      const qcu = shearQcu(inputs.fcu);
+      const quMax = shearQmax(inputs.fcu);
       if (asPos === null || asNeg === null || qu > quMax) continue; // deepen
 
       const asMin = Math.max((0.225 * Math.sqrt(inputs.fcu)) / inputs.fy, 1.1 / inputs.fy) * b * d;
@@ -298,7 +302,7 @@ export function designColumns(
   inputs: DesignInputs,
   wuSlabOverride?: number,
 ): ColumnDesign[] {
-  const wuSlab = wuSlabOverride ?? 1.4 * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + 1.6 * inputs.liveLoad;
+  const wuSlab = wuSlabOverride ?? DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
   const has = new Set(layout.columns.map((c) => `${c.xi},${c.yi}`));
@@ -332,9 +336,9 @@ export function designColumns(
       if (!atStart && !atEnd) continue;
       const d = beamById.get(bm.id);
       if (!d) continue;
-      const self = 1.4 * (d.b / 1000) * ((d.h - t) / 1000) * CONCRETE_UNIT;
+      const self = DEAD_FACTOR * (d.b / 1000) * ((d.h - t) / 1000) * CONCRETE_UNIT;
       const wall = bm.carriesWall
-        ? 1.4 * (bm.wallThickness / 1000) * ((inputs.floorHeight - d.h) / 1000) * inputs.wallUnitWeight
+        ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((inputs.floorHeight - d.h) / 1000) * inputs.wallUnitWeight
         : 0;
       beamLoad += ((self + wall) * bm.length) / 1000 / 2;
     }
@@ -348,9 +352,9 @@ export function designColumns(
     let tt = archT;
     let pu = 0;
     for (let iter = 0; iter < 20; iter++) {
-      const self = 1.4 * (b / 1000) * (tt / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT;
+      const self = DEAD_FACTOR * (b / 1000) * (tt / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT;
       pu = 1.1 * inputs.floors * (perFloor + self);
-      const acReq = (pu * 1000) / (0.35 * inputs.fcu + 0.67 * inputs.fy * 0.01);
+      const acReq = columnAreaFor(pu, inputs.fcu, inputs.fy);
       const tNeed = Math.max(archT, up(acReq / b, 50));
       if (tNeed > 4 * b) {
         b += 50;
@@ -360,8 +364,8 @@ export function designColumns(
       tt = tNeed;
     }
     const ac = b * tt;
-    const asReq = Math.max(0, (pu * 1000 - 0.35 * inputs.fcu * ac) / (0.67 * inputs.fy));
-    const as = Math.max(asReq, 0.008 * ac);
+    const asReq = Math.max(0, columnAxialSteel(pu, inputs.fcu, inputs.fy, ac));
+    const as = Math.max(asReq, COLUMN_MIN_STEEL * ac);
     let bars: BarSet = { count: 4, dia: 16, label: "4Φ16", area: 4 * area(16) };
     for (const dia of [16, 18, 20, 22, 25]) {
       let n = Math.max(tt >= 500 ? 6 : 4, Math.ceil(as / area(dia)));
@@ -432,7 +436,7 @@ export function standardizeBeams(beams: BeamDesign[], maxTypes = 12, firstNumber
 
 /** Column bars for a section: ≥ required steel and ≥ 0.8 % of the concrete. */
 export function columnBars(asReq: number, b: number, t: number): BarSet {
-  const as = Math.max(asReq, 0.008 * b * t);
+  const as = Math.max(asReq, COLUMN_MIN_STEEL * b * t);
   for (const dia of [16, 18, 20, 22, 25]) {
     let n = Math.max(t >= 500 ? 6 : 4, Math.ceil(as / area(dia)));
     if (n % 2) n++;
@@ -497,12 +501,15 @@ export function standardizeColumns(columns: ColumnDesign[], maxTypes = 6) {
 
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
 export function designStructure(layout: Layout, inputs: DesignInputs): DesignResult {
+  // Essential data is never assumed: no design without it.
+  const { missing } = checkDesignInputs(inputs);
+  if (missing.length) throw new MissingDataError(missing);
   const r = designGravity(layout, inputs);
   if (!layout.slabs.length) return r;
   const lateral = designLateral(layout, r, inputs, {
-    zone: inputs.seismicZone ?? 3,
+    zone: inputs.seismicZone!,
     soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
-    windSpeed: inputs.windSpeed ?? 33,
+    windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given
   });
   const warnings = [...r.warnings];
   // Columns for axial load + the earthquake / wind moments of the frames (ground storey).
@@ -526,7 +533,8 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
-  return { ...r, columns, lateral, warnings };
+  const result = { ...r, columns, lateral, warnings };
+  return { ...result, records: traceDesign(result, inputs) };
 }
 
 function designGravity(layout: Layout, inputs: DesignInputs): DesignResult {

@@ -4,7 +4,8 @@ import { pmOk, pmSteel } from "./columnPM";
 import { parseDxf } from "./dxfParser";
 import { detectDoors, detectWalls } from "./walls";
 import { proposeLayout } from "./layout";
-import { DEFAULT_INPUTS, designStructure } from "./design";
+import { designStructure } from "./design";
+import { TEST_INPUTS as DEFAULT_INPUTS } from "./testInputs";
 import { sampleVillaDxf } from "./sampleVilla";
 import { buildDrawingSet } from "./drawings";
 
@@ -80,6 +81,6 @@ describe("earthquake on the sample villa", () => {
     const r = designStructure(layout, inputs);
     expect(r.lateral!.needsDynamic).toBe(true);
     const set = buildDrawingSet(layout, r, walls, inputs, { project: "x", date: "-" });
-    expect(set.sheets.every((s) => s.items.some((i) => i.k === "text" && /CONSTRUCTION/.test(i.en)))).toBe(true);
+    expect(set.sheets.every((s) => s.items.some((i) => i.k === "text" && /FULL LATERAL ANALYSIS/.test(i.en)))).toBe(true);
   });
 });

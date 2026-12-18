@@ -73,6 +73,14 @@ export interface DesignInputs {
   windSpeed?: number;
   /** hollow block height for hourdi slabs (mm): 150, 200, 250, 300 — auto when missing */
   blockHeight?: number;
+  /** design code profile of the project (one consistent set of codes) — essential */
+  profile?: "EG" | "US" | "SA" | "UK";
+  /** codes used from outside the profile, each with a written reason */
+  codeOverrides?: import("./codes/basis").CodeOverride[];
+  /** the engineer chose the concrete and steel grades (they are never assumed) */
+  materialsConfirmed?: boolean;
+  /** the soil pressure was typed from a soil report */
+  soilBearingFromReport?: boolean;
 }
 
 export type SlabSystem = "solid" | "hourdi" | "flat";
@@ -212,4 +220,6 @@ export interface DesignResult {
   punching?: { id: string; ratio: number; drop: boolean; ok: boolean }[];
   /** earthquake + wind (ECP 201) and core shear walls */
   lateral?: import("./lateral").LateralResult;
+  /** every calculation step with the code rule it comes from */
+  records?: import("./codes/types").CalcRecord[];
 }

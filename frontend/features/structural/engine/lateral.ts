@@ -13,43 +13,12 @@
 // line by line against the printed code.
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 
-const CONCRETE_UNIT = 25; // kN/m³
-const GAMMA_C = 1.5;
-const GAMMA_S = 1.15;
+import { CONCRETE_UNIT, WIND_FACTOR, fyd, shearQcu, shearQmax, stressBlock } from "./codes/ecp203";
+import { ECP201, designSpectrum, windExposure, type SeismicZone, type SoilClass } from "./codes/ecp201";
+import { CRACKED, DRIFT_SHAPE, FRAME_MIN_SHARE, FRAME_RESTRAINT } from "./codes/assumptions";
 
-export type SeismicZone = 1 | 2 | 3 | 4 | "5A" | "5B";
-export type SoilClass = "A" | "B" | "C" | "D";
-
-/** ECP 201 coefficients (to be checked against the printed code — see VERIFY notes). */
-export const ECP201 = {
-  /** design ground acceleration ag/g per zone (ECP 201, seismic zone map / table) */
-  ag: { 1: 0.1, 2: 0.125, 3: 0.15, 4: 0.2, "5A": 0.25, "5B": 0.3 } as Record<string, number>,
-  /** elastic spectrum parameters S, TB, TC, TD (s) per soil class — Type 1 and Type 2 spectra.
-   * VERIFY: values follow the EC8-based tables of ECP 201-2012; until checked we use
-   * the larger of the two spectra (conservative). */
-  spectrum: {
-    1: { A: [1.0, 0.1, 0.2, 2.0], B: [1.35, 0.1, 0.25, 2.0], C: [1.5, 0.1, 0.25, 2.0], D: [1.8, 0.1, 0.3, 2.0] },
-    2: { A: [1.0, 0.15, 0.4, 2.0], B: [1.2, 0.15, 0.5, 2.0], C: [1.15, 0.2, 0.6, 2.0], D: [1.35, 0.2, 0.8, 2.0] },
-  } as Record<1 | 2, Record<SoilClass, [number, number, number, number]>>,
-  /** importance factor γI by building use */
-  importance: { hospital: 1.4, office: 1.0, residential: 1.0, villa: 1.0, factory: 1.0 } as Record<DesignInputs["buildingType"], number>,
-  /** response modification factor R — RC wall system / dual system with limited ductility (conservative choice) */
-  R: 5,
-  /** period coefficient Ct (T1 = Ct·H^0.75, H in m): RC frames 0.075, other systems 0.05 */
-  Ct: { frame: 0.075, walls: 0.05 },
-  /** lower bound of the design spectrum: Sd ≥ 0.2·ag·γI */
-  sdMinFactor: 0.2,
-  /** part of the live load that counts as seismic mass */
-  liveMass: { residential: 0.25, villa: 0.25, office: 0.25, hospital: 0.25, factory: 0.5 } as Record<DesignInputs["buildingType"], number>,
-  /** storey drift limit: dr·ν ≤ 0.005·h with brittle partitions, ν = 0.5 */
-  drift: { limit: 0.005, nu: 0.5 },
-  /** cracked stiffness: walls 0.5·Ig, columns 0.7·Ig */
-  cracked: { wall: 0.5, column: 0.7 },
-  /** how much the beams restrain the columns (1 = rigid beams): dropped beams, hidden (hourdi) beams, flat slab */
-  frameRestraint: { solid: 0.5, hourdi: 0.25, flat: 0.2 },
-  /** wind: q = 0.5·ρ·V²·Ct·Cs, ρ = 1.25 kg/m³; Ce windward + leeward */
-  wind: { rho: 1.25, Ce: 1.3 },
-} as const;
+export { ECP201, designSpectrum };
+export type { SeismicZone, SoilClass };
 
 export interface LateralOptions {
   zone: SeismicZone;
@@ -125,21 +94,6 @@ export function soilClassFor(source: DesignInputs["soilSource"]): SoilClass {
   return "C"; // sand / clay / report without class: medium dense — the usual case
 }
 
-/** Design spectrum ordinate Sd(T)/g (ECP 201, elastic spectrum reduced by R, 5 % damping). */
-export function designSpectrum(T: number, ag: number, gI: number, R: number, p: [number, number, number, number]): number {
-  const [S, TB, TC, TD] = p;
-  const a = ag * gI * S;
-  let sd: number;
-  if (T <= TB) sd = a * (2 / 3 + (T / TB) * (2.5 / R - 2 / 3));
-  else if (T <= TC) sd = (a * 2.5) / R;
-  else if (T <= TD) sd = ((a * 2.5) / R) * (TC / T);
-  else sd = ((a * 2.5) / R) * ((TC * TD) / (T * T));
-  return T > TB ? Math.max(sd, ECP201.sdMinFactor * ag * gI) : sd;
-}
-
-/** Wind exposure factor k(z): 1.0 up to 10 m, then grows with height (open suburban terrain). VERIFY against ECP 201 table. */
-const exposure = (z: number) => (z <= 10 ? 1.0 : Math.pow(z / 10, 0.28));
-
 function planExtent(layout: Layout) {
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
@@ -183,10 +137,10 @@ const barArea = (d: number) => (Math.PI * d * d) / 4;
 /** Web steel for wall shear (ECP 203): qu = Vu/(0.8·L·t) against qcu and qu,max. */
 function wallWeb(vu: number, L: number, t: number, fcu: number, fy: number) {
   const qu = (vu * 1000) / (0.8 * L * t); // N/mm²
-  const qcu = 0.24 * Math.sqrt(fcu / GAMMA_C);
-  const qmax = Math.min(0.7 * Math.sqrt(fcu / GAMMA_C), 4);
+  const qcu = shearQcu(fcu);
+  const qmax = shearQmax(fcu);
   const minRatio = 0.0025;
-  const need = Math.max(minRatio * t * 1000, qu > qcu ? ((qu - qcu) * t * 1000) / (fy / GAMMA_S) : 0); // mm² per metre, both faces
+  const need = Math.max(minRatio * t * 1000, qu > qcu ? ((qu - qcu) * t * 1000) / fyd(fy) : 0); // mm² per metre, both faces
   const perFace = need / 2;
   for (const d of [10, 12, 16]) {
     const s = Math.floor(((barArea(d) * 1000) / perFace) / 25) * 25;
@@ -201,8 +155,8 @@ function wallEnds(mu: number, nu: number, L: number, t: number, fcu: number, fy:
   const T = (mu * 1e6) / arm - (nu * 1000) / 2; // N
   const C = (mu * 1e6) / arm + (nu * 1000) / 2;
   const endLength = Math.max(Math.round((0.15 * L) / 50) * 50, 2 * t, 400);
-  const As = Math.max(T / (fy / GAMMA_S), 0.01 * endLength * t); // ≥ 1 % of the end zone
-  const crush = C <= ((0.67 * fcu) / GAMMA_C) * endLength * t + As * (fy / GAMMA_S);
+  const As = Math.max(T / fyd(fy), 0.01 * endLength * t); // ≥ 1 % of the end zone
+  const crush = C <= stressBlock(fcu) * endLength * t + As * fyd(fy);
   for (const d of [12, 16, 18, 20, 22, 25]) {
     const n = Math.max(4, Math.ceil(As / barArea(d) / 2) * 2);
     if (n <= Math.max(4, Math.floor(endLength / 100) * 2)) return { ok: crush, label: `${n}Φ${d}`, endLength };
@@ -254,19 +208,19 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const storeys: StoreyForce[] = Array.from({ length: n }, (_, i) => {
     const z = (i + 1) * h;
     const trib = i === n - 1 ? h / 2 : h;
-    const p = ECP201.wind.Ce * exposure(z) * q;
+    const p = ECP201.wind.Ce * windExposure(z) * q;
     return { level: i + 1, z, w: wFloor, fx: (Fb * z * wFloor) / sumZW, wx: p * plan.ly * trib, wy: p * plan.lx * trib };
   });
   const windX = storeys.reduce((s, f) => s + f.wx, 0);
   const windY = storeys.reduce((s, f) => s + f.wy, 0);
   // Factored lateral loads: seismic 1.0·S (with 1.12D + αL); wind 0.8·1.6·W.
-  const vX = Math.max(Fb, 1.28 * windX), vY = Math.max(Fb, 1.28 * windY);
-  const mX = Math.max(storeys.reduce((s, f) => s + f.fx * f.z, 0), 1.28 * storeys.reduce((s, f) => s + f.wx * f.z, 0));
-  const mY = Math.max(storeys.reduce((s, f) => s + f.fx * f.z, 0), 1.28 * storeys.reduce((s, f) => s + f.wy * f.z, 0));
+  const vX = Math.max(Fb, WIND_FACTOR * windX), vY = Math.max(Fb, WIND_FACTOR * windY);
+  const mX = Math.max(storeys.reduce((s, f) => s + f.fx * f.z, 0), WIND_FACTOR * storeys.reduce((s, f) => s + f.wx * f.z, 0));
+  const mY = Math.max(storeys.reduce((s, f) => s + f.fx * f.z, 0), WIND_FACTOR * storeys.reduce((s, f) => s + f.wy * f.z, 0));
 
   // Frames: columns between floors restrained by the beams (shear-type storeys).
   const E = 4400 * Math.sqrt(inputs.fcu) * 1000; // kN/m²
-  const beta = ECP201.frameRestraint[inputs.system ?? "solid"];
+  const beta = FRAME_RESTRAINT[inputs.system ?? "solid"];
   // Column stiffness in each direction. The architect's columns tell us which
   // way the long side runs; for the others we take the average of the two.
   const archOf = new Map(layout.columns.map((c) => [c.id, c.arch]));
@@ -279,7 +233,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     return a.w > a.h ? { c, x: strong, y: weak, strongDir: "X" as const } : { c, x: weak, y: strong, strongDir: "Y" as const };
   });
   const sumIc = { X: colI.reduce((s, k) => s + k.x, 0), Y: colI.reduce((s, k) => s + k.y, 0) };
-  const kFrame = (dir: "X" | "Y") => (beta * 12 * E * ECP201.cracked.column * sumIc[dir]) / Math.pow(h, 3); // kN/m per storey
+  const kFrame = (dir: "X" | "Y") => (beta * 12 * E * CRACKED.column * sumIc[dir]) / Math.pow(h, 3); // kN/m per storey
   // top displacement of the frames alone under the storey forces
   const frameTop = (dir: "X" | "Y") => {
     const k = kFrame(dir);
@@ -291,12 +245,12 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     }
     return d; // m
   };
-  const wallTop = (sumI: number) => (sumI > 0 ? (11 * Fb * Math.pow(H, 3)) / (60 * E * ECP201.cracked.wall * sumI) : Infinity);
+  const wallTop = (sumI: number) => (sumI > 0 ? (11 * Fb * Math.pow(H, 3)) / (60 * E * CRACKED.wall * sumI) : Infinity);
   /** combined system: walls and frames in parallel at the top; storey drift ≈ 1.5 × average */
   const driftOf = (dir: "X" | "Y", sumI: number) => {
     const kw = 1 / wallTop(sumI), kf = 1 / frameTop(dir);
     const top = 1 / (kw + kf);
-    return { dr: (1.5 * top * R * ECP201.drift.nu) / H, frame: kf / (kw + kf) };
+    return { dr: (DRIFT_SHAPE * top * R * ECP201.drift.nu) / H, frame: kf / (kw + kf) };
   };
 
   // Walls: start at 200 mm and thicken until shear, flexure and drift work.
@@ -356,7 +310,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   // Columns: the frames take their stiffness share of the storey shear, at least
   // 25 % (dual system); each column by its stiffness; inflection at mid-height.
   // Moments at the ground storey; higher storeys scale with the storey shear.
-  const share = { X: Math.max(0.25, Math.min(1, frameShare.x)), Y: Math.max(0.25, Math.min(1, frameShare.y)) };
+  const share = { X: Math.max(FRAME_MIN_SHARE, Math.min(1, frameShare.x)), Y: Math.max(FRAME_MIN_SHARE, Math.min(1, frameShare.y)) };
   const columnMoments = colI.map((k) => {
     const mx = (share.X * vX * (k.x / Math.max(1e-12, sumIc.X)) * h) / 2; // from X shear
     const my = (share.Y * vY * (k.y / Math.max(1e-12, sumIc.Y)) * h) / 2; // from Y shear
@@ -385,7 +339,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     weight: Math.round(W),
     baseShearSeismic: Math.round(Fb),
     baseShearWind: { x: Math.round(windX), y: Math.round(windY) },
-    governs: { x: Fb >= 1.28 * windX ? "seismic" : "wind", y: Fb >= 1.28 * windY ? "seismic" : "wind" },
+    governs: { x: Fb >= WIND_FACTOR * windX ? "seismic" : "wind", y: Fb >= WIND_FACTOR * windY ? "seismic" : "wind" },
     storeys: storeys.map((s) => ({ ...s, w: Math.round(s.w), fx: Math.round(s.fx), wx: Math.round(s.wx), wy: Math.round(s.wy) })),
     walls,
     drift: { ...drift, x: Math.round(drift.x * 1e5) / 1e5, y: Math.round(drift.y * 1e5) / 1e5 },
