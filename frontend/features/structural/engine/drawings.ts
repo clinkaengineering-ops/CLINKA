@@ -17,7 +17,7 @@ export type Item =
   | { k: "line"; a: Pt; b: Pt; layer: Layer; dash?: boolean; w?: number }
   | { k: "rect"; x: number; y: number; w: number; h: number; layer: Layer; fill?: boolean; dash?: boolean }
   | { k: "circle"; c: Pt; r: number; layer: Layer; fill?: boolean }
-  | { k: "text"; at: Pt; h: number; en: string; ar?: string; layer: Layer; align?: "l" | "c" | "r"; rot?: number; bold?: boolean };
+  | { k: "text"; at: Pt; h: number; en: string; ar?: string; layer: Layer; align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number };
 
 export interface DrawingSheet {
   no: string; // S-01…
@@ -54,8 +54,9 @@ class Pen {
     this.items.push({ k: "rect", x, y, w, h, layer, ...o });
   }
   circle(c: Pt, r: number, layer: Layer, fill = false) { this.items.push({ k: "circle", c, r, layer, fill }); }
-  text(at: Pt, h: number, en: string, ar: string | undefined, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean } = {}) {
-    this.items.push({ k: "text", at, h, en, ar, layer, align: o.align ?? "c", rot: o.rot, bold: o.bold });
+  /** `arRight`: for left-aligned paragraphs, where the Arabic version is right-aligned instead */
+  text(at: Pt, h: number, en: string, ar: string | undefined, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number } = {}) {
+    this.items.push({ k: "text", at, h, en, ar, layer, align: o.align ?? "c", rot: o.rot, bold: o.bold, arRight: o.arRight });
   }
   /** Table with a header row; returns its height. Cells are {en, ar?}. */
   table(x: number, yTop: number, cols: number[], head: { en: string; ar: string }[], rows: (string | { en: string; ar: string })[][], title?: { en: string; ar: string }) {
@@ -296,8 +297,8 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   let y = box.yTop;
   y -= pen.table(x, y, [first, cnt, ...levels[0].levels.map(() => per)], head, rows, { en: "COLUMNS SCHEDULE (cm)", ar: "جدول الأعمدة (سم)" });
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
-  pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l" });
-  pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l" });
+  pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
+  pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });
   return { no: "S-01", title, scale: m.scale, items: pen.items };
 }
 
@@ -369,7 +370,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     if (warnings.some((w) => w.startsWith("footings-overlap"))) notes.push({ en: "Some footings overlap: use combined footings there.", ar: "بعض القواعد متداخلة: تُستخدم قواعد مشتركة في هذه الأماكن." });
   }
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
-  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l" }));
+  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + W }));
   return { no: "S-02", title, scale: m.scale, items: pen.items };
 }
 
@@ -429,7 +430,7 @@ function slabSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
     else pen.text({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 2.2, lab, lab, "SLAB-TOP");
   }
   pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y0 + 2 }, 5, `${title.en}  1:${m.scale} — SLAB t = ${design.slabThickness / 10} cm`, `${title.ar}  1:${m.scale} — سمك البلاطة ${design.slabThickness / 10} سم`, "TEXT", { bold: true });
-  pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Continuous line: bottom bars — top bars over beams marked with length L (m)", "الخط المتصل: حديد سفلي — الحديد العلوي فوق الكمرات مكتوب بطوله L (م)", "TEXT", { align: "l" });
+  pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Continuous line: bottom bars — top bars over beams marked with length L (m)", "الخط المتصل: حديد سفلي — الحديد العلوي فوق الكمرات مكتوب بطوله L (م)", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   return { no: "S-03", title, scale: m.scale, items: pen.items };
 }
 
@@ -448,7 +449,11 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
       { en: "SPAN (m)", ar: "البحر (م)" }, { en: "BOTTOM", ar: "حديد سفلي" }, { en: "TOP (at supports)", ar: "حديد علوي (عند الركائز)" },
       { en: "STIRRUPS", ar: "الكانات" },
     ],
-    types.map((b) => [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, b.top.label, b.stirrups]),
+    types.map((b) =>
+      b.ok
+        ? [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, b.top.label, b.stirrups]
+        : [`${b.type} ⚠`, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), { en: "SPAN TOO LONG", ar: "البحر كبير جداً" }, { en: "add a column", ar: "يلزم عمود وسطي" }, "—"],
+    ),
     { en: "BEAMS SCHEDULE", ar: "جدول الكمرات" },
   );
   // typical longitudinal sections, two per row
@@ -458,6 +463,13 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     const col = i % 2, row = Math.floor(i / 2);
     const x0 = AREA.x0 + col * cellW + 4, top = y - 6 - row * cellH;
     if (top - cellH < AREA.y0) return;
+    if (!b.ok) {
+      // no reinforcement detail for a beam the preliminary design could not carry
+      pen.rect(x0 + 4, top - cellH + 12, cellW - 16, cellH - 16, "STEEL", { dash: true });
+      pen.text({ x: x0 + cellW / 2, y: top - cellH / 2 + 2 }, 4, `${b.type} (${b.b / 10}×${b.h / 10}) — SPAN ${(b.maxLength / 1000).toFixed(2)} m TOO LONG`, `${b.type} (${b.b / 10}×${b.h / 10}) — البحر ${(b.maxLength / 1000).toFixed(2)} م كبير جداً`, "STEEL", { bold: true });
+      pen.text({ x: x0 + cellW / 2, y: top - cellH / 2 - 6 }, 3, "Add an intermediate column or redesign as a deep/post-tensioned beam", "أضف عموداً وسطياً أو أعد التصميم ككمرة عميقة / سابقة الإجهاد", "STEEL");
+      return;
+    }
     const ds = Math.max(25, Math.ceil(b.h / 34 / 5) * 5); // elevation scale, deeper beams smaller
     const L = Math.min(b.maxLength, (cellW - 70) * ds);
     const sup = 300;
@@ -505,7 +517,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     dot(Math.min(b.top.count, perLayer), sy - c2 - 1.2, b.top.dia);
     pen.text({ x: sx + bw / 2, y: sy - bh - 4 }, 2.2, `SEC. 1:${cs}`, `قطاع 1:${cs}`, "TEXT");
   });
-  if (types.length > 8) pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Details shown for the first 8 types; others follow the same pattern.", "التفاصيل لأول 8 أنواع، والباقي بنفس النمط.", "TEXT", { align: "l" });
+  if (types.length > 8) pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Details shown for the first 8 types; others follow the same pattern.", "التفاصيل لأول 8 أنواع، والباقي بنفس النمط.", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   return { no, title, scale: 25, items: pen.items };
 }
 
@@ -530,7 +542,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     { en: "Cure concrete with water for at least 7 days after casting.", ar: "تُعالج الخرسانة بالرش بالماء لمدة لا تقل عن 7 أيام بعد الصب." },
   ];
   pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y1 - 10 }, 7, title.en, title.ar, "TEXT", { bold: true });
-  notes.forEach((n, i) => pen.text({ x: AREA.x0 + 20, y: AREA.y1 - 30 - i * 12 }, 4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l" }));
+  notes.forEach((n, i) => pen.text({ x: AREA.x0 + 20, y: AREA.y1 - 30 - i * 12 }, 4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x1 - 20 }));
   return { no, title, scale: 1, items: pen.items };
 }
 

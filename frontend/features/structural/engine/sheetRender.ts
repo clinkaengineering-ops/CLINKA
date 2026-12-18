@@ -35,11 +35,13 @@ export function sheetSvg(sheet: DrawingSheet, lang: "ar" | "en"): string {
       case "text": {
         const ar = lang === "ar" && it.ar !== undefined && /[؀-ۿ]/.test(it.ar);
         const s = lang === "ar" && it.ar !== undefined ? it.ar : it.en;
-        const align = it.align ?? "c";
+        const right = ar && it.arRight !== undefined;
+        const align = right ? "r" : (it.align ?? "c");
+        const tx = right ? it.arRight! : it.at.x;
         const anchor = align === "c" ? "middle" : (align === "l") !== ar ? "start" : "end";
-        const rot = it.rot ? ` transform="rotate(${-it.rot} ${it.at.x.toFixed(2)} ${Y(it.at.y)})"` : "";
+        const rot = it.rot ? ` transform="rotate(${-it.rot} ${tx.toFixed(2)} ${Y(it.at.y)})"` : "";
         parts.push(
-          `<text x="${it.at.x.toFixed(2)}" y="${Y(it.at.y)}" font-size="${it.h}" fill="${stroke}" text-anchor="${anchor}"${ar ? ' direction="rtl"' : ""}${it.bold ? ' font-weight="700"' : ""}${rot}>${esc(s)}</text>`,
+          `<text x="${tx.toFixed(2)}" y="${Y(it.at.y)}" font-size="${it.h}" fill="${stroke}" text-anchor="${anchor}"${ar ? ' direction="rtl"' : ""}${it.bold ? ' font-weight="700"' : ""}${rot}>${esc(s)}</text>`,
         );
         break;
       }
@@ -130,14 +132,17 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
             text(it.at, s, it.align === "l" ? 0 : it.align === "r" ? 2 : 1);
             break;
           }
+          // left-aligned paragraphs start from the right in Arabic
+          const anchorX = it.arRight ?? it.at.x;
+          const align = it.arRight !== undefined ? "r" : it.align;
           // Arabic: our own right-to-left layout, one TEXT per run
           const { runs, width } = layoutRtl(s, cap, measure);
           const dx = Math.cos((rot * Math.PI) / 180), dy = Math.sin((rot * Math.PI) / 180);
           // distance from the anchor to the right end of the line
-          const right = it.align === "l" ? width : it.align === "r" ? 0 : width / 2;
+          const right = align === "l" ? width : align === "r" ? 0 : width / 2;
           for (const r of runs) {
             const off = right - r.rightOffset;
-            text({ x: it.at.x + dx * off, y: it.at.y + dy * off }, r.text, 2);
+            text({ x: anchorX + dx * off, y: it.at.y + dy * off }, r.text, 2);
           }
           break;
         }
