@@ -163,13 +163,14 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
 }
 
 /** Equivalent uniform slab load (kN/m) a beam receives from one panel edge. */
-function edgeLoad(p: SlabPanel, edgeLen: number, wu: number): number {
+function edgeLoad(p: SlabPanel, beamAxis: "X" | "Y", wu: number): number {
   const wx = p.max.x - p.min.x;
   const wy = p.max.y - p.min.y;
   const la = Math.min(wx, wy) / 1000;
   const lb = Math.max(wx, wy) / 1000;
   const r = lb / la;
-  const isLongEdge = Math.abs(edgeLen / 1000 - lb) < 1e-6 && lb > la + 1e-6;
+  // a beam running along the panel's long side carries the larger share
+  const isLongEdge = lb > la + 1e-6 && (beamAxis === "X" ? wx > wy : wy > wx);
   if (r > 2) return isLongEdge || Math.abs(lb - la) < 1e-6 ? (wu * la) / 2 : (wu * la) / 6;
   if (Math.abs(lb - la) < 1e-6) return (wu * la) / 3; // square panel: triangles
   return isLongEdge ? ((wu * la) / 2) * (1 - 1 / (3 * r * r)) : (wu * la) / 3;
@@ -179,7 +180,13 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs): Be
   const wuSlab = 1.4 * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + 1.6 * inputs.liveLoad;
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
-  const panelAt = new Map(layout.slabs.map((s) => [`${s.xi},${s.yi}`, s]));
+  // grid cell → the slab panel covering it
+  const panelAt = new Map<string, SlabPanel>();
+  for (const s of layout.slabs) {
+    for (let i = s.xi; i < s.xi2; i++) {
+      for (let j = s.yi; j < s.yi2; j++) if (layout.inside[i]?.[j]) panelAt.set(`${i},${j}`, s);
+    }
+  }
 
   return layout.beams.map((bm: Beam) => {
     // Slab load: length-weighted over the grid intervals the beam crosses.
@@ -191,7 +198,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs): Be
           ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)]
           : [panelAt.get(`${bm.line - 1},${k}`), panelAt.get(`${bm.line},${k}`)];
       let w = 0;
-      for (const p of sides) if (p) w += edgeLoad(p, seg, wuSlab);
+      for (const p of new Set(sides)) if (p) w += edgeLoad(p, bm.axis, wuSlab);
       slabLoad += w * (seg / bm.length);
     }
     const L = bm.length / 1000;
@@ -314,14 +321,17 @@ export function designColumns(
     const perFloor = trib * wuSlab + beamLoad;
 
     // Size: start at 250 wide, ECP short tied column with 1% steel, +10% for eccentricity.
-    let b = 250;
-    let tt = 400;
+    // The architect's column size is the starting (minimum) section.
+    const archB = c.arch ? Math.max(200, up(Math.min(c.arch.w, c.arch.h), 50)) : 250;
+    const archT = c.arch ? Math.max(400, up(Math.max(c.arch.w, c.arch.h), 50)) : 400;
+    let b = archB;
+    let tt = archT;
     let pu = 0;
     for (let iter = 0; iter < 20; iter++) {
       const self = 1.4 * (b / 1000) * (tt / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT;
       pu = 1.1 * inputs.floors * (perFloor + self);
       const acReq = (pu * 1000) / (0.35 * inputs.fcu + 0.67 * inputs.fy * 0.01);
-      const tNeed = Math.max(400, up(acReq / b, 50));
+      const tNeed = Math.max(archT, up(acReq / b, 50));
       if (tNeed > 4 * b) {
         b += 50;
         continue;
@@ -370,6 +380,71 @@ function groupTypes<T extends { type: string }>(items: T[], key: (i: T) => strin
   }
 }
 
+/** Column bars for a section: ≥ required steel and ≥ 0.8 % of the concrete. */
+function columnBars(asReq: number, b: number, t: number): BarSet {
+  const as = Math.max(asReq, 0.008 * b * t);
+  for (const dia of [16, 18, 20, 22, 25]) {
+    let n = Math.max(t >= 500 ? 6 : 4, Math.ceil(as / area(dia)));
+    if (n % 2) n++;
+    if (n <= 16) return { count: n, dia, label: `${n}Φ${dia}`, area: n * area(dia) };
+  }
+  let n = Math.ceil(as / area(25));
+  if (n % 2) n++;
+  return { count: n, dia: 25, label: `${n}Φ25`, area: n * area(25) };
+}
+
+/**
+ * Engineers use a handful of column types, not one per column. Merges the
+ * sections into at most `maxTypes` types, always rounding a column up to the
+ * bigger section, choosing the merges that add the least concrete.
+ */
+export function standardizeColumns(columns: ColumnDesign[], maxTypes = 6) {
+  type G = { b: number; t: number; steel: number; members: ColumnDesign[] };
+  let groups: G[] = [];
+  for (const c of columns) {
+    const g = groups.find((x) => x.b === c.b && x.t === c.t);
+    if (g) {
+      g.members.push(c);
+      g.steel = Math.max(g.steel, c.bars.area);
+    } else groups.push({ b: c.b, t: c.t, steel: c.bars.area, members: [c] });
+  }
+  while (groups.length > maxTypes) {
+    let best: { i: number; j: number; cost: number } | null = null;
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = 0; j < groups.length; j++) {
+        if (i === j) continue;
+        const b = Math.max(groups[i].b, groups[j].b);
+        const t = Math.max(groups[i].t, groups[j].t);
+        const cost =
+          groups[i].members.length * (b * t - groups[i].b * groups[i].t) +
+          groups[j].members.length * (b * t - groups[j].b * groups[j].t);
+        if (!best || cost < best.cost) best = { i, j, cost };
+      }
+    }
+    if (!best) break;
+    const a = groups[best.i], o = groups[best.j];
+    const merged: G = {
+      b: Math.max(a.b, o.b),
+      t: Math.max(a.t, o.t),
+      steel: Math.max(a.steel, o.steel),
+      members: [...a.members, ...o.members],
+    };
+    groups = groups.filter((_, k) => k !== best!.i && k !== best!.j);
+    groups.push(merged);
+  }
+  groups.sort((p, q) => p.b * p.t - q.b * q.t);
+  groups.forEach((g, k) => {
+    const bars = columnBars(g.steel, g.b, g.t);
+    for (const c of g.members) {
+      c.b = g.b;
+      c.t = g.t;
+      c.bars = bars;
+      c.ties = `Φ8 @ ${Math.floor(Math.min(200, 15 * bars.dia, g.b) / 25) * 25}`;
+      c.type = `C${k + 1}`;
+    }
+  });
+}
+
 export function designStructure(layout: Layout, inputs: DesignInputs): DesignResult {
   const warnings: string[] = [];
   const thick = layout.slabs.map(slabThicknessFor);
@@ -380,7 +455,7 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   const beams = designBeams(layout, t, inputs);
   const columns = designColumns(layout, beams, t, inputs);
 
-  groupTypes(columns, (c) => `${c.b}x${c.t}|${c.bars.label}`, "C", (a, b) => b.pu - a.pu);
+  standardizeColumns(columns);
   groupTypes(beams, (b) => `${b.b}x${b.h}|${b.bottom.label}|${b.top.label}|${b.stirrups}`, "B", (a, b) => b.mPos - a.mPos);
 
   // Quantities for one typical floor.

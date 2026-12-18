@@ -4,6 +4,7 @@ import type { Column, Wall } from "./types";
 import { distToWall } from "./walls";
 
 export function columnOrientation(c: Column, walls: Wall[]): "X" | "Y" {
+  if (c.arch && c.arch.w !== c.arch.h) return c.arch.w > c.arch.h ? "X" : "Y";
   let along = 0;
   let across = 0;
   for (const w of walls) {

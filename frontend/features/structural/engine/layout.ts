@@ -1,6 +1,7 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
-import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, SlabPanel, Wall } from "./types";
+import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, Segment, SlabPanel, Wall } from "./types";
 import { distToWall, type Door } from "./walls";
+import type { ArchColumn } from "./archColumns";
 
 const CLUSTER_TOL = 350; // mm: wall faces closer than this share a grid line
 
@@ -66,6 +67,43 @@ export function chooseLines(cands: Cand[], minSpan: number, maxSpan: number): nu
 const letters = (i: number): string =>
   i < 26 ? String.fromCharCode(65 + i) : letters(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26));
 
+/** Does a ray from p (direction dx,dy — axis aligned) cross segment s? */
+function rayHits(p: Pt, dx: number, dy: number, s: Segment): boolean {
+  if (dx !== 0) {
+    if ((s.a.y - p.y) * (s.b.y - p.y) > 0 || s.a.y === s.b.y) return false;
+    const x = s.a.x + ((p.y - s.a.y) * (s.b.x - s.a.x)) / (s.b.y - s.a.y);
+    return dx > 0 ? x > p.x : x < p.x;
+  }
+  if ((s.a.x - p.x) * (s.b.x - p.x) > 0 || s.a.x === s.b.x) return false;
+  const y = s.a.y + ((p.x - s.a.x) * (s.b.y - s.a.y)) / (s.b.x - s.a.x);
+  return dy > 0 ? y > p.y : y < p.y;
+}
+
+/** Enclosed by any drawn wall line (slanted or curved edges included). */
+function enclosedByEdges(p: Pt, edges: Segment[]): boolean {
+  return (
+    edges.some((s) => rayHits(p, 1, 0, s)) &&
+    edges.some((s) => rayHits(p, -1, 0, s)) &&
+    edges.some((s) => rayHits(p, 0, 1, s)) &&
+    edges.some((s) => rayHits(p, 0, -1, s))
+  );
+}
+
+/** Groups nearby positions (mm) into single grid lines. */
+function clusterPositions(values: number[], tol: number): number[] {
+  const s = [...values].sort((a, b) => a - b);
+  const out: { sum: number; n: number; last: number }[] = [];
+  for (const v of s) {
+    const g = out[out.length - 1];
+    if (g && v - g.last <= tol) {
+      g.sum += v;
+      g.n++;
+      g.last = v;
+    } else out.push({ sum: v, n: 1, last: v });
+  }
+  return out.map((g) => Math.round(g.sum / g.n / 5) * 5);
+}
+
 /** Is the point enclosed by walls in all four directions? */
 function enclosed(p: Pt, walls: Wall[]): boolean {
   const tol = 100;
@@ -97,7 +135,13 @@ export interface LayoutOptions {
   gridY?: number[];
   /** engineer toggled columns: key "xi,yi" → present? */
   columnOverrides?: Record<string, boolean>;
+  /** columns already drawn by the architect: the grid and columns follow them */
+  archColumns?: ArchColumn[];
+  /** all wall lines, incl. slanted/curved ones, to tell inside from outside */
+  edges?: Segment[];
 }
+
+const ARCH_SNAP = 450; // mm: an architect's column this close to an intersection sits on it
 
 export function proposeLayout(
   walls: Wall[],
@@ -110,14 +154,27 @@ export function proposeLayout(
   const hWalls = walls.filter((w) => w.orientation === "H");
   const len = (w: Wall) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
 
+  const arch = opts.archColumns && opts.archColumns.length >= 4 ? opts.archColumns : null;
   const xs =
     opts.gridX && opts.gridX.length >= 2
       ? [...opts.gridX].sort((a, b) => a - b)
-      : chooseLines(vWalls.map((w) => ({ pos: w.a.x, weight: len(w) })), inputs.minSpan, inputs.maxSpan);
+      : arch
+        ? clusterPositions(arch.map((c) => c.at.x), 450)
+        : chooseLines(vWalls.map((w) => ({ pos: w.a.x, weight: len(w) })), inputs.minSpan, inputs.maxSpan);
   const ys =
     opts.gridY && opts.gridY.length >= 2
       ? [...opts.gridY].sort((a, b) => a - b)
-      : chooseLines(hWalls.map((w) => ({ pos: w.a.y, weight: len(w) })), inputs.minSpan, inputs.maxSpan);
+      : arch
+        ? clusterPositions(arch.map((c) => c.at.y), 450)
+        : chooseLines(hWalls.map((w) => ({ pos: w.a.y, weight: len(w) })), inputs.minSpan, inputs.maxSpan);
+  // Each architect's column sits on exactly one (its nearest) intersection.
+  const archByNode = new Map<string, ArchColumn>();
+  const nearest = (arr: number[], v: number) => arr.reduce((b, p, k) => (Math.abs(p - v) < Math.abs(arr[b] - v) ? k : b), 0);
+  for (const c of arch ?? []) {
+    const i = nearest(xs, c.at.x), j = nearest(ys, c.at.y);
+    if (Math.abs(xs[i] - c.at.x) <= ARCH_SNAP && Math.abs(ys[j] - c.at.y) <= ARCH_SNAP) archByNode.set(`${i},${j}`, c);
+  }
+  const archAt = (x: number, y: number) => archByNode.get(`${xs.indexOf(x)},${ys.indexOf(y)}`);
 
   const grid = {
     x: xs.map((pos, i): GridLine => ({ id: letters(i), axis: "X", pos })),
@@ -135,7 +192,7 @@ export function proposeLayout(
     inside[i] = [];
     for (let j = 0; j < ny - 1; j++) {
       const c = { x: (xs[i] + xs[i + 1]) / 2, y: (ys[j] + ys[j + 1]) / 2 };
-      inside[i][j] = enclosed(c, walls);
+      inside[i][j] = opts.edges?.length ? enclosedByEdges(c, opts.edges) : enclosed(c, walls);
     }
   }
   const cellIn = (i: number, j: number) => i >= 0 && j >= 0 && i < nx - 1 && j < ny - 1 && inside[i][j];
@@ -169,11 +226,21 @@ export function proposeLayout(
     const sy = d >= 0 && u < ny ? ys[u] - ys[d] : 0;
     return sx <= maxBeam && sy <= maxBeam;
   };
-  for (let i = 0; i < nx; i++) {
-    for (let j = 0; j < ny; j++) {
-      if (present[i][j] && inRoom[i][j]) {
-        present[i][j] = false;
-        if (!spanOk(i, j)) present[i][j] = true; // must stay — flag for review
+  if (arch) {
+    // The architect decided where the columns go; keep exactly those.
+    for (let i = 0; i < nx; i++) {
+      for (let j = 0; j < ny; j++) {
+        present[i][j] = !!archAt(xs[i], ys[j]);
+        inRoom[i][j] = false;
+      }
+    }
+  } else {
+    for (let i = 0; i < nx; i++) {
+      for (let j = 0; j < ny; j++) {
+        if (present[i][j] && inRoom[i][j]) {
+          present[i][j] = false;
+          if (!spanOk(i, j)) present[i][j] = true; // must stay — flag for review
+        }
       }
     }
   }
@@ -184,16 +251,6 @@ export function proposeLayout(
     if (i >= 0 && j >= 0 && i < nx && j < ny) present[i][j] = on;
   }
 
-  // A building corner/edge left without a column turns the beams there into
-  // cantilevers, which this preliminary design does not handle.
-  for (let i = 0; i < nx; i++) {
-    for (let j = 0; j < ny; j++) {
-      const around = [cellIn(i - 1, j - 1), cellIn(i, j - 1), cellIn(i - 1, j), cellIn(i, j)];
-      if (around.some(Boolean) && !around.every(Boolean) && !present[i][j]) {
-        warnings.push(`edge-without-column:${grid.x[i].id}${grid.y[j].id}`);
-      }
-    }
-  }
 
   const columns: Column[] = [];
   const colAt: (Column | undefined)[][] = [];
@@ -211,6 +268,8 @@ export function proposeLayout(
         inRoom: inRoom[i][j],
         manual: opts.columnOverrides?.[`${i},${j}`] !== undefined,
       };
+      const a = archAt(at.x, at.y);
+      if (a) col.arch = { w: a.w, h: a.h };
       if (col.inRoom) warnings.push(`column-in-room:${grid.x[i].id}${grid.y[j].id}`);
       if (doors.some((d) => Math.hypot(d.c.x - at.x, d.c.y - at.y) < d.r * 0.85 && Math.hypot(d.c.x - at.x, d.c.y - at.y) > 250)) {
         warnings.push(`column-near-door:${grid.x[i].id}${grid.y[j].id}`);
@@ -240,7 +299,97 @@ export function proposeLayout(
     return { carries: covered >= 0.5 * (hi - lo), thickness: t };
   };
 
-  // Horizontal beams (along X) on each Y line.
+  // Which grid edges carry a beam. Every edge on the building outline does.
+  // With the architect's (dense, irregular) grid, an inside edge gets a beam
+  // only where a wall sits on it or it frames two columns; otherwise the slab
+  // simply continues across it.
+  const maxFrame = inputs.maxSpan * 1.6;
+  const frames = (line: (k: number) => boolean, pos: number[], k0: number, k1: number) => {
+    let a = k0;
+    while (a >= 0 && !line(a)) a--;
+    let b = k1;
+    while (b < pos.length && !line(b)) b++;
+    return a >= 0 && b < pos.length && pos[b] - pos[a] <= maxFrame;
+  };
+  const beamX: boolean[][] = []; // [j][i]: edge on Y line j between X lines i and i+1
+  for (let j = 0; j < ny; j++) {
+    beamX[j] = [];
+    for (let i = 0; i < nx - 1; i++) {
+      const lo = cellIn(i, j - 1), hi = cellIn(i, j);
+      beamX[j][i] =
+        (lo || hi) &&
+        (!arch || lo !== hi || wallOn("X", ys[j], xs[i], xs[i + 1]).carries || frames((k) => !!colAt[k]?.[j], xs, i, i + 1));
+    }
+  }
+  const beamY: boolean[][] = []; // [i][j]: edge on X line i between Y lines j and j+1
+  for (let i = 0; i < nx; i++) {
+    beamY[i] = [];
+    for (let j = 0; j < ny - 1; j++) {
+      const lo = cellIn(i - 1, j), hi = cellIn(i, j);
+      beamY[i][j] =
+        (lo || hi) &&
+        (!arch || lo !== hi || wallOn("Y", xs[i], ys[j], ys[j + 1]).carries || frames((k) => !!colAt[i]?.[k], ys, j, j + 1));
+    }
+  }
+
+  // Slab panels = inside cells joined wherever no beam separates them.
+  type Comp = { x0: number; x1: number; y0: number; y1: number; cells: number };
+  const panels = (): Comp[] => {
+    const parent = new Map<string, string>();
+    const find = (k: string): string => {
+      const p = parent.get(k)!;
+      if (p === k) return k;
+      const r = find(p);
+      parent.set(k, r);
+      return r;
+    };
+    for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (inside[i][j]) parent.set(`${i},${j}`, `${i},${j}`);
+    const join = (a: string, b: string) => parent.set(find(a), find(b));
+    for (let i = 0; i < nx - 1; i++) {
+      for (let j = 0; j < ny - 1; j++) {
+        if (!inside[i][j]) continue;
+        if (cellIn(i + 1, j) && !beamY[i + 1][j]) join(`${i},${j}`, `${i + 1},${j}`);
+        if (cellIn(i, j + 1) && !beamX[j + 1][i]) join(`${i},${j}`, `${i},${j + 1}`);
+      }
+    }
+    const comps = new Map<string, Comp>();
+    for (const k of parent.keys()) {
+      const [i, j] = k.split(",").map(Number);
+      const r = find(k);
+      const c = comps.get(r);
+      if (c) {
+        c.x0 = Math.min(c.x0, i); c.x1 = Math.max(c.x1, i + 1);
+        c.y0 = Math.min(c.y0, j); c.y1 = Math.max(c.y1, j + 1);
+        c.cells++;
+      } else comps.set(r, { x0: i, x1: i + 1, y0: j, y1: j + 1, cells: 1 });
+    }
+    return [...comps.values()];
+  };
+
+  // A panel spanning more than the allowed span in both directions gets an
+  // extra beam across its short direction, on the grid line nearest its middle.
+  for (let guard = 0; guard < 40; guard++) {
+    const big = panels()
+      .map((c) => ({ c, w: xs[c.x1] - xs[c.x0], h: ys[c.y1] - ys[c.y0] }))
+      .filter((p) => Math.min(p.w, p.h) > inputs.maxSpan && (p.c.x1 - p.c.x0 > 1 || p.c.y1 - p.c.y0 > 1))
+      .sort((a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h))[0];
+    if (!big) break;
+    const { c } = big;
+    const splitX = big.w >= big.h ? c.x1 - c.x0 > 1 : c.y1 - c.y0 <= 1;
+    if (splitX) {
+      const mid = (xs[c.x0] + xs[c.x1]) / 2;
+      let i = c.x0 + 1;
+      for (let k = c.x0 + 1; k < c.x1; k++) if (Math.abs(xs[k] - mid) < Math.abs(xs[i] - mid)) i = k;
+      for (let j = c.y0; j < c.y1; j++) if (cellIn(i - 1, j) || cellIn(i, j)) beamY[i][j] = true;
+    } else {
+      const mid = (ys[c.y0] + ys[c.y1]) / 2;
+      let j = c.y0 + 1;
+      for (let k = c.y0 + 1; k < c.y1; k++) if (Math.abs(ys[k] - mid) < Math.abs(ys[j] - mid)) j = k;
+      for (let i = c.x0; i < c.x1; i++) if (cellIn(i, j - 1) || cellIn(i, j)) beamX[j][i] = true;
+    }
+  }
+
+  // Horizontal beams (along X) on each Y line, split at columns.
   for (let j = 0; j < ny; j++) {
     let run: number[] = []; // x indices of edges in the current run
     const flush = () => {
@@ -269,7 +418,7 @@ export function proposeLayout(
       run = [];
     };
     for (let i = 0; i < nx - 1; i++) {
-      if (cellIn(i, j - 1) || cellIn(i, j)) run.push(i);
+      if (beamX[j][i]) run.push(i);
       else flush();
     }
     flush();
@@ -303,27 +452,55 @@ export function proposeLayout(
       run = [];
     };
     for (let j = 0; j < ny - 1; j++) {
-      if (cellIn(i - 1, j) || cellIn(i, j)) run.push(j);
+      if (beamY[i][j]) run.push(j);
       else flush();
     }
     flush();
   }
 
-  // Slabs: one panel per inside cell.
+  // A beam end with no column, and no other beam running through that point,
+  // has nothing under it: a cantilever this preliminary design does not handle.
+  const through = (axis: "X" | "Y", line: number, k: number) =>
+    beams.some((b) => b.axis === axis && b.line === line && b.from < k && b.to > k);
+  const flagged = new Set<string>();
+  for (const b of beams) {
+    for (const k of [b.from, b.to]) {
+      const [i, j] = b.axis === "X" ? [k, b.line] : [b.line, k];
+      if (present[i][j]) continue;
+      const crossed = b.axis === "X" ? through("Y", i, j) : through("X", j, i);
+      const id = `${grid.x[i].id}${grid.y[j].id}`;
+      if (!crossed && !flagged.has(id)) {
+        flagged.add(id);
+        warnings.push(`edge-without-column:${id}`);
+      }
+    }
+  }
+
+  const comps = panels();
   const slabs: SlabPanel[] = [];
   let sn = 1;
-  for (let j = 0; j < ny - 1; j++) {
-    for (let i = 0; i < nx - 1; i++) {
-      if (!inside[i][j]) continue;
-      slabs.push({
-        id: `S${sn++}`,
-        xi: i,
-        yi: j,
-        min: { x: xs[i], y: ys[j] },
-        max: { x: xs[i + 1], y: ys[j + 1] },
-        cont: { left: cellIn(i - 1, j), right: cellIn(i + 1, j), bottom: cellIn(i, j - 1), top: cellIn(i, j + 1) },
-      });
-    }
+  const ordered = [...comps].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  const anyIn = (i0: number, i1: number, j0: number, j1: number) => {
+    for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) if (cellIn(i, j)) return true;
+    return false;
+  };
+  for (const c of ordered) {
+    slabs.push({
+      id: `S${sn++}`,
+      xi: c.x0,
+      yi: c.y0,
+      xi2: c.x1,
+      yi2: c.y1,
+      min: { x: xs[c.x0], y: ys[c.y0] },
+      max: { x: xs[c.x1], y: ys[c.y1] },
+      cont: {
+        left: anyIn(c.x0 - 1, c.x0, c.y0, c.y1),
+        right: anyIn(c.x1, c.x1 + 1, c.y0, c.y1),
+        bottom: anyIn(c.x0, c.x1, c.y0 - 1, c.y0),
+        top: anyIn(c.x0, c.x1, c.y1, c.y1 + 1),
+      },
+      irregular: c.cells !== (c.x1 - c.x0) * (c.y1 - c.y0),
+    });
   }
   if (slabs.length === 0) warnings.push("no-slabs");
 

@@ -48,7 +48,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
     const gx0 = xs[0] ?? minX, gx1 = xs[xs.length - 1] ?? maxX;
     const gy0 = ys[0] ?? minY, gy1 = ys[ys.length - 1] ?? maxY;
     const span = Math.max(gx1 - gx0, gy1 - gy0, 1000);
-    const pad = span * 0.18 + 1500;
+    const pad = span * 0.3 + 1500;
     return { x: gx0 - pad, y: -(gy1 + pad), w: gx1 - gx0 + 2 * pad, h: gy1 - gy0 + 2 * pad, span };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawing]);
@@ -62,6 +62,16 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
   const bubbleR = u * 1.6;
   const textH = u * 1.2;
   const gridExt = u * 6;
+  // Axis bubbles closer than a bubble apart go to alternating rows (0, 1, 2…).
+  const stagger = (pos: number[]) => {
+    const rows: number[] = [];
+    pos.forEach((p, k) => {
+      let r = 0;
+      while (pos.some((q, m) => m < k && rows[m] === r && Math.abs(q - p) < bubbleR * 2.1)) r++;
+      rows.push(r);
+    });
+    return rows;
+  };
 
   const toWorld = useCallback((clientX: number, clientY: number) => {
     const svg = svgRef.current;
@@ -183,7 +193,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
 
         {/* slab panels */}
         {layout.slabs.map((p) => {
-          const x0 = gx[p.xi], x1 = gx[p.xi + 1], y0 = gy[p.yi], y1 = gy[p.yi + 1];
+          const x0 = gx[p.xi], x1 = gx[p.xi2], y0 = gy[p.yi], y1 = gy[p.yi2];
           return (
             <rect
               key={p.id}
@@ -268,7 +278,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           layout.slabs.map((p) => {
             const s = slabDesign.get(p.id);
             if (!s) return null;
-            const x0 = gx[p.xi], x1 = gx[p.xi + 1], y0 = gy[p.yi], y1 = gy[p.yi + 1];
+            const x0 = gx[p.xi], x1 = gx[p.xi2], y0 = gy[p.yi], y1 = gy[p.yi2];
             const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
             const shortIsX = x1 - x0 <= y1 - y0;
             const labX = shortIsX ? s.bottomShort.label : s.bottomLong.label;
@@ -379,22 +389,32 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         })}
 
         {/* grid bubbles (draggable) */}
-        {gx.map((x, i) => (
-          <g key={`bx${i}`} className="cursor-ew-resize" onPointerDown={(e) => startGridDrag(e, "X", i)}>
-            <circle cx={x} cy={-(Y1 + gridExt + bubbleR)} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
-            <text x={x} y={-(Y1 + gridExt + bubbleR)} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
-              {layout.grid.x[i]?.id}
-            </text>
-          </g>
-        ))}
-        {gy.map((y, j) => (
-          <g key={`by${j}`} className="cursor-ns-resize" onPointerDown={(e) => startGridDrag(e, "Y", j)}>
-            <circle cx={X0 - gridExt - bubbleR} cy={-y} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
-            <text x={X0 - gridExt - bubbleR} y={-y} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
-              {layout.grid.y[j]?.id}
-            </text>
-          </g>
-        ))}
+        {gx.map((x, i) => {
+          const off = stagger(gx)[i] * bubbleR * 2.3;
+          const cy = -(Y1 + gridExt + bubbleR + off);
+          return (
+            <g key={`bx${i}`} className="cursor-ew-resize" onPointerDown={(e) => startGridDrag(e, "X", i)}>
+              {off > 0 && <line x1={x} y1={cy + bubbleR} x2={x} y2={cy + bubbleR + off} stroke={COPPER} strokeWidth={u * 0.1} />}
+              <circle cx={x} cy={cy} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
+              <text x={x} y={cy} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
+                {layout.grid.x[i]?.id}
+              </text>
+            </g>
+          );
+        })}
+        {gy.map((y, j) => {
+          const off = stagger(gy)[j] * bubbleR * 2.3;
+          const cx = X0 - gridExt - bubbleR - off;
+          return (
+            <g key={`by${j}`} className="cursor-ns-resize" onPointerDown={(e) => startGridDrag(e, "Y", j)}>
+              {off > 0 && <line x1={cx + bubbleR} y1={-y} x2={cx + bubbleR + off} y2={-y} stroke={COPPER} strokeWidth={u * 0.1} />}
+              <circle cx={cx} cy={-y} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
+              <text x={cx} y={-y} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
+                {layout.grid.y[j]?.id}
+              </text>
+            </g>
+          );
+        })}
       </svg>
 
       <div className="absolute bottom-3 end-3 flex flex-col gap-1">

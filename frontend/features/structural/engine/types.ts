@@ -35,7 +35,7 @@ export interface ParsedDrawing {
   layers: string[];
   /** how drawing units were converted to mm */
   unitScale: number;
-  unitSource: "header" | "guessed";
+  unitSource: "header" | "guessed" | "content";
   bounds: { min: Pt; max: Pt };
 }
 
@@ -76,6 +76,8 @@ export interface Column {
   inRoom: boolean;
   /** set by the engineer */
   manual?: boolean;
+  /** drawn by the architect: size along X (w) and Y (h), mm */
+  arch?: { w: number; h: number };
 }
 
 export interface Beam {
@@ -98,6 +100,10 @@ export interface SlabPanel {
   id: string;
   xi: number; // left X grid index
   yi: number; // bottom Y grid index
+  xi2: number; // right X grid index
+  yi2: number; // top Y grid index
+  /** made of grid cells that do not fill its bounding rectangle */
+  irregular?: boolean;
   min: Pt;
   max: Pt;
   /** neighbours exist on each side (continuity) */

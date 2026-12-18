@@ -88,6 +88,56 @@ function compose(outer: Transform, inner: Transform): Transform {
 /** $INSUNITS → mm factor. 0 = unitless. */
 const UNIT_TO_MM: Record<number, number> = { 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 };
 
+const CANDIDATE_SCALES = [1, 10, 1000, 25.4, 304.8]; // mm, cm, m, in, ft
+
+const median = (v: number[]) => {
+  const s = [...v].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+};
+
+/**
+ * Drawing unit → mm from content. Door swings (quarter arcs) are 0.6–1.4 m;
+ * wall faces are 0.08–0.45 m apart. Returns null when the evidence is unclear.
+ */
+export function inferUnitScale(segments: Segment[], arcs: Arc[]): number | null {
+  const swings = arcs
+    .filter((a) => {
+      let sw = (a.end - a.start) % 360;
+      if (sw < 0) sw += 360;
+      return sw > 80 && sw < 100 && a.r > 0;
+    })
+    .map((a) => a.r);
+  if (swings.length >= 3) {
+    // Quarter arcs also appear in sanitary fixtures and furniture, so count
+    // how many arcs would be door-sized under each unit and take the clear winner.
+    const votes = CANDIDATE_SCALES.map((s) => ({ s, n: swings.filter((r) => r * s >= 550 && r * s <= 1400).length }))
+      .sort((a, b) => b.n - a.n);
+    if (votes[0].n >= 3 && votes[0].n >= 1.5 * votes[1].n) return votes[0].s;
+  }
+  // Fall back to the most common gap between close parallel horizontal lines.
+  const hs = segments
+    .filter((s) => Math.abs(s.a.y - s.b.y) <= 1e-6 * (Math.abs(s.a.x - s.b.x) + 1) && s.a.x !== s.b.x)
+    .map((s) => ({ y: s.a.y, lo: Math.min(s.a.x, s.b.x), hi: Math.max(s.a.x, s.b.x) }))
+    .sort((p, q) => p.y - q.y);
+  if (hs.length < 20) return null;
+  const gaps: number[] = [];
+  for (let i = 0; i < hs.length && gaps.length < 4000; i++) {
+    for (let j = i + 1; j < hs.length && j < i + 12; j++) {
+      const g = hs[j].y - hs[i].y;
+      if (g <= 0) continue;
+      const ov = Math.min(hs[i].hi, hs[j].hi) - Math.max(hs[i].lo, hs[j].lo);
+      if (ov > 3 * g) {
+        gaps.push(g);
+        break;
+      }
+    }
+  }
+  if (gaps.length < 10) return null;
+  const g = median(gaps);
+  const fits = CANDIDATE_SCALES.filter((s) => g * s >= 80 && g * s <= 400);
+  return fits.length === 1 ? fits[0] : null;
+}
+
 export function parseDxf(text: string): ParsedDrawing {
   if (text.startsWith("AutoCAD Binary DXF")) {
     throw new DxfError("binary");
@@ -237,7 +287,13 @@ export function parseDxf(text: string): ParsedDrawing {
       maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
     }
   }
-  if (unitSource === "guessed") {
+  // Architects often leave the header wrong or stack many sheets in one file,
+  // so trust what is drawn: door swings and wall thicknesses have known sizes.
+  const fromContent = inferUnitScale(segments, arcs);
+  if (fromContent !== null && (unitSource === "guessed" || fromContent !== unitScale)) {
+    unitScale = fromContent;
+    unitSource = "content";
+  } else if (unitSource === "guessed") {
     const size = Math.max(maxX - minX, maxY - minY);
     unitScale = size < 300 ? 1000 : size < 8000 ? 10 : 1; // m, cm or mm
   }

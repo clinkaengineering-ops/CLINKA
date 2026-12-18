@@ -6,7 +6,9 @@ import { IconUpload, IconLayers, IconFile } from "@/components/Icons";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import { parseDxf, DxfError } from "../engine/dxfParser";
-import { detectDoors, detectWalls, type Door } from "../engine/walls";
+import { detectDoors, detectWalls, wallCandidateSegments, type Door } from "../engine/walls";
+import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
+import { findArchColumns, type ArchColumn } from "../engine/archColumns";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
 import { exportStructuralDxf } from "../engine/dxfExport";
@@ -15,13 +17,23 @@ import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, ParsedDrawing, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode } from "./PlanCanvas";
 
-type Stage = "upload" | "inputs" | "result";
+type Stage = "upload" | "sheet" | "inputs" | "result";
 
 interface Loaded {
   name: string;
+  sheetTitle: string;
   drawing: ParsedDrawing;
   walls: Wall[];
   doors: Door[];
+  archColumns: ArchColumn[];
+  /** wall lines incl. slanted ones, to tell inside from outside */
+  edges: ParsedDrawing["segments"];
+}
+
+interface RawFile {
+  name: string;
+  drawing: ParsedDrawing;
+  sheets: Sheet[];
 }
 
 interface Edits {
@@ -48,6 +60,8 @@ export function StructuralAssistantPage() {
   const { t } = useI18n();
   const [stage, setStage] = useState<Stage>("upload");
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [raw, setRaw] = useState<RawFile | null>(null);
+  const [useArch, setUseArch] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -57,18 +71,42 @@ export function StructuralAssistantPage() {
   const [showArch, setShowArch] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  /** Reads one sheet (or the whole drawing) as the floor to design. */
+  const pickSheet = (name: string, drawing: ParsedDrawing, sheetTitle: string) => {
+    const walls = detectWalls(drawing);
+    if (walls.length < 3) {
+      setError(t("st.err.noWalls"));
+      return;
+    }
+    const archColumns = findArchColumns(drawing);
+    setUseArch(archColumns.length >= 4);
+    setLoaded({
+      name,
+      sheetTitle,
+      drawing,
+      walls,
+      doors: detectDoors(drawing),
+      archColumns,
+      edges: wallCandidateSegments(drawing).filter((s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) > 300),
+    });
+    setEdits({ columns: {} });
+    setError(null);
+    setStage("inputs");
+  };
+
   const load = (name: string, text: string) => {
     try {
       const drawing = parseDxf(text);
-      const walls = detectWalls(drawing);
-      if (walls.length < 3) {
-        setError(t("st.err.noWalls"));
+      const sheets = findSheets(drawing);
+      if (sheets.length > 1) {
+        setRaw({ name, drawing, sheets });
+        setLoaded(null);
+        setError(null);
+        setStage("sheet");
         return;
       }
-      setLoaded({ name, drawing, walls, doors: detectDoors(drawing) });
-      setEdits({ columns: {} });
-      setError(null);
-      setStage("inputs");
+      setRaw(null);
+      pickSheet(name, drawing, sheets[0]?.title ?? "");
     } catch (e) {
       if (e instanceof DxfError) {
         setError(t(e.message === "binary" ? "st.err.binary" : "st.err.empty"));
@@ -92,26 +130,31 @@ export function StructuralAssistantPage() {
   };
 
   // Automatic proposal, then the engineer's edits applied on top of it.
+  const baseOpts = useMemo(
+    () => (loaded ? { archColumns: useArch ? loaded.archColumns : undefined, edges: loaded.edges } : {}),
+    [loaded, useArch],
+  );
   const auto = useMemo<Layout | null>(
-    () => (loaded && stage === "result" ? proposeLayout(loaded.walls, loaded.doors, inputs) : null),
-    [loaded, inputs, stage],
+    () => (loaded && stage === "result" ? proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts) : null),
+    [loaded, inputs, stage, baseOpts],
   );
   const layout = useMemo<Layout | null>(() => {
     if (!loaded || !auto) return null;
     const edited = edits.gridX || edits.gridY || Object.keys(edits.columns).length > 0;
     if (!edited) return auto;
     return proposeLayout(loaded.walls, loaded.doors, inputs, {
+      ...baseOpts,
       gridX: edits.gridX ?? auto.grid.x.map((g) => g.pos),
       gridY: edits.gridY ?? auto.grid.y.map((g) => g.pos),
       columnOverrides: edits.columns,
     });
-  }, [loaded, auto, edits, inputs]);
+  }, [loaded, auto, edits, inputs, baseOpts]);
   const design = useMemo(() => (layout && layout.slabs.length ? designStructure(layout, inputs) : null), [layout, inputs]);
   const isEdited = !!(edits.gridX || edits.gridY || Object.keys(edits.columns).length);
 
   const run = () => {
     if (!loaded) return;
-    const test = proposeLayout(loaded.walls, loaded.doors, inputs);
+    const test = proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts);
     if (test.warnings.includes("no-grid") || test.slabs.length === 0) {
       setError(t("st.err.noGrid"));
       return;
@@ -138,10 +181,15 @@ export function StructuralAssistantPage() {
 
   const warnings = useMemo(() => {
     if (!layout || !design) return [];
-    return [...layout.warnings, ...design.warnings].map((w) => {
+    // one line per kind of note, listing every place it applies to
+    const byKind = new Map<string, string[]>();
+    for (const w of [...layout.warnings, ...design.warnings]) {
       const [k, id] = w.split(":");
-      return t(`st.warn.${k}`, { id: id ?? "" });
-    });
+      const ids = byKind.get(k) ?? [];
+      if (id) ids.push(id);
+      byKind.set(k, ids);
+    }
+    return [...byKind].map(([k, ids]) => t(`st.warn.${k}`, { id: ids.join("، ") }));
   }, [layout, design, t]);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
@@ -149,6 +197,7 @@ export function StructuralAssistantPage() {
 
   const steps: { id: Stage; label: string }[] = [
     { id: "upload", label: t("st.step.upload") },
+    ...(raw ? [{ id: "sheet" as Stage, label: t("st.step.sheet") }] : []),
     { id: "inputs", label: t("st.step.inputs") },
     { id: "result", label: t("st.step.result") },
   ];
@@ -272,6 +321,41 @@ export function StructuralAssistantPage() {
         </div>
       )}
 
+      {/* 1b. pick the floor sheet */}
+      {stage === "sheet" && raw && (
+        <Card className="p-6">
+          <h2 className="text-xl font-bold">{t("st.sheet.title")}</h2>
+          <p className="text-sm text-slate-500">{t("st.sheet.subtitle", { n: raw.sheets.length })}</p>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {raw.sheets.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title)}
+                className="group overflow-hidden rounded-xl border border-slate-200 text-start transition hover:border-[#c97a51] hover:shadow-md dark:border-slate-700"
+              >
+                <SheetThumb drawing={raw.drawing} sheet={s} />
+                <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-3 py-2.5 dark:border-slate-700">
+                  <span className="truncate text-sm font-semibold" dir="auto">
+                    {s.title || t("st.sheet.untitled", { n: s.id + 1 })}
+                  </span>
+                  {s.plan && (
+                    <span className="shrink-0 rounded-full bg-brand-teal/10 px-2 py-0.5 text-[11px] font-medium text-brand-teal dark:text-electric-300">
+                      {t("st.sheet.plan")}
+                    </span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+          <div className="mt-6">
+            <Button variant="ghost" onClick={() => { setStage("upload"); setRaw(null); }}>
+              {t("st.back")}
+            </Button>
+          </div>
+        </Card>
+      )}
+
       {/* 2. design inputs */}
       {stage === "inputs" && loaded && (
         <Card className="p-6">
@@ -281,7 +365,7 @@ export function StructuralAssistantPage() {
               <p className="text-sm text-slate-500">{t("st.in.subtitle")}</p>
             </div>
             <p className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300" dir="auto">
-              {loaded.name} —{" "}
+              {loaded.sheetTitle ? `${loaded.sheetTitle} — ` : `${loaded.name} — `}
               {t("st.read.summary", {
                 walls: loaded.walls.length,
                 doors: loaded.doors.length,
@@ -290,6 +374,16 @@ export function StructuralAssistantPage() {
               {loaded.drawing.unitSource === "guessed" && t("st.read.guessed")}
             </p>
           </div>
+
+          {loaded.archColumns.length >= 4 && (
+            <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-brand-teal/30 bg-brand-teal/5 p-4">
+              <input type="checkbox" className="mt-1" checked={useArch} onChange={(e) => setUseArch(e.target.checked)} />
+              <span>
+                <span className="block text-sm font-semibold">{t("st.in.archCols", { n: loaded.archColumns.length })}</span>
+                <span className="block text-xs text-slate-500">{t("st.in.archColsHint")}</span>
+              </span>
+            </label>
+          )}
 
           <div className="mt-5">
             <p className="mb-2 text-sm font-medium">{t("st.in.type")}</p>
@@ -324,7 +418,7 @@ export function StructuralAssistantPage() {
           </div>
 
           <div className="mt-6 flex flex-wrap justify-between gap-2">
-            <Button variant="ghost" onClick={() => setStage("upload")}>
+            <Button variant="ghost" onClick={() => setStage(raw ? "sheet" : "upload")}>
               {t("st.back")}
             </Button>
             <Button size="lg" onClick={run}>
@@ -482,7 +576,7 @@ export function StructuralAssistantPage() {
           </div>
 
           <div className="flex justify-between">
-            <Button variant="ghost" onClick={() => { setStage("upload"); setLoaded(null); }}>
+            <Button variant="ghost" onClick={() => { setStage("upload"); setLoaded(null); setRaw(null); }}>
               {t("st.newFile")}
             </Button>
           </div>
@@ -586,5 +680,27 @@ function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) 
         ))}
       </tbody>
     </table>
+  );
+}
+
+function SheetThumb({ drawing, sheet }: { drawing: ParsedDrawing; sheet: Sheet }) {
+  const d = useMemo(() => {
+    const { min, max } = sheet;
+    const parts: string[] = [];
+    const step = Math.max(1, Math.floor(sheet.segments / 6000));
+    let k = 0;
+    for (const s of drawing.segments) {
+      if (s.a.x < min.x || s.a.x > max.x || s.a.y < min.y || s.a.y > max.y) continue;
+      if (k++ % step) continue;
+      parts.push(`M${(s.a.x - min.x).toFixed(0)} ${(max.y - s.a.y).toFixed(0)}L${(s.b.x - min.x).toFixed(0)} ${(max.y - s.b.y).toFixed(0)}`);
+    }
+    return parts.join("");
+  }, [drawing, sheet]);
+  const w = sheet.max.x - sheet.min.x;
+  const h = sheet.max.y - sheet.min.y;
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-40 w-full bg-white dark:bg-slate-950" preserveAspectRatio="xMidYMid meet" aria-hidden>
+      <path d={d} fill="none" strokeWidth={Math.max(w, h) / 900} className="stroke-slate-600 dark:stroke-slate-300" />
+    </svg>
   );
 }
