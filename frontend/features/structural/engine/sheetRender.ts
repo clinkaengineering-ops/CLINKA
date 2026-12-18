@@ -3,7 +3,7 @@
 import type { DrawingSheet, Item, Layer } from "./drawings";
 import { PAPER } from "./drawings";
 import type { Pt } from "./types";
-import { cadEscape, EM_PER_CAP, estimateWidth, layoutRtl, type Measure } from "./cadArabic";
+import { arabicDigits, cadEscape, EM_PER_CAP, estimateWidth, layoutLine, type Measure } from "./cadArabic";
 
 const COLOR: Record<Layer, string> = {
   FRAME: "#0f172a", TITLE: "#0f172a", GRID: "#c97a51", DIM: "#475569", COLUMN: "#0f3d50", BEAM: "#196481",
@@ -13,6 +13,12 @@ const COLOR: Record<Layer, string> = {
 const WIDTH: Partial<Record<Layer, number>> = { FRAME: 0.6, FOOTING: 0.35, BEAM: 0.25, "SLAB-BOT": 0.35, "SLAB-TOP": 0.45, STEEL: 0.35 };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** The string to show: the Arabic version with Arabic-Indic digits, or the English one. */
+function textFor(it: Extract<Item, { k: "text" }>, lang: "ar" | "en"): string {
+  if (lang !== "ar") return it.en;
+  return arabicDigits(it.ar ?? it.en);
+}
 
 /** One sheet as a standalone SVG string (paper millimetres). */
 export function sheetSvg(sheet: DrawingSheet, lang: "ar" | "en"): string {
@@ -33,15 +39,21 @@ export function sheetSvg(sheet: DrawingSheet, lang: "ar" | "en"): string {
         parts.push(`<circle cx="${it.c.x.toFixed(2)}" cy="${Y(it.c.y)}" r="${it.r.toFixed(2)}" fill="${it.fill ? stroke : "white"}" stroke="${stroke}" stroke-width="${sw}"/>`);
         break;
       case "text": {
-        const ar = lang === "ar" && it.ar !== undefined && /[؀-ۿ]/.test(it.ar);
-        const s = lang === "ar" && it.ar !== undefined ? it.ar : it.en;
-        const right = ar && it.arRight !== undefined;
+        const s = textFor(it, lang);
+        const ar = lang === "ar" && /[\u0600-\u06FF]/.test(s);
+        const rtl = ar && !it.ltr;
+        const right = rtl && it.arRight !== undefined;
         const align = right ? "r" : (it.align ?? "c");
         const tx = right ? it.arRight! : it.at.x;
-        const anchor = align === "c" ? "middle" : (align === "l") !== ar ? "start" : "end";
+        const anchor = align === "c" ? "middle" : (align === "l") !== rtl ? "start" : "end";
         const rot = it.rot ? ` transform="rotate(${-it.rot} ${tx.toFixed(2)} ${Y(it.at.y)})"` : "";
+        // labels like "ك٢ (٢٥×٧٠)" read left to right, Arabic words inside keep their shape
+        const body = ar && it.ltr
+          ? esc(s).replace(/[\u0621-\u064A]{2,}/g, (w) => `<tspan direction="rtl" unicode-bidi="isolate">${w}</tspan>`)
+          : esc(s);
+        const dir = rtl ? ' direction="rtl"' : ar ? ' direction="ltr" unicode-bidi="bidi-override"' : "";
         parts.push(
-          `<text x="${tx.toFixed(2)}" y="${Y(it.at.y)}" font-size="${it.h}" fill="${stroke}" text-anchor="${anchor}"${ar ? ' direction="rtl"' : ""}${it.bold ? ' font-weight="700"' : ""}${rot}>${esc(s)}</text>`,
+          `<text x="${tx.toFixed(2)}" y="${Y(it.at.y)}" font-size="${it.h}" fill="${stroke}" text-anchor="${anchor}"${dir}${it.bold ? ' font-weight="700"' : ""}${rot}>${body}</text>`,
         );
         break;
       }
@@ -119,7 +131,7 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
           break;
         }
         case "text": {
-          const s = cadClean(lang === "ar" && it.ar !== undefined ? it.ar : it.en);
+          const s = cadClean(textFor(it, lang));
           if (!s.trim()) break;
           const cap = it.h / EM_PER_CAP; // same look as the SVG font size
           const rot = it.rot ?? 0;
@@ -128,15 +140,16 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
             const second = h72 ? `\n72\n${h72}\n11\n${p.x.toFixed(1)}\n21\n${p.y.toFixed(1)}\n31\n0` : "";
             out.push(`0\nTEXT\n8\n${it.layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0\n40\n${(cap * k).toFixed(1)}\n1\n${cadEscape(str)}\n50\n${rot}\n7\nAR${second}`);
           };
-          if (!/[؀-ۿ]/.test(s)) {
+          if (!/[\u0600-\u06FF]/.test(s)) {
             text(it.at, s, it.align === "l" ? 0 : it.align === "r" ? 2 : 1);
             break;
           }
           // left-aligned paragraphs start from the right in Arabic
-          const anchorX = it.arRight ?? it.at.x;
-          const align = it.arRight !== undefined ? "r" : it.align;
-          // Arabic: our own right-to-left layout, one TEXT per run
-          const { runs, width } = layoutRtl(s, cap, measure);
+          const rtl = !it.ltr;
+          const anchorX = rtl && it.arRight !== undefined ? it.arRight : it.at.x;
+          const align = rtl && it.arRight !== undefined ? "r" : it.align;
+          // Arabic: our own layout, one TEXT per word / number / mark
+          const { runs, width } = layoutLine(s, cap, rtl ? "rtl" : "ltr", measure);
           const dx = Math.cos((rot * Math.PI) / 180), dy = Math.sin((rot * Math.PI) / 180);
           // distance from the anchor to the right end of the line
           const right = align === "l" ? width : align === "r" ? 0 : width / 2;

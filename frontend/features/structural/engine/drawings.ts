@@ -17,7 +17,7 @@ export type Item =
   | { k: "line"; a: Pt; b: Pt; layer: Layer; dash?: boolean; w?: number }
   | { k: "rect"; x: number; y: number; w: number; h: number; layer: Layer; fill?: boolean; dash?: boolean }
   | { k: "circle"; c: Pt; r: number; layer: Layer; fill?: boolean }
-  | { k: "text"; at: Pt; h: number; en: string; ar?: string; layer: Layer; align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number };
+  | { k: "text"; at: Pt; h: number; en: string; ar?: string; layer: Layer; align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number; ltr?: boolean };
 
 export interface DrawingSheet {
   no: string; // S-01…
@@ -47,6 +47,32 @@ export function lapDiameters(inputs: DesignInputs): number {
 
 // ---------------------------------------------------------------- helpers
 
+/** Axis letters used on Egyptian drawings for the lettered direction. */
+const AR_AXES = ["أ", "ب", "ج", "د", "هـ", "و", "ز", "ح", "ط", "ي", "ك", "ل", "م", "ن", "س", "ع", "ف", "ص", "ق", "ر", "ش", "ت", "ث", "خ", "ذ", "ض", "ظ", "غ"];
+export const arAxis = (id: string) => {
+  // A, B … Z, AA … → أ، ب …، then أأ …
+  let n = 0;
+  for (const ch of id) n = n * 26 + (ch.charCodeAt(0) - 64);
+  n -= 1;
+  return n < AR_AXES.length ? AR_AXES[n] : AR_AXES[Math.floor(n / AR_AXES.length) - 1] + AR_AXES[n % AR_AXES.length];
+};
+
+/**
+ * Engineering codes in Arabic, as Egyptian offices write them: C3 → ع3
+ * (عمود), B2 → ك2 (كمرة), F1 → ق1 (قاعدة), S4 → ب4 (بلاطة); "/m'" → "/م";
+ * "(2 layers)" → "(صفين)"; L= → ط= (طول); t= → ت= (تخانة). Digits become
+ * Arabic-Indic at render time.
+ */
+export function arLabel(s: string): string {
+  const code: Record<string, string> = { C: "ع", B: "ك", F: "ق", S: "ب" };
+  return s
+    .replace(/\b([CBFS])(\d+)/g, (_m, k: string, n: string) => code[k] + n)
+    .replace(/\/m''?/g, "/م")
+    .replace(/\(2 layers\)/g, "(صفين)")
+    .replace(/\bL=/g, "ط=")
+    .replace(/\bt=/g, "ت=");
+}
+
 class Pen {
   items: Item[] = [];
   line(a: Pt, b: Pt, layer: Layer, dash = false) { this.items.push({ k: "line", a, b, layer, dash }); }
@@ -54,9 +80,14 @@ class Pen {
     this.items.push({ k: "rect", x, y, w, h, layer, ...o });
   }
   circle(c: Pt, r: number, layer: Layer, fill = false) { this.items.push({ k: "circle", c, r, layer, fill }); }
-  /** `arRight`: for left-aligned paragraphs, where the Arabic version is right-aligned instead */
-  text(at: Pt, h: number, en: string, ar: string | undefined, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number } = {}) {
-    this.items.push({ k: "text", at, h, en, ar, layer, align: o.align ?? "c", rot: o.rot, bold: o.bold, arRight: o.arRight });
+  // arRight: for left-aligned paragraphs, where the Arabic version is right-aligned instead.
+  // ltr: an engineering label ("ك٢ (٢٥×٧٠)", "٥Φ١٠/م") read left to right even in Arabic.
+  text(at: Pt, h: number, en: string, ar: string | undefined, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number; ltr?: boolean } = {}) {
+    this.items.push({ k: "text", at, h, en, ar, layer, align: o.align ?? "c", rot: o.rot, bold: o.bold, arRight: o.arRight, ltr: o.ltr });
+  }
+  /** An engineering label: Arabic version from arLabel, always left to right. */
+  label(at: Pt, h: number, en: string, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean } = {}) {
+    this.text(at, h, en, arLabel(en), layer, { ...o, ltr: true });
   }
   /** Table with a header row; returns its height. Cells are {en, ar?}. */
   table(x: number, yTop: number, cols: number[], head: { en: string; ar: string }[], rows: (string | { en: string; ar: string })[][], title?: { en: string; ar: string }) {
@@ -67,7 +98,11 @@ class Pen {
       y -= 9;
     }
     const rh = 8;
-    const all = [head.map((h) => h), ...rows.map((r) => r.map((c) => (typeof c === "string" ? { en: c, ar: c } : c)))];
+    // string cells are engineering values (left to right, Arabic codes); {en, ar} cells are words
+    const all: { en: string; ar: string; ltr?: boolean }[][] = [
+      head.map((h) => h),
+      ...rows.map((r) => r.map((c) => (typeof c === "string" ? { en: c, ar: arLabel(c), ltr: true } : c))),
+    ];
     this.rect(x, y - rh * all.length, W, rh * all.length, "TABLE");
     all.forEach((row, ri) => {
       const ry = y - rh * (ri + 1);
@@ -75,7 +110,7 @@ class Pen {
       let cx = x;
       row.forEach((cell, ci) => {
         if (ci > 0 && ri === 0) this.line({ x: cx, y: y }, { x: cx, y: y - rh * all.length }, "TABLE");
-        this.text({ x: cx + cols[ci] / 2, y: ry + rh / 2 - 1.2 }, ri === 0 ? 2.9 : 2.8, cell.en, cell.ar, "TABLE", { bold: ri === 0 || ci === 0 });
+        this.text({ x: cx + cols[ci] / 2, y: ry + rh / 2 - 1.2 }, ri === 0 ? 2.9 : 2.8, cell.en, cell.ar, "TABLE", { bold: ri === 0 || ci === 0, ltr: cell.ltr });
         cx += cols[ci];
       });
     });
@@ -167,7 +202,7 @@ function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
     const x = px[i], by = top + ext + r + rx[i] * 2.4 * r;
     pen.line({ x, y: bottom - 4 }, { x, y: by - r }, "GRID", true);
     pen.circle({ x, y: by }, r, "GRID");
-    pen.text({ x, y: by - 1.5 }, 4, g.id, g.id, "GRID", { bold: true });
+    pen.text({ x, y: by - 1.5 }, 4, g.id, arAxis(g.id), "GRID", { bold: true });
   });
   ys.forEach((g, j) => {
     const y = py[j], bx = left - ext - r - ry[j] * 2.4 * r;
@@ -226,7 +261,7 @@ function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall
     const r = columnRect(c, cd.b, cd.t, columnOrientation(c, walls));
     const a = m.P({ x: r.minX, y: r.minY }), b = m.P({ x: r.maxX, y: r.maxY });
     pen.rect(a.x, a.y, Math.max(b.x - a.x, 0.6), Math.max(b.y - a.y, 0.6), "COLUMN", { fill: true });
-    if (tags) pen.text({ x: b.x + 1.2, y: b.y + 0.8 }, 3, cd.type, cd.type, "COLUMN", { align: "l", bold: true });
+    if (tags) pen.label({ x: b.x + 1.2, y: b.y + 0.8 }, 3, cd.type, "COLUMN", { align: "l", bold: true });
   }
 }
 
@@ -243,8 +278,8 @@ function drawBeams(pen: Pen, layout: Layout, design: DesignResult, m: ReturnType
     if (tags && bd) {
       const mid = { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 };
       const label = `${bd.type} (${bd.b / 10}×${bd.h / 10})`;
-      if (bm.axis === "X") pen.text({ x: mid.x, y: mid.y + 1 }, 2.4, label, label, "BEAM");
-      else pen.text({ x: mid.x + 3.2, y: mid.y }, 2.4, label, label, "BEAM", { rot: 90 });
+      if (bm.axis === "X") pen.label({ x: mid.x, y: mid.y + 1 }, 2.4, label, "BEAM");
+      else pen.label({ x: mid.x + 3.2, y: mid.y }, 2.4, label, "BEAM", { rot: 90 });
     }
   }
 }
@@ -353,7 +388,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "PC", { dash: true });
       const c = m.P({ x: f.at.x - hx, y: f.at.y - hy }), d = m.P({ x: f.at.x + hx, y: f.at.y + hy });
       pen.rect(c.x, c.y, d.x - c.x, d.y - c.y, "FOOTING");
-      pen.text({ x: (c.x + d.x) / 2, y: c.y + 1.2 }, 2.2, f.type, f.type, "FOOTING", { bold: true });
+      pen.label({ x: (c.x + d.x) / 2, y: c.y + 1.2 }, 2.6, f.type, "FOOTING", { bold: true });
     }
     drawColumns(pen, layout, design, walls, m, false);
     const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
@@ -376,12 +411,17 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
 
 function slabSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[]): DrawingSheet {
   const pen = new Pen();
-  const m = planMapping(layout, { ...AREA, y0: AREA.y0 + 10 });
+  // beam reinforcement panel on the left (sheet reads right to left), plan beside the title block
+  const panelW = (AREA.x1 - AREA.x0) * 0.3;
+  const planArea = { ...AREA, x0: AREA.x0 + panelW + 6, y0: AREA.y0 + 10 };
+  const m = planMapping(layout, planArea);
   const title = { en: "TYPICAL FLOOR SLAB REINFORCEMENT", ar: "تسليح بلاطة الدور المتكرر" };
   frame(pen, meta, "S-03", title, `1:${m.scale}`);
+  beamPanel(pen, design, AREA.x0, AREA.y1 - 2, panelW);
+  pen.line({ x: AREA.x0 + panelW + 3, y: AREA.y0 }, { x: AREA.x0 + panelW + 3, y: AREA.y1 }, "TABLE");
   drawGrid(pen, layout, m);
   drawBeams(pen, layout, design, m, true);
-  drawColumns(pen, layout, design, walls, m, false);
+  drawColumns(pen, layout, design, walls, m, true);
   const sd = new Map(design.slabs.map((s) => [s.id, s]));
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
   for (const p of layout.slabs) {
@@ -397,14 +437,14 @@ function slabSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
     pen.line({ x: a.x + wx * 0.08, y: cy - wy * 0.12 + hook }, { x: a.x + wx * 0.08, y: cy - wy * 0.12 }, "SLAB-BOT");
     pen.line({ x: a.x + wx * 0.08, y: cy - wy * 0.12 }, { x: b.x - wx * 0.08, y: cy - wy * 0.12 }, "SLAB-BOT");
     pen.line({ x: b.x - wx * 0.08, y: cy - wy * 0.12 }, { x: b.x - wx * 0.08, y: cy - wy * 0.12 + hook }, "SLAB-BOT");
-    pen.text({ x: cx, y: cy - wy * 0.12 + 0.8 }, Math.min(2.8, wy / 5), lx, lx, "SLAB-BOT");
+    pen.label({ x: cx, y: cy - wy * 0.12 + 0.8 }, Math.min(2.8, wy / 5), lx, "SLAB-BOT");
     // bottom bar along Y
     const hk = Math.min(1.6, wx * 0.1);
     pen.line({ x: cx + wx * 0.15 - hk, y: a.y + wy * 0.08 }, { x: cx + wx * 0.15, y: a.y + wy * 0.08 }, "SLAB-BOT");
     pen.line({ x: cx + wx * 0.15, y: a.y + wy * 0.08 }, { x: cx + wx * 0.15, y: b.y - wy * 0.08 }, "SLAB-BOT");
     pen.line({ x: cx + wx * 0.15, y: b.y - wy * 0.08 }, { x: cx + wx * 0.15 - hk, y: b.y - wy * 0.08 }, "SLAB-BOT");
-    pen.text({ x: cx + wx * 0.15 - 1, y: cy + wy * 0.15 }, Math.min(2.8, wx / 5), ly, ly, "SLAB-BOT", { rot: 90 });
-    pen.text({ x: a.x + wx * 0.22, y: b.y - Math.min(4, wy * 0.2) }, Math.min(2, wy / 7), `${p.id} t=${s.thickness / 10}`, `${p.id} ب=${s.thickness / 10}`, "TEXT");
+    pen.label({ x: cx + wx * 0.15 - 1, y: cy + wy * 0.15 }, Math.min(2.8, wx / 5), ly, "SLAB-BOT", { rot: 90 });
+    pen.label({ x: a.x + wx * 0.22, y: b.y - Math.min(4, wy * 0.2) }, Math.min(2.4, wy / 7), `${p.id} t=${s.thickness / 10}`, "TEXT");
   }
   // top bars across beams with slab on both sides
   const panelAt = new Map<string, string>();
@@ -426,12 +466,92 @@ function slabSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
     const p2 = m.P(bm.axis === "X" ? { x: mid.x, y: mid.y + reach } : { x: mid.x + reach, y: mid.y });
     pen.line(p1, p2, "SLAB-TOP");
     const lab = `${top.label} L=${((2 * reach) / 1000).toFixed(2)}`;
-    if (bm.axis === "X") pen.text({ x: p2.x - 1, y: (p1.y + p2.y) / 2 }, 2.2, lab, lab, "SLAB-TOP", { rot: 90 });
-    else pen.text({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 2.2, lab, lab, "SLAB-TOP");
+    if (bm.axis === "X") pen.label({ x: p2.x - 1, y: (p1.y + p2.y) / 2 }, 2.2, lab, "SLAB-TOP", { rot: 90 });
+    else pen.label({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 2.2, lab, "SLAB-TOP");
   }
-  pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y0 + 2 }, 5, `${title.en}  1:${m.scale} — SLAB t = ${design.slabThickness / 10} cm`, `${title.ar}  1:${m.scale} — سمك البلاطة ${design.slabThickness / 10} سم`, "TEXT", { bold: true });
-  pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Continuous line: bottom bars — top bars over beams marked with length L (m)", "الخط المتصل: حديد سفلي — الحديد العلوي فوق الكمرات مكتوب بطوله L (م)", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 8 }, 5, `${title.en}  1:${m.scale} — SLAB t = ${design.slabThickness / 10} cm`, `${title.ar}  1:${m.scale} — سمك البلاطة ${design.slabThickness / 10} سم`, "TEXT", { bold: true });
+  pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams with their length L (m)", "الأزرق: حديد سفلي — البرتقالي: حديد علوي فوق الكمرات بطوله ط (م)", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   return { no: "S-03", title, scale: m.scale, items: pen.items };
+}
+
+/**
+ * Side panel of the slab sheet, as Egyptian offices draw it: the beam
+ * reinforcement schedule, then typical longitudinal sections of a
+ * continuous and a simple beam showing where each bar goes.
+ */
+function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: number) {
+  const types = beamSchedule(design).slice(0, 14);
+  let y = yTop;
+  y -= pen.table(
+    x, y,
+    [w * 0.13, w * 0.17, w * 0.25, w * 0.25, w * 0.2],
+    [
+      { en: "TYPE", ar: "النوع" }, { en: "b×h (cm)", ar: "القطاع (سم)" }, { en: "BOTTOM", ar: "حديد سفلي" },
+      { en: "TOP", ar: "حديد علوي" }, { en: "STIRRUPS", ar: "الكانات" },
+    ],
+    types.map((b) =>
+      b.ok
+        ? [b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, b.top.label, b.stirrups]
+        : [b.type, `${b.b / 10}×${b.h / 10}`, { en: "span too long", ar: "البحر كبير" }, { en: "add column", ar: "يلزم عمود" }, "—"],
+    ),
+    { en: "BEAMS REINFORCEMENT SCHEDULE", ar: "جدول تسليح الكمرات" },
+  );
+
+  // typical longitudinal sections
+  const diagram = (top: number, continuous: boolean) => {
+    const title = continuous ? { en: "TYPICAL CONTINUOUS BEAM", ar: "قطاع تسليح كمرة مستمرة" } : { en: "TYPICAL SIMPLE BEAM", ar: "قطاع تسليح كمرة بسيطة" };
+    pen.text({ x: x + w / 2, y: top - 5 }, 3.6, title.en, title.ar, "TEXT", { bold: true });
+    const bx0 = x + 6, bx1 = x + w - 6, h = 12, by = top - 30; // beam bottom line
+    const spans = continuous ? 2 : 1;
+    const sup = 5;
+    const span = (bx1 - bx0 - (spans + 1) * sup) / spans;
+    // supports (columns) and beam
+    for (let i = 0; i <= spans; i++) {
+      const sx = bx0 + i * (span + sup);
+      pen.rect(sx, by - 8, sup, h + 16, "COLUMN", { fill: true });
+    }
+    pen.line({ x: bx0, y: by }, { x: bx1, y: by }, "BEAM");
+    pen.line({ x: bx0, y: by + h }, { x: bx1, y: by + h }, "BEAM");
+    // bottom bars per span, anchored into the supports
+    for (let i = 0; i < spans; i++) {
+      const s0 = bx0 + i * (span + sup) + sup * 0.4, s1 = s0 + span + sup * 1.2;
+      pen.line({ x: s0, y: by + 2 }, { x: s1, y: by + 2 }, "STEEL");
+      pen.line({ x: s0, y: by + 2 }, { x: s0, y: by + 5 }, "STEEL");
+      pen.line({ x: s1, y: by + 2 }, { x: s1, y: by + 5 }, "STEEL");
+    }
+    // hangers full length
+    pen.line({ x: bx0 + sup * 0.4, y: by + h - 2 }, { x: bx1 - sup * 0.4, y: by + h - 2 }, "STEEL");
+    pen.line({ x: bx0 + sup * 0.4, y: by + h - 2 }, { x: bx0 + sup * 0.4, y: by + h - 5 }, "STEEL");
+    pen.line({ x: bx1 - sup * 0.4, y: by + h - 2 }, { x: bx1 - sup * 0.4, y: by + h - 5 }, "STEEL");
+    // extra top bars over the supports: L/4 each side (inner) / L/5 at the ends
+    for (let i = 0; i <= spans; i++) {
+      const sx = bx0 + i * (span + sup) + sup / 2;
+      const inner = i > 0 && i < spans;
+      const left = i === 0 ? sup * 0.1 : (inner ? span / 4 : span / 5) + sup / 2;
+      const right = i === spans ? sup * 0.1 : (inner ? span / 4 : span / 5) + sup / 2;
+      if (!continuous && (i === 0 || i === spans)) continue;
+      pen.line({ x: sx - left, y: by + h - 3.5 }, { x: sx + right, y: by + h - 3.5 }, "SLAB-TOP");
+    }
+    // stirrups ticks
+    for (let i = 0; i < spans; i++) {
+      const s0 = bx0 + i * (span + sup) + sup;
+      for (let k = 1; k < 14; k++) {
+        const tx = s0 + (span * k) / 14;
+        pen.line({ x: tx, y: by + 1 }, { x: tx, y: by + h - 1 }, "STEEL");
+      }
+    }
+    // labels
+    pen.text({ x: bx0 + sup + span / 2, y: by - 4 }, 2.6, "Bottom bars (see schedule)", "حديد سفلي (حسب الجدول)", "TEXT");
+    pen.text({ x: bx0 + sup + span / 2, y: by + h + 2 }, 2.6, "Hangers 2Φ12", "علاقات 2Φ12", "TEXT");
+    if (continuous) {
+      pen.text({ x: bx0 + span + sup * 1.5, y: by + h + 7 }, 2.6, "Top bars over support (see schedule): L/4 each side", "حديد علوي فوق الركيزة (حسب الجدول): ربع البحر من كل جانب", "SLAB-TOP");
+    }
+    pen.text({ x: bx0 + sup + span / 2, y: by - 9 }, 2.4, "Stirrups (see schedule); closer in the first and last quarter", "كانات (حسب الجدول) وتُقلل المسافة في الربع الأول والأخير", "TEXT");
+    return top - 52;
+  };
+  y = diagram(y - 6, true);
+  y = diagram(y - 2, false);
+  pen.text({ x: x + 2, y: y - 4 }, 2.4, "Beams deeper than 70 cm: 2Φ10 side bars every 30 cm.", "الكمرات التي يزيد عمقها عن 70 سم: حديد جانبي 2Φ10 كل 30 سم.", "TEXT", { align: "l", arRight: x + w - 2 });
 }
 
 function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>): DrawingSheet {
@@ -466,7 +586,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     if (!b.ok) {
       // no reinforcement detail for a beam the preliminary design could not carry
       pen.rect(x0 + 4, top - cellH + 12, cellW - 16, cellH - 16, "STEEL", { dash: true });
-      pen.text({ x: x0 + cellW / 2, y: top - cellH / 2 + 2 }, 4, `${b.type} (${b.b / 10}×${b.h / 10}) — SPAN ${(b.maxLength / 1000).toFixed(2)} m TOO LONG`, `${b.type} (${b.b / 10}×${b.h / 10}) — البحر ${(b.maxLength / 1000).toFixed(2)} م كبير جداً`, "STEEL", { bold: true });
+      pen.text({ x: x0 + cellW / 2, y: top - cellH / 2 + 2 }, 4, `${b.type} (${b.b / 10}×${b.h / 10}) — SPAN ${(b.maxLength / 1000).toFixed(2)} m TOO LONG`, `${arLabel(b.type)} (${b.b / 10}×${b.h / 10}) — البحر ${(b.maxLength / 1000).toFixed(2)} م كبير جداً`, "STEEL", { bold: true });
       pen.text({ x: x0 + cellW / 2, y: top - cellH / 2 - 6 }, 3, "Add an intermediate column or redesign as a deep/post-tensioned beam", "أضف عموداً وسطياً أو أعد التصميم ككمرة عميقة / سابقة الإجهاد", "STEEL");
       return;
     }
@@ -493,10 +613,10 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     const n = Number(/^(\d+)/.exec(b.stirrups)?.[1] ?? 5);
     const s = 1000 / n / ds;
     for (let k = ex + sw + s / 2; k < ex + sw + len; k += s) pen.line({ x: k, y: ey - hh + cov * 0.6 }, { x: k, y: ey - cov * 0.6 }, "STEEL");
-    pen.text({ x: ex + sw + len / 2, y: ey + 2 }, 2.6, `${b.type} (${b.b / 10}×${b.h / 10}) — L ≤ ${(b.maxLength / 1000).toFixed(2)} m`, `${b.type} (${b.b / 10}×${b.h / 10}) — البحر حتى ${(b.maxLength / 1000).toFixed(2)} م`, "TEXT", { bold: true });
-    pen.text({ x: ex + sw + len / 2, y: yb - 4.5 }, 2.2, `${b.bottom.label}`, `${b.bottom.label}`, "STEEL");
-    pen.text({ x: ex + sw + len / 8, y: yt + 1.2 }, 2, `${b.top.label} (L/4)`, `${b.top.label} (L/4)`, "STEEL");
-    pen.text({ x: ex + sw + len / 2, y: yt + 1.2 }, 2, "2Φ12", "2Φ12", "STEEL");
+    pen.text({ x: ex + sw + len / 2, y: ey + 2 }, 2.6, `${b.type} (${b.b / 10}×${b.h / 10}) — L ≤ ${(b.maxLength / 1000).toFixed(2)} m`, `${arLabel(b.type)} (${b.b / 10}×${b.h / 10}) — البحر حتى ${(b.maxLength / 1000).toFixed(2)} م`, "TEXT", { bold: true });
+    pen.label({ x: ex + sw + len / 2, y: yb - 4.5 }, 2.2, b.bottom.label, "STEEL");
+    pen.label({ x: ex + sw + len / 8, y: yt + 1.2 }, 2, b.top.label, "STEEL");
+    pen.label({ x: ex + sw + len / 2, y: yt + 1.2 }, 2, "2Φ12", "STEEL");
     pen.text({ x: ex + sw + len / 2, y: yb - 8.5 }, 2, `${b.stirrups} — lap ${lap}Φ`, `${b.stirrups} — وصلات ${lap}Φ`, "TEXT");
     // cross section 1:10 on the right of the cell
     const cs = Math.max(10, Math.ceil(b.h / 44 / 5) * 5), bw = b.b / cs, bh = b.h / cs;

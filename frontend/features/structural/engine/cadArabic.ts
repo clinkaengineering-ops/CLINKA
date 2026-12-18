@@ -1,10 +1,11 @@
 // Arabic in AutoCAD. AutoCAD 2024 shapes a single Arabic word correctly in a
 // TrueType (Arial) TEXT, but its ordering of mixed lines is unreliable:
 // numbers inside Arabic get split ("15" → "1 5"), dashes and slashes land on
-// the wrong side and brackets are not mirrored. So we do the right-to-left
-// ordering ourselves: every Arabic word, every punctuation mark and every
-// left-to-right stretch (numbers, Latin, "5Φ10/m'") becomes its own TEXT,
-// placed from the right like a real Arabic line.
+// the wrong side and brackets are not mirrored. So we do the ordering
+// ourselves: every Arabic word, every number, every Latin word and every
+// punctuation mark becomes its own TEXT, placed by us — right to left for
+// Arabic sentences, left to right for engineering labels ("ك٢ (٢٥×٧٠)",
+// "٥Φ١٠/م"), the way Egyptian structural drawings write them.
 
 export type Measure = (text: string, capHeight: number) => number;
 
@@ -15,9 +16,9 @@ export const EM_PER_CAP = 1 / 0.716;
 const ARIAL: Record<string, number> = {
   " ": 0.278, ".": 0.278, ",": 0.278, ":": 0.278, ";": 0.278, "/": 0.278, "'": 0.191, "@": 1.015, "=": 0.584,
   "+": 0.584, "-": 0.333, "–": 0.556, "—": 1, "(": 0.333, ")": 0.333, "×": 0.584, "Φ": 0.798, "%": 0.889,
-  "²": 0.333, "³": 0.333, "<": 0.584, ">": 0.584, "≥": 0.549, "≤": 0.549, f: 0.278, i: 0.222, j: 0.222, l: 0.222,
-  m: 0.833, r: 0.333, t: 0.278, w: 0.722, I: 0.278, M: 0.833, W: 0.944, C: 0.722, D: 0.722, G: 0.778, H: 0.722,
-  N: 0.722, O: 0.778, Q: 0.778, R: 0.722, U: 0.722, F: 0.611, T: 0.611, Z: 0.611, J: 0.5, L: 0.556,
+  "²": 0.333, "³": 0.333, "<": 0.584, ">": 0.584, "≥": 0.549, "≤": 0.549, "٫": 0.3, f: 0.278, i: 0.222, j: 0.222,
+  l: 0.222, m: 0.833, r: 0.333, t: 0.278, w: 0.722, I: 0.278, M: 0.833, W: 0.944, C: 0.722, D: 0.722, G: 0.778,
+  H: 0.722, N: 0.722, O: 0.778, Q: 0.778, R: 0.722, U: 0.722, F: 0.611, T: 0.611, Z: 0.611, J: 0.5, L: 0.556,
 };
 
 /** Width estimate from Arial advance widths when no canvas is available. */
@@ -26,8 +27,8 @@ export const estimateWidth: Measure = (text, h) => {
   let w = 0;
   for (const c of text) {
     if (ARIAL[c] !== undefined) w += ARIAL[c];
-    else if (/[؀-ۿ]/.test(c)) w += 0.42; // joined Arabic letters average (a little generous: no overlaps)
-    else if (/[0-9]/.test(c)) w += 0.556;
+    else if (/[0-9\u0660-\u0669]/.test(c)) w += 0.556;
+    else if (/[\u0600-\u06FF]/.test(c)) w += 0.42; // joined Arabic letters average (a little generous: no overlaps)
     else if (/[A-Z]/.test(c)) w += 0.667;
     else if (/[a-z]/.test(c)) w += 0.53;
     else w += 0.5;
@@ -41,18 +42,32 @@ export function canvasMeasure(): Measure | undefined {
   const ctx = document.createElement("canvas").getContext("2d");
   if (!ctx) return undefined;
   ctx.font = "100px Arial";
-  ctx.direction = "rtl";
   return (text, h) => (ctx.measureText(text).width / 100) * h * EM_PER_CAP;
 }
 
-type Kind = "ar" | "ltr" | "space" | "neutral";
+/** Western digits → Arabic-Indic (٠١٢…), decimal point → ٫. Digits glued to Latin letters (B1, S-01, ECP) stay. */
+export function arabicDigits(s: string): string {
+  return s.replace(/(?<![A-Za-z\d.])(?<![A-Za-z]-)\d+(?:\.\d+)?(?![A-Za-z\d])/g, (m) =>
+    m.replace(/\./g, "٫").replace(/\d/g, (d) => String.fromCharCode(0x0660 + Number(d))),
+  );
+}
 
-const TOKEN = /[؀-ۿ]+|[0-9A-Za-zΦ×%²³'][0-9A-Za-zΦ×%²³'.:,/@=+\-–]*|\s+|[^\s]/g;
+type Kind = "ar" | "num" | "lat" | "space" | "neutral";
+
+const TOKEN = /[0-9\u0660-\u0669]+(?:[.٫,][0-9\u0660-\u0669]+)*|[\u0621-\u064A\u0671-\u06D3\u064B-\u065F\u0640]+|[A-Za-zΦ%'²³]+|\s+|[^\s]/g;
 
 export function tokenize(s: string): { text: string; kind: Kind }[] {
   return (s.match(TOKEN) ?? []).map((text) => ({
     text,
-    kind: /[؀-ۿ]/.test(text) ? "ar" : /^[0-9A-Za-zΦ×%²³']/.test(text) ? "ltr" : /^\s+$/.test(text) ? "space" : "neutral",
+    kind: /^[0-9\u0660-\u0669]/.test(text)
+      ? "num"
+      : /^[\u0621-\u06D3]/.test(text)
+        ? "ar"
+        : /^[A-Za-zΦ%'²³]/.test(text)
+          ? "lat"
+          : /^\s+$/.test(text)
+            ? "space"
+            : "neutral",
   }));
 }
 
@@ -67,41 +82,62 @@ export interface PlacedRun {
 }
 
 /**
- * Lays a line out right to left (Arabic paragraph). Neutrals and spaces
- * between two left-to-right tokens join them ("fcu = 25"); everything else
- * follows the Arabic direction.
+ * Lays a line out. `rtl` (Arabic sentence): Arabic words and punctuation go
+ * right to left; stretches of numbers/Latin keep their own left-to-right
+ * order. `ltr` (engineering label): everything left to right.
  */
-export function layoutRtl(s: string, h: number, measure: Measure = estimateWidth): { runs: PlacedRun[]; width: number } {
+export function layoutLine(s: string, h: number, dir: "rtl" | "ltr", measure: Measure = estimateWidth): { runs: PlacedRun[]; width: number } {
   const toks = tokenize(s.trim());
-  const strongAt = (i: number, dir: 1 | -1) => {
-    for (let k = i + dir; k >= 0 && k < toks.length; k += dir) if (toks[k].kind === "ar" || toks[k].kind === "ltr") return toks[k].kind;
+  const w = toks.map((t) => measure(t.text, h));
+  const width = w.reduce((a, b) => a + b, 0);
+  const runs: PlacedRun[] = [];
+  const emit = (i: number, rightOffset: number, mirror: boolean) => {
+    if (toks[i].kind === "space") return;
+    const text = mirror && toks[i].kind === "neutral" ? (MIRROR[toks[i].text] ?? toks[i].text) : toks[i].text;
+    runs.push({ text, rightOffset, width: w[i] });
+  };
+  if (dir === "ltr") {
+    let x = 0; // from the left end
+    toks.forEach((_, i) => {
+      emit(i, width - x - w[i], false);
+      x += w[i];
+    });
+    return { runs, width };
+  }
+  const strong = (i: number, step: 1 | -1) => {
+    for (let k = i + step; k >= 0 && k < toks.length; k += step) {
+      const kd = toks[k].kind;
+      if (kd === "ar") return "r";
+      if (kd === "num" || kd === "lat") return "l";
+    }
     return null;
   };
-  // resolve every token to a level: ltr or rtl
-  const lv = toks.map((t, i) => (t.kind === "ltr" ? "ltr" : t.kind === "ar" ? "rtl" : strongAt(i, -1) === "ltr" && strongAt(i, 1) === "ltr" ? "ltr" : "rtl"));
-  // group: each rtl token alone, consecutive ltr tokens as one stretch
-  const pieces: { text: string; draw: boolean }[] = [];
+  const level = toks.map((t, i) =>
+    t.kind === "ar" ? "r" : t.kind === "num" || t.kind === "lat" ? "l" : strong(i, -1) === "l" && strong(i, 1) === "l" ? "l" : "r",
+  );
+  let x = 0; // from the right end
   for (let i = 0; i < toks.length; i++) {
-    if (lv[i] === "ltr") {
-      let j = i, text = "";
-      while (j < toks.length && lv[j] === "ltr") text += toks[j++].text;
-      pieces.push({ text, draw: true });
-      i = j - 1;
-    } else if (toks[i].kind === "space") {
-      pieces.push({ text: " ", draw: false });
-    } else {
-      pieces.push({ text: toks[i].kind === "neutral" ? (MIRROR[toks[i].text] ?? toks[i].text) : toks[i].text, draw: true });
+    if (level[i] === "r") {
+      emit(i, x, true);
+      x += w[i];
+      continue;
     }
+    // a left-to-right stretch: placed as a block, its tokens left to right inside
+    let j = i, bw = 0;
+    while (j < toks.length && level[j] === "l") bw += w[j++];
+    let inner = 0;
+    for (let k = i; k < j; k++) {
+      emit(k, x + bw - inner - w[k], false);
+      inner += w[k];
+    }
+    x += bw;
+    i = j - 1;
   }
-  let x = 0;
-  const runs: PlacedRun[] = [];
-  for (const p of pieces) {
-    const w = measure(p.text, h);
-    if (p.draw) runs.push({ text: p.text, rightOffset: x, width: w });
-    x += w;
-  }
-  return { runs, width: x };
+  return { runs, width };
 }
+
+/** Back-compat: an Arabic sentence. */
+export const layoutRtl = (s: string, h: number, measure: Measure = estimateWidth) => layoutLine(s, h, "rtl", measure);
 
 /** AutoCAD \U+XXXX escapes for everything outside printable ASCII. */
 export const cadEscape = (s: string) =>
