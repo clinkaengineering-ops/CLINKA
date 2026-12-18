@@ -17,6 +17,7 @@ import { designLateral, soilClassFor } from "./lateral";
 import { columnSteelWithMoments } from "./columnPM";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
+import { validateDesign } from "./validation";
 
 import {
   CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR,
@@ -310,43 +311,50 @@ export function designColumns(
   const wuSlab = wuSlabOverride ?? DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
-  const has = new Set(layout.columns.map((c) => `${c.xi},${c.yi}`));
   const beamById = new Map(beams.map((b) => [b.id, b]));
-  const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
-
-  return layout.columns.map((c) => {
-    // Tributary area: half the distance to neighbouring columns on each side,
-    // counting only quarters that are inside the building.
-    const reach = (dir: 1 | -1, axis: "x" | "y") => {
-      let k = (axis === "x" ? c.xi : c.yi) + dir;
-      const n = axis === "x" ? xs.length : ys.length;
-      while (k >= 0 && k < n && !has.has(axis === "x" ? `${k},${c.yi}` : `${c.xi},${k}`)) k += dir;
-      if (k < 0 || k >= n) return 0;
-      const arr = axis === "x" ? xs : ys;
-      return Math.abs(arr[k] - arr[axis === "x" ? c.xi : c.yi]) / 2 / 1000;
-    };
-    const l = reach(-1, "x"), r = reach(1, "x"), dn = reach(-1, "y"), u = reach(1, "y");
-    const quarters =
-      (cellIn(c.xi - 1, c.yi - 1) ? l * dn : 0) +
-      (cellIn(c.xi, c.yi - 1) ? r * dn : 0) +
-      (cellIn(c.xi - 1, c.yi) ? l * u : 0) +
-      (cellIn(c.xi, c.yi) ? r * u : 0);
-    const trib = quarters;
-
-    // Beam self-weight + walls framing into this column (half of each beam).
-    let beamLoad = 0;
+  const cols = layout.columns;
+  const nearestCol = (x: number, y: number) => {
+    let best = 0, bd = Infinity;
+    for (let k = 0; k < cols.length; k++) {
+      const d = (cols[k].at.x - x) ** 2 + (cols[k].at.y - y) ** 2;
+      if (d < bd) { bd = d; best = k; }
+    }
+    return best;
+  };
+  // Tributary areas: every part of the floor goes to its nearest column, every
+  // piece of beam (and the wall on it) too. The column loads then always add up
+  // to the floor load — the independent check found the old "half the distance
+  // to the next column on the line" rule losing up to half of it on irregular
+  // layouts (and double counting on others).
+  const tribOf = new Array(cols.length).fill(0); // m²
+  const beamLoadOf = new Array(cols.length).fill(0); // kN
+  const STEP = 500;
+  if (cols.length) {
+    for (let i = 0; i + 1 < xs.length; i++)
+      for (let j = 0; j + 1 < ys.length; j++) {
+        if (!layout.inside[i]?.[j]) continue;
+        const nx = Math.max(1, Math.round((xs[i + 1] - xs[i]) / STEP)), ny = Math.max(1, Math.round((ys[j + 1] - ys[j]) / STEP));
+        const a = ((xs[i + 1] - xs[i]) / 1000 / nx) * ((ys[j + 1] - ys[j]) / 1000 / ny);
+        for (let p = 0; p < nx; p++)
+          for (let q = 0; q < ny; q++)
+            tribOf[nearestCol(xs[i] + ((p + 0.5) * (xs[i + 1] - xs[i])) / nx, ys[j] + ((q + 0.5) * (ys[j + 1] - ys[j])) / ny)] += a;
+      }
     for (const bm of layout.beams) {
-      const atStart = bm.axis === "X" ? bm.line === c.yi && bm.from === c.xi : bm.line === c.xi && bm.from === c.yi;
-      const atEnd = bm.axis === "X" ? bm.line === c.yi && bm.to === c.xi : bm.line === c.xi && bm.to === c.yi;
-      if (!atStart && !atEnd) continue;
       const d = beamById.get(bm.id);
       if (!d) continue;
-      const self = DEAD_FACTOR * (d.b / 1000) * ((d.h - t) / 1000) * CONCRETE_UNIT;
-      const wall = bm.carriesWall
-        ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((inputs.floorHeight - d.h) / 1000) * inputs.wallUnitWeight
-        : 0;
-      beamLoad += ((self + wall) * bm.length) / 1000 / 2;
+      const self = DEAD_FACTOR * (d.b / 1000) * (Math.max(0, d.h - t) / 1000) * CONCRETE_UNIT;
+      const wall = bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((inputs.floorHeight - d.h) / 1000) * inputs.wallUnitWeight : 0;
+      const pieces = Math.max(1, Math.round(bm.length / STEP));
+      for (let p = 0; p < pieces; p++) {
+        const f = (p + 0.5) / pieces;
+        beamLoadOf[nearestCol(bm.a.x + (bm.b.x - bm.a.x) * f, bm.a.y + (bm.b.y - bm.a.y) * f)] += ((self + wall) * bm.length) / 1000 / pieces;
+      }
     }
+  }
+
+  return layout.columns.map((c, ci) => {
+    const trib = tribOf[ci];
+    const beamLoad = beamLoadOf[ci];
     const perFloor = trib * wuSlab + beamLoad;
 
     // Size: start at 250 wide, ECP short tied column with 1% steel, +10% for eccentricity.
@@ -553,7 +561,7 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
   const result = { ...r, columns, lateral, warnings };
-  return { ...result, records: traceDesign(result, inputs) };
+  return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs) };
 }
 
 function designGravity(layout: Layout, inputs: DesignInputs): DesignResult {

@@ -611,6 +611,29 @@ export function StructuralAssistantPage() {
             </div>
           </Card>
 
+          {design.validation && (
+            <Card className={cn("p-5", design.validation.counts.fail ? "border-red-300 dark:border-red-900" : design.validation.counts.review ? "border-amber-300 dark:border-amber-900" : "border-emerald-300 dark:border-emerald-900")}>
+              <h3 className="font-semibold">
+                {t("st.val.title")}{" "}
+                <span className="text-sm font-normal text-slate-500">
+                  {t("st.val.counts", { pass: design.validation.counts.pass, review: design.validation.counts.review, fail: design.validation.counts.fail })}
+                </span>
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">{t("st.val.hint")}</p>
+              <ul className="mt-3 space-y-1 text-sm">
+                {design.validation.items.map((v) => (
+                  <li key={v.id} className="flex flex-wrap gap-x-2">
+                    <span className={v.status === "pass" ? "text-emerald-600" : v.status === "review" ? "text-amber-600" : "text-red-600"}>
+                      {v.status === "pass" ? "✔" : v.status === "review" ? "⚠" : "✘"}
+                    </span>
+                    <span>{lang === "ar" ? v.title.ar : v.title.en}</span>
+                    <span dir="ltr" className="text-xs text-slate-500">{v.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
           <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
             <div>
               <h3 className="font-semibold">{t("st.report.title")}</h3>

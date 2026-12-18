@@ -145,6 +145,7 @@ export function buildCalcReport(design: DesignResult, inputs: DesignInputs, meta
   <ul>
     <li>${tr("Calculation steps", "خطوات الحساب")}: ${records.length} — ${tr("checks failing", "فحوص غير مستوفاة")}: <span class="${failed.length ? "bad" : "ok"}">${failed.length}</span></li>
     ${Lat ? `<li>${tr("Lateral system", "النظام الأفقي")}: ${Lat.needsDynamic ? `<span class="bad">${tr("beyond the preliminary method — full lateral analysis required", "خارج حدود الطريقة المبدئية — يلزم تحليل أفقي كامل")}</span>` : `<span class="ok">${tr("within the equivalent static method", "داخل حدود القوى الاستاتيكية المكافئة")}</span>`}</li>` : ""}
+    ${design.validation ? `<li>${tr("Independent validation", "التحقق المستقل")}: ${design.validation.counts.pass} ${tr("pass", "سليم")}, <span class="${design.validation.counts.review ? "bad" : "ok"}">${design.validation.counts.review} ${tr("to review", "يراجَع")}</span>, <span class="${design.validation.counts.fail ? "bad" : "ok"}">${design.validation.counts.fail} ${tr("fail", "غير سليم")}</span></li>` : ""}
     <li>${tr("Code rules", "قواعد الكود")}: ${status.draft} ${tr("draft (not yet checked on the printed code)", "مسودة (لم تُراجع على الكود المطبوع)")}, ${status["verified-text"] + status["verified-example"] + status["engineer-reviewed"]} ${tr("verified", "مُراجعة")}</li>
   </ul>
 
@@ -171,6 +172,17 @@ export function buildCalcReport(design: DesignResult, inputs: DesignInputs, meta
     <thead><tr><th>#</th><th>${tr("Element", "العنصر")}</th><th>${tr("Rule / equation / reference", "القاعدة / المعادلة / المرجع")}</th><th>${tr("Inputs", "المدخلات")}</th><th>${tr("Results", "النتائج")}</th><th>${tr("Check", "الفحص")}</th></tr></thead>
     <tbody>${records.map((r, i) => recordRow(r, lang, i + 1)).join("")}</tbody>
   </table>
+
+  ${design.validation ? `<h2>${tr("Independent validation", "التحقق المستقل")}</h2>
+  <p class="muted">${tr(
+    "Checks of the result only, recomputed with plain statics — not by the code that produced the design.",
+    "فحوص للنتيجة فقط، معاد حسابها بالاستاتيكا البسيطة — مش بنفس الكود اللي عمل التصميم.",
+  )}</p>
+  <table><thead><tr><th>${tr("Check", "الفحص")}</th><th>${tr("Result", "النتيجة")}</th><th>${tr("Details", "التفاصيل")}</th></tr></thead><tbody>
+  ${design.validation.items
+    .map((v) => `<tr><td>${esc(L(lang, v.title))}</td><td class="${v.status === "pass" ? "ok" : "bad"}">${v.status === "pass" ? tr("✔ pass", "✔ سليم") : v.status === "review" ? tr("⚠ review", "⚠ يراجَع") : tr("✘ fail", "✘ غير سليم")}</td><td dir="ltr" class="vals">${esc(v.detail)}</td></tr>`)
+    .join("")}
+  </tbody></table>` : ""}
 
   <h2>${Lat ? 6 : 5}. ${tr("Review notes", "ملاحظات المراجعة")}</h2>
   <ul>${notes.warnings.map((w) => `<li>${esc(w)}</li>`).join("") || `<li>—</li>`}</ul>

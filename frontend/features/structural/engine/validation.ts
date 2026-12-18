@@ -1,0 +1,146 @@
+// Independent validation of a design result — what a reviewing engineer checks
+// before signing. It looks only at the RESULT (sizes, bars, loads), recomputes
+// with plain statics and simple capacity formulas, and never calls the code
+// that produced the design. A designer that checks itself is not a check.
+//
+//   pass    the result is consistent
+//   review  unusual — an engineer should look at it
+//   fail    inconsistent or unsafe as reported
+import type { DesignInputs, DesignResult, Layout } from "./types";
+import { CONCRETE_UNIT, DEAD_FACTOR, columnAxial, fyd, shearQmax, stressBlock } from "./codes/ecp203";
+
+export type ValidationStatus = "pass" | "review" | "fail";
+
+export interface ValidationItem {
+  id: string;
+  title: { en: string; ar: string };
+  status: ValidationStatus;
+  /** numbers behind the verdict (language-neutral) */
+  detail: string;
+}
+
+export interface ValidationResult {
+  items: ValidationItem[];
+  counts: Record<ValidationStatus, number>;
+}
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const COVER_TO_STEEL = 43; // mm, beam cover + stirrup + half bar (same as the bar layout drawn)
+
+export function validateDesign(layout: Layout, design: DesignResult, inputs: DesignInputs): ValidationResult {
+  const items: ValidationItem[] = [];
+  const add = (id: string, en: string, ar: string, status: ValidationStatus, detail: string) =>
+    items.push({ id, title: { en, ar }, status, detail });
+  const n = Math.max(1, inputs.floors);
+  const t = design.slabThickness;
+
+  // 1. Gravity load balance: what the slabs carry must arrive at the columns.
+  const slabLoad = design.slabs.reduce((s, p) => s + (p.la / 1000) * (p.lb / 1000) * p.wu, 0);
+  const beamSelf = design.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - t) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0);
+  // walls on beams the design actually has (in a flat slab the others are in the slab load)
+  const built = new Set(design.beams.map((b) => b.id));
+  const wallLoad = layout.beams
+    .filter((b) => b.carriesWall && built.has(b.id))
+    .reduce((s, b) => s + DEAD_FACTOR * (b.wallThickness / 1000) * Math.max(0, inputs.floorHeight / 1000 - 0.5) * (b.length / 1000) * inputs.wallUnitWeight, 0);
+  const colSelf = design.columns.reduce((s, c) => s + DEAD_FACTOR * (c.b / 1000) * (c.t / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT, 0);
+  const expected = slabLoad + beamSelf + wallLoad + colSelf;
+  const delivered = design.columns.reduce((s, c) => s + c.pu, 0) / (1.1 * n); // design adds 10 % and repeats the floor n times
+  const ratio = expected > 0 ? delivered / expected : 0;
+  add(
+    "load-balance",
+    "Gravity load balance (floor loads reach the columns)",
+    "اتزان الأحمال الرأسية (أحمال الدور توصل للأعمدة)",
+    ratio >= 0.85 && ratio <= 1.25 ? "pass" : ratio >= 0.7 && ratio <= 1.5 ? "review" : "fail",
+    `columns ${Math.round(delivered)} kN / floor ${Math.round(expected)} kN = ${pct(ratio)} (expected 85–125%)`,
+  );
+
+  // 2. Beams: capacity of the bars actually given, and shear stress.
+  const k = stressBlock(inputs.fcu), fy = fyd(inputs.fy), qmax = shearQmax(inputs.fcu);
+  const mCap = (as: number, b: number, d: number) => {
+    const a = (as * fy) / (k * b);
+    return a >= d ? 0 : (as * fy * (d - a / 2)) / 1e6;
+  };
+  let beamFail = 0, beamReview = 0, worst = 0;
+  for (const b of design.beams) {
+    const d = b.h - COVER_TO_STEEL;
+    const pos = b.mPos / Math.max(1e-9, mCap(b.bottom.area, b.b, d));
+    const neg = b.mNeg > 0 ? b.mNeg / Math.max(1e-9, mCap(b.top.area, b.b, d)) : 0;
+    const shear = (b.vu * 1000) / (b.b * d) / qmax;
+    const r = Math.max(pos, neg, shear);
+    worst = Math.max(worst, r);
+    // the designer sizes beams to their capacity, so up to 1.00 is normal
+    if (!b.ok || r > 1.05) beamFail++;
+    else if (r > 1.005) beamReview++;
+  }
+  add(
+    "beams-capacity",
+    "Beams: bars and section carry the moments and shear",
+    "الكمرات: الحديد والقطاع شايلين العزوم والقص",
+    beamFail ? "fail" : beamReview ? "review" : "pass",
+    `${design.beams.length} beams, failing ${beamFail}, at the limit ${beamReview}, highest demand/capacity ${worst.toFixed(2)}`,
+  );
+
+  // 3. Columns: axial capacity and steel ratio limits.
+  let colFail = 0, colReview = 0;
+  for (const c of design.columns) {
+    const ac = c.b * c.t, rho = c.bars.area / ac;
+    const cap = columnAxial(inputs.fcu, inputs.fy, ac, c.bars.area); // code value from the library, not the designer
+    if (!c.ok || c.pu > cap * 1.02 || rho > 0.04) colFail++;
+    else if (rho < 0.008 - 1e-6 || rho > 0.03) colReview++;
+  }
+  add(
+    "columns-capacity",
+    "Columns: axial capacity and steel ratio 0.8–4 %",
+    "الأعمدة: الحمل المحوري ونسبة التسليح 0.8–4%",
+    colFail ? "fail" : colReview ? "review" : "pass",
+    `${design.columns.length} columns, failing ${colFail}, unusual steel ratio ${colReview}`,
+  );
+
+  // 4. Slabs: span / thickness and minimum steel.
+  let slabReview = 0, slabFail = 0;
+  for (const s of design.slabs) {
+    if (!s.ok) slabFail++;
+    else if (s.kind !== "ribbed" && s.la / s.thickness > 45) slabReview++;
+  }
+  add(
+    "slabs",
+    "Slabs: designed, span/thickness ≤ 45",
+    "البلاطات: متصممة، والبحر/السمك ≤ 45",
+    slabFail ? "fail" : slabReview ? "review" : "pass",
+    `${design.slabs.length} panels, failing ${slabFail}, slender ${slabReview}, thickness ${t} mm`,
+  );
+
+  // 5. Quantities in the usual range (catches unit and modelling errors).
+  const area = design.slabs.reduce((s, p) => s + (p.la / 1000) * (p.lb / 1000), 0);
+  const cPerM2 = area > 0 ? design.quantities.concrete / area : 0;
+  const kgPerM3 = design.quantities.concrete > 0 ? (design.quantities.steel * 1000) / design.quantities.concrete : 0;
+  // hollow-block slabs use far less concrete than solid ones
+  const cMin = design.system === "hourdi" ? 0.1 : 0.15;
+  const qOk = cPerM2 >= cMin && cPerM2 <= 0.7 && kgPerM3 >= 50 && kgPerM3 <= 260;
+  add(
+    "quantities",
+    "Quantities in the usual range",
+    "الكميات في المدى المعتاد",
+    qOk ? "pass" : "review",
+    `concrete ${cPerM2.toFixed(2)} m³/m² (usual ${cMin}–0.70), steel ${Math.round(kgPerM3)} kg/m³ (usual 50–260)`,
+  );
+
+  // 6. Earthquake: base shear ratio and storey forces adding up.
+  const L = design.lateral;
+  if (L) {
+    const sum = L.storeys.reduce((s, f) => s + f.fx, 0);
+    const ratioW = L.weight > 0 ? L.baseShearSeismic / L.weight : 0;
+    const closes = Math.abs(sum - L.baseShearSeismic) <= Math.max(2, 0.02 * L.baseShearSeismic);
+    add(
+      "seismic",
+      "Earthquake: base shear / weight and storey forces add up",
+      "الزلازل: قص القاعدة / الوزن، ومجموع قوى الأدوار",
+      !closes ? "fail" : ratioW >= 0.02 && ratioW <= 0.3 ? "pass" : "review",
+      `Fb/W = ${pct(ratioW)} (usual 2–30%), Σ storey forces ${Math.round(sum)} vs Fb ${L.baseShearSeismic} kN`,
+    );
+  }
+
+  const counts: Record<ValidationStatus, number> = { pass: 0, review: 0, fail: 0 };
+  for (const it of items) counts[it.status]++;
+  return { items, counts };
+}

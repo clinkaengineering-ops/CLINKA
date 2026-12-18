@@ -222,4 +222,6 @@ export interface DesignResult {
   lateral?: import("./lateral").LateralResult;
   /** every calculation step with the code rule it comes from */
   records?: import("./codes/types").CalcRecord[];
+  /** independent checks of the result (load balance, capacities, ranges) */
+  validation?: import("./validation").ValidationResult;
 }

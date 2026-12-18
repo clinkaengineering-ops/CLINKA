@@ -174,7 +174,15 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResu
   longest = Math.min(longest, 12000);
   const t = Math.max(160, up(longest / 32, 10));
   if (longest > 8000) warnings.push("flat-span-long");
-  const wu = gravityUltimate((t / 1000) * CONCRETE + inputs.floorCover, inputs.liveLoad);
+  // No interior beams: the walls they would have carried stand on the slab.
+  // Spread their weight over the floor as an equivalent partition load (found by
+  // the independent load-balance check: the columns were missing ~20 % of the load).
+  const area = layout.slabs.reduce((s, p) => s + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
+  const wallsOnSlab = layout.beams
+    .filter((bm) => bm.carriesWall && !isPerimeterBeam(layout, bm))
+    .reduce((s, bm) => s + (bm.wallThickness / 1000) * Math.max(0, inputs.floorHeight / 1000 - t / 1000) * (bm.length / 1000) * inputs.wallUnitWeight, 0);
+  const partitions = area > 0 ? wallsOnSlab / area : 0; // kN/m²
+  const wu = gravityUltimate((t / 1000) * CONCRETE + inputs.floorCover + partitions, inputs.liveLoad);
   const d = t - 30;
 
   const strip = (m: number) => slabBars(Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? (0.6 / inputs.fy) * 1000 * d * 3, (0.6 / inputs.fy) * 1000 * d));
