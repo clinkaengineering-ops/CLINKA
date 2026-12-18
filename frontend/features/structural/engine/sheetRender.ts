@@ -1,0 +1,132 @@
+// Renders the drawing set: SVG (preview and PDF printing, Arabic or English)
+// and an AutoCAD DXF with every sheet side by side at true size.
+import type { DrawingSheet, Item, Layer } from "./drawings";
+import { PAPER } from "./drawings";
+import type { Pt } from "./types";
+
+const COLOR: Record<Layer, string> = {
+  FRAME: "#0f172a", TITLE: "#0f172a", GRID: "#c97a51", DIM: "#475569", COLUMN: "#0f3d50", BEAM: "#196481",
+  "SLAB-BOT": "#196481", "SLAB-TOP": "#c2410c", FOOTING: "#0f3d50", PC: "#64748b", STEEL: "#b91c1c",
+  TABLE: "#0f172a", TEXT: "#0f172a", ARCH: "#94a3b8",
+};
+const WIDTH: Partial<Record<Layer, number>> = { FRAME: 0.6, FOOTING: 0.35, BEAM: 0.25, "SLAB-BOT": 0.35, "SLAB-TOP": 0.45, STEEL: 0.35 };
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** One sheet as a standalone SVG string (paper millimetres). */
+export function sheetSvg(sheet: DrawingSheet, lang: "ar" | "en"): string {
+  const H = PAPER.h;
+  const Y = (y: number) => (H - y).toFixed(2);
+  const parts: string[] = [];
+  for (const it of sheet.items) {
+    const stroke = COLOR[it.layer];
+    const sw = WIDTH[it.layer] ?? 0.18;
+    switch (it.k) {
+      case "line":
+        parts.push(`<line x1="${it.a.x.toFixed(2)}" y1="${Y(it.a.y)}" x2="${it.b.x.toFixed(2)}" y2="${Y(it.b.y)}" stroke="${stroke}" stroke-width="${sw}"${it.dash ? ' stroke-dasharray="3 1.2"' : ""}/>`);
+        break;
+      case "rect":
+        parts.push(`<rect x="${it.x.toFixed(2)}" y="${Y(it.y + it.h)}" width="${it.w.toFixed(2)}" height="${it.h.toFixed(2)}" fill="${it.fill ? stroke : "none"}" stroke="${stroke}" stroke-width="${sw}"${it.dash ? ' stroke-dasharray="2 1"' : ""}/>`);
+        break;
+      case "circle":
+        parts.push(`<circle cx="${it.c.x.toFixed(2)}" cy="${Y(it.c.y)}" r="${it.r.toFixed(2)}" fill="${it.fill ? stroke : "white"}" stroke="${stroke}" stroke-width="${sw}"/>`);
+        break;
+      case "text": {
+        const ar = lang === "ar" && it.ar !== undefined && /[؀-ۿ]/.test(it.ar);
+        const s = lang === "ar" && it.ar !== undefined ? it.ar : it.en;
+        const align = it.align ?? "c";
+        const anchor = align === "c" ? "middle" : (align === "l") !== ar ? "start" : "end";
+        const rot = it.rot ? ` transform="rotate(${-it.rot} ${it.at.x.toFixed(2)} ${Y(it.at.y)})"` : "";
+        parts.push(
+          `<text x="${it.at.x.toFixed(2)}" y="${Y(it.at.y)}" font-size="${it.h}" fill="${stroke}" text-anchor="${anchor}"${ar ? ' direction="rtl"' : ""}${it.bold ? ' font-weight="700"' : ""}${rot}>${esc(s)}</text>`,
+        );
+        break;
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PAPER.w} ${PAPER.h}" width="${PAPER.w}mm" height="${PAPER.h}mm" font-family="'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, Arial, sans-serif" style="background:#fff">${parts.join("")}</svg>`;
+}
+
+/** Printable HTML: one A1 page per sheet; the browser's "Save as PDF" makes the PDF. */
+export function printableHtml(sheets: DrawingSheet[], lang: "ar" | "en", title: string): string {
+  return `<!doctype html><html lang="${lang}" dir="${lang === "ar" ? "rtl" : "ltr"}"><head><meta charset="utf-8"><title>${esc(title)}</title>
+<style>@page{size:841mm 594mm;margin:0}html,body{margin:0;background:#e2e8f0}.page{width:841mm;height:594mm;page-break-after:always;break-after:page;background:#fff;margin:0 auto}.page svg{display:block;width:841mm;height:594mm}@media screen{.page{margin:16px auto;box-shadow:0 2px 12px rgba(0,0,0,.15);zoom:.35}}</style>
+</head><body>${sheets.map((s) => `<div class="page">${sheetSvg(s, lang)}</div>`).join("")}<script>window.onload=function(){setTimeout(function(){window.print()},400)}</script></body></html>`;
+}
+
+// ---------------------------------------------------------------- DXF
+
+const LAYERS: [Layer, number][] = [
+  ["FRAME", 7], ["TITLE", 7], ["GRID", 30], ["DIM", 8], ["COLUMN", 5], ["BEAM", 4], ["SLAB-BOT", 4],
+  ["SLAB-TOP", 1], ["FOOTING", 5], ["PC", 8], ["STEEL", 1], ["TABLE", 7], ["TEXT", 7], ["ARCH", 9],
+];
+
+/** CAD fonts are Latin: write the English text with AutoCAD codes. */
+const cadText = (s: string) =>
+  s.replace(/Φ/g, "%%c").replace(/[×✕]/g, "x").replace(/[–—]/g, "-").replace(/≤/g, "<=").replace(/≥/g, ">=")
+    .replace(/∥/g, "//").replace(/²/g, "2").replace(/³/g, "3").replace(/[^\x20-\x7E]/g, "");
+
+export function drawingSetDxf(sheets: DrawingSheet[]): string {
+  const out: string[] = [];
+  let ox = 0;
+  for (const sheet of sheets) {
+    const k = sheet.scale; // paper mm → real mm
+    const P = (p: Pt) => ({ x: ox + p.x * k, y: p.y * k });
+    const line = (a: Pt, b: Pt, layer: Layer, dash?: boolean) => {
+      const A = P(a), B = P(b);
+      if (!dash) {
+        out.push(`0\nLINE\n8\n${layer}\n10\n${A.x.toFixed(1)}\n20\n${A.y.toFixed(1)}\n30\n0\n11\n${B.x.toFixed(1)}\n21\n${B.y.toFixed(1)}\n31\n0`);
+        return;
+      }
+      // dashes drawn as real segments so every CAD shows them the same
+      const len = Math.hypot(B.x - A.x, B.y - A.y);
+      const on = 3 * k, off = 1.2 * k;
+      for (let s = 0; s < len; s += on + off) {
+        const e = Math.min(len, s + on);
+        const f = (u: number) => ({ x: A.x + ((B.x - A.x) * u) / len, y: A.y + ((B.y - A.y) * u) / len });
+        const p = f(s), q = f(e);
+        out.push(`0\nLINE\n8\n${layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0\n11\n${q.x.toFixed(1)}\n21\n${q.y.toFixed(1)}\n31\n0`);
+      }
+    };
+    for (const it of sheet.items as Item[]) {
+      switch (it.k) {
+        case "line":
+          line(it.a, it.b, it.layer, it.dash);
+          break;
+        case "rect": {
+          const c = [{ x: it.x, y: it.y }, { x: it.x + it.w, y: it.y }, { x: it.x + it.w, y: it.y + it.h }, { x: it.x, y: it.y + it.h }];
+          for (let i = 0; i < 4; i++) line(c[i], c[(i + 1) % 4], it.layer, it.dash);
+          if (it.fill) {
+            const [a, b, , d] = c.map(P);
+            const cc = P(c[2]);
+            out.push(`0\nSOLID\n8\n${it.layer}\n10\n${a.x.toFixed(1)}\n20\n${a.y.toFixed(1)}\n30\n0\n11\n${b.x.toFixed(1)}\n21\n${b.y.toFixed(1)}\n31\n0\n12\n${d.x.toFixed(1)}\n22\n${d.y.toFixed(1)}\n32\n0\n13\n${cc.x.toFixed(1)}\n23\n${cc.y.toFixed(1)}\n33\n0`);
+          }
+          break;
+        }
+        case "circle": {
+          const c = P(it.c);
+          out.push(`0\nCIRCLE\n8\n${it.layer}\n10\n${c.x.toFixed(1)}\n20\n${c.y.toFixed(1)}\n30\n0\n40\n${(it.r * k).toFixed(1)}`);
+          break;
+        }
+        case "text": {
+          const s = cadText(it.en);
+          if (!s.trim()) break;
+          const p = P(it.at);
+          const h72 = it.align === "l" ? 0 : it.align === "r" ? 2 : 1;
+          const second = h72 ? `\n72\n${h72}\n11\n${p.x.toFixed(1)}\n21\n${p.y.toFixed(1)}\n31\n0` : "";
+          out.push(`0\nTEXT\n8\n${it.layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0\n40\n${(it.h * k * 0.8).toFixed(1)}\n1\n${s}\n50\n${it.rot ?? 0}${second}`);
+          break;
+        }
+      }
+    }
+    ox += (PAPER.w + 60) * k;
+  }
+  const layerTable = LAYERS.map(([n, c]) => `0\nLAYER\n2\n${n}\n70\n0\n62\n${c}\n6\nCONTINUOUS`).join("\n");
+  return [
+    "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC",
+    `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n${LAYERS.length}\n${layerTable}\n0\nENDTAB\n0\nENDSEC`,
+    "0\nSECTION\n2\nENTITIES",
+    ...out,
+    "0\nENDSEC\n0\nEOF\n",
+  ].join("\n");
+}

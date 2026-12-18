@@ -4,7 +4,8 @@ import { detectDoors, detectWalls } from "./walls";
 import { chooseLines, proposeLayout } from "./layout";
 import { DEFAULT_INPUTS, beamBars, designStructure, flexureSteel, slabBars } from "./design";
 import { sampleVillaDxf } from "./sampleVilla";
-import { exportStructuralDxf } from "./dxfExport";
+import { buildDrawingSet, lapDiameters } from "./drawings";
+import { drawingSetDxf, sheetSvg } from "./sheetRender";
 import { schedulesCsv } from "./schedules";
 
 const inputs = { ...DEFAULT_INPUTS, buildingType: "villa" as const, floors: 3 };
@@ -134,18 +135,65 @@ describe("sample villa end-to-end", () => {
   });
 });
 
-describe("dxf export", () => {
-  it("writes a CAD file that our own reader can open again", () => {
-    const d = parseDxf(sampleVillaDxf());
-    const walls = detectWalls(d);
-    const layout = proposeLayout(walls, detectDoors(d), inputs);
-    const r = designStructure(layout, inputs);
-    const out = exportStructuralDxf(d, walls, layout, r, "TEST");
-    expect(out).toContain("S-COLUMNS");
-    expect(out).toContain("COLUMNS SCHEDULE");
-    expect(out).toContain("%%c"); // diameter symbol
-    const back = parseDxf(out);
-    expect(back.layers).toEqual(expect.arrayContaining(["S-GRID", "S-BEAMS", "ARCH-REF"]));
+describe("final drawing set", () => {
+  const d = parseDxf(sampleVillaDxf());
+  const walls = detectWalls(d);
+  const layout = proposeLayout(walls, detectDoors(d), inputs);
+  const r = designStructure(layout, inputs);
+  const set = buildDrawingSet(layout, r, walls, inputs, { project: "فيلا", date: "2026-12-18" });
+
+  it("has the sheets of an Egyptian structural set", () => {
+    const titles = set.sheets.map((s) => s.title.en);
+    expect(titles[0]).toMatch(/AXES & COLUMNS/);
+    expect(titles[1]).toMatch(/FOUNDATION/);
+    expect(titles[2]).toMatch(/SLAB/);
+    expect(titles.some((x) => /BEAMS DETAILS/.test(x))).toBe(true);
+    expect(titles[titles.length - 1]).toMatch(/NOTES/);
+    expect(set.sheets.map((s) => s.no)).toEqual(set.sheets.map((_, i) => `S-${String(i + 1).padStart(2, "0")}`));
+  });
+
+  it("designs a footing under every column", () => {
+    expect(set.footings).toHaveLength(r.columns.length);
+    expect(set.raft).toBeNull();
+    for (const f of set.footings) {
+      expect(f.L).toBeGreaterThanOrEqual(1000);
+      expect(f.h).toBeGreaterThanOrEqual(500);
+      // working load over the footing stays within the soil's allowable pressure
+      expect((1.1 * f.pWork) / ((f.L / 1000) * (f.B / 1000))).toBeLessThanOrEqual(inputs.soilBearing + 1);
+    }
+    expect(new Set(set.footings.map((f) => f.type)).size).toBeLessThanOrEqual(5);
+  });
+
+  it("renders Arabic SVG and an AutoCAD file our reader opens again", () => {
+    const svg = sheetSvg(set.sheets[0], "ar");
+    expect(svg).toContain("لوحة المحاور");
+    expect(svg).toContain('direction="rtl"');
+    const dxf = drawingSetDxf(set.sheets);
+    expect(dxf).toContain("COLUMNS SCHEDULE");
+    expect(dxf).toContain("%%c"); // diameter symbol
+    expect(dxf).not.toMatch(/[؀-ۿ]/); // CAD text stays Latin
+    const back = parseDxf(dxf);
+    expect(back.layers).toEqual(expect.arrayContaining(["GRID", "COLUMN", "SLAB-BOT", "FOOTING"]));
+  });
+
+  it("asks for a raft when footings would run into each other", () => {
+    const heavy = { ...inputs, floors: 20, soilBearing: 60 };
+    const r2 = designStructure(layout, heavy);
+    const s2 = buildDrawingSet(layout, r2, walls, heavy, { project: "x", date: "-" });
+    expect(s2.warnings).toContain("raft-recommended");
+    expect(s2.raft?.h).toBeGreaterThanOrEqual(600);
+  });
+
+  it("steps column sections down the building", () => {
+    const tall = { ...inputs, floors: 12, floorsPerGroup: 4 };
+    const r3 = designStructure(layout, tall);
+    const s3 = buildDrawingSet(layout, r3, walls, tall, { project: "x", date: "-" });
+    for (const row of s3.levels) {
+      expect(row.levels).toHaveLength(3);
+      const areas = row.levels.map((l) => l.b * l.t);
+      expect(areas[0]).toBeGreaterThanOrEqual(areas[2]);
+    }
+    expect(lapDiameters(inputs)).toBe(65); // matches Egyptian practice (fcu 25, fy 360)
   });
 });
 

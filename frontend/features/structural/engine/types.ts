@@ -59,6 +59,8 @@ export interface DesignInputs {
   cover: number; // mm, clear cover to slab bars
   maxSpan: number; // mm, preferred max distance between columns
   minSpan: number; // mm
+  soilBearing: number; // kN/m², allowable (net) soil pressure
+  floorsPerGroup: number; // column sections change every N floors
 }
 
 export interface GridLine {

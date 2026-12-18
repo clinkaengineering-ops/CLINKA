@@ -34,6 +34,8 @@ export const DEFAULT_INPUTS: DesignInputs = {
   cover: 20,
   maxSpan: 5500,
   minSpan: 2500,
+  soilBearing: 150,
+  floorsPerGroup: 4,
 };
 
 /** Typical live loads (kN/m²) and spans per building type. */
@@ -369,19 +371,49 @@ export function designColumns(
   });
 }
 
-/** Gives identical sections the same type name (C1, C2…; B1, B2…). */
-function groupTypes<T extends { type: string }>(items: T[], key: (i: T) => string, prefix: string, order: (a: T, b: T) => number) {
-  const sorted = [...items].sort(order);
-  const names = new Map<string, string>();
-  for (const it of sorted) {
-    const k = key(it);
-    if (!names.has(k)) names.set(k, `${prefix}${names.size + 1}`);
-    it.type = names.get(k)!;
+/**
+ * Groups beams into at most `maxTypes` types: same section first, then the
+ * merges that add the least concrete. A type takes the biggest section and
+ * the most steel of its members, so no beam gets less than it needs.
+ */
+export function standardizeBeams(beams: BeamDesign[], maxTypes = 12) {
+  type G = { b: number; h: number; members: BeamDesign[] };
+  let groups: G[] = [];
+  for (const bm of beams) {
+    const g = groups.find((x) => x.b === bm.b && x.h === bm.h);
+    if (g) g.members.push(bm);
+    else groups.push({ b: bm.b, h: bm.h, members: [bm] });
   }
+  const len = (g: G) => g.members.reduce((s, m) => s + m.length, 0);
+  while (groups.length > maxTypes) {
+    let best: [number, number, number] | null = null;
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = 0; j < groups.length; j++) {
+        if (i === j) continue;
+        const b = Math.max(groups[i].b, groups[j].b), h = Math.max(groups[i].h, groups[j].h);
+        const cost = len(groups[i]) * (b * h - groups[i].b * groups[i].h) + len(groups[j]) * (b * h - groups[j].b * groups[j].h);
+        if (!best || cost < best[2]) best = [i, j, cost];
+      }
+    }
+    if (!best) break;
+    const [i, j] = best;
+    const merged: G = { b: Math.max(groups[i].b, groups[j].b), h: Math.max(groups[i].h, groups[j].h), members: [...groups[i].members, ...groups[j].members] };
+    groups = groups.filter((_, k) => k !== i && k !== j);
+    groups.push(merged);
+  }
+  groups.sort((p, q) => q.b * q.h - p.b * p.h);
+  const stirrupsPerM = (s: string) => Number(/^(\d+)/.exec(s)?.[1] ?? 0);
+  groups.forEach((g, k) => {
+    const bottom = beamBars(Math.max(...g.members.map((m) => m.bottom.area)), g.b);
+    const top = beamBars(Math.max(...g.members.map((m) => m.top.area)), g.b);
+    const stirrups = g.members.reduce((a, m) => (stirrupsPerM(m.stirrups) > stirrupsPerM(a) ? m.stirrups : a), g.members[0].stirrups);
+    const ok = g.members.every((m) => m.ok);
+    for (const m of g.members) Object.assign(m, { type: `B${k + 1}`, b: g.b, h: g.h, bottom, top, stirrups, ok });
+  });
 }
 
 /** Column bars for a section: ≥ required steel and ≥ 0.8 % of the concrete. */
-function columnBars(asReq: number, b: number, t: number): BarSet {
+export function columnBars(asReq: number, b: number, t: number): BarSet {
   const as = Math.max(asReq, 0.008 * b * t);
   for (const dia of [16, 18, 20, 22, 25]) {
     let n = Math.max(t >= 500 ? 6 : 4, Math.ceil(as / area(dia)));
@@ -456,7 +488,7 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   const columns = designColumns(layout, beams, t, inputs);
 
   standardizeColumns(columns);
-  groupTypes(beams, (b) => `${b.b}x${b.h}|${b.bottom.label}|${b.top.label}|${b.stirrups}`, "B", (a, b) => b.mPos - a.mPos);
+  standardizeBeams(beams);
 
   // Quantities for one typical floor.
   let concrete = 0;

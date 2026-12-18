@@ -11,7 +11,8 @@ import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
 import { findArchColumns, type ArchColumn } from "../engine/archColumns";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
-import { exportStructuralDxf } from "../engine/dxfExport";
+import { buildDrawingSet } from "../engine/drawings";
+import { DrawingSheets } from "./DrawingSheets";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
 import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, ParsedDrawing, Wall } from "../engine/types";
@@ -62,6 +63,8 @@ export function StructuralAssistantPage() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [raw, setRaw] = useState<RawFile | null>(null);
   const [useArch, setUseArch] = useState(true);
+  const [project, setProject] = useState("");
+  const [engineer, setEngineer] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -151,6 +154,15 @@ export function StructuralAssistantPage() {
   }, [loaded, auto, edits, inputs, baseOpts]);
   const design = useMemo(() => (layout && layout.slabs.length ? designStructure(layout, inputs) : null), [layout, inputs]);
   const isEdited = !!(edits.gridX || edits.gridY || Object.keys(edits.columns).length);
+  // The final sheets follow every edit of columns and axes.
+  const drawingSet = useMemo(() => {
+    if (!loaded || !layout || !design || !layout.columns.length) return null;
+    return buildDrawingSet(layout, design, loaded.walls, inputs, {
+      project: project.trim() || loaded.sheetTitle || loaded.name.replace(/\.[^.]+$/, ""),
+      engineer: engineer.trim() || undefined,
+      date: new Date().toISOString().slice(0, 10),
+    });
+  }, [loaded, layout, design, inputs, project, engineer]);
 
   const run = () => {
     if (!loaded) return;
@@ -183,14 +195,14 @@ export function StructuralAssistantPage() {
     if (!layout || !design) return [];
     // one line per kind of note, listing every place it applies to
     const byKind = new Map<string, string[]>();
-    for (const w of [...layout.warnings, ...design.warnings]) {
+    for (const w of [...layout.warnings, ...design.warnings, ...(drawingSet?.warnings ?? [])]) {
       const [k, id] = w.split(":");
       const ids = byKind.get(k) ?? [];
       if (id) ids.push(id);
       byKind.set(k, ids);
     }
     return [...byKind].map(([k, ids]) => t(`st.warn.${k}`, { id: ids.join("، ") }));
-  }, [layout, design, t]);
+  }, [layout, design, drawingSet, t]);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
   const set = <K extends keyof DesignInputs>(k: K, v: DesignInputs[K]) => setInputs((s) => ({ ...s, [k]: v }));
@@ -415,6 +427,10 @@ export function StructuralAssistantPage() {
             <SelectField label={t("st.in.fy")} value={inputs.fy} options={[240, 360, 400]} onChange={(v) => set("fy", v)} />
             <NumField label={t("st.in.wall")} value={inputs.wallUnitWeight} step={1} min={8} max={22} onChange={(v) => set("wallUnitWeight", v)} />
             <NumField label={t("st.in.maxSpan")} value={inputs.maxSpan / 1000} step={0.25} min={3} max={12} onChange={(v) => set("maxSpan", v * 1000)} />
+            <NumField label={t("st.in.soil")} value={inputs.soilBearing} step={10} min={50} max={600} onChange={(v) => set("soilBearing", v)} />
+            <NumField label={t("st.in.group")} value={inputs.floorsPerGroup} step={1} min={1} max={20} onChange={(v) => set("floorsPerGroup", Math.round(v))} />
+            <TextField label={t("st.in.project")} value={project} onChange={setProject} placeholder={loaded.sheetTitle || baseName} />
+            <TextField label={t("st.in.engineer")} value={engineer} onChange={setEngineer} />
           </div>
 
           <div className="mt-6 flex flex-wrap justify-between gap-2">
@@ -477,18 +493,6 @@ export function StructuralAssistantPage() {
                 >
                   {t("st.dl.csv")}
                 </Button>
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    download(
-                      `${baseName}-structural.dxf`,
-                      exportStructuralDxf(loaded.drawing, loaded.walls, layout, design, `CLINKA - ${baseName}`),
-                      "application/dxf",
-                    )
-                  }
-                >
-                  {t("st.dl.dxf")}
-                </Button>
               </div>
             </div>
             <div className="h-[62vh] min-h-[420px]">
@@ -522,6 +526,8 @@ export function StructuralAssistantPage() {
               </span>
             </div>
           </Card>
+
+          {drawingSet && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} />}
 
           {warnings.length > 0 && (
             <Card className="p-5">
@@ -702,5 +708,22 @@ function SheetThumb({ drawing, sheet }: { drawing: ParsedDrawing; sheet: Sheet }
     <svg viewBox={`0 0 ${w} ${h}`} className="h-40 w-full bg-white dark:bg-slate-950" preserveAspectRatio="xMidYMid meet" aria-hidden>
       <path d={d} fill="none" strokeWidth={Math.max(w, h) / 900} className="stroke-slate-600 dark:stroke-slate-300" />
     </svg>
+  );
+}
+
+function TextField({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
+  return (
+    <label className="block sm:col-span-2">
+      <span className="mb-1 block text-sm text-slate-600 dark:text-slate-300">{label}</span>
+      <input
+        type="text"
+        dir="auto"
+        value={value}
+        placeholder={placeholder}
+        maxLength={80}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-brand-teal dark:border-slate-700 dark:bg-slate-900"
+      />
+    </label>
   );
 }

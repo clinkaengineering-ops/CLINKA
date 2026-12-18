@@ -1883,5 +1883,17 @@
   "st.sheet.untitled": "Sheet {n}",
   "st.sheet.plan": "Plan",
   "st.in.archCols": "Start from the architect's columns ({n} columns)",
-  "st.in.archColsHint": "We found columns drawn in the plan, so we keep their positions and use their sizes as the minimum instead of proposing new places."
+  "st.in.archColsHint": "We found columns drawn in the plan, so we keep their positions and use their sizes as the minimum instead of proposing new places.",
+  "st.in.soil": "Allowable soil pressure (kN/m²)",
+  "st.in.group": "Change column sections every (floors)",
+  "st.in.project": "Project name (shown on the sheets)",
+  "st.in.engineer": "Structural engineer's name (optional)",
+  "st.sheets.title": "Final structural drawings",
+  "st.sheets.subtitle": "{n} A1 sheets: axes & columns, foundations, slab reinforcement, beam details and general notes. They update with every edit.",
+  "st.sheets.pdf": "Print / save PDF",
+  "st.sheets.dxf": "Download drawings (AutoCAD DXF)",
+  "st.sheets.dxfNote": "The AutoCAD file uses English text because CAD fonts do not show Arabic properly; the PDF is in Arabic. To save a PDF, choose \"Save as PDF\" in the print window.",
+  "st.sheets.popup": "The browser blocked the print window. Allow pop-ups for this site and try again.",
+  "st.warn.raft-recommended": "Isolated footings would overlap under these loads, so a raft is proposed (see the foundation sheet)",
+  "st.warn.footings-overlap": "Overlapping footings at columns: {id} — use combined footings"
 }

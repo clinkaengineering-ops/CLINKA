@@ -1,0 +1,523 @@
+// The final structural drawing set, Egyptian office style: A1 sheets with a
+// frame and title block — axes & columns (+ column schedule by floors),
+// foundations (+ footing schedule), slab reinforcement, beam details
+// (+ beam schedule), general notes. Everything is built in paper millimetres
+// once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
+import type { DesignInputs, DesignResult, Layout, Pt, Wall } from "./types";
+import { columnOrientation, columnRect } from "./orientation";
+import { columnLevels, floorRange, type ColumnTypeLevels } from "./levels";
+import { designFootings, designRaft, PC_PROJECTION, PC_THICKNESS, type FootingDesign, type RaftDesign } from "./footings";
+import { beamSchedule } from "./schedules";
+
+export type Layer =
+  | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
+  | "FOOTING" | "PC" | "STEEL" | "TABLE" | "TEXT" | "ARCH";
+
+export type Item =
+  | { k: "line"; a: Pt; b: Pt; layer: Layer; dash?: boolean; w?: number }
+  | { k: "rect"; x: number; y: number; w: number; h: number; layer: Layer; fill?: boolean; dash?: boolean }
+  | { k: "circle"; c: Pt; r: number; layer: Layer; fill?: boolean }
+  | { k: "text"; at: Pt; h: number; en: string; ar?: string; layer: Layer; align?: "l" | "c" | "r"; rot?: number; bold?: boolean };
+
+export interface DrawingSheet {
+  no: string; // S-01…
+  title: { en: string; ar: string };
+  /** 1:scale of the plan on this sheet (details note their own scale) */
+  scale: number;
+  items: Item[];
+}
+
+export interface SheetMeta {
+  project: string;
+  engineer?: string;
+  date: string;
+}
+
+export const PAPER = { w: 841, h: 594 }; // A1 landscape, mm
+const FRAME = { x0: 20, y0: 10, x1: 831, y1: 584 };
+const TB_W = 120; // title block width
+const AREA = { x0: FRAME.x0 + 6, y0: FRAME.y0 + 6, x1: FRAME.x1 - TB_W - 6, y1: FRAME.y1 - 6 };
+const SCALES = [50, 75, 100, 125, 150, 200, 250, 300, 400, 500];
+
+/** ECP 203 development / lap length in bar diameters for deformed bars. */
+export function lapDiameters(inputs: DesignInputs): number {
+  const fbu = 0.3 * Math.sqrt(inputs.fcu / 1.5);
+  return Math.ceil(((inputs.fy / 1.15) / (4 * fbu)) / 5) * 5;
+}
+
+// ---------------------------------------------------------------- helpers
+
+class Pen {
+  items: Item[] = [];
+  line(a: Pt, b: Pt, layer: Layer, dash = false) { this.items.push({ k: "line", a, b, layer, dash }); }
+  rect(x: number, y: number, w: number, h: number, layer: Layer, o: { fill?: boolean; dash?: boolean } = {}) {
+    this.items.push({ k: "rect", x, y, w, h, layer, ...o });
+  }
+  circle(c: Pt, r: number, layer: Layer, fill = false) { this.items.push({ k: "circle", c, r, layer, fill }); }
+  text(at: Pt, h: number, en: string, ar: string | undefined, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean } = {}) {
+    this.items.push({ k: "text", at, h, en, ar, layer, align: o.align ?? "c", rot: o.rot, bold: o.bold });
+  }
+  /** Table with a header row; returns its height. Cells are {en, ar?}. */
+  table(x: number, yTop: number, cols: number[], head: { en: string; ar: string }[], rows: (string | { en: string; ar: string })[][], title?: { en: string; ar: string }) {
+    let y = yTop;
+    const W = cols.reduce((a, b) => a + b, 0);
+    if (title) {
+      this.text({ x: x + W / 2, y: y - 5 }, 4, title.en, title.ar, "TABLE", { bold: true });
+      y -= 9;
+    }
+    const rh = 7;
+    const all = [head.map((h) => h), ...rows.map((r) => r.map((c) => (typeof c === "string" ? { en: c, ar: c } : c)))];
+    this.rect(x, y - rh * all.length, W, rh * all.length, "TABLE");
+    all.forEach((row, ri) => {
+      const ry = y - rh * (ri + 1);
+      if (ri > 0) this.line({ x, y: ry + rh }, { x: x + W, y: ry + rh }, "TABLE");
+      let cx = x;
+      row.forEach((cell, ci) => {
+        if (ci > 0 && ri === 0) this.line({ x: cx, y: y }, { x: cx, y: y - rh * all.length }, "TABLE");
+        this.text({ x: cx + cols[ci] / 2, y: ry + rh / 2 - 1.2 }, ri === 0 ? 2.6 : 2.5, cell.en, cell.ar, "TABLE", { bold: ri === 0 || ci === 0 });
+        cx += cols[ci];
+      });
+    });
+    return yTop - (y - rh * all.length) + 4;
+  }
+}
+
+function frame(pen: Pen, meta: SheetMeta, no: string, title: { en: string; ar: string }, scaleNote: string) {
+  pen.rect(0, 0, PAPER.w, PAPER.h, "FRAME");
+  pen.rect(FRAME.x0, FRAME.y0, FRAME.x1 - FRAME.x0, FRAME.y1 - FRAME.y0, "FRAME");
+  const x0 = FRAME.x1 - TB_W, x1 = FRAME.x1, cx = (x0 + x1) / 2;
+  pen.line({ x: x0, y: FRAME.y0 }, { x: x0, y: FRAME.y1 }, "FRAME");
+  let y = FRAME.y1;
+  const row = (h: number, draw: (top: number, bottom: number) => void) => {
+    draw(y, y - h);
+    y -= h;
+    pen.line({ x: x0, y }, { x: x1, y }, "TITLE");
+  };
+  row(34, (top) => {
+    pen.text({ x: cx, y: top - 15 }, 11, "CLINKA", "CLINKA", "TITLE", { bold: true });
+    pen.text({ x: cx, y: top - 26 }, 3.2, "Engineering platform — clinkaeng.com", "منصة كلينكا الهندسية — clinkaeng.com", "TITLE");
+  });
+  row(26, (top) => {
+    pen.text({ x: cx, y: top - 7 }, 3, "PROJECT", "المشروع", "TITLE");
+    pen.text({ x: cx, y: top - 17 }, 4.5, meta.project, meta.project, "TITLE", { bold: true });
+  });
+  row(30, (top) => {
+    pen.text({ x: cx, y: top - 7 }, 3, "DRAWING", "اللوحة", "TITLE");
+    pen.text({ x: cx, y: top - 18 }, 5, title.en, title.ar, "TITLE", { bold: true });
+  });
+  const cell2 = (lab: { en: string; ar: string }, val: string) =>
+    row(16, (top) => {
+      pen.text({ x: cx, y: top - 6 }, 2.8, lab.en, lab.ar, "TITLE");
+      pen.text({ x: cx, y: top - 13 }, 4, val, val, "TITLE", { bold: true });
+    });
+  cell2({ en: "SCALE", ar: "مقياس الرسم" }, scaleNote);
+  cell2({ en: "DATE", ar: "التاريخ" }, meta.date);
+  cell2({ en: "SHEET No.", ar: "رقم اللوحة" }, no);
+  row(26, (top) => {
+    pen.text({ x: cx, y: top - 7 }, 3, "STRUCTURAL ENGINEER", "المهندس الإنشائي", "TITLE");
+    pen.text({ x: cx, y: top - 17 }, 4, meta.engineer || "....................", meta.engineer || "....................", "TITLE");
+  });
+  row(30, (top) => {
+    pen.text({ x: cx, y: top - 7 }, 3, "SIGNATURE / STAMP", "التوقيع / الختم", "TITLE");
+  });
+  // disclaimer fills the rest
+  const lines = [
+    { en: "PRELIMINARY DESIGN GENERATED BY", ar: "تصميم مبدئي تم إعداده بواسطة" },
+    { en: "CLINKA STRUCTURAL ASSISTANT.", ar: "المساعد الإنشائي في منصة كلينكا." },
+    { en: "TO BE REVIEWED, COMPLETED (SEISMIC,", ar: "يجب مراجعته واستكماله (الزلازل والرياح)" },
+    { en: "WIND) AND STAMPED BY A LICENSED", ar: "واعتماده وختمه من مهندس إنشائي" },
+    { en: "STRUCTURAL ENGINEER BEFORE USE.", ar: "مرخّص قبل التنفيذ." },
+  ];
+  lines.forEach((l, i) => pen.text({ x: cx, y: y - 10 - i * 6 }, 2.8, l.en, l.ar, "TITLE"));
+}
+
+/** Chooses the plan scale and returns a real-mm → paper-mm mapping. */
+function planMapping(layout: Layout, area: { x0: number; y0: number; x1: number; y1: number }) {
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const minX = xs[0], maxX = xs[xs.length - 1], minY = ys[0], maxY = ys[ys.length - 1];
+  const W = maxX - minX, H = maxY - minY;
+  const aw = area.x1 - area.x0 - 40, ah = area.y1 - area.y0 - 40; // room for bubbles & dims
+  const scale = SCALES.find((s) => W / s <= aw && H / s <= ah) ?? SCALES[SCALES.length - 1];
+  const ox = area.x0 + 30 + (aw - W / scale) / 2;
+  const oy = area.y0 + 12 + (ah - H / scale) / 2;
+  const P = (p: Pt): Pt => ({ x: ox + (p.x - minX) / scale, y: oy + (p.y - minY) / scale });
+  return { P, scale, minX, maxX, minY, maxY };
+}
+
+function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
+  const xs = layout.grid.x, ys = layout.grid.y;
+  const top = m.P({ x: m.minX, y: m.maxY }).y, bottom = m.P({ x: m.minX, y: m.minY }).y;
+  const left = m.P({ x: m.minX, y: m.minY }).x, right = m.P({ x: m.maxX, y: m.minY }).x;
+  const ext = 10, r = 3.2;
+  // stagger close bubbles into rows
+  const rowsOf = (pos: number[]) => {
+    const rows: number[] = [];
+    pos.forEach((p, k) => {
+      let rr = 0;
+      while (pos.some((q, j) => j < k && rows[j] === rr && Math.abs(q - p) < 2.2 * r)) rr++;
+      rows.push(rr);
+    });
+    return rows;
+  };
+  const px = xs.map((g) => m.P({ x: g.pos, y: m.minY }).x);
+  const py = ys.map((g) => m.P({ x: m.minX, y: g.pos }).y);
+  const rx = rowsOf(px), ry = rowsOf(py);
+  xs.forEach((g, i) => {
+    const x = px[i], by = top + ext + r + rx[i] * 2.4 * r;
+    pen.line({ x, y: bottom - 4 }, { x, y: by - r }, "GRID", true);
+    pen.circle({ x, y: by }, r, "GRID");
+    pen.text({ x, y: by - 1.3 }, 3, g.id, g.id, "GRID", { bold: true });
+  });
+  ys.forEach((g, j) => {
+    const y = py[j], bx = left - ext - r - ry[j] * 2.4 * r;
+    pen.line({ x: right + 4, y }, { x: bx + r, y }, "GRID", true);
+    pen.circle({ x: bx, y }, r, "GRID");
+    pen.text({ x: bx, y: y - 1.3 }, 3, g.id, g.id, "GRID", { bold: true });
+  });
+  // chain dimensions (m) below the plan and on the right
+  const dy = bottom - 8;
+  pen.line({ x: px[0], y: dy }, { x: px[px.length - 1], y: dy }, "DIM");
+  px.forEach((x, i) => {
+    pen.line({ x, y: dy - 1.2 }, { x, y: dy + 1.2 }, "DIM");
+    if (i > 0) pen.text({ x: (px[i - 1] + x) / 2, y: dy + 1 }, 2, ((xs[i].pos - xs[i - 1].pos) / 1000).toFixed(2), undefined, "DIM");
+  });
+  pen.text({ x: (px[0] + px[px.length - 1]) / 2, y: dy - 5 }, 2.5, `${((m.maxX - m.minX) / 1000).toFixed(2)} m`, undefined, "DIM", { bold: true });
+  const dx = right + 8;
+  pen.line({ x: dx, y: py[0] }, { x: dx, y: py[py.length - 1] }, "DIM");
+  py.forEach((y, j) => {
+    pen.line({ x: dx - 1.2, y }, { x: dx + 1.2, y }, "DIM");
+    if (j > 0) pen.text({ x: dx - 1, y: (py[j - 1] + y) / 2 }, 2, ((ys[j].pos - ys[j - 1].pos) / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
+  });
+}
+
+function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall[], m: ReturnType<typeof planMapping>, tags = true) {
+  const d = new Map(design.columns.map((c) => [c.id, c]));
+  for (const c of layout.columns) {
+    const cd = d.get(c.id);
+    if (!cd) continue;
+    const r = columnRect(c, cd.b, cd.t, columnOrientation(c, walls));
+    const a = m.P({ x: r.minX, y: r.minY }), b = m.P({ x: r.maxX, y: r.maxY });
+    pen.rect(a.x, a.y, Math.max(b.x - a.x, 0.6), Math.max(b.y - a.y, 0.6), "COLUMN", { fill: true });
+    if (tags) pen.text({ x: b.x + 1.5, y: b.y + 0.8 }, 2.2, cd.type, cd.type, "COLUMN", { align: "l", bold: true });
+  }
+}
+
+function drawBeams(pen: Pen, layout: Layout, design: DesignResult, m: ReturnType<typeof planMapping>, tags: boolean) {
+  const d = new Map(design.beams.map((b) => [b.id, b]));
+  for (const bm of layout.beams) {
+    const bd = d.get(bm.id);
+    const hw = (bd?.b ?? 250) / 2;
+    const off = bm.axis === "X" ? { x: 0, y: hw } : { x: hw, y: 0 };
+    const a1 = m.P({ x: bm.a.x - off.x, y: bm.a.y - off.y }), b1 = m.P({ x: bm.b.x - off.x, y: bm.b.y - off.y });
+    const a2 = m.P({ x: bm.a.x + off.x, y: bm.a.y + off.y }), b2 = m.P({ x: bm.b.x + off.x, y: bm.b.y + off.y });
+    pen.line(a1, b1, "BEAM", true);
+    pen.line(a2, b2, "BEAM", true);
+    if (tags && bd) {
+      const mid = { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 };
+      const label = `${bd.type} (${bd.b / 10}×${bd.h / 10})`;
+      if (bm.axis === "X") pen.text({ x: mid.x, y: mid.y + 1 }, 1.8, label, label, "BEAM");
+      else pen.text({ x: mid.x + 2.6, y: mid.y }, 1.8, label, label, "BEAM", { rot: 90 });
+    }
+  }
+}
+
+// ---------------------------------------------------------------- sheets
+
+function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], levels: ColumnTypeLevels[], inputs: DesignInputs): DrawingSheet {
+  const pen = new Pen();
+  // plan on the left 62 %, schedule on the right
+  const planArea = { ...AREA, x1: AREA.x0 + (AREA.x1 - AREA.x0) * 0.62 };
+  const m = planMapping(layout, planArea);
+  const title = { en: "SETTING-OUT OF AXES & COLUMNS", ar: "لوحة المحاور وتوقيع الأعمدة" };
+  frame(pen, meta, "S-01", title, `1:${m.scale}`);
+  drawGrid(pen, layout, m);
+  drawColumns(pen, layout, design, walls, m);
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
+
+  // column schedule by floors
+  const ranges = levels[0]?.levels ?? [];
+  const x = planArea.x1 + 8;
+  const W = AREA.x1 - x;
+  const first = 14, cnt = 10;
+  const per = Math.max(22, (W - first - cnt) / Math.max(1, ranges.length));
+  const head = [
+    { en: "TYPE", ar: "النوع" },
+    { en: "No.", ar: "العدد" },
+    ...levels[0].levels.map((l) => ({ en: `FLOORS ${floorRange(l)}`, ar: `الأدوار ${floorRange(l)}` })),
+  ];
+  // rows: one row per type; when a type steps at other floors, show its own ranges in the cell text
+  const rows = levels.map((r) => [
+    r.type,
+    String(r.count),
+    ...levels[0].levels.map((l0) => {
+      const l = r.levels.find((q) => q.fromFloor <= l0.fromFloor && q.toFloor >= l0.fromFloor) ?? r.levels[0];
+      return `${l.b / 10}×${l.t / 10}  ${l.bars.label}`;
+    }),
+  ]);
+  let y = AREA.y1 - 4;
+  y -= pen.table(x, y, [first, cnt, ...levels[0].levels.map(() => per)], head, rows, { en: "COLUMNS SCHEDULE (cm)", ar: "جدول الأعمدة (سم)" });
+  const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
+  pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l" });
+  pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l" });
+  return { no: "S-01", title, scale: m.scale, items: pen.items };
+}
+
+function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], footings: FootingDesign[], raft: RaftDesign | null, warnings: string[], inputs: DesignInputs): DrawingSheet {
+  const pen = new Pen();
+  const planArea = { ...AREA, x1: AREA.x0 + (AREA.x1 - AREA.x0) * 0.62 };
+  const m = planMapping(layout, planArea);
+  const title = { en: "FOUNDATION PLAN", ar: "لوحة الأساسات" };
+  frame(pen, meta, "S-02", title, `1:${m.scale}`);
+  drawGrid(pen, layout, m);
+  const x = planArea.x1 + 8;
+  const W = AREA.x1 - x;
+  let y = AREA.y1 - 4;
+  const notes: { en: string; ar: string }[] = [
+    { en: `Allowable net soil pressure assumed ${inputs.soilBearing} kN/m² (${(inputs.soilBearing / 100).toFixed(2)} kg/cm²) — confirm by a soil report.`, ar: `جهد التربة الصافي المسموح المفترض ${inputs.soilBearing} كن/م² (${(inputs.soilBearing / 100).toFixed(2)} كجم/سم²) — يؤكَّد بتقرير تربة.` },
+    { en: `Plain concrete ${PC_THICKNESS / 10} cm thick under the foundation, ${PC_PROJECTION / 10} cm projection.`, ar: `خرسانة عادية سمك ${PC_THICKNESS / 10} سم أسفل الأساسات وبروز ${PC_PROJECTION / 10} سم من كل جانب.` },
+    { en: "Column starter bars to be anchored in the foundation with standard hooks.", ar: "تُثبَّت أشاير الأعمدة داخل الأساسات بجنشات قياسية." },
+  ];
+
+  if (raft) {
+    // one raft under the whole building
+    const pc = PC_PROJECTION;
+    const a = m.P({ x: raft.x0 - pc, y: raft.y0 - pc }), b = m.P({ x: raft.x1 + pc, y: raft.y1 + pc });
+    pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "PC", { dash: true });
+    const c = m.P({ x: raft.x0, y: raft.y0 }), d = m.P({ x: raft.x1, y: raft.y1 });
+    pen.rect(c.x, c.y, d.x - c.x, d.y - c.y, "FOOTING");
+    pen.text({ x: (c.x + d.x) / 2, y: c.y + 3 }, 3, `RAFT  t = ${raft.h / 10} cm`, `لبشة مسلحة  سمك ${raft.h / 10} سم`, "FOOTING", { bold: true });
+    drawColumns(pen, layout, design, walls, m, false);
+    y -= pen.table(
+      x, y,
+      [W * 0.4, W * 0.6],
+      [{ en: "ITEM", ar: "البند" }, { en: "VALUE", ar: "القيمة" }],
+      [
+        [{ en: "Thickness", ar: "السمك" }, { en: `${raft.h / 10} cm`, ar: `${raft.h / 10} سم` }],
+        [{ en: "Bottom mesh (each way)", ar: "الشبكة السفلية (في الاتجاهين)" }, raft.bottom.label],
+        [{ en: "Top mesh (each way)", ar: "الشبكة العلوية (في الاتجاهين)" }, raft.top.label],
+        [{ en: "Size", ar: "الأبعاد" }, `${((raft.x1 - raft.x0) / 1000).toFixed(2)} × ${((raft.y1 - raft.y0) / 1000).toFixed(2)} m`],
+        [{ en: "Working soil pressure", ar: "ضغط التربة التشغيلي" }, `${Math.round(raft.qWork)} kN/m²`],
+      ],
+      { en: "RAFT SCHEDULE", ar: "جدول اللبشة" },
+    );
+    notes.push({ en: "Isolated footings would overlap under these loads, so a raft is proposed.", ar: "القواعد المنفصلة تتداخل تحت هذه الأحمال، لذلك اقتُرحت لبشة مسلحة." });
+    if (raft.qWork > inputs.soilBearing) {
+      notes.push({ en: `Soil pressure under the raft (${Math.round(raft.qWork)} kN/m²) exceeds the allowable — deep foundations (piles) needed.`, ar: `ضغط التربة أسفل اللبشة (${Math.round(raft.qWork)} كن/م²) أكبر من المسموح — يلزم أساسات عميقة (خوازيق).` });
+    }
+    notes.push({ en: "Add extra top/bottom bars under heavy columns after a full analysis.", ar: "يُضاف حديد إضافي علوي وسفلي تحت الأعمدة الثقيلة بعد التحليل الكامل." });
+  } else {
+    for (const f of footings) {
+      const hx = (f.orient === "X" ? f.L : f.B) / 2, hy = (f.orient === "X" ? f.B : f.L) / 2;
+      const pc = PC_PROJECTION;
+      const a = m.P({ x: f.at.x - hx - pc, y: f.at.y - hy - pc }), b = m.P({ x: f.at.x + hx + pc, y: f.at.y + hy + pc });
+      pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "PC", { dash: true });
+      const c = m.P({ x: f.at.x - hx, y: f.at.y - hy }), d = m.P({ x: f.at.x + hx, y: f.at.y + hy });
+      pen.rect(c.x, c.y, d.x - c.x, d.y - c.y, "FOOTING");
+      pen.text({ x: (c.x + d.x) / 2, y: c.y + 1.2 }, 2.2, f.type, f.type, "FOOTING", { bold: true });
+    }
+    drawColumns(pen, layout, design, walls, m, false);
+    const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
+    y -= pen.table(
+      x, y,
+      [W * 0.12, W * 0.1, W * 0.22, W * 0.12, W * 0.22, W * 0.22],
+      [
+        { en: "TYPE", ar: "النوع" }, { en: "No.", ar: "العدد" }, { en: "L×B (cm)", ar: "الأبعاد (سم)" },
+        { en: "t (cm)", ar: "السمك (سم)" }, { en: "BOTTOM ∥ L", ar: "سفلي في اتجاه L" }, { en: "BOTTOM ∥ B", ar: "سفلي في اتجاه B" },
+      ],
+      types.map((f) => [f.type, String(footings.filter((g) => g.type === f.type).length), `${f.L / 10}×${f.B / 10}`, String(f.h / 10), f.meshL.label, f.meshB.label]),
+      { en: "FOOTINGS SCHEDULE", ar: "جدول القواعد المسلحة" },
+    );
+    if (warnings.some((w) => w.startsWith("footings-overlap"))) notes.push({ en: "Some footings overlap: use combined footings there.", ar: "بعض القواعد متداخلة: تُستخدم قواعد مشتركة في هذه الأماكن." });
+  }
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
+  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l" }));
+  return { no: "S-02", title, scale: m.scale, items: pen.items };
+}
+
+function slabSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[]): DrawingSheet {
+  const pen = new Pen();
+  const m = planMapping(layout, { ...AREA, y0: AREA.y0 + 10 });
+  const title = { en: "TYPICAL FLOOR SLAB REINFORCEMENT", ar: "تسليح بلاطة الدور المتكرر" };
+  frame(pen, meta, "S-03", title, `1:${m.scale}`);
+  drawGrid(pen, layout, m);
+  drawBeams(pen, layout, design, m, true);
+  drawColumns(pen, layout, design, walls, m, false);
+  const sd = new Map(design.slabs.map((s) => [s.id, s]));
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  for (const p of layout.slabs) {
+    const s = sd.get(p.id);
+    if (!s) continue;
+    const a = m.P(p.min), b = m.P(p.max);
+    const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    const wx = b.x - a.x, wy = b.y - a.y;
+    const shortIsX = p.max.x - p.min.x <= p.max.y - p.min.y;
+    const [lx, ly] = shortIsX ? [s.bottomShort.label, s.bottomLong.label] : [s.bottomLong.label, s.bottomShort.label];
+    const hook = Math.min(1.6, wy * 0.1);
+    // bottom bar along X
+    pen.line({ x: a.x + wx * 0.08, y: cy - wy * 0.12 + hook }, { x: a.x + wx * 0.08, y: cy - wy * 0.12 }, "SLAB-BOT");
+    pen.line({ x: a.x + wx * 0.08, y: cy - wy * 0.12 }, { x: b.x - wx * 0.08, y: cy - wy * 0.12 }, "SLAB-BOT");
+    pen.line({ x: b.x - wx * 0.08, y: cy - wy * 0.12 }, { x: b.x - wx * 0.08, y: cy - wy * 0.12 + hook }, "SLAB-BOT");
+    pen.text({ x: cx, y: cy - wy * 0.12 + 0.8 }, Math.min(2.2, wy / 6), lx, lx, "SLAB-BOT");
+    // bottom bar along Y
+    const hk = Math.min(1.6, wx * 0.1);
+    pen.line({ x: cx + wx * 0.15 - hk, y: a.y + wy * 0.08 }, { x: cx + wx * 0.15, y: a.y + wy * 0.08 }, "SLAB-BOT");
+    pen.line({ x: cx + wx * 0.15, y: a.y + wy * 0.08 }, { x: cx + wx * 0.15, y: b.y - wy * 0.08 }, "SLAB-BOT");
+    pen.line({ x: cx + wx * 0.15, y: b.y - wy * 0.08 }, { x: cx + wx * 0.15 - hk, y: b.y - wy * 0.08 }, "SLAB-BOT");
+    pen.text({ x: cx + wx * 0.15 - 1, y: cy + wy * 0.15 }, Math.min(2.2, wx / 6), ly, ly, "SLAB-BOT", { rot: 90 });
+    pen.text({ x: a.x + wx * 0.22, y: b.y - Math.min(4, wy * 0.2) }, Math.min(2, wy / 7), `${p.id} t=${s.thickness / 10}`, `${p.id} ب=${s.thickness / 10}`, "TEXT");
+  }
+  // top bars across beams with slab on both sides
+  const panelAt = new Map<string, string>();
+  for (const s of layout.slabs) for (let i = s.xi; i < s.xi2; i++) for (let j = s.yi; j < s.yi2; j++) if (layout.inside[i]?.[j]) panelAt.set(`${i},${j}`, s.id);
+  for (const bm of layout.beams) {
+    const k = Math.floor((bm.from + bm.to) / 2);
+    const sides = bm.axis === "X"
+      ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)]
+      : [panelAt.get(`${bm.line - 1},${k}`), panelAt.get(`${bm.line},${k}`)];
+    if (!sides[0] || !sides[1]) continue;
+    const s1 = sd.get(sides[0]), s2 = sd.get(sides[1]);
+    if (!s1 || !s2) continue;
+    const top = s1.top.area >= s2.top.area ? s1.top : s2.top;
+    const reach = 0.25 * Math.max(s1.la, s2.la); // L/4 into each slab
+    const mid = bm.axis === "X"
+      ? { x: (xs[k] + xs[k + 1]) / 2 + (xs[k + 1] - xs[k]) * 0.18, y: bm.a.y }
+      : { x: bm.a.x, y: (ys[k] + ys[k + 1]) / 2 + (ys[k + 1] - ys[k]) * 0.18 };
+    const p1 = m.P(bm.axis === "X" ? { x: mid.x, y: mid.y - reach } : { x: mid.x - reach, y: mid.y });
+    const p2 = m.P(bm.axis === "X" ? { x: mid.x, y: mid.y + reach } : { x: mid.x + reach, y: mid.y });
+    pen.line(p1, p2, "SLAB-TOP");
+    const lab = `${top.label} L=${((2 * reach) / 1000).toFixed(2)}`;
+    if (bm.axis === "X") pen.text({ x: p2.x - 1, y: (p1.y + p2.y) / 2 }, 1.8, lab, lab, "SLAB-TOP", { rot: 90 });
+    else pen.text({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 1.8, lab, lab, "SLAB-TOP");
+  }
+  pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y0 + 2 }, 5, `${title.en}  1:${m.scale} — SLAB t = ${design.slabThickness / 10} cm`, `${title.ar}  1:${m.scale} — سمك البلاطة ${design.slabThickness / 10} سم`, "TEXT", { bold: true });
+  pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Continuous line: bottom bars — top bars over beams marked with length L (m)", "الخط المتصل: حديد سفلي — الحديد العلوي فوق الكمرات مكتوب بطوله L (م)", "TEXT", { align: "l" });
+  return { no: "S-03", title, scale: m.scale, items: pen.items };
+}
+
+function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>): DrawingSheet {
+  const pen = new Pen();
+  const title = { en: `BEAMS DETAILS${part > 1 ? ` (${part})` : ""}`, ar: `تفاصيل الكمرات${part > 1 ? ` (${part})` : ""}` };
+  frame(pen, meta, no, title, "1:25 / 1:10 (U.N.O.)");
+  const W = AREA.x1 - AREA.x0;
+  // schedule on top
+  let y = AREA.y1 - 4;
+  y -= pen.table(
+    AREA.x0, y,
+    [W * 0.08, W * 0.08, W * 0.14, W * 0.1, W * 0.2, W * 0.2, W * 0.2],
+    [
+      { en: "TYPE", ar: "النوع" }, { en: "No.", ar: "العدد" }, { en: "b×h (cm)", ar: "القطاع (سم)" },
+      { en: "SPAN (m)", ar: "البحر (م)" }, { en: "BOTTOM", ar: "حديد سفلي" }, { en: "TOP (at supports)", ar: "حديد علوي (عند الركائز)" },
+      { en: "STIRRUPS", ar: "الكانات" },
+    ],
+    types.map((b) => [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, b.top.label, b.stirrups]),
+    { en: "BEAMS SCHEDULE", ar: "جدول الكمرات" },
+  );
+  // typical longitudinal sections, two per row
+  const cellW = W / 2, cellH = 62;
+  const lap = lapDiameters(inputs);
+  types.slice(0, 8).forEach((b, i) => {
+    const col = i % 2, row = Math.floor(i / 2);
+    const x0 = AREA.x0 + col * cellW + 4, top = y - 6 - row * cellH;
+    if (top - cellH < AREA.y0) return;
+    const ds = Math.max(25, Math.ceil(b.h / 34 / 5) * 5); // elevation scale, deeper beams smaller
+    const L = Math.min(b.maxLength, (cellW - 70) * ds);
+    const sup = 300;
+    const ex = x0 + 4, ey = top - 18;
+    const len = L / ds, hh = b.h / ds, sw = sup / ds;
+    // supports and beam outline
+    pen.rect(ex, ey - hh - 4, sw, hh + 8, "COLUMN", { fill: true });
+    pen.rect(ex + sw + len, ey - hh - 4, sw, hh + 8, "COLUMN", { fill: true });
+    pen.rect(ex + sw, ey - hh, len, hh, "BEAM");
+    const cov = 40 / ds;
+    const yb = ey - hh + cov, yt = ey - cov;
+    // bottom bars: full length, hooked up into supports
+    pen.line({ x: ex + sw * 0.4, y: yb + 2 }, { x: ex + sw * 0.4, y: yb }, "STEEL");
+    pen.line({ x: ex + sw * 0.4, y: yb }, { x: ex + sw * 1.6 + len, y: yb }, "STEEL");
+    pen.line({ x: ex + sw * 1.6 + len, y: yb }, { x: ex + sw * 1.6 + len, y: yb + 2 }, "STEEL");
+    // top: hangers full length + extra bars L/4 at supports
+    pen.line({ x: ex + sw * 0.4, y: yt }, { x: ex + sw * 1.6 + len, y: yt }, "STEEL");
+    pen.line({ x: ex + sw * 0.4, y: yt - 1 }, { x: ex + sw + len / 4, y: yt - 1 }, "STEEL");
+    pen.line({ x: ex + sw + (3 * len) / 4, y: yt - 1 }, { x: ex + sw * 1.6 + len, y: yt - 1 }, "STEEL");
+    // stirrups
+    const n = Number(/^(\d+)/.exec(b.stirrups)?.[1] ?? 5);
+    const s = 1000 / n / ds;
+    for (let k = ex + sw + s / 2; k < ex + sw + len; k += s) pen.line({ x: k, y: ey - hh + cov * 0.6 }, { x: k, y: ey - cov * 0.6 }, "STEEL");
+    pen.text({ x: ex + sw + len / 2, y: ey + 2 }, 2.6, `${b.type} (${b.b / 10}×${b.h / 10}) — L ≤ ${(b.maxLength / 1000).toFixed(2)} m`, `${b.type} (${b.b / 10}×${b.h / 10}) — البحر حتى ${(b.maxLength / 1000).toFixed(2)} م`, "TEXT", { bold: true });
+    pen.text({ x: ex + sw + len / 2, y: yb - 4.5 }, 2.2, `${b.bottom.label}`, `${b.bottom.label}`, "STEEL");
+    pen.text({ x: ex + sw + len / 8, y: yt + 1.2 }, 2, `${b.top.label} (L/4)`, `${b.top.label} (L/4)`, "STEEL");
+    pen.text({ x: ex + sw + len / 2, y: yt + 1.2 }, 2, "2Φ12", "2Φ12", "STEEL");
+    pen.text({ x: ex + sw + len / 2, y: yb - 8.5 }, 2, `${b.stirrups} — lap ${lap}Φ`, `${b.stirrups} — وصلات ${lap}Φ`, "TEXT");
+    // cross section 1:10 on the right of the cell
+    const cs = Math.max(10, Math.ceil(b.h / 44 / 5) * 5), bw = b.b / cs, bh = b.h / cs;
+    const sx = x0 + cellW - bw - 12, sy = top - 10;
+    pen.rect(sx, sy - bh, bw, bh, "BEAM");
+    const c2 = 30 / cs;
+    pen.rect(sx + c2, sy - bh + c2, bw - 2 * c2, bh - 2 * c2, "STEEL");
+    const dot = (cnt: number, yy: number, dia: number) => {
+      const r = Math.max(0.6, dia / 2 / cs);
+      for (let q = 0; q < cnt; q++) {
+        const xx = cnt === 1 ? sx + bw / 2 : sx + c2 + r + ((bw - 2 * c2 - 2 * r) * q) / (cnt - 1);
+        pen.circle({ x: xx, y: yy }, r, "STEEL", true);
+      }
+    };
+    const perLayer = Math.min(b.bottom.count, Math.max(2, Math.floor((b.b - 66) / (b.bottom.dia + 25)) + 1));
+    dot(perLayer, sy - bh + c2 + 1.2, b.bottom.dia);
+    if (b.bottom.count > perLayer) dot(b.bottom.count - perLayer, sy - bh + c2 + 4, b.bottom.dia);
+    dot(Math.min(b.top.count, perLayer), sy - c2 - 1.2, b.top.dia);
+    pen.text({ x: sx + bw / 2, y: sy - bh - 4 }, 2.2, `SEC. 1:${cs}`, `قطاع 1:${cs}`, "TEXT");
+  });
+  if (types.length > 8) pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Details shown for the first 8 types; others follow the same pattern.", "التفاصيل لأول 8 أنواع، والباقي بنفس النمط.", "TEXT", { align: "l" });
+  return { no, title, scale: 25, items: pen.items };
+}
+
+function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string): DrawingSheet {
+  const pen = new Pen();
+  const title = { en: "GENERAL NOTES", ar: "الملاحظات العامة" };
+  frame(pen, meta, no, title, "—");
+  const lap = lapDiameters(inputs);
+  const grade = inputs.fy >= 400 ? "40/60" : inputs.fy >= 360 ? "36/52" : "24/35";
+  const notes: { en: string; ar: string }[] = [
+    { en: `Reinforced concrete: characteristic cube strength fcu = ${inputs.fcu} N/mm² (${inputs.fcu * 10} kg/cm²) at 28 days.`, ar: `الخرسانة المسلحة: جهد الكسر المميز للمكعبات fcu = ${inputs.fcu} ن/مم² (${inputs.fcu * 10} كجم/سم²) بعد 28 يوماً.` },
+    { en: `Main steel: high tensile steel ${grade} (fy = ${inputs.fy} N/mm²); stirrups mild steel 24/35.`, ar: `حديد التسليح الرئيسي: صلب عالي المقاومة ${grade} (fy = ${inputs.fy} ن/مم²)، والكانات صلب عادي 24/35.` },
+    { en: "Clear cover: slabs 20 mm, beams 25 mm, columns 25 mm, footings 50 mm.", ar: "الغطاء الخرساني: البلاطات 20 مم، الكمرات 25 مم، الأعمدة 25 مم، القواعد 50 مم." },
+    { en: `Development and lap lengths not less than ${lap}Φ; laps staggered.`, ar: `أطوال التماسك والوصلات لا تقل عن ${lap} مرة قطر السيخ، وتكون الوصلات بالتبادل.` },
+    { en: `Solid slab thickness ${design.slabThickness / 10} cm unless noted otherwise.`, ar: `سمك جميع البلاطات المصمتة ${design.slabThickness / 10} سم ما لم يُذكر خلاف ذلك.` },
+    { en: "Top steel over supports extends L/4 of the larger adjacent span on each side.", ar: "يمتد الحديد العلوي فوق الركائز مسافة ربع البحر الأكبر المجاور من كل جانب." },
+    { en: "Column ties continue through beams, slabs and footings.", ar: "تستمر كانات الأعمدة خلال تقاطعها مع الكمرات والبلاطات والقواعد." },
+    { en: "Beams deeper than 70 cm: side bars 2Φ10 every 30 cm.", ar: "الكمرات التي يزيد عمقها عن 70 سم: حديد جانبي 2Φ10 كل 30 سم." },
+    { en: `Loads used: live ${inputs.liveLoad} kN/m², finishes ${inputs.floorCover} kN/m², masonry ${inputs.wallUnitWeight} kN/m³, ${inputs.floors} floors of ${(inputs.floorHeight / 1000).toFixed(2)} m.`, ar: `الأحمال المستخدمة: حمل حي ${inputs.liveLoad} كن/م²، تشطيبات ${inputs.floorCover} كن/م²، مباني ${inputs.wallUnitWeight} كن/م³، عدد ${inputs.floors} دور بارتفاع ${(inputs.floorHeight / 1000).toFixed(2)} م.` },
+    { en: "Design to ECP 203 (limit states) for gravity loads only. Lateral loads (seismic ECP 201, wind) are NOT checked.", ar: "التصميم وفق الكود المصري ECP 203 (حالات الحدود) للأحمال الرأسية فقط. لم تُراجَع الأحمال الأفقية (الزلازل ECP 201 والرياح)." },
+    { en: "Check axes, dimensions and levels against the architectural drawings before construction.", ar: "تُراجع المحاور والأبعاد والمناسيب مع اللوحات المعمارية قبل البدء في التنفيذ." },
+    { en: "Cure concrete with water for at least 7 days after casting.", ar: "تُعالج الخرسانة بالرش بالماء لمدة لا تقل عن 7 أيام بعد الصب." },
+  ];
+  pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y1 - 10 }, 7, title.en, title.ar, "TEXT", { bold: true });
+  notes.forEach((n, i) => pen.text({ x: AREA.x0 + 20, y: AREA.y1 - 30 - i * 12 }, 4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l" }));
+  return { no, title, scale: 1, items: pen.items };
+}
+
+// ---------------------------------------------------------------- set
+
+export interface DrawingSet {
+  sheets: DrawingSheet[];
+  levels: ColumnTypeLevels[];
+  footings: FootingDesign[];
+  raft: RaftDesign | null;
+  warnings: string[];
+}
+
+export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wall[], inputs: DesignInputs, meta: SheetMeta): DrawingSet {
+  const levels = columnLevels(layout, design, inputs);
+  const { footings, warnings } = designFootings(layout, design, inputs, (c) => columnOrientation(c, walls));
+  const raft = warnings.includes("raft-recommended") ? designRaft(layout, design, inputs) : null;
+  const types = beamSchedule(design);
+  const sheets: DrawingSheet[] = [
+    axesColumnsSheet(meta, layout, design, walls, levels, inputs),
+    foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs),
+    slabSheet(meta, layout, design, walls),
+  ];
+  for (let i = 0; i * 8 < Math.max(1, types.length); i++) {
+    sheets.push(beamSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`, i + 1, types.slice(i * 8, i * 8 + 8)));
+  }
+  sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
+  return { sheets, levels, footings, raft, warnings };
+}
