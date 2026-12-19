@@ -1,0 +1,175 @@
+// Gravity analysis of a floor by sub-frames (ECP 203 / BS 8110 method): every
+// continuous line of beams is a plane frame together with the columns just
+// above and below it, their far ends fixed, no sway. Solved exactly by the
+// stiffness method (frame2d.ts) for the live-load patterns that give the
+// largest moments: live load on all spans, on alternate spans, and on the two
+// spans beside each support. The envelope gives the beam moments and shears
+// and the column moments of the typical storey; the top storey (columns below
+// only) is solved too.
+//
+// When a column's long side direction is not known, the frame is solved both
+// ways and the worse result kept.
+import type { BeamDesign, Column, ColumnDesign, DesignInputs, Layout } from "./types";
+import { analyzeFrame, endHogging, maxSagging, type FrameMember, type FrameNode } from "./frame2d";
+import { PATTERN_UNLOADED_DEAD, concreteE } from "./codes/ecp203";
+
+export interface BeamForces {
+  /** largest hogging moment at the start / end support, kN·m */
+  mNegStart: number;
+  mNegEnd: number;
+  /** largest sagging moment in the span, kN·m */
+  mPos: number;
+  /** largest shear, kN */
+  vu: number;
+  /** total line load the analysis used (full load), kN/m */
+  w: number;
+}
+
+export interface ColumnFrameMoments {
+  /** moment at the floor joint in the column, typical storey (columns above and below), frame along X / Y, kN·m */
+  mX: number;
+  mY: number;
+  /** same for the top storey (column below only) */
+  mXTop: number;
+  mYTop: number;
+}
+
+export interface GravityAnalysis {
+  beams: Map<string, BeamForces>;
+  columns: Map<string, ColumnFrameMoments>;
+  /** plane frames solved and load cases per frame (for the report) */
+  frames: number;
+  solves: number;
+}
+
+const FIXED: [boolean, boolean, boolean] = [true, true, true];
+
+export function analyzeGravityFrames(
+  layout: Layout,
+  beams: BeamDesign[],
+  columns: Pick<ColumnDesign, "id" | "b" | "t">[],
+  t: number,
+  inputs: DesignInputs,
+): GravityAnalysis {
+  const E = concreteE(inputs.fcu) * 1000; // kN/m²
+  const H = inputs.floorHeight / 1000;
+  const dById = new Map(beams.map((b) => [b.id, b]));
+  const size = new Map(columns.map((c) => [c.id, c]));
+  const colAt = new Map(layout.columns.map((c) => [`${c.xi},${c.yi}`, c]));
+  const xs = layout.grid.x.map((g) => g.pos / 1000), ys = layout.grid.y.map((g) => g.pos / 1000);
+
+  const beamOut = new Map<string, BeamForces>();
+  const colOut = new Map<string, ColumnFrameMoments>();
+  const colRec = (id: string) => {
+    if (!colOut.has(id)) colOut.set(id, { mX: 0, mY: 0, mXTop: 0, mYTop: 0 });
+    return colOut.get(id)!;
+  };
+  let frames = 0, solves = 0;
+
+  // continuous lines of beams: same axis and grid line, touching end to end
+  const lines = new Map<string, typeof layout.beams>();
+  for (const bm of layout.beams) {
+    if (!dById.has(bm.id)) continue;
+    const k = `${bm.axis}|${bm.line}`;
+    if (!lines.has(k)) lines.set(k, []);
+    lines.get(k)!.push(bm);
+  }
+  const chains: (typeof layout.beams)[] = [];
+  for (const list of lines.values()) {
+    const sorted = [...list].map((b) => (b.from <= b.to ? b : { ...b, from: b.to, to: b.from })).sort((a, b) => a.from - b.from);
+    let cur: typeof layout.beams = [];
+    for (const b of sorted) {
+      if (cur.length && cur[cur.length - 1].to !== b.from) {
+        chains.push(cur);
+        cur = [];
+      }
+      cur.push(b);
+    }
+    if (cur.length) chains.push(cur);
+  }
+
+  for (const chain of chains) {
+    const dir = chain[0].axis;
+    const line = chain[0].line;
+    const idx = [chain[0].from, ...chain.map((b) => b.to)];
+    const pos = idx.map((k) => (dir === "X" ? xs[k] : ys[k]));
+    const cols: (Column | undefined)[] = idx.map((k) => colAt.get(dir === "X" ? `${k},${line}` : `${line},${k}`));
+    if (!cols.some(Boolean)) continue; // a line of beams on no column: nothing to analyse here
+    // the column side along the frame: from the architect's drawing, else both ways
+    const unknown = cols.some((c) => c && !(c.arch && c.arch.w !== c.arch.h) && size.get(c.id) && size.get(c.id)!.b !== size.get(c.id)!.t);
+    const variants = unknown ? (["long", "short"] as const) : (["known"] as const);
+    const along = (c: Column, v: "long" | "short" | "known") => {
+      const s = size.get(c.id);
+      const b = (s?.b ?? 250) / 1000, tt = (s?.t ?? 400) / 1000;
+      const lo = Math.min(b, tt), hi = Math.max(b, tt);
+      if (c.arch && c.arch.w !== c.arch.h) {
+        const longAlongX = c.arch.w > c.arch.h;
+        return (dir === "X") === longAlongX ? { d: hi, w: lo } : { d: lo, w: hi };
+      }
+      return v === "short" ? { d: lo, w: hi } : { d: hi, w: lo };
+    };
+    frames++;
+    const spans = chain.length;
+    const wTot = chain.map((b) => dById.get(b.id)!.wu);
+    const wLive = chain.map((b) => Math.min(dById.get(b.id)!.wl ?? 0, dById.get(b.id)!.wu));
+    // live-load patterns: all, alternate (both ways), the two spans beside each inner support
+    const patterns: boolean[][] = [chain.map(() => true)];
+    if (spans > 1) {
+      patterns.push(chain.map((_, k) => k % 2 === 0), chain.map((_, k) => k % 2 === 1));
+      for (let k = 0; k + 1 < spans; k++) patterns.push(chain.map((_, s) => s === k || s === k + 1));
+    }
+    for (const v of variants) {
+      for (const top of [false, true]) {
+        // nodes: the beam joints, then column far ends
+        const nodes: FrameNode[] = pos.map((p, k) => ({ x: p, y: 0, fix: [true, !cols[k], false] }));
+        const colMembers: { k: number; member: number; id: string }[] = [];
+        const members: FrameMember[] = chain.map((b, k) => {
+          const d = dById.get(b.id)!;
+          const I = ((d.b / 1000) * (d.h / 1000) ** 3) / 12;
+          return { i: k, j: k + 1, EI: E * I, EA: E * (d.b / 1000) * (d.h / 1000) };
+        });
+        cols.forEach((c, k) => {
+          if (!c) return;
+          const { d, w } = along(c, v);
+          const EI = (E * w * d ** 3) / 12, EA = E * w * d;
+          nodes.push({ x: pos[k], y: -H, fix: FIXED });
+          colMembers.push({ k, member: members.length, id: c.id });
+          members.push({ i: nodes.length - 1, j: k, EI, EA }); // below: base → joint
+          if (!top) {
+            nodes.push({ x: pos[k], y: H, fix: FIXED });
+            members.push({ i: k, j: nodes.length - 1, EI, EA }); // above: joint → top
+          }
+        });
+        for (const pat of patterns) {
+          const loaded = members.map((m, mi) => {
+            if (mi >= spans) return m;
+            const dead = wTot[mi] - wLive[mi];
+            return { ...m, w: pat[mi] ? wTot[mi] : dead * (patterns.length > 1 ? PATTERN_UNLOADED_DEAD : 1) };
+          });
+          const r = analyzeFrame(nodes, loaded);
+          solves++;
+          chain.forEach((b, k) => {
+            const e = r.members[k];
+            const hog = endHogging(e);
+            const o = beamOut.get(b.id) ?? { mNegStart: 0, mNegEnd: 0, mPos: 0, vu: 0, w: wTot[k] };
+            o.mNegStart = Math.max(o.mNegStart, hog.i);
+            o.mNegEnd = Math.max(o.mNegEnd, hog.j);
+            o.mPos = Math.max(o.mPos, maxSagging(e));
+            o.vu = Math.max(o.vu, Math.abs(e.Vi), Math.abs(e.Vj));
+            beamOut.set(b.id, o);
+          });
+          for (const cm of colMembers) {
+            const m = Math.abs(r.members[cm.member].Mj); // the column below, at the floor joint
+            const rec = colRec(cm.id);
+            if (dir === "X") {
+              if (top) rec.mXTop = Math.max(rec.mXTop, m);
+              else rec.mX = Math.max(rec.mX, m);
+            } else if (top) rec.mYTop = Math.max(rec.mYTop, m);
+            else rec.mY = Math.max(rec.mY, m);
+          }
+        }
+      }
+    }
+  }
+  return { beams: beamOut, columns: colOut, frames, solves };
+}

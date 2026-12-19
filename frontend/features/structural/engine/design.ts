@@ -17,6 +17,8 @@ import { designFlatSlab, designHourdi } from "./systems";
 import { designLateral, soilClassFor } from "./lateral";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
+import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type GravityAnalysis } from "./frameAnalysis";
+import { FrameError } from "./frame2d";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
@@ -196,10 +198,14 @@ export interface BeamOptions {
   wuSlab?: number;
   /** beams kept inside the slab depth (hourdi hidden beams): depth = t, the width grows instead */
   hidden?: (bm: Beam) => boolean;
+  /** moments and shears from the frame analysis (else the code coefficients are used) */
+  forces?: Map<string, BeamForces>;
 }
 
 export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opts: BeamOptions = {}): BeamDesign[] {
   const wuSlab = opts.wuSlab ?? DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
+  // the live part of the slab load (for live-load patterns in the frame analysis)
+  const liveShare = wuSlab > 0 ? Math.min(1, (LIVE_FACTOR * inputs.liveLoad) / wuSlab) : 0;
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
   // grid cell → the slab panel covering it
@@ -241,12 +247,16 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
         ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
         : 0;
       const wu = slabLoad + self + wall;
-      const mPos = (wu * L * L) / div;
-      const mNeg = bm.contStart || bm.contEnd ? (wu * L * L) / 10 : 0;
+      // frame analysis when there is one (scaled by this size's own weight),
+      // else the code coefficients
+      const f = opts.forces?.get(bm.id);
+      const s = f && f.w > 0 ? wu / f.w : 1;
+      const mPos = f ? f.mPos * s : (wu * L * L) / div;
+      const mNeg = f ? Math.max(f.mNegStart, f.mNegEnd) * s : bm.contStart || bm.contEnd ? (wu * L * L) / 10 : 0;
       const d = h - 25 - 8 - 10;
       const asPos = flexureSteel(mPos, b, d, inputs.fcu, inputs.fy);
       const asNeg = flexureSteel(mNeg, b, d, inputs.fcu, inputs.fy);
-      const vu = (wu * L) / 2 * (bm.contStart || bm.contEnd ? 1.15 : 1);
+      const vu = f ? f.vu * s : (wu * L) / 2 * (bm.contStart || bm.contEnd ? 1.15 : 1);
       const qu = (vu * 1000) / (b * d);
       const qcu = shearQcu(inputs.fcu);
       const quMax = shearQmax(inputs.fcu);
@@ -277,6 +287,8 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
         h,
         length: bm.length,
         wu,
+        wl: slabLoad * liveShare,
+        analysis: f ? "frame" : "coefficients",
         mPos,
         mNeg,
         vu,
@@ -309,6 +321,7 @@ export function designColumns(
   t: number,
   inputs: DesignInputs,
   wuSlabOverride?: number,
+  frame?: Map<string, ColumnFrameMoments>,
 ): ColumnDesign[] {
   const wuSlab = wuSlabOverride ?? DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
   const xs = layout.grid.x.map((g) => g.pos);
@@ -355,14 +368,20 @@ export function designColumns(
   }
 
   const gms = gravityMoments(layout, beams, t, inputs, wuSlab);
-  // the floor moment is shared by the column above and below; one floor: all of it
-  const share = inputs.floors > 1 ? 0.5 : 1;
 
   return layout.columns.map((c, ci) => {
     const trib = tribOf[ci];
     const beamLoad = beamLoadOf[ci];
     const perFloor = trib * wuSlab + beamLoad;
-    const gm = gms[ci];
+    // Column moments of the typical and the top storey: from the frame analysis
+    // when there is one, else the floor moment of the coefficients shared ½ / all.
+    const fm = frame?.get(c.id);
+    const typ = fm ? { mX: fm.mX, mY: fm.mY } : { mX: gms[ci].mX / 2, mY: gms[ci].mY / 2 };
+    const roof = fm ? { mX: fm.mXTop, mY: fm.mYTop } : { mX: gms[ci].mX, mY: gms[ci].mY };
+    const low = inputs.floors > 1 ? typ : roof; // one floor: the only storey is the top one
+    const gm = { id: c.id, ...low, position: gms[ci].position };
+    const gmTop = { id: c.id, ...roof, position: gms[ci].position };
+    const share = 1;
 
     // Size: start at 250 wide, ECP short tied column with 1% steel, +10% for eccentricity.
     // The architect's column size is the starting (minimum) section.
@@ -391,7 +410,7 @@ export function designColumns(
     // only on the top floors, in the floor-by-floor schedule (levels.ts); this
     // design is the lowest storey's.
     const topSteel = (bb: number, tv: number) =>
-      inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gm, 1, inputs).steel : 0;
+      inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gmTop, 1, inputs).steel : 0;
     let demand = gravityColumnSteel(c, b, tt, pu, gm, share, inputs);
     let top = topSteel(b, tt);
     // like an engineer: widen before going past 3 % steel, not only when 4 % fails
@@ -427,16 +446,45 @@ export function designColumns(
       ok: demand.steel !== null && top !== null && bars.area >= as - 1e-6,
       notes,
       gravity: {
-        mX: Math.round(gm.mX * 10) / 10,
-        mY: Math.round(gm.mY * 10) / 10,
+        mX: Math.round(typ.mX * 10) / 10,
+        mY: Math.round(typ.mY * 10) / 10,
+        mXTop: Math.round(roof.mX * 10) / 10,
+        mYTop: Math.round(roof.mY * 10) / 10,
         dX: Math.round(demand.mX * 10) / 10,
         dY: Math.round(demand.mY * 10) / 10,
         position: gm.position,
         slender: demand.slender,
         xIsLong: demand.xIsLong,
+        source: fm ? "frame" : "coefficients",
       },
     };
   });
+}
+
+/**
+ * Beams and columns from the frame analysis: sized first with the code
+ * coefficients, then the floor is analysed as sub-frames and everything is
+ * redesigned with the analysis moments — twice, so the second analysis sees
+ * the sizes the first one produced. A frame that cannot be solved falls back
+ * to the coefficients with a warning.
+ */
+export function designByFrames(layout: Layout, t: number, inputs: DesignInputs, beamOpts: BeamOptions = {}, wuSlab?: number) {
+  let beams = designBeams(layout, t, inputs, beamOpts);
+  let columns = designColumns(layout, beams, t, inputs, wuSlab);
+  let analysis: GravityAnalysis | null = null;
+  const warnings: string[] = [];
+  try {
+    for (let pass = 0; pass < 2; pass++) {
+      analysis = analyzeGravityFrames(layout, beams, columns, t, inputs);
+      beams = designBeams(layout, t, inputs, { ...beamOpts, forces: analysis.beams });
+      columns = designColumns(layout, beams, t, inputs, wuSlab, analysis.columns);
+    }
+  } catch (e) {
+    if (!(e instanceof FrameError)) throw e;
+    warnings.push("frame-analysis-failed");
+    analysis = null;
+  }
+  return { beams, columns, warnings, analysis: analysis ? { frames: analysis.frames, solves: analysis.solves } : undefined };
 }
 
 /**
@@ -632,8 +680,9 @@ function designGravity(layout: Layout, inputs: DesignInputs): DesignResult {
   if (t > 200) warnings.push("thick-slab");
 
   const slabs = layout.slabs.map((p) => designSlab(p, t, inputs));
-  const beams = designBeams(layout, t, inputs);
-  const columns = designColumns(layout, beams, t, inputs);
+  const framed = designByFrames(layout, t, inputs);
+  const { beams, columns } = framed;
+  warnings.push(...framed.warnings);
 
   standardizeColumns(columns);
   standardizeBeams(beams);
@@ -669,6 +718,7 @@ function designGravity(layout: Layout, inputs: DesignInputs): DesignResult {
     quantities: { concrete: Math.round(concrete * 10) / 10, steel: Math.round(steel * STEEL_DENSITY * 100) / 100 },
     warnings,
     system: "solid",
+    analysis: framed.analysis,
   };
 }
 

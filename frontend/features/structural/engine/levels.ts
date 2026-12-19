@@ -58,12 +58,17 @@ export function columnLevels(layout: Layout, design: DesignResult, inputs: Desig
         let need: number | null = 0;
         for (const m of members) {
           const col = colById.get(m.id);
-          const gm = { id: m.id, mX: m.gravity?.mX ?? 0, mY: m.gravity?.mY ?? 0, position: m.gravity?.position ?? "interior" as const };
-          if (!gm.mX && !gm.mY) continue;
-          const checks: [number, number][] = [[m.pu, n > 1 ? 0.5 : 1]];
-          if (end === n && n > 1) checks.push([m.pu / carried, 1]);
-          for (const [p, share] of checks) {
-            const d = gravityColumnSteel(col, b, tv, p, gm, share, inputs).steel;
+          // the column moments of the design (frame analysis), not of this re-run
+          const g = typeOf.get(m.id)?.gravity ?? m.gravity;
+          if (!g) continue;
+          const pos = g.position;
+          const typ = { id: m.id, mX: g.mX, mY: g.mY, position: pos };
+          const roof = { id: m.id, mX: g.mXTop, mY: g.mYTop, position: pos };
+          const checks: [number, typeof typ][] = [[m.pu, n > 1 ? typ : roof]];
+          if (end === n && n > 1) checks.push([m.pu / carried, roof]);
+          for (const [p, gm] of checks) {
+            if (!gm.mX && !gm.mY) continue;
+            const d = gravityColumnSteel(col, b, tv, p, gm, 1, inputs).steel;
             need = d === null || need === null ? null : Math.max(need, d);
           }
         }

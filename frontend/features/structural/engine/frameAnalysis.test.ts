@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import type { BeamDesign, Layout } from "./types";
+import { analyzeGravityFrames } from "./frameAnalysis";
+import { designStructure } from "./design";
+import { detectDoors, detectWalls } from "./walls";
+import { proposeLayout } from "./layout";
+import { parseDxf } from "./dxfParser";
+import { sampleVillaDxf } from "./sampleVilla";
+import { TEST_INPUTS } from "./testInputs";
+
+/** One line of `spans` beams along X, a column at every joint. */
+function line(spans: number, span = 5000): Layout {
+  const x = Array.from({ length: spans + 1 }, (_, i) => ({ id: `${i}`, axis: "X" as const, pos: i * span }));
+  const y = [{ id: "A", axis: "Y" as const, pos: 0 }];
+  const columns = x.map((g, i) => ({ id: `C${i}`, xi: i, yi: 0, at: { x: g.pos, y: 0 }, inRoom: false }));
+  const beams = Array.from({ length: spans }, (_, k) => ({
+    id: `B${k}`, a: { x: k * span, y: 0 }, b: { x: (k + 1) * span, y: 0 }, axis: "X" as const, line: 0, from: k, to: k + 1,
+    length: span, carriesWall: false, wallThickness: 0, contStart: k > 0, contEnd: k < spans - 1,
+  }));
+  return { grid: { x, y }, inside: [], columns, beams, slabs: [], warnings: [] };
+}
+const bd = (id: string, wu: number, wl: number): BeamDesign => ({
+  id, type: "", b: 250, h: 600, length: 5000, wu, wl, mPos: 0, mNeg: 0, vu: 0,
+  bottom: { count: 2, dia: 12, label: "", area: 226 }, top: { count: 2, dia: 12, label: "", area: 226 }, stirrups: "", ok: true, notes: [],
+});
+const inputs = { ...TEST_INPUTS, floors: 4, floorHeight: 3000, fcu: 25 };
+const w = 30, L = 5;
+
+describe("sub-frame gravity analysis of a floor", () => {
+  it("moments lie between the beam on knife edges and the fully fixed beam", () => {
+    const lay = line(2);
+    const r = analyzeGravityFrames(lay, [bd("B0", w, 0), bd("B1", w, 0)], lay.columns.map((c) => ({ id: c.id, b: 300, t: 300 })), 150, inputs);
+    const b0 = r.beams.get("B0")!;
+    // interior support: below the continuous-beam wL²/8 (columns take some), above the fixed-end wL²/12
+    expect(b0.mNegEnd).toBeLessThan((w * L * L) / 8);
+    expect(b0.mNegEnd).toBeGreaterThan((w * L * L) / 12 - 1e-6);
+    // the exterior column holds the beam end: hogging there, less than fixed-end
+    expect(b0.mNegStart).toBeGreaterThan(0);
+    expect(b0.mNegStart).toBeLessThan((w * L * L) / 12);
+    // symmetric frame, symmetric columns
+    expect(r.columns.get("C0")!.mX).toBeCloseTo(r.columns.get("C2")!.mX, 6);
+  });
+
+  it("live load on one span only bends the middle column (pattern loading)", () => {
+    const lay = line(2);
+    const cs = lay.columns.map((c) => ({ id: c.id, b: 300, t: 300 }));
+    const deadOnly = analyzeGravityFrames(lay, [bd("B0", w, 0), bd("B1", w, 0)], cs, 150, inputs);
+    const withLive = analyzeGravityFrames(lay, [bd("B0", w, 12), bd("B1", w, 12)], cs, 150, inputs);
+    // unloaded spans carry 1.0 D, loaded ones 1.4 D (+ live): even dead load alone
+    // bends the middle column a little; live load bends it more
+    expect(deadOnly.columns.get("C1")!.mX).toBeGreaterThan(0);
+    expect(withLive.columns.get("C1")!.mX).toBeGreaterThan(deadOnly.columns.get("C1")!.mX + 1);
+    // and the span sagging grows when the neighbour is unloaded
+    expect(withLive.beams.get("B0")!.mPos).toBeGreaterThan(deadOnly.beams.get("B0")!.mPos);
+  });
+
+  it("the top storey's column takes more of the joint moment than with a column above too", () => {
+    const lay = line(1);
+    const r = analyzeGravityFrames(lay, [bd("B0", w, 0)], lay.columns.map((c) => ({ id: c.id, b: 300, t: 300 })), 150, inputs);
+    const c0 = r.columns.get("C0")!;
+    expect(c0.mXTop).toBeGreaterThan(c0.mX);
+  });
+
+  it("the villa is designed from the analysis and its statics check passes", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const vin = { ...inputs, buildingType: "villa" as const, floors: 3 };
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), vin);
+    const res = designStructure(layout, vin);
+    expect(res.analysis?.frames).toBeGreaterThan(0);
+    expect(res.beams.every((b) => b.analysis === "frame")).toBe(true);
+    expect(res.columns.every((c) => c.gravity?.source === "frame")).toBe(true);
+    const statics = res.validation!.items.find((i) => i.id === "beams-statics")!;
+    expect(statics.status).toBe("pass");
+    expect(res.beams.every((b) => b.ok)).toBe(true);
+  });
+});

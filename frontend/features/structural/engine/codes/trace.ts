@@ -4,7 +4,7 @@
 // only, so nothing appears in a report that the engine did not compute.
 import type { DesignInputs, DesignResult } from "../types";
 import type { CalcRecord } from "./types";
-import { ECP203_RULES, columnAxial, shearQmax } from "./ecp203";
+import { ECP203_RULES, columnAxial, concreteE, shearQmax } from "./ecp203";
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 
@@ -27,6 +27,22 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
     inputs: { finishes: inputs.floorCover, live: inputs.liveLoad, slab: design.slabThickness },
     output: { wu: r2(design.slabs[0]?.wu ?? 0) },
   });
+
+  // Gravity analysis: how the beam and column moments were found
+  if (design.analysis) {
+    const framed = design.beams.filter((b) => b.analysis === "frame");
+    out.push({
+      rule: ECP203_RULES.frameAnalysis.id,
+      subject: { en: "typical floor", ar: "الدور المتكرر" },
+      inputs: { E: Math.round(concreteE(inputs.fcu)), H: inputs.floorHeight, frames: design.analysis.frames },
+      output: {
+        solves: design.analysis.solves,
+        beams: `${framed.length} / ${design.beams.length}`,
+        "max M+": r2(Math.max(0, ...framed.map((b) => b.mPos))),
+        "max M−": r2(Math.max(0, ...framed.map((b) => b.mNeg))),
+      },
+    });
+  }
 
   // Columns: axial capacity of the governing member of each type
   for (const c of worstOfType(design.columns, (k) => k.pu)) {

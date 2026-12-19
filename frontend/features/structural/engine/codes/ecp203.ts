@@ -68,6 +68,16 @@ export const ECP203_RULES = {
       ar: "معاملات تقريبية للإطار (مش من نص الكود المطبوع)، وطريقة الجمع الخطي للعزمين في الجانب الآمن. تتبدّل بطريقة الكود بعد المراجعة على النسخة المطبوعة.",
     },
   ),
+  frameAnalysis: rule(
+    "analysis.subFrame",
+    "Gravity analysis: each floor's beam lines as plane frames with the columns above and below (stiffness method)",
+    "التحليل للأحمال الرأسية: كل خط كمرات إطار مستوي مع الأعمدة اللي فوقه وتحته (طريقة الجساءة)",
+    "far column ends fixed, no sway ; E = 4400 √fcu, gross sections ; live load on all / alternate / adjacent spans, 1.0 D on unloaded spans ; top storey: columns below only",
+    {
+      en: "Sub-frame method; the columns' moments come from the same analysis. Beam T-flanges and cracking are not modelled (gross rectangular sections).",
+      ar: "طريقة الإطار الجزئي؛ عزوم الأعمدة من نفس التحليل. شفة الكمرة (T) والتشرخ مش متمثلين (قطاعات مستطيلة كاملة).",
+    },
+  ),
   columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (متغطية في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
   columnSlenderness: rule(
     "columns.slenderness",
@@ -137,3 +147,7 @@ export const slenderMoment = (pu: number, lambda: number, side: number) =>
   lambda > SHORT_COLUMN_LIMIT ? (pu * ((lambda * lambda * side) / 2000)) / 1000 : 0;
 /** Approximate frame coefficients for the gravity moment a floor puts on a column. */
 export const GRAVITY_MOMENT = { exterior: 1 / 16, exteriorFlat: 0.3 / 8, interior: 0.07 } as const;
+/** Modulus of elasticity of concrete, N/mm². */
+export const concreteE = (fcu: number) => 4400 * Math.sqrt(fcu);
+/** Dead load on spans without live load in the pattern cases, as a share of the factored dead load (1.0 D / 1.4 D). */
+export const PATTERN_UNLOADED_DEAD = 1.0 / DEAD_FACTOR;

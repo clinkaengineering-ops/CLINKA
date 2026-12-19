@@ -80,6 +80,28 @@ export function validateDesign(layout: Layout, design: DesignResult, inputs: Des
     `${design.beams.length} beams, failing ${beamFail}, at the limit ${beamReview}, highest demand/capacity ${worst.toFixed(2)}`,
   );
 
+  // 2b. Statics of every beam: whatever the analysis, the free moment wL²/8 must
+  // be carried between the span and the supports (sagging + hogging ≥ wL²/8;
+  // with one hogging value per beam, sagging + hogging is the most it can be).
+  let staticsLow = 0, staticsWorst = Infinity;
+  for (const b of design.beams) {
+    if (b.analysis !== "frame") continue;
+    const L = b.length / 1000;
+    const free = (b.wu * L * L) / 8;
+    if (free <= 0) continue;
+    const r = (b.mPos + b.mNeg) / free;
+    staticsWorst = Math.min(staticsWorst, r);
+    if (r < 0.98) staticsLow++;
+  }
+  if (Number.isFinite(staticsWorst))
+    add(
+      "beams-statics",
+      "Beams: span + support moments carry the free moment wL²/8 (statics of the analysis)",
+      "الكمرات: عزم البحر + عزم الركيزة شايلين العزم الحر wL²/8 (اتزان التحليل)",
+      staticsLow ? "fail" : "pass",
+      `${design.beams.filter((b) => b.analysis === "frame").length} analysed beams, below wL²/8: ${staticsLow}, lowest (M+ + M−)/(wL²/8) = ${staticsWorst.toFixed(2)}`,
+    );
+
   // 3. Columns: axial capacity and steel ratio limits.
   let colFail = 0, colReview = 0;
   for (const c of design.columns) {

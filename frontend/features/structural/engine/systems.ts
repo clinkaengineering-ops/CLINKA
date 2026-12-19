@@ -9,6 +9,7 @@
 import type { Beam, BarSet, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
 import {
   designBeams,
+  designByFrames,
   designColumns,
   designSlab,
   flexureSteel,
@@ -134,8 +135,9 @@ export function designHourdi(layout: Layout, inputs: DesignInputs): DesignResult
 
   // beams: dropped on the façades, hidden (slab depth) inside
   const hidden = (bm: Beam) => !isPerimeterBeam(layout, bm);
-  const beams = designBeams(layout, t, inputs, { wuSlab: wu, hidden });
-  const columns = designColumns(layout, beams, t, inputs, wu);
+  const framed = designByFrames(layout, t, inputs, { wuSlab: wu, hidden }, wu);
+  const { beams, columns } = framed;
+  warnings.push(...framed.warnings);
   standardizeColumns(columns);
   const dropped = beams.filter((b) => !b.hidden), inside = beams.filter((b) => b.hidden);
   standardizeBeams(dropped, 6, 1);
@@ -152,6 +154,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs): DesignResult
     quantities: floorQuantities(slabs, beams, columns, inputs, (s) => (s.kind === "ribbed" ? concretePerM2 : s.thickness / 1000)),
     warnings,
     system: "hourdi",
+    analysis: framed.analysis,
   };
 }
 

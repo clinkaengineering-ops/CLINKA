@@ -193,6 +193,10 @@ export interface BeamDesign {
   h: number;
   length: number;
   wu: number; // kN/m
+  /** the live-load part of wu (ultimate), kN/m — for pattern loading */
+  wl?: number;
+  /** where the moments come from: frame analysis or code coefficients */
+  analysis?: "frame" | "coefficients";
   mPos: number;
   mNeg: number;
   vu: number;
@@ -218,13 +222,18 @@ export interface ColumnDesign {
   notes: string[];
   /**
    * Gravity moments from unbalanced spans (edge / corner columns): mX, mY the
-   * floor moments of the frames along X and Y, dX, dY the design moments at the
+   * column moments of the typical storey from the frames along X and Y, dX, dY the design moments at the
    * lowest storey (storey share + slenderness), kN·m. The top storey (whole
    * roof moment) is checked in the floor-by-floor schedule.
    */
   gravity?: {
     mX: number;
     mY: number;
+    /** column moments of the top storey (column below the roof only), kN·m */
+    mXTop: number;
+    mYTop: number;
+    /** frame analysis or code coefficients */
+    source: "frame" | "coefficients";
     dX: number;
     dY: number;
     position: "interior" | "edge" | "corner";
@@ -241,6 +250,8 @@ export interface DesignResult {
   quantities: { concrete: number; steel: number }; // m³ and tonnes, one typical floor
   warnings: string[];
   system?: SlabSystem;
+  /** gravity frame analysis: plane frames and solves (absent: code coefficients) */
+  analysis?: { frames: number; solves: number };
   /** flat slab punching checks per column */
   punching?: { id: string; ratio: number; drop: boolean; ok: boolean }[];
   /** earthquake + wind (ECP 201) and core shear walls */
