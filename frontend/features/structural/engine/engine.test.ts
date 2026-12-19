@@ -6,7 +6,7 @@ import { beamBars, designStructure, flexureSteel, slabBars } from "./design";
 import { TEST_INPUTS as DEFAULT_INPUTS } from "./testInputs";
 import { sampleVillaDxf } from "./sampleVilla";
 import { buildDrawingSet, columnBarLayout, lapDiameters } from "./drawings";
-import { drawingSetDxf, sheetSvg } from "./sheetRender";
+import { drawingSetDxf, monoSvg, printableHtml, sheetSvg } from "./sheetRender";
 import { schedulesCsv } from "./schedules";
 
 const inputs = { ...DEFAULT_INPUTS, buildingType: "villa" as const, floors: 3 };
@@ -198,6 +198,14 @@ describe("final drawing set", () => {
     expect(svg).toContain("A-A");
     expect(svg).toContain("B-B");
     expect(svg).toContain("L/4 = ");
+  });
+
+  it("prints black and white with the bars heavier than the concrete", () => {
+    const sheet = set.sheets.find((s) => s.title.en.startsWith("BEAMS DETAILS"))!;
+    const mono = monoSvg(sheetSvg(sheet, "ar"));
+    expect(mono.match(/#(?!000000|ffffff)[0-9a-fA-F]{6}\b/gi)).toBeNull(); // no colour left
+    expect(mono).toContain('stroke-width="0.70"'); // the bars: 0.35 → 0.70
+    expect(printableHtml(set.sheets, "ar", "x", { mono: true })).not.toContain("#b91c1c");
   });
 
   it("designs a footing under every column", () => {

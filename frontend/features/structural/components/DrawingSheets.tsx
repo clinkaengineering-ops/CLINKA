@@ -23,7 +23,7 @@ export function DrawingSheets({ set, baseName, onDownload }: Props) {
   const sheet = set.sheets[Math.min(active, set.sheets.length - 1)];
   const svg = useMemo(() => sheetSvg(sheet, lang), [sheet, lang]);
 
-  const print = () => {
+  const print = (mono = false) => {
     const w = window.open("", "_blank");
     if (!w) {
       setBlocked(true);
@@ -31,7 +31,7 @@ export function DrawingSheets({ set, baseName, onDownload }: Props) {
     }
     setBlocked(false);
     w.document.open();
-    w.document.write(printableHtml(set.sheets, lang, `${baseName} — CLINKA`));
+    w.document.write(printableHtml(set.sheets, lang, `${baseName} — CLINKA`, { mono }));
     w.document.close();
   };
 
@@ -43,8 +43,11 @@ export function DrawingSheets({ set, baseName, onDownload }: Props) {
           <p className="text-sm text-slate-500">{t("st.sheets.subtitle", { n: set.sheets.length })}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={print}>
+          <Button size="sm" onClick={() => print(false)}>
             {t("st.sheets.pdf")}
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => print(true)}>
+            {t("st.sheets.pdfMono")}
           </Button>
           <Button size="sm" onClick={() => onDownload(`${baseName}-CLINKA-structural.dxf`, drawingSetDxf(set.sheets, { lang, measure: canvasMeasure() }), "application/dxf")}>
             {t("st.sheets.dxf")}

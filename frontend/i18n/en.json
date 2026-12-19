@@ -1890,7 +1890,7 @@
   "st.in.engineer": "Structural engineer's name (optional)",
   "st.sheets.title": "Structural drawings — draft for review (not for construction before an engineer approves)",
   "st.sheets.subtitle": "{n} A1 sheets: axes & columns, foundations, slab reinforcement, beam details and general notes. They update with every edit.",
-  "st.sheets.pdf": "⬇ Download PDF",
+  "st.sheets.pdf": "⬇ Download PDF (colour)",
   "st.sheets.dxf": "⬇ Download AutoCAD (DXF)",
   "st.sheets.dxfNote": "PDF: the print window opens by itself at A1 — choose “Save as PDF” and save; the file stays sharp when zoomed (vector) with correct Arabic. AutoCAD: the DXF opens directly in AutoCAD 2018 or later just like a DWG; for a DWG, open it and Save As DWG.",
   "st.sheets.popup": "The browser blocked the print window. Allow pop-ups for this site and try again.",
@@ -2200,5 +2200,6 @@
   "st.q.floorsOk": "These numbers are right ({n} floors)",
   "st.notTypical.title": "This plan is “{f}” — not the typical floor",
   "st.notTypical.hint": "The platform will design this plan as the floor repeated on every storey. If the upper floors differ, upload the typical floor plan too (all the floors can be uploaded together).",
-  "st.pdf.from.siblings": "Drawing scale 1:{s} — the same as the project's other files"
+  "st.pdf.from.siblings": "Drawing scale 1:{s} — the same as the project's other files",
+  "st.sheets.pdfMono": "⬇ PDF black & white"
 }

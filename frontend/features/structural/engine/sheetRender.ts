@@ -63,10 +63,21 @@ export function sheetSvg(sheet: DrawingSheet, lang: "ar" | "en"): string {
 }
 
 /** Printable HTML: one A1 page per sheet; the browser's "Save as PDF" makes the PDF. */
-export function printableHtml(sheets: DrawingSheet[], lang: "ar" | "en", title: string): string {
+/**
+ * A sheet for a black-and-white plotter: every colour to black (white stays
+ * white); the line weights and dash patterns still tell the elements apart.
+ */
+export const monoSvg = (svg: string) =>
+  svg
+    // the bars drawn heavier than the concrete, as on a black-and-white structural sheet
+    .replace(new RegExp(`stroke="${COLOR.STEEL}" stroke-width="([\\d.]+)"`, "g"), (_m, w: string) => `stroke="#000000" stroke-width="${(Number(w) * 2).toFixed(2)}"`)
+    .replace(/#[0-9a-fA-F]{6}\b/g, (c) => (c.toLowerCase() === "#ffffff" ? c : "#000000"));
+
+export function printableHtml(sheets: DrawingSheet[], lang: "ar" | "en", title: string, opts: { mono?: boolean } = {}): string {
+  const svgOf = (s: DrawingSheet) => (opts.mono ? monoSvg(sheetSvg(s, lang)) : sheetSvg(s, lang));
   return `<!doctype html><html lang="${lang}" dir="${lang === "ar" ? "rtl" : "ltr"}"><head><meta charset="utf-8"><title>${esc(title)}</title>
 <style>@page{size:841mm 594mm;margin:0}html,body{margin:0;background:#e2e8f0}.page{width:841mm;height:594mm;page-break-after:always;break-after:page;background:#fff;margin:0 auto}.page svg{display:block;width:841mm;height:594mm}@media screen{.page{margin:16px auto;box-shadow:0 2px 12px rgba(0,0,0,.15);zoom:.35}}</style>
-</head><body>${sheets.map((s) => `<div class="page">${sheetSvg(s, lang)}</div>`).join("")}<script>window.onload=function(){setTimeout(function(){window.print()},400)}</script></body></html>`;
+</head><body>${sheets.map((s) => `<div class="page">${svgOf(s)}</div>`).join("")}<script>window.onload=function(){setTimeout(function(){window.print()},400)}</script></body></html>`;
 }
 
 // ---------------------------------------------------------------- DXF
