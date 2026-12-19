@@ -167,7 +167,159 @@ export async function readPdfPage(
   }
   // drop zero-length pieces
   const kept = lines.filter((l) => Math.hypot(l.a.x - l.b.x, l.a.y - l.b.y) > 0.05);
-  return { lines: kept, arcs: mergeArcs(arcs), texts, width: vp.width * PT, height: vp.height * PT, images };
+  return { lines: kept, arcs: mergeArcs(arcs), texts: joinGlyphs(texts), width: vp.width * PT, height: vp.height * PT, images };
+}
+
+/** Arabic letters (not the Arabic digits, which read left to right). */
+const ARABIC = /[\u0621-\u064A\uFB50-\uFDFF\uFE70-\uFEFF]/;
+/** Arabic-Indic and Persian digits and the Arabic decimal sign → 0-9 and "." */
+export const asciiDigits = (s: string) =>
+  s.replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
+    .replace(/\u066B/g, ".")
+    .replace(/\u066C/g, ",");
+
+/**
+ * Plotted text often comes one letter at a time (each Arabic letter in its
+ * joined form, each digit apart). Letters on one baseline, of one height and
+ * close together are one string; Arabic runs are put back in reading order
+ * and their joined forms turned into plain letters (NFKC).
+ */
+export function joinGlyphs(texts: PdfPage["texts"]): PdfPage["texts"] {
+  const sorted = [...texts].sort((a, b) => b.at.y - a.at.y || a.at.x - b.at.x);
+  const used = new Array(sorted.length).fill(false);
+  const out: PdfPage["texts"] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (used[i]) continue;
+    const run = [sorted[i]];
+    used[i] = true;
+    const h = sorted[i].h || 1;
+    let end = sorted[i].at.x + h * 0.62 * sorted[i].text.length;
+    for (let grew = true; grew; ) {
+      grew = false;
+      let best = -1, bestX = Infinity;
+      for (let j = 0; j < sorted.length; j++) {
+        if (used[j]) continue;
+        const t = sorted[j];
+        if (Math.abs(t.at.y - sorted[i].at.y) > 0.3 * h || Math.abs(t.h - h) > 0.25 * h) continue;
+        if (t.at.x < end - 0.4 * h || t.at.x > end + 0.6 * h) continue;
+        if (t.at.x < bestX) { best = j; bestX = t.at.x; }
+      }
+      if (best >= 0) {
+        used[best] = true;
+        run.push(sorted[best]);
+        end = sorted[best].at.x + h * 0.62 * sorted[best].text.length;
+        grew = true;
+      }
+    }
+    // a gap wider than a third of the height between letters is a space
+    const parts: string[] = [];
+    run.forEach((t, k) => {
+      if (k > 0) {
+        const prev = run[k - 1];
+        const prevEnd = prev.at.x + h * 0.62 * prev.text.length;
+        if (t.at.x - prevEnd > 0.33 * h) parts.push(" ");
+      }
+      parts.push(asciiDigits(t.text));
+    });
+    let s = parts.join("");
+    // drawn left to right, read right to left; numbers inside keep their own order
+    if (run.length > 1 && ARABIC.test(s)) s = [...s].reverse().join("").replace(/[0-9][0-9.,:/]*/g, (m) => [...m].reverse().join(""));
+    s = s.normalize("NFKC").replace(/\s+/g, " ").trim();
+    if (s) out.push({ at: run[0].at, h, text: s });
+  }
+  return out;
+}
+
+const STANDARD = [10, 20, 25, 50, 75, 100, 125, 150, 200, 250, 500];
+
+/** "1:100", "1/50", "SCALE 1 : 200" written on the sheet (title block). */
+export function scaleFromTitle(pages: PdfPage[]): number | null {
+  const found = new Map<number, number>();
+  for (const pg of pages)
+    for (const t of pg.texts) {
+      for (const m of t.text.matchAll(/(?:^|[^\d.])1\s*[:/]\s*(\d{2,3})(?!\d)/g)) {
+        const s = Number(m[1]);
+        if (STANDARD.includes(s)) found.set(s, (found.get(s) ?? 0) + 1);
+      }
+    }
+  if (!found.size) return null;
+  // a plan sheet may also carry a detail at another scale: the most frequent, then the larger (plan) one
+  return [...found].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
+}
+
+/**
+ * Scale from the dimensions: a number written along a dimension line is the
+ * real length of that line. For each number, the straight line under it of
+ * the same direction gives value / paper length; the value may be in metres
+ * (4.50), centimetres (450) or millimetres (4500). The standard scale most
+ * numbers agree on wins.
+ */
+export function scaleFromDimensions(pages: PdfPage[]): { scale: number; votes: number } | null {
+  const votes = new Map<number, number>();
+  for (const pg of pages) {
+    const horiz = pg.lines.filter((l) => Math.abs(l.a.y - l.b.y) < 0.05 && Math.abs(l.a.x - l.b.x) > 4);
+    const vert = pg.lines.filter((l) => Math.abs(l.a.x - l.b.x) < 0.05 && Math.abs(l.a.y - l.b.y) > 0.8);
+    for (const t of pg.texts) {
+      if (!/^\d{1,5}([.,]\d{1,3})?$/.test(t.text)) continue;
+      const v = Number(t.text.replace(",", "."));
+      if (!(v > 0)) continue;
+      const w = t.h * 0.6 * t.text.length; // the number's width on paper
+      const cx = t.at.x + w / 2;
+      // the dimension line just under the number
+      const line = horiz
+        .filter((l) => {
+          const y = l.a.y, x0 = Math.min(l.a.x, l.b.x), x1 = Math.max(l.a.x, l.b.x);
+          return t.at.y - y > -0.2 * t.h && t.at.y - y < 1.5 * t.h && cx > x0 && cx < x1;
+        })
+        .sort((a, b) => Math.abs(t.at.y - a.a.y) - Math.abs(t.at.y - b.a.y))[0];
+      if (!line) continue;
+      const y = line.a.y, x0 = Math.min(line.a.x, line.b.x), x1 = Math.max(line.a.x, line.b.x);
+      // a chain of dimensions is one long line cut by ticks / extension lines: the
+      // number measures the piece between the ticks either side of it
+      const ticks = vert
+        .filter((l) => Math.min(l.a.y, l.b.y) <= y + 2 && Math.max(l.a.y, l.b.y) >= y - 2 && l.a.x >= x0 - 0.5 && l.a.x <= x1 + 0.5)
+        .map((l) => l.a.x);
+      ticks.push(x0, x1);
+      const left = Math.max(...ticks.filter((x) => x < cx - 0.5));
+      const right = Math.min(...ticks.filter((x) => x > cx + 0.5));
+      if (!isFinite(left) || !isFinite(right)) continue;
+      const len = right - left;
+      if (len < 3 || Math.abs((left + right) / 2 - cx) > 0.3 * len) continue; // the number sits over the middle of its piece
+      for (const unit of [1000, 10, 1]) {
+        const s = (v * unit) / len;
+        const std = STANDARD.find((k) => Math.abs(s - k) / k < 0.04);
+        if (std) votes.set(std, (votes.get(std) ?? 0) + 1);
+      }
+    }
+  }
+  if (!votes.size) return null;
+  const [scale, n] = [...votes].sort((a, b) => b[1] - a[1])[0];
+  return n >= 3 ? { scale, votes: n } : null;
+}
+
+export interface PdfScale {
+  scale: number;
+  /** where it came from: the title block, the dimensions, the wall thickness; none: 1:100 assumed */
+  source: "title" | "dims" | "walls" | "none";
+  /** two independent clues agree, or the sheet says it: no need to ask */
+  sure: boolean;
+}
+
+/**
+ * The plotted scale. The written dimensions measure the paper itself, so they
+ * come first (a sheet printed "fit to page" keeps its title "1:50" but is no
+ * longer at 1:50); then the scale written on the sheet; then the walls.
+ * Sure when two clues agree, or the dimensions alone are many.
+ */
+export function detectPdfScale(pages: PdfPage[]): PdfScale & { title: number | null } {
+  const title = scaleFromTitle(pages);
+  const dims = scaleFromDimensions(pages);
+  const walls = guessPdfScale(pages);
+  if (dims) return { scale: dims.scale, source: "dims", sure: dims.votes >= 5 || dims.scale === title || dims.scale === walls, title };
+  if (title) return { scale: title, source: "title", sure: true, title };
+  if (walls) return { scale: walls, source: "walls", sure: false, title };
+  return { scale: 100, source: "none", sure: false, title };
 }
 
 /**

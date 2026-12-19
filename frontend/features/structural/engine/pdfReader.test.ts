@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bezierArc, guessPdfScale, mergeArcs, pdfToDxf, type PdfPage } from "./pdfReader";
+import { bezierArc, detectPdfScale, guessPdfScale, joinGlyphs, mergeArcs, pdfToDxf, scaleFromDimensions, scaleFromTitle, type PdfPage } from "./pdfReader";
 import { parseDxf } from "./dxfParser";
 import { detectWalls } from "./walls";
 
@@ -43,6 +43,31 @@ describe("PDF plans", () => {
     box(102, 22, 138, 48);
     return { lines, arcs: [], texts: [{ at: { x: 40, y: 40 }, h: 2.5, text: "صالة" }], width: 297, height: 210, images: 0 };
   };
+
+  it("joins letters drawn one by one: Arabic back in reading order, digits as a number", () => {
+    // "مطبخ" drawn left to right as joined forms ﺦ ﺒ ﻄ ﻣ, and "4.50" digit by digit
+    const ar = [..."ﺦﺒﻄﻣ"].map((ch, i) => ({ at: { x: 10 + i * 1.5, y: 50 }, h: 2.5, text: ch }));
+    const num = [..."4.50"].map((ch, i) => ({ at: { x: 40 + i * 1.5, y: 20 }, h: 2.5, text: ch }));
+    const out = joinGlyphs([...ar, ...num]).map((t) => t.text);
+    expect(out).toContain("مطبخ");
+    expect(out).toContain("4.50");
+  });
+
+  it("reads the scale written in the title block", () => {
+    const pg = { ...room(), texts: [{ at: { x: 200, y: 20 }, h: 3, text: "SCALE 1:50" }, { at: { x: 200, y: 30 }, h: 3, text: "التاريخ 1/12/2026" }] };
+    expect(scaleFromTitle([pg])).toBe(50);
+    expect(detectPdfScale([pg])).toMatchObject({ scale: 50, source: "title", sure: true });
+  });
+
+  it("works the scale out from the dimensions: 4.50 m written over a 45 mm line is 1:100", () => {
+    const pg = room();
+    for (const [x, len, v] of [[10, 45, "4.50"], [80, 30, "300"], [130, 20, "2.00"], [170, 62, "6200"]] as [number, number, string][]) {
+      pg.lines.push({ a: { x, y: 100 }, b: { x: x + len, y: 100 } });
+      pg.texts.push({ at: { x: x + len / 2 - 2.5 * 0.3 * v.length, y: 101 }, h: 2.5, text: v });
+    }
+    expect(scaleFromDimensions([pg])).toMatchObject({ scale: 100 });
+    expect(detectPdfScale([pg])).toMatchObject({ scale: 100, source: "dims", sure: true }); // the walls agree
+  });
 
   it("guesses 1:100 from 2 mm walls on paper (20 cm on site)", () => {
     expect(guessPdfScale([room()])).toBe(100);

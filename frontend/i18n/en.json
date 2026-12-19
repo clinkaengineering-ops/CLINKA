@@ -2185,5 +2185,12 @@
   "st.pdf.hint": "A PDF has no units. Check this is the scale the sheet was plotted at (usually in its title block); if not, choose the right one and the platform reads the drawing again.",
   "st.err.pdfRead": "This PDF could not be opened. If it is password-protected, remove the protection and upload it again.",
   "st.err.pdfScan": "This PDF is a scanned picture, not a CAD drawing, so it has no lines to measure. Upload the PDF plotted from AutoCAD or Revit, or the DWG.",
-  "st.err.pdfEmpty": "No drawing found in this PDF. Upload the PDF plotted from AutoCAD or Revit."
+  "st.err.pdfEmpty": "No drawing found in this PDF. Upload the PDF plotted from AutoCAD or Revit.",
+  "st.pdf.from.dims": "Drawing scale 1:{s} — worked out from the dimensions written on the drawing",
+  "st.pdf.from.title": "Drawing scale 1:{s} — as written in the title block",
+  "st.pdf.from.walls": "Drawing scale 1:{s} — estimated from the wall thickness, please check",
+  "st.pdf.from.none": "The drawing scale could not be found — 1:{s} assumed, choose the right one",
+  "st.pdf.from.user": "Drawing scale 1:{s} — your choice",
+  "st.pdf.change": "Change",
+  "st.pdf.titleDiffers": "The title block says 1:{t}, but the dimensions on the drawing say 1:{s}. The sheet was probably printed \"fit to page\", so the platform follows the dimensions."
 }
