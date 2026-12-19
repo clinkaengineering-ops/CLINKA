@@ -233,6 +233,23 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
             inputs.minSpan,
             inputs.maxSpan,
           );
+  // The grid must reach as far as the building does. Its lines come from the
+  // walls running along them; where the last wall that way is missing (bays
+  // with angled corners, a glazed front) the walls running across still show
+  // where the building ends — project 11 lost half its depth that way.
+  if (!arch && !(opts.gridX && opts.gridX.length >= 2) && !(opts.gridY && opts.gridY.length >= 2)) {
+    const reach = (lines: number[], across: Wall[], end: (w: Wall) => [number, number]) => {
+      const long = across.filter((w) => len(w) >= 600);
+      if (!long.length || !lines.length) return;
+      const lo = Math.min(...long.map((w) => Math.min(...end(w)))), hi = Math.max(...long.map((w) => Math.max(...end(w))));
+      const gap = Math.max(600, inputs.minSpan * 0.25);
+      if (lines[0] - lo > gap) lines.unshift(Math.round(lo / 5) * 5);
+      if (hi - lines[lines.length - 1] > gap) lines.push(Math.round(hi / 5) * 5);
+    };
+    reach(ys, vWalls, (w) => [w.a.y, w.b.y]);
+    reach(xs, hWalls, (w) => [w.a.x, w.b.x]);
+  }
+
   // Each architect's column sits on exactly one (its nearest) intersection.
   const archByNode = new Map<string, ArchColumn>();
   const nearest = (arr: number[], v: number) => arr.reduce((b, p, k) => (Math.abs(p - v) < Math.abs(arr[b] - v) ? k : b), 0);

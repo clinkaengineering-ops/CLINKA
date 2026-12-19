@@ -116,6 +116,11 @@ function splitSideBySidePlans(
   return grown;
 }
 
+// Two plans side by side with only one titled (project 11) are NOT split by
+// the walls alone: inside one building the stair core leaves empty bands as
+// wide as the gap between two plans (2 m on the dataset), so a cut by walls
+// halves real buildings. The engineer picks the area instead.
+
 export function findSheets(d: ParsedDrawing): Sheet[] {
   const boxes: Box[] = d.segments.map((s) => ({
     lo: { x: Math.min(s.a.x, s.b.x), y: Math.min(s.a.y, s.b.y) },

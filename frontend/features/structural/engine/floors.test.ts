@@ -15,6 +15,17 @@ const villaLayout = () => {
   return proposeLayout(detectWalls(d), detectDoors(d), inputs);
 };
 
+describe("the grid reaches as far as the building", () => {
+  it("walls running across show where the building ends when the last wall along is missing (bays, glazing)", () => {
+    // a 9 × 7 m box whose bottom façade (y = 0) is not drawn as a wall: only the
+    // side walls reach down to it
+    const w = (ax: number, ay: number, bx: number, by: number, o: "H" | "V") => ({ a: { x: ax, y: ay }, b: { x: bx, y: by }, thickness: 250, orientation: o, layer: "WALL" });
+    const walls = [w(0, 7000, 9000, 7000, "H"), w(0, 3500, 9000, 3500, "H"), w(0, 0, 0, 7000, "V"), w(4500, 0, 4500, 7000, "V"), w(9000, 0, 9000, 7000, "V")] as never;
+    const L = proposeLayout(walls, [], inputs);
+    expect(Math.min(...L.grid.y.map((g) => g.pos))).toBeLessThanOrEqual(5);
+  });
+});
+
 describe("roof and ground floor", () => {
   it("the roof is designed lighter: roof finishes, roof live load, no inner walls, a parapet on the outline", () => {
     const layout = villaLayout();
