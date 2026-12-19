@@ -13,7 +13,7 @@ import type {
   SlabDesign,
   SlabPanel,
 } from "./types";
-import { designFlatSlab, designHourdi } from "./systems";
+import { designFlatSlab, designHourdi, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor } from "./lateral";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
@@ -27,7 +27,7 @@ import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
 
 import {
-  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR, SEISMIC_AXIAL,
+  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR, ROOF, SEISMIC_AXIAL,
   cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcuCracked, shearQmax, stressBlock,
 } from "./codes/ecp203";
 
@@ -196,6 +196,14 @@ function edgeLoad(p: SlabPanel, beamAxis: "X" | "Y", wu: number): number {
   return isLongEdge ? ((wu * la) / 2) * (1 - 1 / (3 * r * r)) : (wu * la) / 3;
 }
 
+/** How a floor differs from the typical one (the roof). */
+export interface FloorOptions {
+  /** the roof's load on each column, kN (one floor, without the column) — the top floor is the roof */
+  roofLoad?: Map<string, number>;
+  /** height of the walls standing on the beams, mm (the roof: the parapet) */
+  wallHeight?: number;
+}
+
 export interface BeamOptions {
   /** factored slab load (kN/m²) when the slab is not a plain solid slab of thickness t */
   wuSlab?: number;
@@ -203,6 +211,8 @@ export interface BeamOptions {
   hidden?: (bm: Beam) => boolean;
   /** moments and shears from the frame analysis (else the code coefficients are used) */
   forces?: Map<string, BeamForces>;
+  /** height of the walls on the beams, mm (the roof parapet) — else the storey height */
+  wallHeight?: number;
 }
 
 export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opts: BeamOptions = {}): BeamDesign[] {
@@ -251,7 +261,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     for (const { b, h } of sizes) {
       const self = DEAD_FACTOR * (b / 1000) * (Math.max(0, h - t) / 1000) * CONCRETE_UNIT;
       const wall = bm.carriesWall
-        ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
+        ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((opts.wallHeight ?? inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
         : 0;
       const wu = slabLoad + self + wall;
       // frame analysis when there is one (scaled by this size's own weight),
@@ -345,6 +355,7 @@ export function designColumns(
   inputs: DesignInputs,
   wuSlabOverride?: number,
   frame?: Map<string, ColumnFrameMoments>,
+  floors: FloorOptions = {},
 ): ColumnDesign[] {
   const wuSlab = wuSlabOverride ?? DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
   const xs = layout.grid.x.map((g) => g.pos);
@@ -382,7 +393,8 @@ export function designColumns(
       const d = beamById.get(bm.id);
       if (!d) continue;
       const self = DEAD_FACTOR * (d.b / 1000) * (Math.max(0, d.h - t) / 1000) * CONCRETE_UNIT;
-      const wall = (bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((inputs.floorHeight - d.h) / 1000) * inputs.wallUnitWeight : 0) + (kLoads.get(bm.id) ?? 0);
+      const wallH = floors.wallHeight ?? inputs.floorHeight - d.h;
+      const wall = (bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * (wallH / 1000) * inputs.wallUnitWeight : 0) + (kLoads.get(bm.id) ?? 0);
       const pieces = Math.max(1, Math.round(bm.length / STEP));
       for (let p = 0; p < pieces; p++) {
         const f = (p + 0.5) / pieces;
@@ -407,6 +419,18 @@ export function designColumns(
     const gmTop = { id: c.id, ...roof, position: gms[ci].position };
     const share = 1;
 
+    // Floor by floor: the typical floors and, on top, the roof (its own lighter
+    // load); the columns' own weight with the lowest storey at its own height.
+    const n = Math.max(1, inputs.floors);
+    const roofPer = floors.roofLoad?.get(c.id);
+    const floorsLoad = roofPer !== undefined && n > 1 ? (n - 1) * perFloor + roofPer : n * perFloor;
+    const Hg = inputs.groundHeight ?? inputs.floorHeight;
+    const colSelf = (bb: number, tv: number) =>
+      DEAD_FACTOR * (bb / 1000) * (tv / 1000) * (((n - 1) * inputs.floorHeight + Hg) / 1000) * CONCRETE_UNIT;
+    const puFor = (bb: number, tv: number) => 1.1 * (floorsLoad + colSelf(bb, tv));
+    // the lowest storey's height decides its slenderness
+    const lowInputs = Hg !== inputs.floorHeight ? { ...inputs, floorHeight: Hg } : inputs;
+
     // Size: start at 250 wide, ECP short tied column with 1% steel, +10% for eccentricity.
     // The architect's column size is the starting (minimum) section.
     const archB = c.arch ? Math.max(200, up(Math.min(c.arch.w, c.arch.h), 50)) : 250;
@@ -415,8 +439,7 @@ export function designColumns(
     let tt = archT;
     let pu = 0;
     for (let iter = 0; iter < 20; iter++) {
-      const self = DEAD_FACTOR * (b / 1000) * (tt / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT;
-      pu = 1.1 * inputs.floors * (perFloor + self);
+      pu = puFor(b, tt);
       const acReq = columnAreaFor(pu, inputs.fcu, inputs.fy);
       const tNeed = Math.max(archT, up(acReq / b, 50));
       if (tNeed > 4 * b) {
@@ -429,21 +452,22 @@ export function designColumns(
     // Edge / corner columns: axial load + the moment of the unbalanced spans
     // (biaxial at corners), at the lowest storey (most load, half the floor
     // moment) and the top storey (one floor of load, all the roof moment).
-    const perFloorWith = (bb: number, tv: number) => perFloor + DEAD_FACTOR * (bb / 1000) * (tv / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT;
+    // the top storey carries the roof only
+    const perFloorWith = (bb: number, tv: number) => (roofPer ?? perFloor) + DEAD_FACTOR * (bb / 1000) * (tv / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT;
     // The top storey sizes the section (≤ 3 % steel there too) but its steel goes
     // only on the top floors, in the floor-by-floor schedule (levels.ts); this
     // design is the lowest storey's.
     const topSteel = (bb: number, tv: number) =>
       inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gmTop, 1, inputs).steel : 0;
-    let demand = gravityColumnSteel(c, b, tt, pu, gm, share, inputs);
+    let demand = gravityColumnSteel(c, b, tt, pu, gm, share, lowInputs);
     let top = topSteel(b, tt);
     // like an engineer: widen before going past 3 % steel, not only when 4 % fails
     const over = (s: number | null) => s === null || s > PREFERRED_MAX_STEEL * b * tt;
     for (let grow = 0; (over(demand.steel) || over(top)) && grow < 12; grow++) {
       if (b + 50 <= tt) b += 50;
       else tt += 50;
-      pu = 1.1 * inputs.floors * perFloorWith(b, tt);
-      demand = gravityColumnSteel(c, b, tt, pu, gm, share, inputs);
+      pu = puFor(b, tt);
+      demand = gravityColumnSteel(c, b, tt, pu, gm, share, lowInputs);
       top = topSteel(b, tt);
     }
     const ac = b * tt;
@@ -469,6 +493,7 @@ export function designColumns(
       ties: `Φ8 @ ${Math.floor(tieSpacing / 25) * 25}`,
       ok: demand.steel !== null && top !== null && bars.area >= as - 1e-6,
       notes,
+      perFloor: Math.round(perFloor * 10) / 10,
       gravity: {
         mX: Math.round(typ.mX * 10) / 10,
         mY: Math.round(typ.mY * 10) / 10,
@@ -492,16 +517,17 @@ export function designColumns(
  * the sizes the first one produced. A frame that cannot be solved falls back
  * to the coefficients with a warning.
  */
-export function designByFrames(layout: Layout, t: number, inputs: DesignInputs, beamOpts: BeamOptions = {}, wuSlab?: number) {
+export function designByFrames(layout: Layout, t: number, inputs: DesignInputs, beamOpts: BeamOptions = {}, wuSlab?: number, floors: FloorOptions = {}) {
+  beamOpts = { ...beamOpts, wallHeight: floors.wallHeight };
   let beams = designBeams(layout, t, inputs, beamOpts);
-  let columns = designColumns(layout, beams, t, inputs, wuSlab);
+  let columns = designColumns(layout, beams, t, inputs, wuSlab, undefined, floors);
   let analysis: GravityAnalysis | null = null;
   const warnings: string[] = [];
   try {
     for (let pass = 0; pass < 2; pass++) {
       analysis = analyzeGravityFrames(layout, beams, columns, t, inputs);
       beams = designBeams(layout, t, inputs, { ...beamOpts, forces: analysis.beams });
-      columns = designColumns(layout, beams, t, inputs, wuSlab, analysis.columns);
+      columns = designColumns(layout, beams, t, inputs, wuSlab, analysis.columns, floors);
     }
   } catch (e) {
     if (!(e instanceof FrameError)) throw e;
@@ -642,7 +668,28 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   // Essential data is never assumed: no design without it.
   const { missing } = checkDesignInputs(inputs);
   if (missing.length) throw new MissingDataError(missing);
-  let r = designGravity(layout, inputs);
+  // The roof first (lighter: no partitions, a parapet, roof finishes): its load
+  // on each column goes on top of the typical floors. A one-storey building's
+  // only slab is its roof.
+  const n = Math.max(1, inputs.floors);
+  const roofIn = roofInputsOf(inputs);
+  const roofLay = roofLayoutOf(layout);
+  const parapet = { wallHeight: ROOF.parapetHeight * 1000 };
+  const roofDesign = n > 1 && layout.slabs.length ? designGravity(roofLay, { ...roofIn, floors: 1 }, parapet) : null;
+  const roofLoad = roofDesign ? new Map(roofDesign.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
+  let r = n > 1 ? designGravity(layout, inputs, { roofLoad }) : designGravity(roofLay, roofIn, parapet);
+  if (roofDesign)
+    r = {
+      ...r,
+      roof: {
+        slabThickness: roofDesign.slabThickness,
+        slabs: roofDesign.slabs,
+        beams: roofDesign.beams,
+        quantities: roofDesign.quantities,
+        floorLoad: Math.round(roofDesign.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
+        columnLoads: Object.fromEntries(roofLoad ?? []),
+      },
+    };
   if (!layout.slabs.length) return r;
   const lateralOf = (d: DesignResult) =>
     designLateral(layout, d, inputs, {
@@ -706,16 +753,31 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs) };
 }
 
-function designGravity(layout: Layout, inputs: DesignInputs): DesignResult {
-  if (inputs.system === "hourdi") return designHourdi(layout, inputs);
-  if (inputs.system === "flat") return designFlatSlab(layout, inputs);
+/** The roof's loads: roof finishes, roof live load, the parapet (set by the caller). */
+export function roofInputsOf(inputs: DesignInputs): DesignInputs {
+  return { ...inputs, floorCover: ROOF.finishes, liveLoad: inputs.roofAccessible === false ? ROOF.liveInaccessible : ROOF.liveAccessible };
+}
+
+/** The roof's layout: no partitions on the inner beams, a brick parapet on the outline. */
+export function roofLayoutOf(layout: Layout): Layout {
+  return {
+    ...layout,
+    beams: layout.beams.map((b) =>
+      isPerimeterBeam(layout, b) ? { ...b, carriesWall: true, wallThickness: ROOF.parapetThickness } : { ...b, carriesWall: false, wallThickness: 0 },
+    ),
+  };
+}
+
+function designGravity(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
+  if (inputs.system === "hourdi") return designHourdi(layout, inputs, floors);
+  if (inputs.system === "flat") return designFlatSlab(layout, inputs, floors);
   const warnings: string[] = [];
   const thick = layout.slabs.map(slabThicknessFor);
   const t = thick.length ? Math.max(...thick.map((s) => s.t)) : 120;
   if (t > 200) warnings.push("thick-slab");
 
   const slabs = layout.slabs.map((p) => designSlab(p, t, inputs));
-  const framed = designByFrames(layout, t, inputs);
+  const framed = designByFrames(layout, t, inputs, {}, undefined, floors);
   const { beams, columns } = framed;
   warnings.push(...framed.warnings);
 

@@ -752,6 +752,39 @@ export function StructuralAssistantPage() {
             </Card>
           </div>
 
+          {design.roof && (
+            <Card className="overflow-x-auto p-5">
+              <h3 className="mb-1 font-semibold">
+                {t("st.roof.title")} — t = {design.roof.slabThickness} {t("st.unit.mm")}
+              </h3>
+              <p className="mb-3 text-sm text-slate-500">{t("st.roof.hint")}</p>
+              <Table
+                head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.span"), t("st.col.bottom"), t("st.col.top"), t("st.col.stirrups")]}
+                rows={beamSchedule({ ...design, beams: design.roof.beams }).map((b) => [
+                  b.ok ? b.type : `${b.type} ⚠`,
+                  `${b.b}×${b.h}`,
+                  b.count,
+                  (b.maxLength / 1000).toFixed(2),
+                  b.bottom.label,
+                  b.top.label,
+                  b.stirrups,
+                ])}
+              />
+              <div className="mt-3">
+                <Table
+                  head={[t("st.col.panel"), t("st.col.dims"), t("st.col.short"), t("st.col.long"), t("st.col.top")]}
+                  rows={design.roof.slabs.map((s) => [
+                    s.id,
+                    `${(s.la / 1000).toFixed(2)} × ${(s.lb / 1000).toFixed(2)}`,
+                    s.bottomShort.label,
+                    s.bottomLong.label,
+                    s.top.label,
+                  ])}
+                />
+              </div>
+            </Card>
+          )}
+
           {design.stairs && design.stairs.length > 0 && (
             <Card className="overflow-x-auto p-5">
               <h3 className="mb-1 font-semibold">{t("st.stair.title")}</h3>

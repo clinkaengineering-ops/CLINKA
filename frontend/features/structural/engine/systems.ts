@@ -10,6 +10,7 @@ import type { Beam, BarSet, BeamDesign, DesignInputs, DesignResult, Layout, Slab
 import { analyzeGravityFrames } from "./frameAnalysis";
 import { FrameError } from "./frame2d";
 import {
+  type FloorOptions,
   designBeams,
   designByFrames,
   designColumns,
@@ -57,7 +58,7 @@ function ribBars(as: number): BarSet | null {
   return null;
 }
 
-export function designHourdi(layout: Layout, inputs: DesignInputs): DesignResult {
+export function designHourdi(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
   const warnings: string[] = [];
   const dry = layout.slabs.filter((p) => !p.wet);
   // block height from the longest rib span: t ≥ L/20 simply supported, L/25 continuous
@@ -137,7 +138,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs): DesignResult
 
   // beams: dropped on the façades, hidden (slab depth) inside
   const hidden = (bm: Beam) => !isPerimeterBeam(layout, bm);
-  const framed = designByFrames(layout, t, inputs, { wuSlab: wu, hidden }, wu);
+  const framed = designByFrames(layout, t, inputs, { wuSlab: wu, hidden }, wu, floors);
   const { beams, columns } = framed;
   warnings.push(...framed.warnings);
   standardizeColumns(columns);
@@ -162,7 +163,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs): DesignResult
 
 // ---------------------------------------------------------------- flat slab
 
-export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResult {
+export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
   const warnings: string[] = [];
   // interior beams are not built: only edge beams on the outline
   const edgeBeams = layout.beams.filter((bm) => isPerimeterBeam(layout, bm));
@@ -195,14 +196,14 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResu
   // Equivalent frames: the slab strip on every column line (half the panels
   // either side wide) with the columns above and below, solved like the beam
   // lines of the other systems. Edge beams carry their own loads (designed apart).
-  const beams0 = designBeams(flat, t, inputs, { wuSlab: wu });
-  let columns = designColumns(flat, beams0, t, inputs, wu);
+  const beams0 = designBeams(flat, t, inputs, { wuSlab: wu, wallHeight: floors.wallHeight });
+  let columns = designColumns(flat, beams0, t, inputs, wu, undefined, floors);
   const { stripLayout, stripDesigns } = slabStrips(layout, t, wu, inputs);
   let analysis: ReturnType<typeof analyzeGravityFrames> | null = null;
   try {
     for (let pass = 0; pass < 2; pass++) {
       analysis = analyzeGravityFrames(stripLayout, stripDesigns, columns, t, inputs, { equivalentColumns: true });
-      columns = designColumns(flat, beams0, t, inputs, wu, analysis.columns);
+      columns = designColumns(flat, beams0, t, inputs, wu, analysis.columns, floors);
     }
   } catch (e) {
     if (!(e instanceof FrameError)) throw e;

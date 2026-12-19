@@ -71,6 +71,10 @@ export interface DesignInputs {
   minSpan: number; // mm
   soilBearing: number; // kN/m², allowable (net) soil pressure
   floorsPerGroup: number; // column sections change every N floors
+  /** height of the lowest (ground) storey, mm — shops and entrances are often taller */
+  groundHeight?: number;
+  /** people use the roof (2 kN/m²) or only for maintenance (1 kN/m²) */
+  roofAccessible?: boolean;
   /** slab system: solid slab on dropped beams, hollow-block ribbed (هوردي) with hidden beams, flat slab */
   system?: SlabSystem;
   /** where the soil pressure comes from */
@@ -228,6 +232,8 @@ export interface ColumnDesign {
   ties: string;
   ok: boolean;
   notes: string[];
+  /** load of one floor on this column (slab + beams + walls, ultimate, without the column), kN */
+  perFloor?: number;
   /**
    * Gravity moments from unbalanced spans (edge / corner columns): mX, mY the
    * column moments of the typical storey from the frames along X and Y, dX, dY the design moments at the
@@ -262,6 +268,17 @@ export interface DesignResult {
   stairs?: StairDesign[];
   /** cantilever slabs (balconies) */
   cantilevers?: CantileverDesign[];
+  /** the roof slab and its beams (lighter loads, no partitions, parapet) */
+  roof?: {
+    slabThickness: number;
+    slabs: SlabDesign[];
+    beams: BeamDesign[];
+    quantities: { concrete: number; steel: number };
+    /** total ultimate load of the roof floor reaching the columns, kN (for the checks) */
+    floorLoad: number;
+    /** the roof's load on each column, kN */
+    columnLoads: Record<string, number>;
+  };
   /** gravity frame analysis: plane frames and solves (absent: code coefficients) */
   analysis?: { frames: number; solves: number };
   /** flat slab punching checks per column */

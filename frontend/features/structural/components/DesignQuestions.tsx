@@ -231,7 +231,34 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
           <Num label={t("st.in.floors")} value={inputs.floors} step={1} min={1} max={40} onChange={(v) => set("floors", Math.round(v))} />
           <Num label={t("st.in.floorHeight")} value={inputs.floorHeight / 1000} step={0.1} min={2.5} max={12} onChange={(v) => set("floorHeight", v * 1000)} suffix={t("st.unit.m")} />
           <Num label={t("st.in.group")} value={inputs.floorsPerGroup} step={1} min={1} max={20} onChange={(v) => set("floorsPerGroup", Math.round(v))} />
+          <Num
+            label={t("st.in.groundHeight")}
+            value={(inputs.groundHeight ?? inputs.floorHeight) / 1000}
+            step={0.1}
+            min={2.5}
+            max={12}
+            onChange={(v) => set("groundHeight", v * 1000)}
+            suffix={t("st.unit.m")}
+          />
         </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <span className="text-sm text-slate-600 dark:text-slate-300">{t("st.in.roof")}</span>
+          {[true, false].map((acc) => (
+            <button
+              key={String(acc)}
+              type="button"
+              onClick={() => set("roofAccessible", acc)}
+              className={`rounded-full border px-3 py-1 text-sm ${
+                (inputs.roofAccessible ?? true) === acc
+                  ? "border-teal-600 bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200"
+                  : "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+              }`}
+            >
+              {t(acc ? "st.in.roofUsed" : "st.in.roofNotUsed")}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-slate-500">{t("st.in.roofHint")}</p>
       </Question>
 
       <Question id="q-materials" n={5} title={t("st.q.materials")} hint={t("st.q.materialsHint")} need={!inputs.materialsConfirmed}>

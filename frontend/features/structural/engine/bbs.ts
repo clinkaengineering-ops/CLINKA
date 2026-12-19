@@ -30,8 +30,10 @@ export interface BbsRow {
   members: number;
   /** cut length of one bar, m */
   length: number;
-  /** kg for the whole row */
+  /** kg for the whole row (one floor) */
   weight: number;
+  /** floors this row is built on (typical floors, every storey, or once) */
+  times?: number;
 }
 
 export interface BarSchedule {
@@ -166,11 +168,21 @@ export function barSchedule(layout: Layout, design: DesignResult, inputs: Design
     add({ element: "cantilever", mark: c.id, bar: "bottom-y", dia: c.bottom.dia, shape: "straight", perMember: Math.ceil(c.bottom.count * P) + 1, members: 1, length: W - 0.05 });
   }
 
-  const floorKg = rows.filter((r) => r.element !== "column").reduce((a, r) => a + r.weight, 0);
+  // How many times each row is built: the typical floor's slabs, beams and
+  // balconies on every floor but the roof; stairs on every storey; columns are
+  // already per group of floors; the roof once.
+  const roof = design.roof && floors > 1;
+  for (const r of rows) r.times = r.element === "column" ? 1 : r.element === "stair" ? floors : roof ? floors - 1 : floors;
+  if (roof) {
+    const rs = barSchedule(layout, { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, stairs: [], cantilevers: [], roof: undefined }, { ...inputs, floors: 1 }, []);
+    for (const r of rs.rows) rows.push({ ...r, mark: `R-${r.mark}`, times: 1 });
+  }
+  const floorKg = rows.filter((r) => r.element !== "column" && !r.mark.startsWith("R-")).reduce((a, r) => a + r.weight, 0);
   const byDia = new Map<number, number>();
-  for (const r of rows) byDia.set(r.dia, (byDia.get(r.dia) ?? 0) + r.weight * (r.element === "column" ? 1 : floors));
+  for (const r of rows) byDia.set(r.dia, (byDia.get(r.dia) ?? 0) + r.weight * (r.times ?? 1));
   const byDiameter = [...byDia].sort((a, b) => a[0] - b[0]).map(([dia, kg]) => ({ dia, kg: Math.round(kg) }));
-  return { rows, byDiameter, totalKg: Math.round(floorKg * floors + columnsKg), floorKg: Math.round(floorKg), columnsKg: Math.round(columnsKg) };
+  const totalKg = rows.reduce((a, r) => a + r.weight * (r.times ?? 1), 0);
+  return { rows, byDiameter, totalKg: Math.round(totalKg), floorKg: Math.round(floorKg), columnsKg: Math.round(columnsKg) };
 }
 
 const cell = (v: string | number) => {
@@ -182,11 +194,12 @@ const cell = (v: string | number) => {
 export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, floors: number): string {
   const out: (string | number)[][] = [];
   out.push([label("st.bbs.title")]);
-  out.push([label("st.bbs.element"), label("st.bbs.mark"), label("st.bbs.bar"), "Φ", label("st.bbs.shape"), label("st.bbs.perMember"), label("st.bbs.members"), label("st.bbs.length"), label("st.bbs.totalLength"), label("st.bbs.weight")]);
+  out.push([label("st.bbs.element"), label("st.bbs.mark"), label("st.bbs.bar"), "Φ", label("st.bbs.shape"), label("st.bbs.perMember"), label("st.bbs.members"), label("st.bbs.length"), label("st.bbs.totalLength"), label("st.bbs.weight"), label("st.bbs.times"), label("st.bbs.weightAll")]);
   for (const r of s.rows)
     out.push([
       label(`st.bbs.el.${r.element}`), r.mark, label(`st.bbs.b.${r.bar}`), r.dia, label(`st.bbs.sh.${r.shape}`),
       r.perMember, r.members, r.length.toFixed(2), (r.perMember * r.members * r.length).toFixed(1), r.weight.toFixed(1),
+      r.times ?? 1, (r.weight * (r.times ?? 1)).toFixed(1),
     ]);
   out.push([]);
   out.push([label("st.bbs.summary"), label("st.bbs.floors").replace("{n}", String(floors))]);

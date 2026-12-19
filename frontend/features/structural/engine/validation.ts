@@ -7,7 +7,7 @@
 //   review  unusual — an engineer should look at it
 //   fail    inconsistent or unsafe as reported
 import type { DesignInputs, DesignResult, Layout } from "./types";
-import { CONCRETE_UNIT, DEAD_FACTOR, SPAN_DEPTH, columnAxial, fyd, shearQmax, stressBlock } from "./codes/ecp203";
+import { CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, fyd, shearQmax, stressBlock } from "./codes/ecp203";
 
 export type ValidationStatus = "pass" | "review" | "fail";
 
@@ -45,7 +45,28 @@ export function validateDesign(layout: Layout, design: DesignResult, inputs: Des
   const colSelf = design.columns.reduce((s, c) => s + DEAD_FACTOR * (c.b / 1000) * (c.t / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT, 0);
   // balconies hang from the outer beams: their load reaches the columns too
   const balconies = (design.cantilevers ?? []).reduce((s, c) => s + c.beamLoad * (c.length / 1000), 0);
-  const expected = slabLoad + beamSelf + wallLoad + colSelf + balconies;
+  const typicalFloor = slabLoad + beamSelf + wallLoad + colSelf + balconies;
+  // the roof, from its own slabs and beams and a parapet on the outline (not the designer's sum)
+  let roofFloor = typicalFloor;
+  if (design.roof && n > 1) {
+    const rt = design.roof.slabThickness;
+    const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
+    const outline = layout.beams.filter((b) => {
+      for (let k = Math.min(b.from, b.to); k < Math.max(b.from, b.to); k++) {
+        const one = b.axis === "X" ? cellIn(k, b.line - 1) : cellIn(b.line - 1, k);
+        const two = b.axis === "X" ? cellIn(k, b.line) : cellIn(b.line, k);
+        if (one !== two) return true;
+      }
+      return false;
+    });
+    roofFloor =
+      design.roof.slabs.reduce((s, p) => s + (p.la / 1000) * (p.lb / 1000) * p.wu, 0) +
+      design.roof.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - rt) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
+      outline.reduce((s, b) => s + DEAD_FACTOR * (ROOF.parapetThickness / 1000) * ROOF.parapetHeight * (b.length / 1000) * inputs.wallUnitWeight, 0) +
+      colSelf;
+  }
+  // the average floor the columns carry: (n − 1) typical floors and the roof
+  const expected = n > 1 ? ((n - 1) * typicalFloor + roofFloor) / n : typicalFloor;
   const delivered = design.columns.reduce((s, c) => s + c.pu, 0) / (1.1 * n); // design adds 10 % and repeats the floor n times
   const ratio = expected > 0 ? delivered / expected : 0;
   add(

@@ -40,7 +40,9 @@ export function columnLevels(layout: Layout, design: DesignResult, inputs: Desig
   for (let start = 1; start <= n; start += g) {
     const end = Math.min(n, start + g - 1);
     const carried = n - start + 1; // floors this level's columns hold up
-    const atLevel = designColumns(layout, design.beams, design.slabThickness, { ...inputs, floors: carried });
+    // the floors above this group: typical ones and, on top, the roof
+    const roofLoad = design.roof ? new Map(Object.entries(design.roof.columnLoads)) : undefined;
+    const atLevel = designColumns(layout, design.beams, design.slabThickness, { ...inputs, floors: carried }, undefined, undefined, { roofLoad });
     for (const row of rows) {
       const base = design.columns.filter((c) => c.type === row.type);
       const members = atLevel.filter((c) => typeOf.get(c.id)?.type === row.type);

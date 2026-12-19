@@ -2078,5 +2078,14 @@
   "st.warn.cantilever-thicken": "The balcony slab is not enough at this thickness — thicken it or reduce the projection",
   "st.bbs.el.cantilever": "Balcony",
   "st.warn.beam-on-beam": "Beams rest on beams instead of extra columns at: {id} — their reactions are carried by the supporting beam. Check with the architect",
-  "st.warn.hidden-dropped": "Hidden beams could not carry their load within the slab depth (usually girders carrying other beams) and were dropped: {id} — check with the architect"
+  "st.warn.hidden-dropped": "Hidden beams could not carry their load within the slab depth (usually girders carrying other beams) and were dropped: {id} — check with the architect",
+  "st.in.groundHeight": "Ground storey height (m)",
+  "st.in.roof": "Roof:",
+  "st.in.roofUsed": "Used (people go up)",
+  "st.in.roofNotUsed": "Maintenance only",
+  "st.in.roofHint": "The top slab is designed as a roof: insulation and finishes 3 kN/m², no partitions, a parapet on the outline. Water tanks and stair / lift rooms on the roof are not included yet — add them if any.",
+  "st.roof.title": "Roof slab",
+  "st.roof.hint": "Lighter than the typical floor: no inner walls, less live load, a parapet on the outline. The columns carry the typical floors + the roof.",
+  "st.bbs.times": "× floors",
+  "st.bbs.weightAll": "Weight, whole building (kg)"
 }

@@ -118,6 +118,16 @@ export const ECP203_RULES = {
       ar: "نسبة البحر للسمك للكوابيل، والحمل الحي للبلكونات، ووزن الدروة تتراجع على الكود المطبوع. اللي في الكمرة الطرفية بتشيله بلاطة الدور اللي ورا (الحديد العلوي مستمر).",
     },
   ),
+  roof: rule(
+    "loads.roof",
+    "Roof slab loads and floor-by-floor column loads",
+    "أحمال سقف السطح وأحمال الأعمدة دور بدور",
+    "roof: finishes 3.0 kN/m² (insulation + screed + tiles), live 2.0 (accessible) / 1.0 kN/m², no partitions, 1.0 m × 120 mm brick parapet on the outline ; columns: (n − 1) typical floors + the roof ; lowest storey at its own height",
+    {
+      en: "Roof finishes and live loads to be checked on ECP 201; water tanks and stair / lift rooms on the roof are not included yet (add them as loads).",
+      ar: "تشطيبات وحمل حي السطح تتراجع على ECP 201؛ الخزانات وغرف السلم والأسانسير فوق السطح مش متحسوبة لسه (تتضاف كأحمال).",
+    },
+  ),
   columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (متغطية في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
   columnSlenderness: rule(
     "columns.slenderness",
@@ -200,6 +210,8 @@ export const CANTILEVER = {
   spanDepth: 10, minThickness: 120, minProjection: 700, maxProjection: 2500, liveMin: 3,
   parapetThickness: 0.12, parapetHeight: 1.0, anchorBackRatio: 1.5,
 } as const;
+/** Roof slab: finishes (insulation, screed, tiles) kN/m², live load accessible / not (kN/m²), brick parapet (m). */
+export const ROOF = { finishes: 3.0, liveAccessible: 2.0, liveInaccessible: 1.0, parapetHeight: 1.0, parapetThickness: 120 } as const;
 /** Modulus of elasticity of concrete, N/mm². */
 export const concreteE = (fcu: number) => 4400 * Math.sqrt(fcu);
 /** Dead load on spans without live load in the pattern cases, as a share of the factored dead load (1.0 D / 1.4 D). */
