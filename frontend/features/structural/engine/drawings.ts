@@ -1223,7 +1223,7 @@ function punchingTable(pen: Pen, design: DesignResult, x: number, top: number, w
 function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>): DrawingSheet {
   const pen = new Pen();
   const title = { en: `BEAMS DETAILS${part > 1 ? ` (${part})` : ""}`, ar: `تفاصيل الكمرات${part > 1 ? ` (${part})` : ""}` };
-  frame(pen, meta, no, title, "1:25 / 1:10 (U.N.O.)");
+  frame(pen, meta, no, title, "AS SHOWN");
   const W = AREA.x1 - AREA.x0;
   // schedule on top
   let y = AREA.y1 - 4;
@@ -1242,68 +1242,100 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     ),
     { en: "BEAMS SCHEDULE", ar: "جدول الكمرات" },
   );
-  // typical longitudinal sections, two per row
-  const cellW = W / 2, cellH = 62;
+  // one beam type a row: a large elevation with the bar curtailment, and two
+  // sections (A at the support, B at mid-span) on the right
   const lap = lapDiameters(inputs);
-  types.slice(0, 8).forEach((b, i) => {
-    const col = i % 2, row = Math.floor(i / 2);
-    const x0 = AREA.x0 + col * cellW + 4, top = y - 6 - row * cellH;
-    if (top - cellH < AREA.y0) return;
+  const secW = 70;
+  const rowH = (y - 6 - AREA.y0) / Math.max(1, Math.min(types.length, 4));
+  const elevW = W - secW * 2 - 12;
+  types.slice(0, 4).forEach((b, i) => {
+    const top = y - 6 - i * rowH;
+    if (i > 0) pen.line({ x: AREA.x0, y: top + 2 }, { x: AREA.x1, y: top + 2 }, "TABLE");
     if (!b.ok) {
-      // no reinforcement detail for a beam the preliminary design could not carry
-      pen.rect(x0 + 4, top - cellH + 12, cellW - 16, cellH - 16, "STEEL", { dash: true });
-      pen.text({ x: x0 + cellW / 2, y: top - cellH / 2 + 2 }, 4, `${b.type} (${b.b / 10}×${b.h / 10}) — SPAN ${(b.maxLength / 1000).toFixed(2)} m TOO LONG`, `${arLabel(b.type)} (${b.b / 10}×${b.h / 10}) — البحر ${(b.maxLength / 1000).toFixed(2)} م كبير جداً`, "STEEL", { bold: true });
-      pen.text({ x: x0 + cellW / 2, y: top - cellH / 2 - 6 }, 3, "Add an intermediate column or redesign as a deep/post-tensioned beam", "أضف عموداً وسطياً أو أعد التصميم ككمرة عميقة / سابقة الإجهاد", "STEEL");
+      pen.rect(AREA.x0 + 8, top - rowH + 10, W - 16, rowH - 16, "STEEL", { dash: true });
+      pen.text({ x: AREA.x0 + W / 2, y: top - rowH / 2 + 2 }, 4, `${b.type} (${b.b / 10}×${b.h / 10}) — SPAN ${(b.maxLength / 1000).toFixed(2)} m TOO LONG`, `${arLabel(b.type)} (${b.b / 10}×${b.h / 10}) — البحر ${(b.maxLength / 1000).toFixed(2)} م كبير جداً`, "STEEL", { bold: true });
+      pen.text({ x: AREA.x0 + W / 2, y: top - rowH / 2 - 6 }, 3, "Add an intermediate column or redesign as a deep/post-tensioned beam", "أضف عموداً وسطياً أو أعد التصميم ككمرة عميقة / سابقة الإجهاد", "STEEL");
       return;
     }
-    const ds = Math.max(25, Math.ceil(b.h / 34 / 5) * 5); // elevation scale, deeper beams smaller
-    const L = Math.min(b.maxLength, (cellW - 70) * ds);
     const sup = 300;
-    const ex = x0 + 4, ey = top - 18;
-    const len = L / ds, hh = b.h / ds, sw = sup / ds;
-    // supports and beam outline
-    pen.rect(ex, ey - hh - 4, sw, hh + 8, "COLUMN", { fill: true });
-    pen.rect(ex + sw + len, ey - hh - 4, sw, hh + 8, "COLUMN", { fill: true });
+    const ds = [15, 20, 25, 30, 40, 50, 75].find((s) => (b.maxLength + 2 * sup) / s <= elevW - 20 && b.h / s <= rowH - 40) ?? 75;
+    const len = b.maxLength / ds, hh = b.h / ds, sw = sup / ds;
+    // centred in the row: the title above, labels and dimensions below
+    const ex = AREA.x0 + 10 + (elevW - 20 - (len + 2 * sw)) / 2, ey = top - Math.max(14, (rowH - hh) / 2 - 4); // top of the beam
+    // supports (columns cut above and below) and the beam with the slab on top
+    pen.rect(ex, ey - hh - 8, sw, hh + 16, "COLUMN", { fill: true });
+    pen.rect(ex + sw + len, ey - hh - 8, sw, hh + 16, "COLUMN", { fill: true });
     pen.rect(ex + sw, ey - hh, len, hh, "BEAM");
     const cov = 40 / ds;
     const yb = ey - hh + cov, yt = ey - cov;
-    // bottom bars: full length, hooked up into supports
-    pen.line({ x: ex + sw * 0.4, y: yb + 2 }, { x: ex + sw * 0.4, y: yb }, "STEEL");
-    pen.line({ x: ex + sw * 0.4, y: yb }, { x: ex + sw * 1.6 + len, y: yb }, "STEEL");
-    pen.line({ x: ex + sw * 1.6 + len, y: yb }, { x: ex + sw * 1.6 + len, y: yb + 2 }, "STEEL");
-    // top: hangers full length + extra bars L/4 at supports
-    pen.line({ x: ex + sw * 0.4, y: yt }, { x: ex + sw * 1.6 + len, y: yt }, "STEEL");
-    pen.line({ x: ex + sw * 0.4, y: yt - 1 }, { x: ex + sw + len / 4, y: yt - 1 }, "STEEL");
-    pen.line({ x: ex + sw + (3 * len) / 4, y: yt - 1 }, { x: ex + sw * 1.6 + len, y: yt - 1 }, "STEEL");
-    // stirrups
+    const xa = ex + sw * 0.35, xz = ex + sw * 1.65 + len; // bar ends inside the supports
+    // bottom bars: full length, hooked up at both ends
+    pen.line({ x: xa, y: yb + 3 }, { x: xa, y: yb }, "STEEL");
+    pen.line({ x: xa, y: yb }, { x: xz, y: yb }, "STEEL");
+    pen.line({ x: xz, y: yb }, { x: xz, y: yb + 3 }, "STEEL");
+    // hangers 2Φ12 full length; extra top bars over each support, L/4 into the span
+    pen.line({ x: xa, y: yt }, { x: xz, y: yt }, "STEEL");
+    const q = len / 4;
+    pen.line({ x: xa, y: yt - 1.2 }, { x: ex + sw + q, y: yt - 1.2 }, "STEEL");
+    pen.line({ x: ex + sw + len - q, y: yt - 1.2 }, { x: xz, y: yt - 1.2 }, "STEEL");
+    pen.line({ x: xa, y: yt - 1.2 }, { x: xa, y: yt - 4 }, "STEEL");
+    pen.line({ x: xz, y: yt - 1.2 }, { x: xz, y: yt - 4 }, "STEEL");
+    // stirrups: closer over d from each support face
     const n = Number(/^(\d+)/.exec(b.stirrups)?.[1] ?? 5);
     const s = 1000 / n / ds;
     for (let k = ex + sw + s / 2; k < ex + sw + len; k += s) pen.line({ x: k, y: ey - hh + cov * 0.6 }, { x: k, y: ey - cov * 0.6 }, "STEEL");
-    pen.text({ x: ex + sw + len / 2, y: ey + 2 }, 2.6, `${b.type} (${b.b / 10}×${b.h / 10}) — L ≤ ${(b.maxLength / 1000).toFixed(2)} m`, `${arLabel(b.type)} (${b.b / 10}×${b.h / 10}) — البحر حتى ${(b.maxLength / 1000).toFixed(2)} م`, "TEXT", { bold: true });
-    pen.label({ x: ex + sw + len / 2, y: yb - 4.5 }, 2.2, b.bottom.label, "STEEL");
-    pen.label({ x: ex + sw + len / 8, y: yt + 1.2 }, 2, b.top.label, "STEEL");
-    pen.label({ x: ex + sw + len / 2, y: yt + 1.2 }, 2, "2Φ12", "STEEL");
-    pen.text({ x: ex + sw + len / 2, y: yb - 8.5 }, 2, `${b.stirrups} — lap ${lap}Φ`, `${b.stirrups} — وصلات ${lap}Φ`, "TEXT");
-    // cross section 1:10 on the right of the cell
-    const cs = Math.max(10, Math.ceil(b.h / 44 / 5) * 5), bw = b.b / cs, bh = b.h / cs;
-    const sx = x0 + cellW - bw - 12, sy = top - 10;
-    pen.rect(sx, sy - bh, bw, bh, "BEAM");
-    const c2 = 30 / cs;
-    pen.rect(sx + c2, sy - bh + c2, bw - 2 * c2, bh - 2 * c2, "STEEL");
-    const dot = (cnt: number, yy: number, dia: number) => {
-      const r = Math.max(0.6, dia / 2 / cs);
-      for (let q = 0; q < cnt; q++) {
-        const xx = cnt === 1 ? sx + bw / 2 : sx + c2 + r + ((bw - 2 * c2 - 2 * r) * q) / (cnt - 1);
-        pen.circle({ x: xx, y: yy }, r, "STEEL", true);
-      }
+    // curtailment dimensions
+    const qm = (b.maxLength / 4000).toFixed(2);
+    pen.line({ x: ex + sw, y: ey + 3 }, { x: ex + sw + q, y: ey + 3 }, "DIM");
+    pen.line({ x: ex + sw + len - q, y: ey + 3 }, { x: ex + sw + len, y: ey + 3 }, "DIM");
+    pen.text({ x: ex + sw + q / 2, y: ey + 4.5 }, 2.2, `L/4 = ${qm}`, `L/4 = ${qm}`, "DIM", { ltr: true });
+    pen.text({ x: ex + sw + len - q / 2, y: ey + 4.5 }, 2.2, `L/4 = ${qm}`, `L/4 = ${qm}`, "DIM", { ltr: true });
+    pen.line({ x: ex + sw, y: ey - hh - 4 }, { x: ex + sw + len, y: ey - hh - 4 }, "DIM");
+    pen.text({ x: ex + sw + len / 2, y: ey - hh - 7.5 }, 2.4, `L = ${(b.maxLength / 1000).toFixed(2)} m`, `البحر ${(b.maxLength / 1000).toFixed(2)} م`, "DIM");
+    // bar labels
+    pen.label({ x: ex + sw + len / 2, y: yb + 1 }, 2.4, `${b.bottom.label}`, "STEEL", { bold: true });
+    pen.label({ x: ex + sw + q / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
+    pen.label({ x: ex + sw + len - q / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
+    pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, "2Φ12", "STEEL");
+    pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${b.stirrups} — laps ${lap}Φ`, `كانات ${arLabel(b.stirrups)} — وصلات ${lap}Φ`, "TEXT");
+    // section marks on the elevation
+    const mark = (x: number, t: string) => {
+      pen.line({ x, y: ey + 7 }, { x, y: ey - hh - 2 }, "DIM", true);
+      pen.text({ x, y: ey + 8.5 }, 2.6, t, t, "TEXT", { bold: true });
     };
-    const perLayer = Math.min(b.bottom.count, Math.max(2, Math.floor((b.b - 66) / (b.bottom.dia + 25)) + 1));
-    dot(perLayer, sy - bh + c2 + 1.2, b.bottom.dia);
-    if (b.bottom.count > perLayer) dot(b.bottom.count - perLayer, sy - bh + c2 + 4, b.bottom.dia);
-    dot(Math.min(b.top.count, perLayer), sy - c2 - 1.2, b.top.dia);
-    pen.text({ x: sx + bw / 2, y: sy - bh - 4 }, 2.2, `SEC. 1:${cs}`, `قطاع 1:${cs}`, "TEXT");
+    mark(ex + sw + Math.min(q / 2, 8), "A");
+    mark(ex + sw + len / 2 + 6, "B");
+    pen.text({ x: ex + sw + len / 2, y: ey + 14 }, 3.4, `${b.type}  ${b.b / 10}×${b.h / 10} cm  (${b.count})  1:${ds}`, `${arLabel(b.type)}  ${b.b / 10}×${b.h / 10} سم  (عدد ${b.count})  1:${ds}`, "TEXT", { bold: true });
+    // the two sections
+    const cs = [10, 15, 20, 25].find((v) => b.h / v <= rowH - 26 && b.b / v <= secW - 16) ?? 25;
+    const bw = b.b / cs, bh = b.h / cs;
+    const section = (sx: number, which: "A" | "B") => {
+      const sy = top - Math.max(10, (rowH - bh) / 2 - 4);
+      const slabT = Math.min(design.slabThickness, b.h) / cs;
+      pen.rect(sx - 10, sy - slabT, bw + 20, slabT, "BEAM");
+      pen.rect(sx, sy - bh, bw, bh, "BEAM");
+      const c2 = 30 / cs;
+      pen.rect(sx + c2, sy - bh + c2, bw - 2 * c2, bh - 2 * c2, "STEEL");
+      const dot = (cnt: number, yy: number, dia: number) => {
+        const r = Math.max(0.6, dia / 2 / cs);
+        for (let k = 0; k < cnt; k++) {
+          const xx = cnt === 1 ? sx + bw / 2 : sx + c2 + r + ((bw - 2 * c2 - 2 * r) * k) / (cnt - 1);
+          pen.circle({ x: xx, y: yy }, r, "STEEL", true);
+        }
+      };
+      const perLayer = Math.min(b.bottom.count, Math.max(2, Math.floor((b.b - 66) / (b.bottom.dia + 25)) + 1));
+      dot(perLayer, sy - bh + c2 + 1.2, b.bottom.dia);
+      if (b.bottom.count > perLayer) dot(b.bottom.count - perLayer, sy - bh + c2 + 4, b.bottom.dia);
+      // top: the hangers everywhere, plus the extra bars at the support
+      const topBars = which === "A" ? Math.min(Math.max(2, b.top.count), perLayer) : 2;
+      dot(topBars, sy - c2 - 1.2, which === "A" ? b.top.dia : 12);
+      pen.text({ x: sx + bw / 2, y: sy - bh - 4 }, 2.8, `${which}-${which}  1:${cs}`, `${which}-${which}  1:${cs}`, "TEXT", { bold: true, ltr: true });
+      pen.text({ x: sx + bw / 2, y: sy - bh - 8 }, 2.1, which === "A" ? `top ${b.top.label} + 2Φ12` : "top 2Φ12", which === "A" ? `علوي ${arLabel(b.top.label)} + 2Φ12` : "علوي 2Φ12", "TEXT");
+      pen.text({ x: sx + bw / 2, y: sy - bh - 11.5 }, 2.1, `bottom ${b.bottom.label}`, `سفلي ${arLabel(b.bottom.label)}`, "TEXT");
+    };
+    section(AREA.x1 - 2 * secW + (secW - bw) / 2, "A");
+    section(AREA.x1 - secW + (secW - bw) / 2, "B");
   });
-  if (types.length > 8) pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Details shown for the first 8 types; others follow the same pattern.", "التفاصيل لأول 8 أنواع، والباقي بنفس النمط.", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   return { no, title, scale: 25, items: pen.items };
 }
 
@@ -1488,8 +1520,8 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
   for (let p = 0; p < colPages; p++) sheets.push(columnDetailSheet(meta, levels.slice(p * 6, p * 6 + 6), inputs, next(), p + 1, colPages));
   sheets.push(slabSheet(meta, layout, design, walls, { no: next() }));
   if (design.roof) sheets.push(roofSheet(meta, layout, design, walls, inputs, next()));
-  for (let i = 0; i * 8 < Math.max(1, types.length); i++) {
-    sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 8, i * 8 + 8)));
+  for (let i = 0; i * 4 < Math.max(1, types.length); i++) {
+    sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 4, i * 4 + 4)));
   }
   if (design.stairs?.length) sheets.push(stairSheet(meta, design, next()));
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));

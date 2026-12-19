@@ -191,6 +191,15 @@ describe("final drawing set", () => {
     expect(wide.along).toBeGreaterThan(wide.across);
   });
 
+  it("details each beam type with its curtailment and two sections", () => {
+    const beamsSheets = set.sheets.filter((s) => s.title.en.startsWith("BEAMS DETAILS"));
+    expect(beamsSheets.length).toBe(Math.ceil(new Set(r.beams.map((b) => b.type)).size / 4));
+    const svg = sheetSvg(beamsSheets[0], "en");
+    expect(svg).toContain("A-A");
+    expect(svg).toContain("B-B");
+    expect(svg).toContain("L/4 = ");
+  });
+
   it("designs a footing under every column", () => {
     expect(set.footings).toHaveLength(r.columns.length);
     expect(set.raft).toBeNull();
