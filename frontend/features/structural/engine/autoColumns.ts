@@ -1,0 +1,107 @@
+// Columns placed the way an engineer places them on a plan the architect left
+// without columns. Compared with five designed projects (benchmark B1–B5), the
+// engineers did not lay the columns on axes running through the whole
+// building: they put them where walls meet — corners, T and cross junctions —
+// and at the ends of walls, the thicker and the more walls meeting the better,
+// keeping them a couple of metres apart. The chosen points are then treated as
+// if the architect had drawn them, so the grid follows them and long beams get
+// an extra column or rest on another beam (the path that matched the engineer
+// 93–100 % where the architect drew the columns).
+import type { Pt, Wall } from "./types";
+import type { ArchColumn } from "./archColumns";
+
+interface Node {
+  at: Pt;
+  /** wall arms leaving the point: +X, −X, +Y, −Y */
+  arms: [boolean, boolean, boolean, boolean];
+  /** thickest wall at the point, mm */
+  t: number;
+  /** a wall of the building's outline passes here */
+  outline: boolean;
+}
+
+export interface AutoColumnOptions {
+  /** least distance between two columns, mm */
+  minGap?: number;
+  /** most distance between two columns along a wall (the beam span), mm */
+  maxSpan?: number;
+  /** thinner walls are partitions the columns do not follow, mm */
+  minWall?: number;
+}
+
+/** Where the walls meet or end, with what meets there. */
+export function wallNodes(walls: Wall[], minWall = 100): Node[] {
+  const W = walls.filter((w) => w.thickness >= minWall && Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) >= 400);
+  const H = W.filter((w) => w.orientation === "H").map((w) => ({ y: w.a.y, x0: Math.min(w.a.x, w.b.x), x1: Math.max(w.a.x, w.b.x), t: w.thickness }));
+  const V = W.filter((w) => w.orientation === "V").map((w) => ({ x: w.a.x, y0: Math.min(w.a.y, w.b.y), y1: Math.max(w.a.y, w.b.y), t: w.thickness }));
+  const pts: Pt[] = [];
+  for (const h of H) pts.push({ x: h.x0, y: h.y }, { x: h.x1, y: h.y });
+  for (const v of V) pts.push({ x: v.x, y: v.y0 }, { x: v.x, y: v.y1 });
+  for (const h of H)
+    for (const v of V) {
+      const tol = Math.max(h.t, v.t);
+      if (v.x >= h.x0 - tol && v.x <= h.x1 + tol && h.y >= v.y0 - tol && h.y <= v.y1 + tol) pts.push({ x: v.x, y: h.y });
+    }
+  // one node per place (within 300 mm)
+  const nodes: Pt[] = [];
+  for (const p of pts) if (!nodes.some((q) => Math.abs(q.x - p.x) < 300 && Math.abs(q.y - p.y) < 300)) nodes.push(p);
+  const minX = Math.min(...W.flatMap((w) => [w.a.x, w.b.x])), maxX = Math.max(...W.flatMap((w) => [w.a.x, w.b.x]));
+  const minY = Math.min(...W.flatMap((w) => [w.a.y, w.b.y])), maxY = Math.max(...W.flatMap((w) => [w.a.y, w.b.y]));
+  return nodes.map((p) => {
+    const tol = 250;
+    const arm = (dx: number, dy: number) =>
+      dx !== 0
+        ? H.some((h) => Math.abs(h.y - p.y) <= Math.max(tol, h.t) && (dx > 0 ? h.x1 >= p.x + 600 && h.x0 <= p.x + tol : h.x0 <= p.x - 600 && h.x1 >= p.x - tol))
+        : V.some((v) => Math.abs(v.x - p.x) <= Math.max(tol, v.t) && (dy > 0 ? v.y1 >= p.y + 600 && v.y0 <= p.y + tol : v.y0 <= p.y - 600 && v.y1 >= p.y - tol));
+    const near = W.filter((w) => (w.orientation === "H" ? Math.abs(w.a.y - p.y) <= 300 && p.x >= Math.min(w.a.x, w.b.x) - 300 && p.x <= Math.max(w.a.x, w.b.x) + 300 : Math.abs(w.a.x - p.x) <= 300 && p.y >= Math.min(w.a.y, w.b.y) - 300 && p.y <= Math.max(w.a.y, w.b.y) + 300));
+    const t = Math.max(0, ...near.map((w) => w.thickness));
+    const outline = Math.abs(p.x - minX) < 600 || Math.abs(p.x - maxX) < 600 || Math.abs(p.y - minY) < 600 || Math.abs(p.y - maxY) < 600;
+    return { at: p, arms: [arm(1, 0), arm(-1, 0), arm(0, 1), arm(0, -1)], t, outline };
+  });
+}
+
+/**
+ * The columns: corners and junctions first (more walls meeting, thicker
+ * walls, the outline), then the ends of walls, each at least `minGap` from
+ * the others. Sized 250 × 500 along the longer wall through the point (the
+ * design then sizes them).
+ */
+export function autoColumns(walls: Wall[], o: AutoColumnOptions = {}): ArchColumn[] {
+  const minGap = o.minGap ?? 2200;
+  const nodes = wallNodes(walls, o.minWall ?? 100);
+  const score = (n: Node) => {
+    const armsN = n.arms.filter(Boolean).length;
+    const corner = (n.arms[0] || n.arms[1]) && (n.arms[2] || n.arms[3]); // walls both ways
+    return (corner ? 10 : 0) + armsN * 3 + (n.outline ? 4 : 0) + n.t / 100;
+  };
+  const ranked = nodes.filter((n) => n.arms.some(Boolean)).sort((a, b) => score(b) - score(a));
+  const chosen: { at: Pt; alongX: boolean }[] = [];
+  for (const n of ranked) {
+    if (chosen.some((c) => Math.hypot(c.at.x - n.at.x, c.at.y - n.at.y) < minGap)) continue;
+    chosen.push({ at: n.at, alongX: (n.arms[0] || n.arms[1]) && !(n.arms[2] || n.arms[3]) });
+  }
+  // No beam longer than the span: along every wall, where two neighbouring
+  // columns (or a column and the wall's end) are further apart than the span,
+  // columns go in between, evenly (a long façade with no wall meeting it).
+  const maxSpan = o.maxSpan ?? 5000;
+  const W = walls.filter((w) => w.thickness >= (o.minWall ?? 100) && Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) > maxSpan);
+  for (const w of W) {
+    const alongX = w.orientation === "H";
+    const lo = alongX ? Math.min(w.a.x, w.b.x) : Math.min(w.a.y, w.b.y);
+    const hi = alongX ? Math.max(w.a.x, w.b.x) : Math.max(w.a.y, w.b.y);
+    const line = alongX ? w.a.y : w.a.x;
+    const on = (p: Pt) => Math.abs((alongX ? p.y : p.x) - line) <= Math.max(400, w.thickness) && (alongX ? p.x : p.y) >= lo - 400 && (alongX ? p.x : p.y) <= hi + 400;
+    const stops = [lo, hi, ...chosen.filter((c) => on(c.at)).map((c) => (alongX ? c.at.x : c.at.y))].sort((a, b) => a - b);
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const gap = stops[k + 1] - stops[k];
+      if (gap <= maxSpan * 1.05) continue;
+      const n = Math.ceil(gap / maxSpan);
+      for (let s = 1; s < n; s++) {
+        const v = stops[k] + (gap * s) / n;
+        const at = alongX ? { x: v, y: line } : { x: line, y: v };
+        if (!chosen.some((c) => Math.hypot(c.at.x - at.x, c.at.y - at.y) < minGap * 0.6)) chosen.push({ at, alongX });
+      }
+    }
+  }
+  return chosen.map((c) => ({ at: c.at, w: c.alongX ? 500 : 250, h: c.alongX ? 250 : 500 }));
+}

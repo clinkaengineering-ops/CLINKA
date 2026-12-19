@@ -36,6 +36,7 @@ import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine
 import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
 import { isSpecialFloor } from "../engine/typicalFloor";
+import { autoColumns } from "../engine/autoColumns";
 
 type Stage = "upload" | "sheet" | "inputs" | "result";
 
@@ -100,6 +101,8 @@ export function StructuralAssistantPage() {
   /** the floor the platform picked by itself from a file with many sheets */
   const [autoPick, setAutoPick] = useState<Pick<TypicalPick, "reason" | "confident"> | null>(null);
   const [useArch, setUseArch] = useState(true);
+  /** how columns are placed when the architect drew none: on axes through the building, or where the walls meet */
+  const [colMode, setColMode] = useState<"axes" | "walls">("axes");
   const [project, setProject] = useState("");
   const [engineer, setEngineer] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -383,9 +386,18 @@ export function StructuralAssistantPage() {
   };
 
   // Automatic proposal, then the engineer's edits applied on top of it.
+  const wallColumns = useMemo(() => (loaded ? autoColumns(loaded.walls, { maxSpan: inputs.maxSpan }) : []), [loaded, inputs.maxSpan]);
+  const architectCols = !!loaded && useArch && loaded.archColumns.length >= 4;
   const baseOpts = useMemo(
-    () => (loaded ? { archColumns: useArch ? loaded.archColumns : undefined, edges: loaded.edges, archAxes: loaded.axes ?? undefined } : {}),
-    [loaded, useArch],
+    () =>
+      loaded
+        ? {
+            archColumns: architectCols ? loaded.archColumns : colMode === "walls" && wallColumns.length >= 4 ? wallColumns : undefined,
+            edges: loaded.edges,
+            archAxes: loaded.axes ?? undefined,
+          }
+        : {},
+    [loaded, architectCols, colMode, wallColumns],
   );
   const auto = useMemo<Layout | null>(
     () => (loaded && stage === "result" ? finishLayout(proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts), loaded) : null),
@@ -982,6 +994,34 @@ export function StructuralAssistantPage() {
                 </Button>
               </div>
             </div>
+            {mode === "layout" && !architectCols && (
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 text-sm dark:border-slate-800">
+                <span className="text-slate-500">{t("st.colmode.label")}</span>
+                {(["axes", "walls"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    title={t(`st.colmode.${k}.hint`)}
+                    onClick={() => {
+                      if (k === colMode) return;
+                      // the edits belong to the other layout's grid: start this one clean
+                      setColMode(k);
+                      setEditsRaw(NO_EDITS);
+                      setHistory([]);
+                    }}
+                    className={cn(
+                      "rounded-full border px-3 py-1",
+                      colMode === k
+                        ? "border-teal-600 bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200"
+                        : "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300",
+                    )}
+                  >
+                    {t(`st.colmode.${k}`)}
+                  </button>
+                ))}
+                <span className="text-xs text-slate-500">{t(`st.colmode.${colMode}.hint`)}</span>
+              </div>
+            )}
             {mode === "layout" && (
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 text-sm dark:border-slate-800">
                 <span className="text-slate-500">{t("st.tool.label")}</span>

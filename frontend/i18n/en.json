@@ -2201,5 +2201,10 @@
   "st.notTypical.title": "This plan is “{f}” — not the typical floor",
   "st.notTypical.hint": "The platform will design this plan as the floor repeated on every storey. If the upper floors differ, upload the typical floor plan too (all the floors can be uploaded together).",
   "st.pdf.from.siblings": "Drawing scale 1:{s} — the same as the project's other files",
-  "st.sheets.pdfMono": "⬇ PDF black & white"
+  "st.sheets.pdfMono": "⬇ PDF black & white",
+  "st.colmode.label": "Columns:",
+  "st.colmode.axes": "Regular axes",
+  "st.colmode.walls": "Following the walls",
+  "st.colmode.axes.hint": "Straight axes across the building, columns on their crossings — regular and easy to build.",
+  "st.colmode.walls.hint": "Columns at the corners, junctions and ends of walls, as many engineers place them — closer to the architecture; review it before adopting."
 }
