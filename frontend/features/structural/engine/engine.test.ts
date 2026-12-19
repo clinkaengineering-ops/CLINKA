@@ -5,7 +5,7 @@ import { chooseLines, proposeLayout } from "./layout";
 import { beamBars, designStructure, flexureSteel, slabBars } from "./design";
 import { TEST_INPUTS as DEFAULT_INPUTS } from "./testInputs";
 import { sampleVillaDxf } from "./sampleVilla";
-import { buildDrawingSet, lapDiameters } from "./drawings";
+import { buildDrawingSet, columnBarLayout, lapDiameters } from "./drawings";
 import { drawingSetDxf, sheetSvg } from "./sheetRender";
 import { schedulesCsv } from "./schedules";
 
@@ -149,7 +149,8 @@ describe("final drawing set", () => {
     expect(titles[0]).toMatch(/AXES & COLUMNS/);
     expect(titles[1]).toMatch(/FOUNDATION/);
     expect(titles[2]).toMatch(/FOOTINGS & TIE BEAMS/);
-    expect(titles[3]).toMatch(/SLAB/);
+    expect(titles[3]).toMatch(/COLUMNS DETAILS/);
+    expect(titles[4]).toMatch(/SLAB/);
     expect(titles.some((x) => /BEAMS DETAILS/.test(x))).toBe(true);
     expect(titles[titles.length - 1]).toMatch(/NOTES/);
     expect(set.sheets.map((s) => s.no)).toEqual(set.sheets.map((_, i) => `S-${String(i + 1).padStart(2, "0")}`));
@@ -171,6 +172,23 @@ describe("final drawing set", () => {
     const svg = sheetSvg(sheet, "en");
     expect(svg).toContain("TIE BEAMS SCHEDULE");
     expect(svg).toContain(set.footings[0].meshL.label);
+  });
+
+  it("details every column type at every group of floors", () => {
+    const tall = { ...inputs, floors: 12, floorsPerGroup: 4 };
+    const r3 = designStructure(layout, tall);
+    const s3 = buildDrawingSet(layout, r3, walls, tall, { project: "x", date: "-" });
+    const sheets = s3.sheets.filter((s) => s.title.en.startsWith("COLUMNS DETAILS"));
+    expect(sheets.length).toBe(Math.ceil(s3.levels.length / 6));
+    const svg = sheetSvg(sheets[0], "en");
+    for (const l of s3.levels[0].levels) expect(svg).toContain(l.bars.label);
+    expect(svg).toContain("TYPICAL ELEVATION");
+    // bars round the section: corners + the rest, the long faces getting more
+    expect(columnBarLayout(4, 250, 500)).toEqual({ along: 2, across: 2 });
+    expect(columnBarLayout(8, 250, 600)).toEqual({ along: 4, across: 2 }); // narrow: long faces only
+    const wide = columnBarLayout(12, 400, 800);
+    expect(2 * wide.along + 2 * (wide.across - 2)).toBe(12);
+    expect(wide.along).toBeGreaterThan(wide.across);
   });
 
   it("designs a footing under every column", () => {

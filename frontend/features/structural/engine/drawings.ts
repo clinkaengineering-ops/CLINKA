@@ -605,6 +605,122 @@ function roofSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
   });
 }
 
+/** Bars of a column section placed round its perimeter: corners first, the rest along the long faces. */
+export function columnBarLayout(count: number, b: number, t: number): { along: number; across: number } {
+  // b ≤ t: the long faces run along t
+  const extra = Math.max(0, count - 4);
+  const pairs = Math.floor(extra / 2);
+  const ratio = t / Math.max(b, 1);
+  // share the extra bars between long and short faces by their lengths (long faces get more)
+  let onLong = Math.round((pairs * ratio) / (ratio + 1));
+  let onShort = pairs - onLong;
+  if (b < 300) {
+    onLong += onShort;
+    onShort = 0; // narrow columns: bars on the long faces only
+  }
+  return { along: 2 + onLong, across: 2 + onShort }; // bars on each long face, on each short face (corners included)
+}
+
+/**
+ * Column details: the cross-section of every column type at every group of
+ * floors, with its bars and ties (and cross-ties when a face holds more than
+ * three bars), and a typical elevation: starter bars from the footing, laps
+ * above each slab, closer ties at the ends of each storey.
+ */
+function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: DesignInputs, no: string, part: number, total: number): DrawingSheet {
+  const pen = new Pen();
+  const title = total > 1
+    ? { en: `COLUMNS DETAILS (${part}/${total})`, ar: `تفاصيل الأعمدة (${part}/${total})` }
+    : { en: "COLUMNS DETAILS", ar: "تفاصيل الأعمدة" };
+  const groups = levels[0]?.levels ?? [];
+  const elevW = 150;
+  const labelW = 26;
+  const W = AREA.x1 - AREA.x0 - elevW - 10, H = AREA.y1 - AREA.y0 - 16;
+  const cw = (W - labelW) / Math.max(1, groups.length), ch = H / Math.max(1, levels.length);
+  const biggest = Math.max(...levels.flatMap((r) => r.levels.map((l) => Math.max(l.b, l.t))), 300);
+  const sc = [10, 15, 20, 25].find((s) => biggest / s <= Math.min(cw, ch) * 0.62) ?? 25;
+  frame(pen, meta, no, title, `1:${sc}`);
+  const k = 1 / sc;
+  const x0 = AREA.x0 + elevW + 10; // the sections sit right of the elevation
+  const top = AREA.y1 - 10;
+  // header: floor groups
+  pen.text({ x: x0 + labelW / 2, y: top - 2 }, 3, "TYPE", "النوع", "TEXT", { bold: true });
+  groups.forEach((g, j) => pen.text({ x: x0 + labelW + (j + 0.5) * cw, y: top - 2 }, 3, `FLOORS ${floorRange(g)}`, `الأدوار ${floorRange(g)}`, "TEXT", { bold: true }));
+  pen.line({ x: x0, y: top - 5 }, { x: AREA.x1, y: top - 5 }, "TABLE");
+  levels.forEach((r, i) => {
+    const rowTop = top - 6 - i * ch;
+    pen.text({ x: x0 + labelW / 2, y: rowTop - ch / 2 }, 4, `${r.type}`, `${r.type}`, "TEXT", { bold: true });
+    pen.text({ x: x0 + labelW / 2, y: rowTop - ch / 2 - 5 }, 2.4, `(${r.count})`, `(عدد ${r.count})`, "TEXT");
+    if (i > 0) pen.line({ x: x0, y: rowTop }, { x: AREA.x1, y: rowTop }, "TABLE");
+    groups.forEach((g0, j) => {
+      const l = r.levels.find((q) => q.fromFloor <= g0.fromFloor && q.toFloor >= g0.fromFloor) ?? r.levels[0];
+      const bb = Math.min(l.b, l.t), tt = Math.max(l.b, l.t);
+      const w = bb * k, h = tt * k; // drawn with the long side vertical
+      const cx = x0 + labelW + (j + 0.5) * cw, cy = rowTop - ch / 2 + 3;
+      pen.rect(cx - w / 2, cy - h / 2, w, h, "COLUMN");
+      const c = 30 * k; // cover to the bar centre ≈ 25 + tie
+      pen.rect(cx - w / 2 + c * 0.7, cy - h / 2 + c * 0.7, w - 1.4 * c, h - 1.4 * c, "STEEL");
+      const { along, across } = columnBarLayout(l.bars.count, bb, tt);
+      const r0 = Math.max(0.45, (l.bars.dia * k) / 2);
+      const pts: { x: number; y: number }[] = [];
+      for (let q = 0; q < along; q++) {
+        const yy = cy - h / 2 + c + (q * (h - 2 * c)) / (along - 1);
+        pts.push({ x: cx - w / 2 + c, y: yy }, { x: cx + w / 2 - c, y: yy });
+      }
+      for (let q = 1; q < across - 1; q++) {
+        const xx = cx - w / 2 + c + (q * (w - 2 * c)) / (across - 1);
+        pts.push({ x: xx, y: cy - h / 2 + c }, { x: xx, y: cy + h / 2 - c });
+      }
+      for (const p of pts) pen.circle(p, r0, "STEEL", true);
+      // cross-ties: every other intermediate bar on a long face held across
+      if (along > 3) {
+        for (let q = 2; q < along - 1; q += 2) {
+          const yy = cy - h / 2 + c + (q * (h - 2 * c)) / (along - 1);
+          pen.line({ x: cx - w / 2 + c, y: yy }, { x: cx + w / 2 - c, y: yy }, "STEEL");
+        }
+      }
+      pen.text({ x: cx, y: cy - h / 2 - 4 }, 2.6, `${bb / 10}×${tt / 10}`, `${bb / 10}×${tt / 10}`, "DIM", { bold: true, ltr: true });
+      pen.text({ x: cx, y: cy - h / 2 - 8 }, 2.4, l.bars.label, arLabel(l.bars.label), "TEXT");
+      pen.text({ x: cx, y: cy - h / 2 - 11.5 }, 2.2, `ties ${l.ties}`, `كانات ${arLabel(l.ties)}`, "TEXT");
+    });
+  });
+  // typical elevation on the left: footing, two storeys, laps and close ties
+  const ex = AREA.x0 + elevW / 2, eb = AREA.y0 + 30, storey = (AREA.y1 - AREA.y0 - 70) / 2;
+  const cwid = 14;
+  pen.rect(ex - 30, eb - 12, 60, 12, "FOOTING"); // footing
+  for (let s = 0; s < 2; s++) {
+    const y0 = eb + s * storey;
+    pen.rect(ex - cwid / 2, y0, cwid, storey - 8, "COLUMN");
+    pen.rect(ex - 40, y0 + storey - 8, 80, 8, "BEAM"); // slab + beam band
+    // lap zone just above the slab / footing
+    const lapH = Math.min(storey * 0.3, (lapDiameters(inputs) * 16) / 25);
+    for (const side of [-1, 1]) {
+      pen.line({ x: ex + side * (cwid / 2 - 2), y: y0 - (s === 0 ? 10 : 0) }, { x: ex + side * (cwid / 2 - 2), y: y0 + storey + lapH * (s === 1 ? 0 : 1) }, "STEEL");
+      pen.line({ x: ex + side * (cwid / 2 - 3.2), y: y0 }, { x: ex + side * (cwid / 2 - 3.2), y: y0 + lapH }, "STEEL");
+    }
+    // ties: close near both ends of the storey, wider in the middle
+    const end = storey * 0.17;
+    for (let yy = y0 + 1.5; yy < y0 + storey - 8; ) {
+      pen.line({ x: ex - cwid / 2 + 1, y: yy }, { x: ex + cwid / 2 - 1, y: yy }, "STEEL");
+      const near = yy - y0 < end || y0 + storey - 8 - yy < end;
+      yy += near ? 2.5 : 5;
+    }
+    pen.text({ x: ex + cwid / 2 + 3, y: y0 + lapH / 2 }, 2.2, `lap ${lapDiameters(inputs)}Φ`, `وصلة ${lapDiameters(inputs)}Φ`, "DIM", { align: "l" });
+    pen.text({ x: ex - cwid / 2 - 3, y: y0 + end / 2 }, 2.2, "ties @ s/2", "كانات s/2", "DIM", { align: "r" });
+    pen.text({ x: ex - cwid / 2 - 3, y: y0 + storey / 2 }, 2.2, "ties @ s", "كانات s", "DIM", { align: "r" });
+  }
+  pen.text({ x: ex, y: eb - 17 }, 2.4, "starters hooked on the footing mesh", "أشاير مجنّشة على شبكة القاعدة", "TEXT");
+  pen.text({ x: ex, y: AREA.y1 - 6 }, 3.2, "TYPICAL ELEVATION", "واجهة نموذجية", "TEXT", { bold: true });
+  const notes = [
+    { en: "Laps above each slab, staggered: not more than half the bars lapped at one level.", ar: "الوصلات فوق كل بلاطة وبالتبادل: مش أكتر من نص الأسياخ بتتوصل في نفس المنسوب." },
+    { en: "Ties at half spacing over 1/6 of the storey (≥ 50 cm) at both ends, and through the beam-column joint.", ar: "الكانات بنص المسافة على سُدس الدور (50 سم على الأقل) من الطرفين، وجوه تقاطع الكمرة مع العمود." },
+    { en: "Cross-ties hold every other intermediate bar; hooks 135°.", ar: "كانات داخلية (روابط) بتمسك سيخ وسيخ من الأسياخ الوسطانية؛ والجنشات 135°." },
+  ];
+  notes.forEach((n, i) => pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 16 - i * 5 }, 2.2, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x0 + elevW + 4 }));
+  pen.line({ x: AREA.x0 + elevW + 6, y: AREA.y0 }, { x: AREA.x0 + elevW + 6, y: AREA.y1 }, "TABLE");
+  return { no, title, scale: sc, items: pen.items };
+}
+
 /**
  * Footing and tie beam details: for each footing type a plan with its bottom
  * mesh both ways and a section through it (plain concrete, the footing, the
@@ -1367,6 +1483,9 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
   ];
   const next = () => `S-${String(sheets.length + 1).padStart(2, "0")}`;
   if (!raft && footings.length) sheets.push(footingDetailSheet(meta, design, inputs, footings, ties, next()));
+  // column details, six types a sheet
+  const colPages = Math.ceil(levels.length / 6);
+  for (let p = 0; p < colPages; p++) sheets.push(columnDetailSheet(meta, levels.slice(p * 6, p * 6 + 6), inputs, next(), p + 1, colPages));
   sheets.push(slabSheet(meta, layout, design, walls, { no: next() }));
   if (design.roof) sheets.push(roofSheet(meta, layout, design, walls, inputs, next()));
   for (let i = 0; i * 8 < Math.max(1, types.length); i++) {
