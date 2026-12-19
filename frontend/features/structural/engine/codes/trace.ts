@@ -136,6 +136,15 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
       output: { "M base": w.mBase, "M span": w.mSpan, "V base": w.vBase, outside: w.outside.label, inside: w.inside.label },
       check: { demand: w.t, capacity: 600, unit: "mm", ok: w.ok },
     });
+    const u = design.basement.uplift;
+    if (u)
+      out.push({
+        rule: ECP203_RULES.uplift.id,
+        subject: { en: "water uplift under the basement", ar: "ضغط المية تحت البدروم" },
+        inputs: { "head m": u.head, "area m²": u.area, "floor t": u.floorT, "span m": u.span },
+        output: { "uplift kN": u.uplift, "weight kN": u.weight, "safety factor": u.fs, "w net": u.wNet, top: u.top.label, bottom: u.bottom.label },
+        check: { demand: Math.round(1.1 * u.uplift), capacity: u.weight, unit: "kN", ok: u.ok },
+      });
   }
 
   // Lateral loads

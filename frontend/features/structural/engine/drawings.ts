@@ -640,6 +640,18 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
     [v("Horizontal, each face", "أفقي كل وش"), w.horizontal.label],
     [v("Wall length around the basement", "طول الحائط حوالين البدروم"), `${w.perimeter.toFixed(1)} m`],
   ], v("RETAINING WALL DESIGN", "تصميم حائط السند"));
+  const u = design.basement!.uplift;
+  if (u) {
+    y -= 4;
+    y -= pen.table(x, y, [panelW * 0.6, panelW * 0.4], [v("ITEM", "البند"), v("VALUE", "القيمة")], [
+      [v("Water head under the floor", "عمق المية تحت الأرضية"), `${u.head} m`],
+      [v("Water uplift", "ضغط المية لفوق"), `${u.uplift} kN`],
+      [v("Permanent weight", "وزن المبنى الدايم"), `${u.weight} kN`],
+      [v("Safety factor (≥ 1.1)", "معامل الأمان (≥ 1.1)"), `${u.fs}${u.ok ? "" : " !"}`],
+      [v("Basement floor (raft) thickness", "سمك أرضية البدروم (لبشة)"), `${u.floorT / 10} cm`],
+      [v("Floor steel, top and bottom, each way", "حديد الأرضية فوق وتحت في الاتجاهين"), u.top.label],
+    ], v("WATER UPLIFT", "ضغط المية تحت البدروم"));
+  }
   const notes = [
     v("Wall fixed in the raft and propped by the ground-floor slab; at-rest earth pressure (K0 = 0.5), surcharge 10 kN/m².", "الحائط مثبت في اللبشة ومسنود على سقف البدروم؛ ضغط التربة في حالة السكون (K0 = 0.5)، وحمل إضافي 10 كن/م²."),
     v("Outside bars continue into the raft as dowels; laps staggered.", "حديد الوش الخارجي بيكمّل جوه اللبشة كأشاير، والوصلات بالتبادل."),
@@ -647,7 +659,9 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
     v("Backfill in layers and only after the ground-floor slab is cast.", "الردم على طبقات، وبعد صب سقف البدروم بس."),
   ];
   if (!w.ok) notes.unshift(v("Wall needs review: steel or shear exceeds the limits at this thickness.", "الحائط محتاج مراجعة: الحديد أو القص أكبر من المسموح بالسمك ده."));
-  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + panelW, bold: !w.ok && i === 0 }));
+  if (u?.needsAnchors) notes.unshift(v("NOT SAFE AGAINST FLOATING: tension piles or ground anchors required (geotechnical design).", "غير آمن ضد الطفو: محتاج خوازيق شد أو أنكور (تصميم جيوتقني)."));
+  else if (u && !u.ok) notes.unshift(v("Weight below 1.1 × water uplift: thicken the floor or add tension piles.", "الوزن أقل من 1.1 × ضغط المية: زوّد سمك الأرضية أو اعمل خوازيق شد."));
+  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + panelW, bold: (!w.ok || (!!u && !u.ok)) && i === 0 }));
   return { no, title, scale: sc, items: pen.items };
 }
 

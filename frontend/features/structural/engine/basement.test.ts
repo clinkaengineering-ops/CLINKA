@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { designRetainingWall } from "./basement";
+import { checkUplift, designRetainingWall } from "./basement";
 import { designStructure } from "./design";
 import { barSchedule } from "./bbs";
 import { columnLevels } from "./levels";
@@ -45,5 +45,51 @@ describe("basement", () => {
     const s = barSchedule(layout, r, bin, columnLevels(layout, r, bin));
     expect(s.rows.some((k) => k.element === "wall")).toBe(true);
     expect(s.rows.some((k) => k.mark.startsWith("BS-"))).toBe(true);
+  });
+
+  describe("water uplift", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), inputs);
+    const wall = designRetainingWall({ height: 3000, groundLive: 2, water: true }, inputs, 40);
+
+    it("no water table: no check", () => {
+      expect(checkUplift({ height: 3000, groundLive: 2, water: false }, inputs, layout, { floors: 100, wall })).toBeNull();
+    });
+
+    it("by hand: weight against water, the floor thickened just enough", () => {
+      const u = checkUplift({ height: 3000, groundLive: 2, water: true }, inputs, layout, { floors: 0, wall })!;
+      // with no storeys above, only walls + floor + finishes hold it down
+      expect(u.uplift).toBeCloseTo(10 * u.head * u.area, -1);
+      expect(u.head).toBeCloseTo(3 + u.floorT / 1000, 2);
+      if (u.ok) expect(u.weight).toBeGreaterThanOrEqual(1.1 * u.uplift - 1);
+      // 50 mm thinner would float (unless it is at the least thickness)
+      if (u.ok && u.floorT > 300) {
+        const t = (u.floorT - 50) / 1000;
+        const w = u.weight - 25 * u.area * 0.05, U = 10 * (3 + t) * u.area;
+        expect(w).toBeLessThan(1.1 * U);
+      }
+    });
+
+    it("a heavy building needs only the least floor; a light one a thicker floor", () => {
+      const heavy = checkUplift({ height: 3000, groundLive: 2, water: true }, inputs, layout, { floors: 2000, wall })!;
+      const light = checkUplift({ height: 3000, groundLive: 2, water: true }, inputs, layout, { floors: 0, wall })!;
+      expect(heavy.ok).toBe(true);
+      expect(heavy.floorT).toBeLessThan(light.floorT + 1);
+      expect(heavy.fs).toBeGreaterThan(light.fs);
+      // net pressure on the floor: 1.6 × 10 × head − 0.9 × 25 × t
+      expect(heavy.wNet).toBeCloseTo(1.6 * 10 * heavy.head - 0.9 * 25 * (heavy.floorT / 1000), 0);
+    });
+
+    it("a very deep basement under a light building: anchors, not a 2 m floor", () => {
+      const deep = checkUplift({ height: 9000, groundLive: 2, water: true }, inputs, layout, { floors: 0, wall })!;
+      expect(deep.needsAnchors).toBe(true);
+      expect(deep.ok).toBe(false);
+    });
+
+    it("runs inside the design with a warning", () => {
+      const r = designStructure(layout, { ...inputs, basement: { height: 3000, groundLive: 2, water: true } });
+      expect(r.basement!.uplift).toBeDefined();
+      expect(r.warnings.some((w) => w.startsWith("uplift-"))).toBe(true);
+    });
   });
 });

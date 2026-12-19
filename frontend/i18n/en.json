@@ -2138,5 +2138,19 @@
   "st.area.how": "Press and drag to draw a box around the building to design.",
   "st.area.use": "Use this area",
   "st.area.cancel": "Cancel",
-  "st.area.tooSmall": "The box is too small — draw it around the whole building"
+  "st.area.tooSmall": "The box is too small — draw it around the whole building",
+  "st.upl.title": "Water uplift under the basement",
+  "st.upl.hint": "Groundwater pushes the basement up like a boat. The building's permanent weight (no live load, no partitions) must beat it with a safety factor of 1.1, and the basement floor carries the water pressure upward between the columns.",
+  "st.upl.uplift": "Water uplift (kN)",
+  "st.upl.weight": "Permanent weight (kN)",
+  "st.upl.fs": "Safety factor",
+  "st.upl.floor": "Basement floor thickness (mm)",
+  "st.upl.steel": "Floor steel",
+  "st.upl.eachFace": "top and bottom",
+  "st.upl.ok": "The building is heavy enough not to float, and the floor carries the water pressure at this thickness.",
+  "st.upl.fails": "The building's weight is not enough against the water — thicken the floor or use tension piles.",
+  "st.upl.anchors": "The building is light for this water depth: a thicker floor alone is not a sensible answer. Tension piles or ground anchors are needed — consult a geotechnical engineer.",
+  "st.warn.uplift-floor": "High water table: the basement floor must be a reinforced raft carrying the water pressure — see the basement card",
+  "st.warn.uplift-fails": "The building may float on the water under the basement — thicken the floor",
+  "st.warn.uplift-anchors": "The building is light against the water under the basement — tension piles or anchors needed"
 }

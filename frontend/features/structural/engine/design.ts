@@ -22,7 +22,7 @@ import { FrameError } from "./frame2d";
 import { beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
 import { cantileverBeamLoads, designCantilever } from "./cantilevers";
-import { designRetainingWall, outlineLength } from "./basement";
+import { checkUplift, designRetainingWall, outlineLength } from "./basement";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
@@ -690,7 +690,13 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   const extraLoad = groundSlab ? new Map(groundSlab.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
   const below = { extraLoad, extraHeight: bm?.height };
   let r = n > 1 ? designGravity(layout, inputs, { roofLoad, ...below }) : designGravity(roofLay, roofIn, { ...parapet, ...below });
-  if (bm && groundSlab)
+  if (bm && groundSlab) {
+    const wall = designRetainingWall(bm, inputs, outlineLength(layout));
+    // concrete of every storey above the basement floor: typical floors, the roof, the ground slab
+    const storeys = n > 1
+      ? (n - 1) * r.quantities.concrete + (roofDesign?.quantities.concrete ?? r.quantities.concrete) + groundSlab.quantities.concrete
+      : r.quantities.concrete + groundSlab.quantities.concrete;
+    const uplift = checkUplift(bm, inputs, layout, { floors: storeys, wall });
     r = {
       ...r,
       basement: {
@@ -699,9 +705,13 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
         beams: groundSlab.beams,
         floorLoad: Math.round(groundSlab.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
         columnLoads: Object.fromEntries(extraLoad ?? []),
-        wall: designRetainingWall(bm, inputs, outlineLength(layout)),
+        wall,
+        ...(uplift ? { uplift } : {}),
       },
     };
+    if (uplift && !uplift.ok) r = { ...r, warnings: [...r.warnings, uplift.needsAnchors ? "uplift-anchors" : "uplift-fails"] };
+    else if (uplift) r = { ...r, warnings: [...r.warnings, "uplift-floor"] };
+  }
   if (roofDesign)
     r = {
       ...r,

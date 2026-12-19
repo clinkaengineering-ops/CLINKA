@@ -9,7 +9,7 @@
 //   triangle p (at the base):  M_base = pH²/15,  M_span = 0.0298 pH²,  V_base = 0.4 pH
 //   uniform q:                 M_base = qH²/8,   M_span = 9qH²/128,   V_base = 5qH/8
 import type { BarSet, DesignInputs, Layout } from "./types";
-import { BASEMENT, shearQcu } from "./codes/ecp203";
+import { BASEMENT, UPLIFT, shearQcu } from "./codes/ecp203";
 import { flexureSteel, slabBars } from "./design";
 import { isPerimeterBeam } from "./systems";
 
@@ -79,6 +79,80 @@ export function designRetainingWall(b: BasementInputs, inputs: DesignInputs, per
 }
 
 const round = (v: number) => Math.round(v * 10) / 10;
+
+export interface UpliftCheck {
+  /** water head under the floor, m (basement height + floor thickness) */
+  head: number;
+  /** basement plan area, m² */
+  area: number;
+  /** total water uplift, kN (service) */
+  uplift: number;
+  /** permanent weight holding the building down, kN (no live load, no partitions) */
+  weight: number;
+  /** weight / uplift */
+  fs: number;
+  /** the building does not float with this floor */
+  ok: boolean;
+  /** floor slab under the water, mm, and its net ultimate upward pressure, kN/m² */
+  floorT: number;
+  wNet: number;
+  /** largest column spacing it spans, m */
+  span: number;
+  /** water pushes up: tension on top in the span, at the bottom over the columns */
+  top: BarSet;
+  bottom: BarSet;
+  /** thickness needed for weight alone is beyond reason: tension piles or anchors */
+  needsAnchors: boolean;
+}
+
+/**
+ * Water under the basement pushes the whole building up like a boat. The
+ * permanent weight (structure and finishes, unfactored) must beat it with a
+ * margin; when it does not, the floor is thickened (each 10 cm of concrete adds
+ * 2.5 kN/m² but also 1 kN/m² more water) up to a limit, beyond which anchors or
+ * tension piles are needed. The floor itself spans between the columns under
+ * the net upward pressure, like a flat slab upside down.
+ */
+export function checkUplift(
+  b: BasementInputs, inputs: DesignInputs, layout: Layout,
+  concrete: { floors: number; wall: RetainingWallDesign },
+): UpliftCheck | null {
+  if (!b.water || !layout.slabs.length) return null;
+  const A = layout.slabs.reduce((s, p) => s + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
+  if (A <= 0) return null;
+  const H = b.height / 1000;
+  const gw = BASEMENT.waterUnit, gc = UPLIFT.concreteUnit;
+  // weight without the floor: the storeys' concrete, the basement walls, finishes on every floor
+  const walls = concrete.wall.perimeter * H * (concrete.wall.t / 1000);
+  const w0 = gc * (concrete.floors + walls) + inputs.floorCover * A * (inputs.floors + 1);
+  // smallest floor thickness for W ≥ fs·U:  w0 + gc·A·t ≥ fs·gw·(H + t)·A
+  const tNeed = (UPLIFT.fs * gw * H * A - w0) / ((gc - UPLIFT.fs * gw) * A); // m
+  let t = Math.max(UPLIFT.minFloor, Math.ceil((tNeed * 1000) / 50) * 50);
+  const needsAnchors = t > UPLIFT.maxFloor;
+  if (needsAnchors) t = UPLIFT.maxFloor;
+  // floor bending between columns
+  const gaps = (g: { pos: number }[]) => g.slice(1).map((v, i) => v.pos - g[i].pos);
+  const span = Math.max(...gaps(layout.grid.x), ...gaps(layout.grid.y), 1000) / 1000;
+  const qcu = shearQcu(inputs.fcu);
+  for (; ; t += 50) {
+    const head = H + t / 1000;
+    const wNet = Math.max(0, BASEMENT.factor * gw * head - UPLIFT.selfFactor * gc * (t / 1000));
+    const M = (wNet * span * span) / 10;
+    const d = t - 75;
+    const as = flexureSteel(M, 1000, d, inputs.fcu, inputs.fy);
+    const q = (wNet * span * 0.5 * 1000) / (1000 * d);
+    if ((as === null || q > qcu) && t < 3000) continue;
+    const asMin = (0.6 / inputs.fy) * 1000 * d;
+    const steel = slabBars(Math.max(as ?? asMin, asMin));
+    const weight = w0 + gc * A * (t / 1000);
+    const uplift = gw * head * A;
+    return {
+      head: round(head), area: round(A), uplift: Math.round(uplift), weight: Math.round(weight),
+      fs: Math.round((weight / uplift) * 100) / 100, ok: !needsAnchors && weight >= UPLIFT.fs * uplift - 1,
+      floorT: t, wNet: round(wNet), span: round(span), top: steel, bottom: steel, needsAnchors,
+    };
+  }
+}
 
 /** Length of the building's outline (the outer beams), m. */
 export function outlineLength(layout: Layout): number {

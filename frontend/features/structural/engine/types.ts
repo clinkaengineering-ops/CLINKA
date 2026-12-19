@@ -289,6 +289,8 @@ export interface DesignResult {
     floorLoad: number;
     columnLoads: Record<string, number>;
     wall: import("./basement").RetainingWallDesign;
+    /** high water table only: floating check and the floor slab under the water */
+    uplift?: import("./basement").UpliftCheck;
   };
   /** gravity frame analysis: plane frames and solves (absent: code coefficients) */
   analysis?: { frames: number; solves: number };

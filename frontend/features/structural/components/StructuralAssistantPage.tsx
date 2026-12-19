@@ -881,6 +881,27 @@ export function StructuralAssistantPage() {
                   ],
                 ]}
               />
+              {design.basement.uplift && (
+                <div className={`mt-4 rounded-lg border p-3 text-sm ${design.basement.uplift.ok ? "border-sky-500/30 bg-sky-500/5" : "border-red-500/40 bg-red-500/5"}`}>
+                  <h4 className="mb-1 font-semibold">{t("st.upl.title")}</h4>
+                  <p className="mb-2 text-slate-500">{t("st.upl.hint")}</p>
+                  <Table
+                    head={[t("st.upl.uplift"), t("st.upl.weight"), t("st.upl.fs"), t("st.upl.floor"), t("st.upl.steel")]}
+                    rows={[
+                      [
+                        design.basement.uplift.uplift.toLocaleString(),
+                        design.basement.uplift.weight.toLocaleString(),
+                        design.basement.uplift.ok ? `${design.basement.uplift.fs} ✓` : `${design.basement.uplift.fs} ⚠`,
+                        design.basement.uplift.floorT,
+                        `${design.basement.uplift.top.label} ${t("st.upl.eachFace")}`,
+                      ],
+                    ]}
+                  />
+                  <p className="mt-2 font-medium">
+                    {design.basement.uplift.needsAnchors ? t("st.upl.anchors") : design.basement.uplift.ok ? t("st.upl.ok") : t("st.upl.fails")}
+                  </p>
+                </div>
+              )}
               <h4 className="mb-2 mt-4 text-sm font-semibold">
                 {t("st.bsm.slab")} — t = {design.basement.slabThickness} {t("st.unit.mm")}
               </h4>

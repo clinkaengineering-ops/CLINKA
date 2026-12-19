@@ -138,6 +138,16 @@ export const ECP203_RULES = {
       ar: "K0 ووزن التربة والحمل الإضافي ومعامل ضغط التربة يتاخدوا من تقرير التربة ويتراجعوا على الكود المطبوع؛ لو اخترت 'مية جوفية عالية' بنفترض المية لحد سطح الأرض.",
     },
   ),
+  uplift: rule(
+    "basement.uplift",
+    "Water uplift under the basement: the building must not float, and the floor slab carries the water pressure upward",
+    "ضغط المية لفوق تحت البدروم: المبنى ميطفوش، وأرضية البدروم تشيل ضغط المية لفوق",
+    "U = γw (H + t) A ; W (permanent, unfactored) ≥ 1.1 U ; floor: w = 1.6 γw (H + t) − 0.9 × 25 t , M = w L² / 10 each way (top in the span, bottom at the columns) ; shear ≤ 0.16 √(fcu/γc)",
+    {
+      en: "Water assumed up to ground level. Safety factor 1.1 against floating with permanent loads only (no live load, no partitions). The floor is taken as an upside-down flat slab between columns; the factors must be checked on the printed code.",
+      ar: "بنفترض المية لحد سطح الأرض. معامل أمان 1.1 ضد الطفو بالأحمال الدايمة بس (من غير الحي ولا الطوب). الأرضية بتتحسب كفلات سلاب مقلوبة بين الأعمدة؛ المعاملات لازم تتراجع على الكود المطبوع.",
+    },
+  ),
   columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (متغطية في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
   columnSlenderness: rule(
     "columns.slenderness",
@@ -229,6 +239,13 @@ export const ROOF = { finishes: 3.0, liveAccessible: 2.0, liveInaccessible: 1.0,
  * wall thickness (mm), least ground-floor live load over a basement (kN/m²).
  */
 export const BASEMENT = { soilUnit: 18, soilSubmerged: 8, K0: 0.5, surcharge: 10, waterUnit: 10, factor: 1.6, minWall: 250, groundLiveMin: 2 } as const;
+/**
+ * Uplift: safety factor against floating, the share of the floor's own weight
+ * that may be counted against the factored water pressure, the least floor
+ * thickness under water, and beyond what thickness weight alone is not the
+ * answer (tension piles or anchors instead), mm.
+ */
+export const UPLIFT = { fs: 1.1, selfFactor: 0.9, minFloor: 300, maxFloor: 1500, concreteUnit: 25 } as const;
 /** Modulus of elasticity of concrete, N/mm². */
 export const concreteE = (fcu: number) => 4400 * Math.sqrt(fcu);
 /** Dead load on spans without live load in the pattern cases, as a share of the factored dead load (1.0 D / 1.4 D). */
