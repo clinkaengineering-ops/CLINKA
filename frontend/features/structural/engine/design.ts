@@ -23,6 +23,7 @@ import { beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
 import { cantileverBeamLoads, designCantilever } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
+import { roofRoomLoads } from "./roofRoom";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
@@ -687,7 +688,10 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   const bm = inputs.basement;
   const groundLive = bm ? Math.max(bm.groundLive, BASEMENT.groundLiveMin) : 0;
   const groundSlab = bm && layout.slabs.length ? designGravity(layout, { ...inputs, liveLoad: groundLive, floors: 1 }) : null;
-  const extraLoad = groundSlab ? new Map(groundSlab.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
+  const basementLoad = groundSlab ? new Map(groundSlab.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
+  // The stair room and water tanks on the roof: straight down the core columns, every storey.
+  const room = roofRoomLoads(layout, inputs);
+  const extraLoad = mergeLoads(basementLoad, room?.perColumn);
   const below = { extraLoad, extraHeight: bm?.height };
   let r = n > 1 ? designGravity(layout, inputs, { roofLoad, ...below }) : designGravity(roofLay, roofIn, { ...parapet, ...below });
   if (bm && groundSlab) {
@@ -704,7 +708,7 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
         slabs: groundSlab.slabs,
         beams: groundSlab.beams,
         floorLoad: Math.round(groundSlab.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
-        columnLoads: Object.fromEntries(extraLoad ?? []),
+        columnLoads: Object.fromEntries(basementLoad ?? []),
         wall,
         ...(uplift ? { uplift } : {}),
       },
@@ -724,6 +728,7 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
         columnLoads: Object.fromEntries(roofLoad ?? []),
       },
     };
+  if (room) r = { ...r, roofRoom: room, warnings: [...r.warnings, `roof-room:${Object.keys(room.perColumn).join(",")}`] };
   if (!layout.slabs.length) return r;
   const lateralOf = (d: DesignResult) =>
     designLateral(layout, d, inputs, {
@@ -785,6 +790,14 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
   const result = { ...r, columns, lateral, warnings, stairs, cantilevers };
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs) };
+}
+
+/** Two per-column load maps added together (either may be missing). */
+export function mergeLoads(a?: Map<string, number>, b?: Record<string, number>): Map<string, number> | undefined {
+  if (!a && !b) return undefined;
+  const m = new Map(a ?? []);
+  for (const [k, v] of Object.entries(b ?? {})) m.set(k, (m.get(k) ?? 0) + v);
+  return m;
 }
 
 /** The roof's loads: roof finishes, roof live load, the parapet (set by the caller). */

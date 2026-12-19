@@ -567,12 +567,14 @@ function roofSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
   const roof = design.roof!;
   const roofDesign: DesignResult = { ...design, slabs: roof.slabs, beams: roof.beams, slabThickness: roof.slabThickness };
   const used = inputs.roofAccessible !== false;
+  const rr = design.roofRoom;
+  const cols = rr ? Object.keys(rr.perColumn).join(", ") : "";
   return slabSheet(meta, roofLayoutOf(layout), roofDesign, walls, {
     no,
     title: { en: "ROOF SLAB REINFORCEMENT", ar: "تسليح بلاطة السطح" },
     extraNote: {
-      en: `Roof: finishes + insulation, live load ${used ? "for a used roof" : "for maintenance only"}; parapet on the edge beams, no partition walls.`,
-      ar: `السطح: تشطيبات وعزل، وحمل حي ${used ? "لسطح مستخدم" : "للصيانة بس"}؛ دروة على الكمرات الطرفية، ومفيش حيطان داخلية.`,
+      en: `Roof: finishes + insulation, live load ${used ? "for a used roof" : "for maintenance only"}; parapet on the edge beams, no partition walls.${rr ? ` Stair room${inputs.roofRoom?.tanks ? ` + ${inputs.roofRoom.tanks} m³ tanks` : ""} over the core on columns ${cols}.` : ""}`,
+      ar: `السطح: تشطيبات وعزل، وحمل حي ${used ? "لسطح مستخدم" : "للصيانة بس"}؛ دروة على الكمرات الطرفية، ومفيش حيطان داخلية.${rr ? ` غرفة سلم${inputs.roofRoom?.tanks ? ` + خزانات ${inputs.roofRoom.tanks} م³` : ""} فوق بيت السلم على الأعمدة ${cols}.` : ""}`,
     },
   });
 }

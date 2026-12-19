@@ -147,6 +147,18 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
       });
   }
 
+  // Stair room and tanks on the roof
+  const rr = design.roofRoom;
+  if (rr) {
+    const cols = Object.keys(rr.perColumn);
+    out.push({
+      rule: ECP203_RULES.roofRoom.id,
+      subject: { en: "stair room and tanks on the roof", ar: "غرفة السلم والخزانات على السطح" },
+      inputs: { "core m": `${((rr.max.x - rr.min.x) / 1000).toFixed(1)}×${((rr.max.y - rr.min.y) / 1000).toFixed(1)}`, from: rr.source },
+      output: { "room kN": rr.room, "tanks kN": rr.tanks, columns: cols.join(" "), "each kN": cols.length ? rr.perColumn[cols[0]] : 0 },
+    });
+  }
+
   // Lateral loads
   const L = design.lateral;
   if (L) {

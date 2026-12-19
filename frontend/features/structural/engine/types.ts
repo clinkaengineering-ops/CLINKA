@@ -75,6 +75,8 @@ export interface DesignInputs {
   groundHeight?: number;
   /** people use the roof (2 kN/m²) or only for maintenance (1 kN/m²) */
   roofAccessible?: boolean;
+  /** stair / lift room and water tanks on the roof */
+  roofRoom?: import("./roofRoom").RoofRoomInputs;
   /** a basement under the building */
   basement?: import("./basement").BasementInputs;
   /** slab system: solid slab on dropped beams, hollow-block ribbed (هوردي) with hidden beams, flat slab */
@@ -292,6 +294,8 @@ export interface DesignResult {
     /** high water table only: floating check and the floor slab under the water */
     uplift?: import("./basement").UpliftCheck;
   };
+  /** stair room and tanks on the roof, and the core columns carrying them */
+  roofRoom?: import("./roofRoom").RoofRoomLoads;
   /** gravity frame analysis: plane frames and solves (absent: code coefficients) */
   analysis?: { frames: number; solves: number };
   /** flat slab punching checks per column */

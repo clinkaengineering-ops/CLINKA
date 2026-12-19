@@ -8,6 +8,7 @@
 //   fail    inconsistent or unsafe as reported
 import type { DesignInputs, DesignResult, Layout } from "./types";
 import { CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, fyd, shearQmax, stressBlock } from "./codes/ecp203";
+import { roofRoomLoads } from "./roofRoom";
 
 export type ValidationStatus = "pass" | "review" | "fail";
 
@@ -68,7 +69,10 @@ export function validateDesign(layout: Layout, design: DesignResult, inputs: Des
   // the average floor the columns carry: (n − 1) typical floors and the roof
   // a basement: the ground floor slab over it is one more floor on the columns
   const basementFloor = design.basement ? design.basement.floorLoad + colSelf * ((inputs.basement?.height ?? 0) / inputs.floorHeight) : 0;
-  const expected = (n > 1 ? (n - 1) * typicalFloor + roofFloor : typicalFloor) / n + basementFloor / n;
+  // the stair room and tanks on the roof go straight to the core columns
+  const onRoof = roofRoomLoads(layout, inputs);
+  const roomLoad = onRoof ? onRoof.room + onRoof.tanks : 0;
+  const expected = (n > 1 ? (n - 1) * typicalFloor + roofFloor : typicalFloor) / n + basementFloor / n + roomLoad / n;
   const delivered = design.columns.reduce((s, c) => s + c.pu, 0) / (1.1 * n); // design adds 10 % and repeats the floor n times
   const ratio = expected > 0 ? delivered / expected : 0;
   add(

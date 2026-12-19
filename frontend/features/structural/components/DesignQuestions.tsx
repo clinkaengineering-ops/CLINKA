@@ -273,6 +273,28 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
           ))}
         </div>
         <p className="mt-2 text-xs text-slate-500">{t("st.in.roofHint")}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-sm text-slate-600 dark:text-slate-300">{t("st.in.stairRoom")}</span>
+          {[true, false].map((has) => (
+            <Chip
+              key={String(has)}
+              on={(inputs.roofRoom?.stairRoom ?? false) === has}
+              onClick={() => set("roofRoom", { stairRoom: has, tanks: inputs.roofRoom?.tanks ?? 0 })}
+              label={t(has ? "st.in.yes" : "st.in.no")}
+            />
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-sm text-slate-600 dark:text-slate-300">{t("st.in.tanks")}</span>
+          {[0, 2, 4, 6, 10].map((v) => (
+            <Chip
+              key={v}
+              on={(inputs.roofRoom?.tanks ?? 0) === v}
+              onClick={() => set("roofRoom", { stairRoom: inputs.roofRoom?.stairRoom ?? false, tanks: v })}
+              label={v ? `${v} ${t("st.unit.m3")}` : t("st.in.tanksNone")}
+            />
+          ))}
+        </div>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <span className="text-sm text-slate-600 dark:text-slate-300">{t("st.in.basement")}</span>
           {[false, true].map((has) => (

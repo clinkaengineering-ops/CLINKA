@@ -2083,7 +2083,7 @@
   "st.in.roof": "Roof:",
   "st.in.roofUsed": "Used (people go up)",
   "st.in.roofNotUsed": "Maintenance only",
-  "st.in.roofHint": "The top slab is designed as a roof: insulation and finishes 3 kN/m², no partitions, a parapet on the outline. Water tanks and stair / lift rooms on the roof are not included yet — add them if any.",
+  "st.in.roofHint": "The top slab is designed as a roof: insulation and finishes 3 kN/m², no partitions, a parapet on the outline. If a stair room or tanks stand on the roof, choose them below and they load the stair-core columns.",
   "st.roof.title": "Roof slab",
   "st.roof.hint": "Lighter than the typical floor: no inner walls, less live load, a parapet on the outline. The columns carry the typical floors + the roof.",
   "st.bbs.times": "× floors",
@@ -2152,5 +2152,18 @@
   "st.upl.anchors": "The building is light for this water depth: a thicker floor alone is not a sensible answer. Tension piles or ground anchors are needed — consult a geotechnical engineer.",
   "st.warn.uplift-floor": "High water table: the basement floor must be a reinforced raft carrying the water pressure — see the basement card",
   "st.warn.uplift-fails": "The building may float on the water under the basement — thicken the floor",
-  "st.warn.uplift-anchors": "The building is light against the water under the basement — tension piles or anchors needed"
+  "st.warn.uplift-anchors": "The building is light against the water under the basement — tension piles or anchors needed",
+  "st.in.stairRoom": "Stair / lift room on the roof:",
+  "st.in.yes": "Yes",
+  "st.in.no": "No",
+  "st.in.tanks": "Water tanks on the roof (total capacity):",
+  "st.in.tanksNone": "None",
+  "st.rr.title": "Stair room and tanks on the roof",
+  "st.rr.hint": "Their load goes down the columns around the stair core on every floor, shared equally.",
+  "st.rr.room": "Stair room (kN)",
+  "st.rr.tanks": "Full tanks (kN)",
+  "st.rr.cols": "Carrying columns",
+  "st.rr.each": "Added per column (kN)",
+  "st.rr.centre": "No stair or lift shaft found on the plan, so it was placed in the middle of the building — check where it is.",
+  "st.warn.roof-room": "The stair room and tanks on the roof load columns {id}"
 }

@@ -138,6 +138,16 @@ export const ECP203_RULES = {
       ar: "K0 ووزن التربة والحمل الإضافي ومعامل ضغط التربة يتاخدوا من تقرير التربة ويتراجعوا على الكود المطبوع؛ لو اخترت 'مية جوفية عالية' بنفترض المية لحد سطح الأرض.",
     },
   ),
+  roofRoom: rule(
+    "roof.room",
+    "Stair / lift room and water tanks on the roof, carried by the core columns",
+    "غرفة السلم والأسانسير وخزانات المية على السطح، شايلاها أعمدة بيت السلم",
+    "room = 1.4 [walls 2(lx+ly) × 3 m × (γ 0.12 + 0.6) + slab A (0.12 × 25 + 3)] + 1.6 × 1.0 A ; tanks = 1.6 × 10 V + 1.4 × 1.5 V ; shared equally by the columns within 1.5 m of the core (at least the nearest 4)",
+    {
+      en: "Tanks assumed on the room's slab over the stair core; the share between the core columns is equal, not by tributary area. Lift machine loads (if a machine room) to be added from the supplier.",
+      ar: "بنفترض الخزانات على سقف غرفة السلم فوق بيت السلم؛ والحمل بيتقسم بالتساوي على أعمدة بيت السلم مش حسب مساحة التحميل. حمل ماكينة الأسانسير (لو فيه غرفة ماكينة) يتزود من المورد.",
+    },
+  ),
   uplift: rule(
     "basement.uplift",
     "Water uplift under the basement: the building must not float, and the floor slab carries the water pressure upward",
@@ -232,6 +242,12 @@ export const CANTILEVER = {
 } as const;
 /** Roof slab: finishes (insulation, screed, tiles) kN/m², live load accessible / not (kN/m²), brick parapet (m). */
 export const ROOF = { finishes: 3.0, liveAccessible: 2.0, liveInaccessible: 1.0, parapetHeight: 1.0, parapetThickness: 120 } as const;
+/**
+ * The stair / lift room on the roof: wall height (m), brick wall thickness (m)
+ * and plaster (kN/m² of wall), its slab (m), finishes and live load on it
+ * (kN/m²); the weight of an empty tank per m³ of capacity (kN).
+ */
+export const ROOF_ROOM = { height: 3.0, wallThickness: 0.12, plaster: 0.6, slabThickness: 0.12, finishes: 3.0, live: 1.0, tankSelf: 1.5 } as const;
 /**
  * Basement retaining walls: soil unit weight (kN/m³) and submerged, at-rest
  * pressure coefficient K0 = 1 − sin φ (φ ≈ 30°), surcharge at ground level

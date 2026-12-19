@@ -920,6 +920,25 @@ export function StructuralAssistantPage() {
             </Card>
           )}
 
+          {design.roofRoom && (
+            <Card className="overflow-x-auto p-5">
+              <h3 className="mb-1 font-semibold">{t("st.rr.title")}</h3>
+              <p className="mb-3 text-sm text-slate-500">{t("st.rr.hint")}</p>
+              <Table
+                head={[t("st.rr.room"), t("st.rr.tanks"), t("st.rr.cols"), t("st.rr.each")]}
+                rows={[
+                  [
+                    design.roofRoom.room,
+                    design.roofRoom.tanks,
+                    Object.keys(design.roofRoom.perColumn).join("، "),
+                    Object.values(design.roofRoom.perColumn)[0] ?? 0,
+                  ],
+                ]}
+              />
+              {design.roofRoom.source === "centre" && <p className="mt-2 text-sm text-amber-600">{t("st.rr.centre")}</p>}
+            </Card>
+          )}
+
           {design.roof && (
             <Card className="overflow-x-auto p-5">
               <h3 className="mb-1 font-semibold">

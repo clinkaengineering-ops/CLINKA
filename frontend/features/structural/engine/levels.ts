@@ -2,7 +2,7 @@
 // floor above, the top ones only a few, so each column type gets smaller
 // sections every `floorsPerGroup` floors (keeping its width for formwork).
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
-import { columnBars, designColumns, withGravity } from "./design";
+import { columnBars, designColumns, mergeLoads, withGravity } from "./design";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel } from "./gravityMoments";
 import { columnAxialSteel } from "./codes/ecp203";
@@ -43,7 +43,8 @@ export function columnLevels(layout: Layout, design: DesignResult, inputs: Desig
     // the floors above this group: typical ones and, on top, the roof
     const roofLoad = design.roof ? new Map(Object.entries(design.roof.columnLoads)) : undefined;
     // the lowest group also carries the ground floor slab over a basement
-    const extraLoad = start === 1 && design.basement ? new Map(Object.entries(design.basement.columnLoads)) : undefined;
+    // and every group carries the stair room and tanks on the roof
+    const extraLoad = mergeLoads(start === 1 && design.basement ? new Map(Object.entries(design.basement.columnLoads)) : undefined, design.roofRoom?.perColumn);
     const atLevel = designColumns(layout, design.beams, design.slabThickness, { ...inputs, floors: carried }, undefined, undefined, {
       roofLoad,
       extraLoad,
