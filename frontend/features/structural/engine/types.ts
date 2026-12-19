@@ -1,5 +1,6 @@
 // Shared types for the structural assistant engine. All lengths are in
 // millimetres, forces in kN, moments in kN·m, stresses in N/mm² (MPa).
+import type { Stair, StairDesign } from "./stairs";
 
 export interface Pt {
   x: number;
@@ -156,6 +157,8 @@ export interface Layout {
   warnings: string[];
   /** elevator shafts / light wells: openings in the slab */
   openings?: { at: Pt; w: number; h: number }[];
+  /** stairs found on the architect's plan */
+  stairs?: Stair[];
 }
 
 export interface BarSet {
@@ -252,6 +255,8 @@ export interface DesignResult {
   quantities: { concrete: number; steel: number }; // m³ and tonnes, one typical floor
   warnings: string[];
   system?: SlabSystem;
+  /** stair waist slabs */
+  stairs?: StairDesign[];
   /** gravity frame analysis: plane frames and solves (absent: code coefficients) */
   analysis?: { frames: number; solves: number };
   /** flat slab punching checks per column */

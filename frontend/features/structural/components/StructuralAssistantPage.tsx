@@ -15,6 +15,7 @@ import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
 import { pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
 import { findAxes } from "../engine/axes";
+import { findStairs, type Stair } from "../engine/stairs";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
 import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine/codes/basis";
@@ -41,6 +42,8 @@ interface Loaded {
   edges: ParsedDrawing["segments"];
   /** elevator shafts / light wells drawn on the column layer */
   openings: { at: { x: number; y: number }; w: number; h: number }[];
+  /** stairs found from their tread lines */
+  stairs: Stair[];
   /** room names (decoded) — bathrooms and kitchens get solid lowered slabs */
   rooms: { at: { x: number; y: number }; text: string }[];
   /** the architect's axes, when the plan has an axis layer */
@@ -69,7 +72,7 @@ function roomNames(drawing: ParsedDrawing) {
 
 /** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
 function finishLayout(l: Layout, ld: Loaded): Layout {
-  return markWetPanels({ ...l, openings: ld.openings }, ld.rooms);
+  return markWetPanels({ ...l, openings: ld.openings, stairs: ld.stairs }, ld.rooms);
 }
 
 function download(name: string, content: string, mime: string) {
@@ -131,6 +134,7 @@ export function StructuralAssistantPage() {
       archColumns,
       edges: outlineEdges(drawing),
       openings: findShafts(drawing),
+      stairs: findStairs(drawing),
       rooms: roomNames(drawing),
       axes: findAxes(drawing),
     });
@@ -746,6 +750,25 @@ export function StructuralAssistantPage() {
               />
             </Card>
           </div>
+
+          {design.stairs && design.stairs.length > 0 && (
+            <Card className="overflow-x-auto p-5">
+              <h3 className="mb-1 font-semibold">{t("st.stair.title")}</h3>
+              <p className="mb-3 text-sm text-slate-500">{t("st.stair.hint")}</p>
+              <Table
+                head={[t("st.stair.id"), t("st.stair.span"), t("st.stair.t"), t("st.stair.steps"), t("st.stair.main"), t("st.stair.dist"), t("st.stair.top")]}
+                rows={design.stairs.map((s) => [
+                  s.ok ? s.id : `${s.id} ⚠`,
+                  (s.span / 1000).toFixed(2),
+                  s.t,
+                  `${s.risers} × ${s.riser}/${s.going}`,
+                  s.main.label,
+                  s.distribution.label,
+                  s.top.label,
+                ])}
+              />
+            </Card>
+          )}
 
           {bbs && (
             <Card className="overflow-x-auto p-5">

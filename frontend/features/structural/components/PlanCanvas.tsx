@@ -206,6 +206,19 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           );
         })}
 
+        {/* stairs found on the plan: box, flights, name */}
+        {(layout.stairs ?? []).map((s) => (
+          <g key={s.id}>
+            <rect x={s.min.x} y={-s.max.y} width={s.max.x - s.min.x} height={s.max.y - s.min.y} fill="rgba(217,119,6,0.10)" stroke="#b45309" strokeWidth={u * 0.15} strokeDasharray={`${u * 0.6} ${u * 0.3}`} />
+            {s.flights.map((f, k) => (
+              <rect key={k} x={f.min.x} y={-f.max.y} width={f.max.x - f.min.x} height={f.max.y - f.min.y} fill="rgba(217,119,6,0.18)" />
+            ))}
+            <text x={(s.min.x + s.max.x) / 2} y={-(s.min.y + s.max.y) / 2} fontSize={textH} textAnchor="middle" fill="#92400e" fontWeight={700}>
+              {s.id}
+            </text>
+          </g>
+        ))}
+
         {/* grid */}
         <g stroke={COPPER} strokeWidth={u * 0.1} strokeDasharray={`${u * 1.5} ${u * 0.6} ${u * 0.3} ${u * 0.6}`}>
           {gx.map((x, i) => (

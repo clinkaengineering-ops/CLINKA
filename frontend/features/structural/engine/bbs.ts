@@ -18,7 +18,7 @@ import { lapDiameters } from "./drawings";
 export type BarShape = "straight" | "hooked" | "stirrup" | "bent";
 
 export interface BbsRow {
-  element: "beam" | "column" | "slab" | "rib";
+  element: "beam" | "column" | "slab" | "rib" | "stair";
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
@@ -147,6 +147,17 @@ export function barSchedule(layout: Layout, design: DesignResult, inputs: Design
       add({ element: "slab", mark: s.id, bar: "top-edges", dia: s.top.dia, shape: "hooked", perMember: perWidth(s.top, edgeLen), members: 1, length: spanAcross / 4 + (lap * s.top.dia) / 2000 + (HOOK * s.top.dia) / 1000 });
     }
   }
+  // ---- stairs: per flight, main bars along the slope, distribution across, top at both ends
+  for (const st of design.stairs ?? []) {
+    const stair = layout.stairs?.find((k) => k.id === st.id);
+    const flights = stair?.flights.length ?? 1;
+    const slopeLen = Math.hypot(st.span, (st.riser * st.span) / Math.max(1, st.going)) / 1000; // m along the waist
+    const W = st.width / 1000;
+    add({ element: "stair", mark: st.id, bar: "bottom", dia: st.main.dia, shape: "bent", perMember: Math.ceil(st.main.count * W) + 1, members: flights, length: slopeLen + (lap * st.main.dia) / 1000 });
+    add({ element: "stair", mark: st.id, bar: "bottom-x", dia: st.distribution.dia, shape: "straight", perMember: Math.ceil(st.distribution.count * slopeLen) + 1, members: flights, length: W - 0.05 });
+    add({ element: "stair", mark: st.id, bar: "top", dia: st.top.dia, shape: "hooked", perMember: 2 * (Math.ceil(st.top.count * W) + 1), members: flights, length: st.span / 4000 + (lap * st.top.dia) / 1000 });
+  }
+
   const floorKg = rows.filter((r) => r.element !== "column").reduce((a, r) => a + r.weight, 0);
   const byDia = new Map<number, number>();
   for (const r of rows) byDia.set(r.dia, (byDia.get(r.dia) ?? 0) + r.weight * (r.element === "column" ? 1 : floors));

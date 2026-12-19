@@ -4,7 +4,7 @@
 // only, so nothing appears in a report that the engine did not compute.
 import type { DesignInputs, DesignResult } from "../types";
 import type { CalcRecord } from "./types";
-import { ECP203_RULES, columnAxial, concreteE, shearQmax } from "./ecp203";
+import { ECP203_RULES, STAIR, columnAxial, concreteE, shearQmax } from "./ecp203";
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 
@@ -101,6 +101,17 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
       inputs: { b: b.b, h: b.h, L: b.length, bottom: b.bottom.label },
       output: { "δ (mm)": dfl.total, "L/250 (mm)": dfl.allowed },
       check: { demand: dfl.total, capacity: dfl.allowed, unit: "mm", ok: dfl.ok },
+    });
+  }
+
+  // Stairs: the waist slab of each stair
+  for (const s of design.stairs ?? []) {
+    out.push({
+      rule: ECP203_RULES.stair.id,
+      subject: { en: `stair ${s.id}`, ar: `السلم ${s.id}` },
+      inputs: { span: s.span, t: s.t, risers: s.risers, riser: s.riser, going: s.going, wu: s.wu },
+      output: { Mu: s.mu, main: s.main.label, distribution: s.distribution.label, top: s.top.label },
+      check: { demand: s.riser, capacity: STAIR.riserMax, unit: "mm riser", ok: s.ok && !s.notes.includes("stair-riser") },
     });
   }
 

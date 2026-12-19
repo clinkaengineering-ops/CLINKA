@@ -2051,5 +2051,18 @@
   "st.bbs.sh.straight": "Straight",
   "st.bbs.sh.hooked": "Hooked",
   "st.bbs.sh.stirrup": "Closed link",
-  "st.bbs.sh.bent": "Bent up"
+  "st.bbs.sh.bent": "Bent up",
+  "st.stair.title": "Stairs",
+  "st.stair.hint": "The stairs were found from the tread lines of the architectural plan. The waist slab carries the flight and the landing (simply supported). Check the stair position and the landing beams.",
+  "st.stair.id": "Stair",
+  "st.stair.span": "Span (m)",
+  "st.stair.t": "Waist (mm)",
+  "st.stair.steps": "Risers × riser/going (mm)",
+  "st.stair.main": "Main bars",
+  "st.stair.dist": "Distribution",
+  "st.stair.top": "Top bars",
+  "st.warn.stairs-found": "{id} stair(s) found on the architectural plan and designed as waist slabs — check their position and supports",
+  "st.warn.stair-riser": "The stair riser is outside the comfortable 140–190 mm for this storey height — check the number of steps with the architect",
+  "st.warn.stair-thicken": "The stair slab is not enough at this thickness — thicken it or add a landing beam",
+  "st.bbs.el.stair": "Stair"
 }

@@ -98,6 +98,16 @@ export const ECP203_RULES = {
     },
   ),
   spanDepth: rule("serviceability.spanDepth", "Span / depth of beams without a deflection calculation", "نسبة البحر للعمق للكمرات من غير حساب ترخيم", "L/h ≤ 16 (simple), 18.5 (one end continuous), 21 (both)"),
+  stair: rule(
+    "stairs.waistSlab",
+    "Stair waist slab (flight + landing, simply supported)",
+    "بلاطة السلم المائلة (القلبة + البسطة، بسيطة الارتكاز)",
+    "t ≥ span/25 ≥ 140 mm ; w = t·25/cosθ + riser/2·25 + finishes, live ≥ 3 kN/m² ; M = wL²/8 ; distribution ≥ 20 % ; top ≥ 50 %",
+    {
+      en: "Span/depth, the stair live load and the riser range (140–190 mm) to be checked on the printed codes (ECP 203 / ECP 201).",
+      ar: "نسبة البحر للسمك، والحمل الحي للسلالم، ومدى القائمة (14–19 سم) تتراجع على الكود المطبوع (ECP 203 / ECP 201).",
+    },
+  ),
   columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (متغطية في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
   columnSlenderness: rule(
     "columns.slenderness",
@@ -173,6 +183,8 @@ export const GRAVITY_MOMENT = { exterior: 1 / 16, exteriorFlat: 0.3 / 8, interio
 export const DEFLECTION = { limit: 250, liveLimit: 360, creep: 2.0, sustainedLive: 0.25, ruptureFactor: 0.6 } as const;
 /** Span / total depth above which a beam's deflection must be checked: simple, one end continuous, both. */
 export const SPAN_DEPTH = { simple: 16, oneEnd: 18.5, bothEnds: 21 } as const;
+/** Stairs: waist slab span/depth, minimum thickness (mm), comfortable riser range (mm), least live load (kN/m²). */
+export const STAIR = { spanDepth: 25, minThickness: 140, riserMin: 140, riserMax: 190, liveMin: 3 } as const;
 /** Modulus of elasticity of concrete, N/mm². */
 export const concreteE = (fcu: number) => 4400 * Math.sqrt(fcu);
 /** Dead load on spans without live load in the pattern cases, as a share of the factored dead load (1.0 D / 1.4 D). */

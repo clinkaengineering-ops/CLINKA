@@ -20,6 +20,7 @@ import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravi
 import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type GravityAnalysis } from "./frameAnalysis";
 import { FrameError } from "./frame2d";
 import { beamDeflection } from "./deflection";
+import { designStair } from "./stairs";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
@@ -680,10 +681,15 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   else if (columns.some((c) => c.notes.includes("gravity-moment"))) warnings.push("column-gravity-moment");
   if (columns.some((c) => c.notes.includes("slender"))) warnings.push("column-slender");
   if (r.beams.some((b) => b.notes.includes("deflection"))) warnings.push("beam-deflection");
+  // stairs found on the plan: their waist slabs
+  const stairs = (layout.stairs ?? []).map((s) => designStair(s, inputs));
+  if (stairs.length) warnings.push(`stairs-found:${stairs.length}`);
+  if (stairs.some((s) => s.notes.includes("stair-riser"))) warnings.push("stair-riser");
+  if (stairs.some((s) => !s.ok)) warnings.push("stair-thicken");
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
-  const result = { ...r, columns, lateral, warnings };
+  const result = { ...r, columns, lateral, warnings, stairs };
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs) };
 }
 
