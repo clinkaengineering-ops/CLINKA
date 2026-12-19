@@ -25,6 +25,18 @@ const SPECIAL = /أرضي|ارضي|الأرضى|ارضى|بدروم|بدرون|�
 /** upper residential floors: first, second … usually the same as the typical one */
 const UPPER = /الأول|الاول|الثاني|الثانى|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|علوي|first|second|third|upper|\d+(st|nd|rd|th)\s*floor/i;
 
+const GROUND = /أرضي|ارضي|الأرضى|ارضى|ground/i;
+
+/** The ground floor plan of a file with many sheets (title says "ground"), never the typical sheet. */
+export function pickGroundFloor(d: ParsedDrawing, sheets: Sheet[], typical?: Sheet): Sheet | null {
+  const cands = sheets
+    .filter((s) => s !== typical && GROUND.test(s.title) && !NOT_FLOOR.test(s.title))
+    .map((s) => ({ s, walls: detectWalls(cropToSheet(d, s)).length }))
+    .filter((c) => c.walls >= 20)
+    .sort((a, b) => Number(PLAN_WORD.test(b.s.title)) - Number(PLAN_WORD.test(a.s.title)) || b.walls - a.walls);
+  return cands[0]?.s ?? null;
+}
+
 export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick | null {
   const cands = sheets
     .filter((s) => !NOT_FLOOR.test(s.title))

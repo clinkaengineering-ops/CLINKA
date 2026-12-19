@@ -12,7 +12,8 @@ import { markWetPanels } from "../engine/systems";
 import { decodeArabic, fileUsesKeyCodedArabic } from "../engine/arabicText";
 import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
 import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
-import { pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
+import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
+import { GroundCheckPanel } from "./GroundCheckPanel";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
 import { findAxes } from "../engine/axes";
 import { findStairs, type Stair } from "../engine/stairs";
@@ -145,6 +146,9 @@ export function StructuralAssistantPage() {
   };
 
   const load = (name: string, text: string) => {
+    // a new building: forget the previous one's ground floor plan
+    setGroundFile(null);
+    setGroundSheet(null);
     try {
       const drawing = parseDxf(text);
       const sheets = findSheets(drawing);
@@ -169,31 +173,74 @@ export function StructuralAssistantPage() {
     }
   };
 
+  /** A DXF as text, or a DWG converted on the server; null (with the error shown) when it fails. */
+  const toDxfText = async (file: File): Promise<string | null> => {
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    if (ext !== "dxf" && ext !== "dwg") {
+      setError(t("st.err.soon"));
+      return null;
+    }
+    if (ext === "dxf") return decodeDxfBytes(new Uint8Array(await file.arrayBuffer()));
+    // DWG is a closed format: the server converts it to DXF with LibreDWG.
+    const res = await fetch(`${resolveApiBaseUrl()}/cad/dwg-to-dxf`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    }).catch(() => null);
+    if (!res) {
+      setError(t("st.err.dwgNetwork"));
+      return null;
+    }
+    if (!res.ok) {
+      const key = res.status === 413 ? "st.err.dwgBig" : res.status === 429 ? "st.err.dwgLimit" : res.status === 503 && (await res.text()).includes("not available") ? "st.err.dwgOff" : "st.err.dwgFailed";
+      setError(t(key));
+      return null;
+    }
+    return decodeDxfBytes(new Uint8Array(await res.arrayBuffer()));
+  };
+
   const onFile = async (file: File | undefined) => {
     if (!file) return;
-    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-    if (ext !== "dxf" && ext !== "dwg") return setError(t("st.err.soon"));
     setBusy(true);
     setError(null);
     try {
-      if (ext === "dxf") {
-        load(file.name, decodeDxfBytes(new Uint8Array(await file.arrayBuffer())));
-        return;
-      }
-      // DWG is a closed format: the server converts it to DXF with LibreDWG.
-      const res = await fetch(`${resolveApiBaseUrl()}/cad/dwg-to-dxf`, {
-        method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: file,
-      }).catch(() => null);
-      if (!res) return setError(t("st.err.dwgNetwork"));
-      if (!res.ok) {
-        const key = res.status === 413 ? "st.err.dwgBig" : res.status === 429 ? "st.err.dwgLimit" : res.status === 503 && (await res.text()).includes("not available") ? "st.err.dwgOff" : "st.err.dwgFailed";
-        return setError(t(key));
-      }
-      load(file.name.replace(/\.dwg$/i, ".dxf"), decodeDxfBytes(new Uint8Array(await res.arrayBuffer())));
+      const text = await toDxfText(file);
+      if (text !== null) load(file.name.replace(/\.dwg$/i, ".dxf"), text);
     } finally {
       setBusy(false);
+    }
+  };
+
+  // ---- the ground floor plan, to check where the columns land
+  const [groundSheet, setGroundSheet] = useState<number | null>(null);
+  const [groundFile, setGroundFile] = useState<{ drawing: ParsedDrawing; title: string } | null>(null);
+  const [groundBusy, setGroundBusy] = useState(false);
+  // from the same file: the sheet titled "ground" unless the engineer chose another
+  const autoGround = useMemo(() => {
+    if (!raw || !loaded) return null;
+    const typ = raw.sheets.find((s) => s.title === loaded.sheetTitle);
+    const g = pickGroundFloor(raw.drawing, raw.sheets, typ);
+    return g ? raw.sheets.indexOf(g) : null;
+  }, [raw, loaded]);
+  const groundIdx = groundSheet ?? autoGround;
+  const ground = useMemo(() => {
+    if (groundFile) return groundFile;
+    if (raw && groundIdx !== null && raw.sheets[groundIdx]) return { drawing: cropToSheet(raw.drawing, raw.sheets[groundIdx]), title: raw.sheets[groundIdx].title };
+    return null;
+  }, [groundFile, raw, groundIdx]);
+  const onGroundFile = async (file: File) => {
+    setGroundBusy(true);
+    try {
+      const text = await toDxfText(file);
+      if (text === null) return;
+      const d = parseDxf(text);
+      const sheets = findSheets(d);
+      const g = sheets.length > 1 ? pickGroundFloor(d, sheets) ?? sheets[0] : null;
+      setGroundFile({ drawing: g ? cropToSheet(d, g) : d, title: g?.title || file.name });
+    } catch {
+      setError(t("st.err.empty"));
+    } finally {
+      setGroundBusy(false);
     }
   };
 
@@ -751,6 +798,20 @@ export function StructuralAssistantPage() {
               />
             </Card>
           </div>
+
+          {layout && loaded && (
+            <GroundCheckPanel
+              layout={layout}
+              typicalWalls={loaded.walls}
+              ground={ground?.drawing ?? null}
+              groundTitle={ground?.title ?? ""}
+              sheets={raw?.sheets ?? null}
+              sheetIndex={groundIdx}
+              onPickSheet={(i) => { setGroundFile(null); setGroundSheet(i); }}
+              onUpload={onGroundFile}
+              busy={groundBusy}
+            />
+          )}
 
           {design.roof && (
             <Card className="overflow-x-auto p-5">
