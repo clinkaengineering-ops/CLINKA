@@ -195,10 +195,15 @@ export function validateDesign(layout: Layout, design: DesignResult, inputs: Des
     const w = share * s.wu * (s.rib.spacing / 1000);
     const [c1, c2] = shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
     const d = s.thickness - 30;
-    const cap = (as: number) => (as * fyd(inputs.fy) * 0.9 * d) / 1e6;
+    // capacity with the rectangular stress block: the 50 cm flange in compression
+    // for the span (lever ≈ 0.97 d), the 10 cm web over the supports
+    const cap = (as: number, width: number) => {
+      const a = (as * fyd(inputs.fy)) / (stressBlock(inputs.fcu) * width);
+      return (as * fyd(inputs.fy) * Math.max(0.5 * d, d - a / 2)) / 1e6;
+    };
     const mPos = (w * L * L) / (c1 && c2 ? 12 : c1 || c2 ? 10 : 8);
     const topArea = s.rib.topBar?.area ?? 0;
-    if (cap(s.bottomShort.area) < 0.95 * mPos || ((c1 || c2) && cap(topArea) < 0.95 * ((w * L * L) / 10))) ribFail++;
+    if (cap(s.bottomShort.area, s.rib.spacing) < 0.95 * mPos || ((c1 || c2) && cap(topArea, s.rib.width) < 0.95 * ((w * L * L) / 10))) ribFail++;
   }
   if (ribs)
     add(

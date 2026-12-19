@@ -414,19 +414,20 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   const head = [
     { en: "TYPE", ar: "النوع" },
     { en: "No.", ar: "العدد" },
-    ...levels[0].levels.map((l) => ({ en: `FLOORS ${floorRange(l)}`, ar: `الأدوار ${floorRange(l)}` })),
+    ...ranges.map((l) => ({ en: `FLOORS ${floorRange(l)}`, ar: `الأدوار ${floorRange(l)}` })),
   ];
   // rows: one row per type; when a type steps at other floors, show its own ranges in the cell text
   const rows = levels.map((r) => [
     r.type,
     String(r.count),
-    ...levels[0].levels.map((l0) => {
+    ...ranges.map((l0) => {
       const l = r.levels.find((q) => q.fromFloor <= l0.fromFloor && q.toFloor >= l0.fromFloor) ?? r.levels[0];
       return `${l.b / 10}×${l.t / 10}  ${l.bars.label}`;
     }),
   ]);
   let y = box.yTop;
-  y -= pen.table(x, y, [first, cnt, ...levels[0].levels.map(() => per)], head, rows, { en: "COLUMNS SCHEDULE (cm)", ar: "جدول الأعمدة (سم)" });
+  // no column at all (a plan read without one): no schedule rather than a crash
+  if (levels.length) y -= pen.table(x, y, [first, cnt, ...ranges.map(() => per)], head, rows, { en: "COLUMNS SCHEDULE (cm)", ar: "جدول الأعمدة (سم)" });
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
   pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
   pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });

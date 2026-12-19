@@ -49,6 +49,10 @@ describe("hourdi (hollow-block ribbed) system", () => {
     expect(arLabel("+2Φ12 top /rib")).toBe("+2Φ12 علوي /عصب");
   });
 
+  it("draws the sheets without crashing when no column was found (Saudi villa V29)", () => {
+    expect(() => buildDrawingSet(layout, { ...r, columns: [] }, walls, inputs, { project: "x", date: "-" })).not.toThrow();
+  });
+
   it("rib top bars by hand: 4 m continuous rib, 10.2 kN/m² → 8.2 kN·m needs ~150 mm²", () => {
     // the bent Φ10 (79 mm²) is not enough; one more Φ10 makes 157 mm²
     const tb = ribTopBars(150, 10);
