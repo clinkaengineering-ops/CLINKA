@@ -170,7 +170,7 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
   const qWork = (1.1 * sumPu) / 1.45 / A;
   const d = h - 80;
   const M = (qu * (span / 1000) ** 2) / 10; // kN·m per m, both faces
-  const asMin = 0.0015 * 1000 * h * 0.5;
+  const asMin = Math.max((0.6 / inputs.fy) * 1000 * d, 0.0015 * 1000 * h * 0.5);
   const as = Math.max(flexureSteel(M, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
   const mesh = (v: number) => {
     for (const dia of [16, 18, 20, 22, 25]) {
@@ -224,7 +224,9 @@ export function designFootings(
     const d = h - 70;
     // bending at the column faces, per metre
     const cL = (L - cd.t) / 2 / 1000, cB = (B - cd.b) / 2 / 1000;
-    const asMin = 0.0015 * 1000 * h * 0.5; // each face direction, practical minimum
+    // each way: the slab minimum 0.6/fy·b·d (a Saudi office benchmark used
+    // 0.18 % b·h; the old 0.075 % b·h gave 5Φ12/m in a 50 cm footing)
+    const asMin = Math.max((0.6 / inputs.fy) * 1000 * d, 0.0015 * 1000 * h * 0.5);
     const asL = Math.max(flexureSteel((qu * cL * cL) / 2, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
     const asB = Math.max(flexureSteel((qu * cB * cB) / 2, 1000, d - 15, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
     out.push({

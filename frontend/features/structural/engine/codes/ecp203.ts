@@ -67,6 +67,7 @@ export const ECP203_RULES = {
     "εcu = 0.003, Es = 200 GPa, bars equal on both faces at 50 mm",
   ),
   columnMinSteel: rule("columns.minSteel", "Minimum column steel used by the platform", "أقل تسليح للأعمدة في المنصة", "As ≥ 0.8 % Ac"),
+  footingMinSteel: rule("footings.minSteel", "Minimum bottom steel of footings and rafts (as for slabs)", "أقل حديد سفلي للقواعد واللبشة (زي البلاطات)", "As ≥ 0.6 / fy · b · d each way, and ≥ 0.075 % b·h"),
   columnGravityMoment: rule(
     "columns.gravityMoment",
     "Gravity moment on edge and corner columns (biaxial at corners)",

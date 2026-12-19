@@ -16,9 +16,13 @@ export interface TypicalPick {
 
 const TYPICAL = /متكرر|المتكرر|نموذجي|typical|repeated|rfloor|typ\.?\s*floor/i;
 /** not a floor to design first: elevations, sections, site, roof, details, tables */
-const NOT_FLOOR = /واجه|قطاع|موقع عام|لوحة الموقع|تفاصيل|تفصيل|جدول|جول|سطح|السطح|تسليح|صحي|صحى|كهرب|أحمال|احمال|أساسات|اساسات|كمر|elevation|section|site|roof|detail|schedule|title|reinforcement|electric|plumbing|sanitary|foundation|beam/i;
-/** the architect's axes-and-columns sheet: a floor, but not the one to read rooms from */
-const AXES_SHEET = /محاور|axes|grid/i;
+const NOT_FLOOR = /واجه|قطاع|موقع عام|لوحة الموقع|تفاصيل|تفصيل|جدول|جول|سطح|السطح|تسليح|صحي|صحى|كهرب|أحمال|احمال|أساسات|اساسات|كمر|ملاحظات|elevation|section|site|roof|detail|schedule|title|reinforcement|electric|plumbing|sanitary|foundation|beam|notes/i;
+/**
+ * the architect's axes-and-columns sheet, or a structural column sheet ("ملاحظات
+ * الاعمدة", "PLANTED COLUMN" in Saudi office files): a floor, but not the one
+ * to read rooms from
+ */
+const AXES_SHEET = /محاور|axes|grid|اعمد|أعمد|column/i;
 const PLAN_WORD = /مسقط|مسق_ط|plan/i;
 /** floors that usually differ from the typical one */
 const SPECIAL = /أرضي|ارضي|الأرضى|ارضى|بدروم|بدرون|ميزانين|تجاري|التجارى|محلات|جراج|ground|basement|mezzanine|commercial|parking/i;
@@ -51,7 +55,7 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
     [...list].sort((a, b) => Number(PLAN_WORD.test(b.s.title)) - Number(PLAN_WORD.test(a.s.title)) || b.walls - a.walls)[0];
   const typical = cands.filter((c) => TYPICAL.test(c.s.title));
   if (typical.length) return { sheet: most(typical).s, reason: "typical-title", confident: true };
-  const upper = cands.filter((c) => UPPER.test(c.s.title) && !SPECIAL.test(c.s.title));
+  const upper = cands.filter((c) => UPPER.test(c.s.title) && !SPECIAL.test(c.s.title) && !AXES_SHEET.test(c.s.title));
   if (upper.length) return { sheet: most(upper).s, reason: "upper-floor", confident: false };
   const plain = cands.filter((c) => !SPECIAL.test(c.s.title) && !AXES_SHEET.test(c.s.title));
   const special = cands.filter((c) => !AXES_SHEET.test(c.s.title));

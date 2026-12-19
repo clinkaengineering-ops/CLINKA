@@ -136,6 +136,13 @@ export function barSchedule(
         const span = d === "X" ? wx : wy, across = d === "X" ? wy : wx;
         add({ element: "rib", mark: s.id, bar: "rib", dia: bar.dia, shape: "bent", perMember: 2 * Math.max(1, Math.floor(across / (s.rib.spacing / 1000))), members: 1, length: span + (lap * bar.dia) / 1000 });
       }
+      // extra top bars over the continuous supports: every rib, 0.3 of the span each side
+      if (s.rib.topBar) {
+        const tb = s.rib.topBar;
+        const d0 = dirs[0], across = d0 === "X" ? wy : wx, span = d0 === "X" ? wx : wy;
+        const ribs = Math.max(1, Math.floor(across / (s.rib.spacing / 1000)));
+        add({ element: "rib", mark: s.id, bar: "top", dia: tb.dia, shape: "straight", perMember: tb.count * ribs, members: 1, length: 0.6 * span + (lap * tb.dia) / 1000 });
+      }
       // mesh in the topping over the blocks, both ways
       const m = s.top;
       add({ element: "rib", mark: s.id, bar: "top-edges", dia: m.dia, shape: "straight", perMember: Math.ceil(m.count * wy) + 1, members: 1, length: wx + (lap * m.dia) / 1000 });

@@ -4,7 +4,8 @@ import { detectDoors, detectWalls } from "./walls";
 import { proposeLayout } from "./layout";
 import { designStructure } from "./design";
 import { TEST_INPUTS as DEFAULT_INPUTS } from "./testInputs";
-import { isPerimeterBeam, markWetPanels } from "./systems";
+import { isPerimeterBeam, markWetPanels, ribTopBars } from "./systems";
+import { validateDesign } from "./validation";
 import { sampleVillaDxf } from "./sampleVilla";
 import { findArchColumns, findShafts } from "./archColumns";
 import { buildDrawingSet, arLabel } from "./drawings";
@@ -27,6 +28,32 @@ describe("hourdi (hollow-block ribbed) system", () => {
       expect(s.rib?.spacing).toBe(500);
       expect(s.rib?.bars).toMatch(/straight \+ 1Φ\d+ bent \/rib/);
     }
+  });
+
+  it("puts top bars over the beams in every continuous rib, and the independent check holds them to it", () => {
+    let continuous = 0;
+    for (const s of r.slabs.filter((q) => q.kind === "ribbed")) {
+      const p = layout.slabs.find((q) => q.id === s.id)!;
+      const shortIsX = p.max.x - p.min.x <= p.max.y - p.min.y;
+      const cont = shortIsX ? p.cont.left || p.cont.right : p.cont.bottom || p.cont.top;
+      if (!cont) continue;
+      continuous++;
+      expect(s.rib?.top).toMatch(/^\+\dΦ\d+ top \/rib$/);
+      expect(s.rib!.topBar!.area).toBeGreaterThan(Math.PI * s.bottomShort.dia ** 2 / 4); // more than the bent bar alone
+    }
+    expect(continuous).toBeGreaterThan(0);
+    expect(r.validation!.items.find((i) => i.id === "ribs")?.status).toBe("pass");
+    // the old design (bent bar only on top) is caught
+    const old = { ...r, slabs: r.slabs.map((s) => (s.rib ? { ...s, rib: { ...s.rib, top: undefined, topBar: undefined } } : s)) };
+    expect(validateDesign(layout, old, inputs).items.find((i) => i.id === "ribs")?.status).toBe("fail");
+    expect(arLabel("+2Φ12 top /rib")).toBe("+2Φ12 علوي /عصب");
+  });
+
+  it("rib top bars by hand: 4 m continuous rib, 10.2 kN/m² → 8.2 kN·m needs ~150 mm²", () => {
+    // the bent Φ10 (79 mm²) is not enough; one more Φ10 makes 157 mm²
+    const tb = ribTopBars(150, 10);
+    expect(tb.label).toBe("+1Φ10 top /rib");
+    expect(tb.area).toBeCloseTo(2 * (Math.PI * 100) / 4, 6);
   });
 
   it("hides the interior beams in the slab depth and drops the façade beams", () => {

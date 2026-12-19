@@ -179,6 +179,36 @@ export function validateDesign(layout: Layout, design: DesignResult, inputs: Des
     `${design.slabs.length} panels, failing ${slabFail}, slender ${slabReview}, thickness ${t} mm`,
   );
 
+  // 4b. Ribs of hourdi slabs, by plain statics: the bottom bars carry wL²/12 of
+  // a continuous rib (wL²/8 of a simply supported one), the top over a
+  // continuous support wL²/10, lever arm 0.9 d.
+  let ribFail = 0, ribs = 0;
+  for (const s of design.slabs) {
+    if (s.kind !== "ribbed" || !s.rib) continue;
+    const p = layout.slabs.find((q) => q.id === s.id);
+    if (!p) continue;
+    ribs++;
+    const wx = p.max.x - p.min.x, wy = p.max.y - p.min.y;
+    const shortIsX = wx <= wy;
+    const L = s.la / 1000, r = s.lb / s.la;
+    const share = s.rib.dir === "both" ? r ** 4 / (1 + r ** 4) : 1;
+    const w = share * s.wu * (s.rib.spacing / 1000);
+    const [c1, c2] = shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
+    const d = s.thickness - 30;
+    const cap = (as: number) => (as * fyd(inputs.fy) * 0.9 * d) / 1e6;
+    const mPos = (w * L * L) / (c1 && c2 ? 12 : c1 || c2 ? 10 : 8);
+    const topArea = s.rib.topBar?.area ?? 0;
+    if (cap(s.bottomShort.area) < 0.95 * mPos || ((c1 || c2) && cap(topArea) < 0.95 * ((w * L * L) / 10))) ribFail++;
+  }
+  if (ribs)
+    add(
+      "ribs",
+      "Hourdi ribs: bottom bars for the span, top bars over the beams",
+      "أعصاب الهوردي: الحديد السفلي للبحر، والعلوي فوق الكمرات",
+      ribFail ? "fail" : "pass",
+      `${ribs} panels, failing ${ribFail}`,
+    );
+
   // 5. Quantities in the usual range (catches unit and modelling errors).
   const area = design.slabs.reduce((s, p) => s + (p.la / 1000) * (p.lb / 1000), 0);
   const cPerM2 = area > 0 ? design.quantities.concrete / area : 0;

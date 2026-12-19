@@ -118,6 +118,7 @@ export function arLabel(s: string): string {
     .replace(/\bstraight\b/g, "عدل")
     .replace(/\bbent\b/g, "مكسح")
     .replace(/\bdistribution\b/g, "توزيع")
+    .replace(/ top \/rib\b/g, " علوي /عصب")
     .replace(/\/rib\b/g, "/عصب")
     .replace(/\bCS\b/g, "شريحة عمود")
     .replace(/\bMS\b/g, "شريحة وسط")
@@ -1168,6 +1169,7 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
   const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
   const fs = Math.min(2.6, (b.y - a.y) / 7);
   pen.label({ x: cx, y: cy + 0.5 }, fs, rib.bars, "SLAB-TOP", { bold: true });
+  if (rib.top) pen.label({ x: cx, y: cy + 0.5 + fs * 1.4 }, fs * 0.85, rib.top, "SLAB-TOP");
   pen.label({ x: cx, y: cy - fs * 1.6 }, fs * 0.85, `${p.id} t=${s.thickness / 10} (${rib.blockH / 10}+5)${rib.dir === "both" ? " 2-way" : ""}`, "TEXT");
 }
 
@@ -1294,6 +1296,11 @@ function ribDetail(pen: Pen, design: DesignResult, x: number, top: number, w: nu
   pen.text({ x: x0 + totalW + 6, y: y0 + t / 2 }, 2.2, `${s.thickness / 10} cm`, `${s.thickness / 10} سم`, "DIM", { align: "l" });
   pen.text({ x: x0 + rw / 2, y: y0 - 8 }, 2.2, "rib 10", "عصب 10", "DIM");
   pen.text({ x: x + 2, y: y0 - 14 }, 2.4, "Ribs 10 cm @ 50 cm; 5 cm topping; blocks stop 30 cm before beams (solid zone).", "أعصاب 10 سم كل 50 سم، وبلاطة علوية 5 سم، ويتوقف البلوك 30 سم قبل الكمرات (منطقة مصمتة).", "TEXT", { align: "l", arRight: x + w - 2 });
+  const topRibs = [...new Set(design.slabs.map((q) => q.rib?.top).filter((v): v is string => !!v))];
+  if (topRibs.length) {
+    pen.text({ x: x + 2, y: y0 - 18 }, 2.4, `Over the beams: the bent bar + extra top bars in every rib (${topRibs.join(", ")} — see the plan), 0.3 of the span each side.`, `فوق الكمرات: السيخ المكسح + حديد علوي إضافي في كل عصب (${topRibs.map(arLabel).join("، ")} — شوف المسقط)، بطول 0.3 من البحر في كل ناحية.`, "TEXT", { align: "l", arRight: x + w - 2 });
+    return y0 - 22;
+  }
   return y0 - 18;
 }
 
@@ -1461,7 +1468,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     const rib = design.slabs.find((s) => s.rib)?.rib;
     notes.push(
       { en: `Hollow-block ribbed slabs ${design.slabThickness / 10} cm (${(rib?.blockH ?? 200) / 10} cm blocks 40 cm wide + 5 cm topping); ribs 10 cm @ 50 cm.`, ar: `بلاطات هوردي سمك ${design.slabThickness / 10} سم (بلوك ${(rib?.blockH ?? 200) / 10} سم بعرض 40 سم + بلاطة علوية 5 سم)، وأعصاب 10 سم كل 50 سم.` },
-      { en: "Rib bars: one straight + one bent bar per rib, with a top mesh in the topping. Hidden beams have the slab depth.", ar: "تسليح الأعصاب: سيخ عدل + سيخ مكسح لكل عصب مع شبكة علوية في البلاطة، والكمرات المخفية بنفس سمك البلاطة." },
+      { en: "Rib bars: one straight + one bent bar per rib, extra top bars over the beams where shown, and a top mesh in the topping. Hidden beams have the slab depth.", ar: "تسليح الأعصاب: سيخ عدل + سيخ مكسح لكل عصب، وحديد علوي إضافي فوق الكمرات حيث مبيّن، مع شبكة علوية في البلاطة، والكمرات المخفية بنفس سمك البلاطة." },
       { en: "Bathrooms and kitchens: solid slabs lowered 10 cm below the floor slab.", ar: "الحمامات والمطابخ بلاطات مصمتة منخفضة 10 سم عن منسوب البلاطة." },
     );
   } else if (design.system === "flat") {

@@ -136,8 +136,29 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
   const keyCoded = fileUsesKeyCodedArabic(d.texts);
   const texts = d.texts.map((t) => ({ ...t, text: decodeArabic(t.text, keyCoded).trim() })).filter((t) => t.text);
 
+  // A file whose drawings are scattered far apart (a Saudi office file spans
+  // 3 km of model space) sets the gap so wide that framed sheets 8 m apart stay
+  // together. Each group is cut again with a gap from its own size — at least
+  // 3 m, wider than the empty bands a stair core leaves inside one building.
+  // Only groups wider than any one building (100 m) are re-cut: on 414 drawings a
+  // re-cut of every group split single buildings (a mosque into its toilets).
+  const refine = (g: Box[], depth: number): Box[][] => {
+    if (depth > 3 || g.length < 2 * minSegs) return [g];
+    const b = bbox(g);
+    const gs = Math.max(b.hi.x - b.lo.x, b.hi.y - b.lo.y);
+    if (gs < 100_000) return [g];
+    const parts: Box[][] = [];
+    // a stray line longer than half the group ties drawings that are apart
+    // (B03: one 162 m line on the DOOR layer down the edge of the file)
+    const short = g.filter((q) => Math.max(q.hi.x - q.lo.x, q.hi.y - q.lo.y) < 0.5 * gs);
+    cut(short, Math.max(gs * 0.02, 3000), 0, parts);
+    const big = parts.filter((p) => p.length >= minSegs);
+    if (big.length < 2) return [g];
+    return big.flatMap((p) => refine(p, depth + 1));
+  };
   const kept = groups
     .filter((g) => g.length >= minSegs)
+    .flatMap((g) => refine(g, 0))
     .map((g) => ({ ...bbox(g), n: g.length }))
     .flatMap((s) => splitSideBySidePlans(d, s, texts, minSegs))
     // top-to-bottom, then left-to-right, like reading the sheets

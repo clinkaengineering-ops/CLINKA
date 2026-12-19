@@ -197,7 +197,16 @@ export interface SlabDesign {
   /** how this panel is built */
   kind?: "solid" | "ribbed" | "flat";
   /** hourdi: ribs */
-  rib?: { dir: "X" | "Y" | "both"; bars: string; blockH: number; spacing: number; width: number };
+  rib?: {
+    dir: "X" | "Y" | "both";
+    bars: string;
+    blockH: number;
+    spacing: number;
+    width: number;
+    /** extra top bars over the continuous supports (the bent bar is already there) */
+    top?: string;
+    topBar?: BarSet;
+  };
   /** flat slab: column strip / middle strip steel per metre */
   strips?: { csTop: BarSet; csBot: BarSet; msTop: BarSet; msBot: BarSet };
 }

@@ -58,6 +58,18 @@ function ribBars(as: number): BarSet | null {
   return null;
 }
 
+/**
+ * Top bars of a rib over a continuous support: the bent bar (`bentDia`) is
+ * already on top there; extra straight bars make up the rest (at least one,
+ * so the rib top is never a single bar). `area` is the total top area.
+ */
+export function ribTopBars(as: number, bentDia: number): BarSet {
+  const bent = area(bentDia);
+  for (const dia of [10, 12, 14, 16, 18, 20])
+    for (const n of [1, 2]) if (bent + n * area(dia) >= as) return { count: n, dia, label: `+${n}Φ${dia} top /rib`, area: bent + n * area(dia) };
+  return { count: 2, dia: 20, label: "+2Φ20 top /rib", area: bent + 2 * area(20) };
+}
+
 export function designHourdi(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
   const warnings: string[] = [];
   const dry = layout.slabs.filter((p) => !p.wet);
@@ -117,8 +129,21 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     // shear in the rib web
     const v = (alpha * wRib * La) / 2 * (c1 || c2 ? 1.15 : 1);
     if ((v * 1000) / (RIB_W * d) > qcu) notes.push("rib-shear-solid-strip");
-    // negative moment over the beams is carried by the 10 cm rib web
-    if ((c1 || c2) && flexureSteel((alpha * wRib * La * La) / 10, RIB_W, d, inputs.fcu, inputs.fy) === null) notes.push("solid-strip-at-supports");
+    // Negative moment over the (hidden) beams: top steel in the rib, compression
+    // in the 10 cm web — or a solid strip at the support when the web is too
+    // small. The bent bar gives one bar on top; what is missing are extra top
+    // bars (a Saudi office benchmark put 2Φ12 on top of every rib; the bent bar
+    // alone was ~30 % short on a 4 m continuous rib).
+    let top: BarSet | undefined;
+    if (c1 || c2) {
+      const mNeg = (alpha * wRib * La * La) / 10;
+      let asTop = flexureSteel(mNeg, RIB_W, d, inputs.fcu, inputs.fy);
+      if (asTop === null) {
+        notes.push("solid-strip-at-supports");
+        asTop = flexureSteel(mNeg, RIB_SPACING, d, inputs.fcu, inputs.fy) ?? 2 * area(16);
+      }
+      top = ribTopBars(asTop, short.dia);
+    }
     return {
       id: p.id,
       la: s.la,
@@ -132,7 +157,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       ok,
       notes,
       kind: "ribbed",
-      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W },
+      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}) },
     };
   });
 

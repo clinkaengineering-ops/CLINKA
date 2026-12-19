@@ -27,6 +27,41 @@ function drawing(segments: Segment[], texts: ParsedDrawing["texts"]): ParsedDraw
   };
 }
 
+describe("a file whose drawings are scattered far apart (Saudi office file)", () => {
+  // three framed sheets 8 m apart, a far-away detail 3 km off, and one stray
+  // 160 m line down the edge tying them (B03: on the DOOR layer)
+  const frame = (x0: number, y0: number, w: number, h: number) => [
+    seg(x0, y0, x0 + w, y0, "BORDER"), seg(x0 + w, y0, x0 + w, y0 + h, "BORDER"),
+    seg(x0 + w, y0 + h, x0, y0 + h, "BORDER"), seg(x0, y0 + h, x0, y0, "BORDER"),
+  ];
+  const shift = (s: Segment[], dx: number, dy: number) => s.map((q) => seg(q.a.x + dx, q.a.y + dy, q.b.x + dx, q.b.y + dy, q.layer));
+  const segs = [
+    ...frame(0, 0, 75000, 55000), ...shift(plan(0, 30000, 25000), 15000, 15000),
+    ...frame(83000, 0, 75000, 55000), ...shift(plan(0, 28000, 24000), 100000, 15000),
+    ...frame(40000, -63000, 75000, 55000), ...shift(plan(0, 26000, 20000), 60000, -45000),
+    ...shift(plan(0, 10000, 8000), 3_000_000, 0),
+    seg(170000, -63000, 170000, 97000, "DOOR"),
+  ];
+  const texts = [
+    { at: { x: 30000, y: 5000 }, text: "FIRST FLOOR PLAN", height: 800 },
+    { at: { x: 114000, y: 5000 }, text: "ROOF DECK PLAN", height: 800 },
+    { at: { x: 73000, y: -58000 }, text: "ELEVATION", height: 800 },
+  ];
+
+  it("splits the three framed sheets apart instead of one 170 m 'building'", () => {
+    const sheets = findSheets(drawing(segs, texts));
+    const big = sheets.filter((s) => s.max.x - s.min.x > 50000);
+    expect(big.length).toBeGreaterThanOrEqual(3);
+    for (const s of big) expect(s.max.x - s.min.x).toBeLessThan(100000);
+    expect(sheets.some((s) => s.title === "FIRST FLOOR PLAN")).toBe(true);
+  });
+
+  it("leaves one building alone (no re-cut under 100 m)", () => {
+    const one = findSheets(drawing(plan(0, 40000, 30000), []));
+    expect(one).toHaveLength(1);
+  });
+});
+
 describe("two floor plans side by side", () => {
   // typical and ground floors 6 m apart, tied by long axis and dimension lines
   const segs = [
