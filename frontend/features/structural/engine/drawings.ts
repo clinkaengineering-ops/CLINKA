@@ -109,6 +109,8 @@ export const arAxis = (id: string) => {
 export function arLabel(s: string): string {
   const code: Record<string, string> = { C: "ع", B: "ك", F: "ق", S: "ب", W: "ح" };
   return s
+    .replace(/\bCF(\d+)/g, "ق م$1")
+    .replace(/ \+ top /g, " + علوي ")
     .replace(/\b([CBFSW])(\d+)/g, (_m, k: string, n: string) => code[k] + n)
     .replace(/\/m''?/g, "/م")
     .replace(/\(2 layers\)/g, "(صفين)")
@@ -485,16 +487,26 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     }
     // tie beams between the footings: two dashed lines and the type
     const gxs = layout.grid.x.map((g) => g.pos), gys = layout.grid.y.map((g) => g.pos);
-    // half the footing's size along a direction, at a column position (tie beams stop at the footing's edge)
-    const halfAlong = (p: { x: number; y: number }, axis: "X" | "Y") => {
-      const f = footings.find((g) => Math.abs(g.at.x - p.x) < 1 && Math.abs(g.at.y - p.y) < 1);
+    // the footing (isolated or combined) under a column position, as a rectangle
+    const rectOf = (f: FootingDesign) => {
+      const hx = (f.orient === "X" ? f.L : f.B) / 2, hy = (f.orient === "X" ? f.B : f.L) / 2;
+      return { x0: f.at.x - hx, x1: f.at.x + hx, y0: f.at.y - hy, y1: f.at.y + hy };
+    };
+    const under = (p: { x: number; y: number }) =>
+      footings.find((g) => (g.parts ?? [{ dx: 0, dy: 0 }]).some((q) => Math.abs(g.at.x + q.dx - p.x) < 1 && Math.abs(g.at.y + q.dy - p.y) < 1));
+    // how far a tie beam starting (or ending) at p runs inside its footing: it stops at the edge
+    const inside = (p: { x: number; y: number }, axis: "X" | "Y", forward: boolean) => {
+      const f = under(p);
       if (!f) return 0;
-      return (axis === f.orient ? f.L : f.B) / 2;
+      const r = rectOf(f);
+      return axis === "X" ? (forward ? r.x1 - p.x : p.x - r.x0) : forward ? r.y1 - p.y : p.y - r.y0;
     };
     for (const t of ties) {
       const a0 = t.axis === "X" ? { x: gxs[t.from], y: gys[t.line] } : { x: gxs[t.line], y: gys[t.from] };
       const b0 = t.axis === "X" ? { x: gxs[t.to], y: gys[t.line] } : { x: gxs[t.line], y: gys[t.to] };
-      const ha = halfAlong(a0, t.axis), hb = halfAlong(b0, t.axis);
+      const fa = under(a0);
+      if (fa && fa === under(b0)) continue; // both columns on one combined footing
+      const ha = inside(a0, t.axis, true), hb = inside(b0, t.axis, false);
       const a = t.axis === "X" ? { x: a0.x + ha, y: a0.y } : { x: a0.x, y: a0.y + ha };
       const b = t.axis === "X" ? { x: b0.x - hb, y: b0.y } : { x: b0.x, y: b0.y - hb };
       if ((t.axis === "X" ? b.x - a.x : b.y - a.y) <= 0) continue; // footings touching: no visible tie
@@ -516,10 +528,11 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         { en: "TYPE", ar: "النوع" }, { en: "No.", ar: "العدد" }, { en: "L×B (cm)", ar: "الأبعاد (سم)" },
         { en: "t (cm)", ar: "السمك (سم)" }, { en: "BOTTOM ∥ L", ar: "سفلي في اتجاه L" }, { en: "BOTTOM ∥ B", ar: "سفلي في اتجاه B" },
       ],
-      types.map((f) => [f.type, String(footings.filter((g) => g.type === f.type).length), `${f.L / 10}×${f.B / 10}`, String(f.h / 10), f.meshL.label, f.meshB.label]),
+      types.map((f) => [f.type, String(footings.filter((g) => g.type === f.type).length), `${f.L / 10}×${f.B / 10}`, String(f.h / 10), f.top ? `${f.meshL.label} + top ${f.top.label}` : f.meshL.label, f.meshB.label]),
       { en: "FOOTINGS SCHEDULE", ar: "جدول القواعد المسلحة" },
     );
-    if (warnings.some((w) => w.startsWith("footings-overlap"))) notes.push({ en: "Some footings overlap: use combined footings there.", ar: "بعض القواعد متداخلة: تُستخدم قواعد مشتركة في هذه الأماكن." });
+    if (footings.some((f) => f.parts))
+      notes.push({ en: "CF = combined footing under neighbouring columns whose footings would overlap: bottom mesh both ways and a top mesh between the columns.", ar: "ق م = قاعدة مشتركة تحت أعمدة متجاورة كانت قواعدها هتتداخل: شبكة سفلية في الاتجاهين وشبكة علوية بين الأعمدة." });
   }
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
   notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + W }));
@@ -797,7 +810,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     const cx0 = AREA.x0 + tieW + 10 + (idx % cols) * cw; // cell left
     const cyTop = AREA.y1 - Math.floor(idx / cols) * ch; // cell top
     const col = colOf.get(f.id);
-    const cL = (col ? Math.max(col.b, col.t) : 300) * k, cB = (col ? Math.min(col.b, col.t) : 300) * k;
+    const cL = (col ? Math.max(col.b, col.t) : 300) * k;
     const L = f.L * k, B = f.B * k, h = f.h * k, pc = PC_PROJECTION * k, pcT = PC_THICKNESS * k;
     pen.text({ x: cx0 + cw / 2, y: cyTop - 6 }, 4, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} cm (${footings.filter((g) => g.type === f.type).length})`, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} سم (عدد ${footings.filter((g) => g.type === f.type).length})`, "TEXT", { bold: true });
     // plan (left half of the cell)
@@ -805,7 +818,10 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     pen.rect(px - L / 2 - pc, py - B / 2 - pc, L + 2 * pc, B + 2 * pc, "PC", { dash: true });
     pen.rect(px - L / 2, py - B / 2, L, B, "FOOTING");
     pen.solidRect(px - L / 2, py - B / 2, L, B);
-    pen.rect(px - cL / 2, py - cB / 2, cL, cB, "COLUMN", { fill: true });
+    // the column(s): one in the middle, or each column of a combined footing at its place
+    const colB = (col ? Math.min(col.b, col.t) : 300);
+    const parts = f.parts ?? [{ id: f.id, dx: 0, dy: 0, w: cL / k, d: colB }];
+    for (const q of parts) pen.rect(px + q.dx * k - (q.w * k) / 2, py + q.dy * k - (q.d * k) / 2, q.w * k, q.d * k, "COLUMN", { fill: true });
     const c = 50 * k;
     for (let i = 1; i <= 5; i++) {
       const yy = py - B / 2 + (i * B) / 6;
@@ -822,23 +838,38 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     pen.rect(sx - L / 2, sy + pcT, L, h, "FOOTING");
     pen.solidRect(sx - L / 2, sy + pcT, L, h);
     const stub = 25;
-    pen.rect(sx - cL / 2, sy + pcT + h, cL, stub, "COLUMN");
-    pen.solidRect(sx - cL / 2, sy + pcT + h, cL, stub);
-    pen.line({ x: sx - cL / 2, y: sy + pcT + h + stub }, { x: sx - cL / 2 + 3, y: sy + pcT + h + stub + 2 }, "COLUMN");
+    // column stubs: the column, or every column of a combined footing at its place along L
+    for (const q of parts) {
+      const qL = q.w * k, qx = sx + q.dx * k;
+      pen.rect(qx - qL / 2, sy + pcT + h, qL, stub, "COLUMN");
+      pen.solidRect(qx - qL / 2, sy + pcT + h, qL, stub);
+      pen.line({ x: qx - qL / 2, y: sy + pcT + h + stub }, { x: qx - qL / 2 + 3, y: sy + pcT + h + stub + 2 }, "COLUMN");
+    }
+    if (f.top) {
+      // top mesh of a combined footing, between the columns
+      const yt = sy + pcT + h - c;
+      pen.line({ x: sx - L / 2 + c, y: yt - 1.2 }, { x: sx + L / 2 - c, y: yt - 1.2 }, "STEEL");
+      pen.text({ x: sx, y: sy + pcT + h - c - 4 }, 2.2, `top ${f.top.label}`, `علوي ${arLabel(f.top.label)}`, "TEXT");
+    }
     // bottom mesh: bars along L as a line, bars along B as dots
     const yb = sy + pcT + c;
     pen.line({ x: sx - L / 2 + c, y: yb + 1.2 }, { x: sx + L / 2 - c, y: yb + 1.2 }, "STEEL");
     pen.line({ x: sx - L / 2 + c, y: yb + 1.2 }, { x: sx - L / 2 + c, y: yb + h * 0.5 }, "STEEL");
     pen.line({ x: sx + L / 2 - c, y: yb + 1.2 }, { x: sx + L / 2 - c, y: yb + h * 0.5 }, "STEEL");
     for (let x = sx - L / 2 + c + 2; x < sx + L / 2 - c - 1; x += Math.max(2.5, L / 12)) pen.circle({ x, y: yb + 0.4 }, 0.45, "STEEL", true);
-    // starter bars (أشاير): down to the mesh, hooked outward along it
-    for (const s of [-1, 1]) {
-      const xb = sx + s * (cL / 2 - 25 * k);
-      pen.line({ x: xb, y: sy + pcT + h + stub }, { x: xb, y: yb + 2.2 }, "STEEL");
-      pen.line({ x: xb, y: yb + 2.2 }, { x: xb + s * Math.min(L / 4, 12), y: yb + 2.2 }, "STEEL");
+    // starter bars (أشاير) of every column: down to the mesh, hooked outward along it
+    for (const q of parts) {
+      const qL = q.w * k, qx = sx + q.dx * k;
+      for (const s of [-1, 1]) {
+        const xb = qx + s * (qL / 2 - 25 * k);
+        pen.line({ x: xb, y: sy + pcT + h + stub }, { x: xb, y: yb + 2.2 }, "STEEL");
+        // the hook runs outward along the mesh, never past the footing's edge (cover kept)
+        const room = s > 0 ? sx + L / 2 - c - xb : xb - (sx - L / 2 + c);
+        pen.line({ x: xb, y: yb + 2.2 }, { x: xb + s * Math.max(0, Math.min(L / 4, 12, qL, room - 0.5)), y: yb + 2.2 }, "STEEL");
+      }
+      // ties inside the footing hold the starter bars
+      for (let yy = yb + 6; yy < sy + pcT + h - 1; yy += 6) pen.line({ x: qx - qL / 2 + 25 * k, y: yy }, { x: qx + qL / 2 - 25 * k, y: yy }, "STEEL");
     }
-    // ties inside the footing hold the starter bars
-    for (let yy = yb + 6; yy < sy + pcT + h - 1; yy += 6) pen.line({ x: sx - cL / 2 + 25 * k, y: yy }, { x: sx + cL / 2 - 25 * k, y: yy }, "STEEL");
     // dimensions
     pen.text({ x: sx + L / 2 + pc + 1.5, y: sy + pcT + h / 2 }, 2.2, `${f.h / 10}`, `${f.h / 10}`, "DIM", { align: "l" });
     pen.text({ x: sx + L / 2 + pc + 1.5, y: sy + pcT / 2 }, 2.2, `${PC_THICKNESS / 10} PC`, `${PC_THICKNESS / 10} ع`, "DIM", { align: "l" });
@@ -1612,7 +1643,17 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
   const { footings, warnings } = designFootings(layout, design, inputs, (c) => columnOrientation(c, walls));
   const raft = warnings.includes("raft-recommended") ? designRaft(layout, design, inputs) : null;
   const types = beamSchedule(design);
-  const ties = raft ? [] : designTieBeams(layout, design, inputs);
+  // no tie beam between two columns standing on the same combined footing
+  const gxs = layout.grid.x.map((g) => g.pos), gys = layout.grid.y.map((g) => g.pos);
+  const footingAt = (x: number, y: number) =>
+    footings.find((f) => (f.parts ?? [{ dx: 0, dy: 0 }]).some((q) => Math.abs(f.at.x + q.dx - x) < 1 && Math.abs(f.at.y + q.dy - y) < 1));
+  const ties = raft
+    ? []
+    : designTieBeams(layout, design, inputs).filter((t) => {
+        const a = t.axis === "X" ? footingAt(gxs[t.from], gys[t.line]) : footingAt(gxs[t.line], gys[t.from]);
+        const b = t.axis === "X" ? footingAt(gxs[t.to], gys[t.line]) : footingAt(gxs[t.line], gys[t.to]);
+        return !(a?.parts && a === b);
+      });
   const sheets: DrawingSheet[] = [
     axesColumnsSheet(meta, layout, design, walls, levels, inputs),
     foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs, ties),

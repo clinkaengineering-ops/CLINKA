@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { designRaft, rectUnion } from "./footings";
+import { designFootings, designRaft, rectUnion } from "./footings";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignResult, Layout } from "./types";
 
@@ -56,6 +56,26 @@ describe("raft", () => {
     }
     // the far column has its own square of raft: 2 × projection each side
     expect(r.area).toBeCloseTo(((6000 + 2 * r.projection) / 1000) ** 2 + ((2 * r.projection) / 1000) ** 2, 6);
+  });
+
+  it("two columns 1.2 m apart share a combined footing; the rest stay isolated (no raft)", () => {
+    const xs = [0, 1200, 7200, 13200], ys = [0, 6000, 12000];
+    const inside = [[true, true], [true, true], [true, true]];
+    const { layout, design } = building(xs, ys, inside, 800);
+    const { footings, warnings } = designFootings(layout, design, TEST_INPUTS, () => "X");
+    expect(warnings).not.toContain("raft-recommended");
+    const cf = footings.filter((f) => f.parts);
+    expect(cf.length).toBe(3); // one per Y line: the columns at x = 0 and x = 1.2 m
+    for (const f of cf) {
+      expect(f.parts!.map((p) => Math.round(p.dx)).sort((a, b) => a - b)).toEqual([-600, 600]);
+      const need = (1.1 * f.pWork) / TEST_INPUTS.soilBearing; // m²
+      expect((f.L / 1000) * (f.B / 1000)).toBeGreaterThanOrEqual(need - 1e-9);
+      expect(f.top).toBeDefined();
+      expect(f.type).toMatch(/^CF\d$/);
+    }
+    // every column is carried exactly once
+    const carried = footings.flatMap((f) => (f.parts ? f.parts.map((p) => p.id) : [f.id]));
+    expect(carried.sort()).toEqual(layout.columns.map((c) => c.id).sort());
   });
 
   it("a light well inside the building is part of the raft", () => {

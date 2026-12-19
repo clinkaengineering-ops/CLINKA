@@ -22,6 +22,7 @@ import {
   standardizeColumns,
 } from "./design";
 import { CONCRETE_UNIT, LIVE_FACTOR, gravityUltimate, punchingQcup, ribShearQcu } from "./codes/ecp203";
+import { PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
 
 const CONCRETE = CONCRETE_UNIT; // kN/m³
 const BLOCK_UNIT = 8; // kN/m³, hollow cement/clay blocks
@@ -50,9 +51,13 @@ const div = (a: boolean, b: boolean) => (a && b ? 12 : a || b ? 10 : 8);
 
 // ---------------------------------------------------------------- hourdi
 
-/** Two bars per rib: one straight, one bent up over the supports. */
+/**
+ * Two bars per rib: one straight, one bent up over the supports. Never below
+ * Φ12 (practice: an Egyptian office 1Φ16 + 1Φ16, a Saudi office 2Φ12–2Φ16 per
+ * rib; Φ10 was enough by calculation on short ribs but no office uses it).
+ */
 function ribBars(as: number): BarSet | null {
-  for (const dia of [10, 12, 14, 16, 18, 20]) {
+  for (const dia of [PRACTICE_MIN_RIB_BAR, 14, 16, 18, 20]) {
     if (2 * area(dia) >= as) return { count: 2, dia, label: `1Φ${dia} straight + 1Φ${dia} bent /rib`, area: 2 * area(dia) };
   }
   return null;

@@ -16,6 +16,12 @@ export interface FootingDesign {
   meshL: BarSet; // bars running along L
   meshB: BarSet; // bars running along B
   pWork: number; // working load kN
+  /**
+   * combined footing (قاعدة مشتركة): the columns it carries, offsets from `at`
+   * (mm, L along X), and its top mesh for the hogging between the columns
+   */
+  parts?: { id: string; dx: number; dy: number; w: number; d: number }[]; // w along X, d along Y (mm)
+  top?: BarSet;
 }
 
 export const PC_PROJECTION = 200; // plain concrete beyond the footing, each side (mm)
@@ -282,13 +288,23 @@ export function designFootings(
     }
   });
 
-  // Footings running into each other → combined footings or a raft.
+  // Footings running into each other → combined footings, or a raft when the
+  // footings would cover more than half of the building (the usual rule).
+  // Only the reinforced concrete counts: plain concrete under two footings is
+  // simply cast as one. The old rule (30 % of the footings touching, plain
+  // concrete included) put rafts under two-storey Saudi villas whose office
+  // used isolated footings, because two architect's columns stood 1 m apart.
   const warnings: string[] = [];
   const rect = (f: FootingDesign) => {
-    const hx = (f.orient === "X" ? f.L : f.B) / 2 + PC_PROJECTION;
-    const hy = (f.orient === "X" ? f.B : f.L) / 2 + PC_PROJECTION;
+    const hx = (f.orient === "X" ? f.L : f.B) / 2;
+    const hy = (f.orient === "X" ? f.B : f.L) / 2;
     return { x0: f.at.x - hx, x1: f.at.x + hx, y0: f.at.y - hy, y1: f.at.y + hy };
   };
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  let floorArea = 0;
+  for (let i = 0; i + 1 < xs.length; i++)
+    for (let j = 0; j + 1 < ys.length; j++) if (layout.inside[i]?.[j]) floorArea += ((xs[i + 1] - xs[i]) / 1000) * ((ys[j + 1] - ys[j]) / 1000);
+  const footArea = out.reduce((s, f) => s + (f.L / 1000) * (f.B / 1000), 0);
   const overlapping = new Set<string>();
   for (let i = 0; i < out.length; i++) {
     for (let j = i + 1; j < out.length; j++) {
@@ -299,7 +315,81 @@ export function designFootings(
       }
     }
   }
-  if (overlapping.size > 0.3 * out.length) warnings.push("raft-recommended");
-  else if (overlapping.size) warnings.push(`footings-overlap:${[...overlapping].join("، ")}`);
-  return { footings: out, warnings };
+  if ((floorArea > 0 && footArea > 0.5 * floorArea) || overlapping.size > 0.5 * out.length) {
+    warnings.push("raft-recommended");
+    return { footings: out, warnings };
+  }
+  if (!overlapping.size) return { footings: out, warnings };
+
+  // Footings that run into each other become one combined footing: the
+  // rectangle around them (grown if needed to the area all their loads need),
+  // the thickest depth, the heaviest bottom mesh, and a top mesh for the
+  // hogging between the columns (upward pressure over the spacing, wL²/10).
+  const parent = new Map(out.map((f) => [f.id, f.id]));
+  const find = (k: string): string => (parent.get(k) === k ? k : find(parent.get(k)!));
+  for (let i = 0; i < out.length; i++)
+    for (let j = i + 1; j < out.length; j++) {
+      const a = rect(out[i]), b = rect(out[j]);
+      if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1) parent.set(find(out[i].id), find(out[j].id));
+    }
+  const comps = new Map<string, FootingDesign[]>();
+  for (const f of out) comps.set(find(f.id), [...(comps.get(find(f.id)) ?? []), f]);
+  const kept: FootingDesign[] = [];
+  const combined: FootingDesign[] = [];
+  for (const members of comps.values()) {
+    if (members.length === 1) { kept.push(members[0]); continue; }
+    const rs = members.map(rect);
+    let x0 = Math.min(...rs.map((r) => r.x0)), x1 = Math.max(...rs.map((r) => r.x1));
+    let y0 = Math.min(...rs.map((r) => r.y0)), y1 = Math.max(...rs.map((r) => r.y1));
+    const pW = members.reduce((s, f) => s + f.pWork, 0);
+    const need = (1.1 * pW) / q; // m²
+    const have = ((x1 - x0) / 1000) * ((y1 - y0) / 1000);
+    if (have < need) {
+      const g = Math.sqrt(need / have);
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = ((x1 - x0) * g) / 2, hy = ((y1 - y0) * g) / 2;
+      x0 = cx - hx; x1 = cx + hx; y0 = cy - hy; y1 = cy + hy;
+    }
+    const L = up(x1 - x0, 50), B = up(y1 - y0, 50);
+    const at = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    const h = Math.max(...members.map((f) => f.h));
+    const d = h - 70;
+    const sumPu = members.reduce((s, f) => s + f.pWork * 1.45, 0);
+    const qu = sumPu / ((L / 1000) * (B / 1000));
+    let s = 0;
+    for (const a of members) for (const b of members) s = Math.max(s, Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y));
+    const asMin = Math.max((0.6 / inputs.fy) * 1000 * d, 0.0015 * 1000 * h * 0.5);
+    const asTop = Math.max(flexureSteel((qu * (s / 1000) ** 2) / 10, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
+    const heaviest = (k: "meshL" | "meshB") => members.reduce((m, f) => (f[k].area > m.area ? f[k] : m), members[0][k]);
+    const mL = heaviest("meshL"), mB = heaviest("meshB");
+    const bottom = mL.area >= mB.area ? mL : mB;
+    combined.push({
+      id: members[0].id,
+      type: "",
+      at,
+      L,
+      B,
+      h,
+      orient: "X",
+      meshL: bottom.area >= asTop ? bottom : footingBars(asTop),
+      meshB: bottom,
+      pWork: pW,
+      parts: members.map((f) => {
+        const cd = design.columns.find((c) => c.id === f.id);
+        const long = cd ? Math.max(cd.b, cd.t) : 300, short = cd ? Math.min(cd.b, cd.t) : 300;
+        // the column's long side lies along its footing's L
+        return { id: f.id, dx: f.at.x - at.x, dy: f.at.y - at.y, w: f.orient === "X" ? long : short, d: f.orient === "X" ? short : long };
+      }),
+      top: footingBars(asTop),
+    });
+  }
+  // combined footings of the same size share a type: CF1, CF2 …
+  const cTypes: string[] = [];
+  for (const f of combined) {
+    const key = `${f.L}|${f.B}|${f.h}`;
+    let k = cTypes.indexOf(key);
+    if (k < 0) { cTypes.push(key); k = cTypes.length - 1; }
+    f.type = `CF${k + 1}`;
+  }
+  warnings.push(`footings-combined:${combined.length}`);
+  return { footings: [...kept, ...combined], warnings };
 }

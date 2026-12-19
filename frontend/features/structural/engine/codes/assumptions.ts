@@ -22,6 +22,7 @@ export const ASSUMPTIONS = {
   workingLoad: a("loads.working", "Working load from ultimate", "الحمل التشغيلي من الأقصى", "P = Pu / 1.45"),
   floorsIdentical: a("model.floors", "All floors like the typical floor", "كل الأدوار زي الدور المتكرر", "the typical floor is repeated over the height"),
   beamPractice: a("beams.practice", "Least depth of a dropped beam as offices build it", "أقل عمق للكمرة الساقطة زي ما المكاتب بتنفذ", "h ≥ 500 mm (nine designed projects: 25×50 to 25×70), and h ≥ L/14 – L/10 by continuity"),
+  ribPractice: a("ribs.practice", "Least rib bars as offices build them", "أقل حديد للعصب زي ما المكاتب بتنفذ", "two bars of at least Φ12 per rib (Egyptian office 1Φ16 + 1Φ16, Saudi office 2Φ12–2Φ16)"),
   columnPractice: a("columns.practice", "Least column size as offices build it", "أقل مقاس للعمود زي ما المكاتب بتنفذ", "long side ≥ 500 mm when the architect drew no column (designed projects: 20×50 to 40×60)"),
 } as const;
 
@@ -29,6 +30,8 @@ export const ASSUMPTIONS = {
 export const PRACTICE_MIN_BEAM_DEPTH = 500;
 /** Least long side of a column the platform proposes (no architect's size), mm: practice. */
 export const PRACTICE_MIN_COLUMN_LENGTH = 500;
+/** Least bar diameter in a hourdi rib, mm: practice (Egyptian 1Φ16+1Φ16, Saudi 2Φ12–2Φ16 per rib). */
+export const PRACTICE_MIN_RIB_BAR = 12;
 
 /** Stiffness modifiers and restraints (values used by the engine). */
 export const CRACKED = { wall: 0.5, column: 0.7 } as const;

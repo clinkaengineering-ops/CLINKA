@@ -216,6 +216,11 @@ export function barSchedule(
       const L = f.L / 1000, B = f.B / 1000, leg = f.h / 2000, c = 0.1;
       add({ element: "footing", mark: f.type, bar: "bottom-x", dia: f.meshL.dia, shape: "hooked", perMember: Math.ceil(f.meshL.count * B) + 1, members: n, length: L - c + 2 * leg });
       add({ element: "footing", mark: f.type, bar: "bottom-y", dia: f.meshB.dia, shape: "hooked", perMember: Math.ceil(f.meshB.count * L) + 1, members: n, length: B - c + 2 * leg });
+      // combined footing: top mesh along L (the hogging between the columns), distribution across
+      if (f.top) {
+        add({ element: "footing", mark: f.type, bar: "top", dia: f.top.dia, shape: "hooked", perMember: Math.ceil(f.top.count * B) + 1, members: n, length: L - c + 2 * leg });
+        add({ element: "footing", mark: f.type, bar: "top", dia: f.meshB.dia, shape: "straight", perMember: Math.ceil(f.meshB.count * L) + 1, members: n, length: B - c });
+      }
     }
     const tgroups = new Map<string, { t: TieBeamDesign; n: number }>();
     for (const t of foundation.ties) {
