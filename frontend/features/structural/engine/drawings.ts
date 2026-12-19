@@ -10,6 +10,7 @@ import { designFootings, designRaft, PC_PROJECTION, PC_THICKNESS, type FootingDe
 import { beamSchedule } from "./schedules";
 import { verificationSummary } from "./codes";
 import { checkDesignInputs } from "./codes/basis";
+import { roofLayoutOf } from "./design";
 
 export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
@@ -452,14 +453,18 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   return { no: "S-02", title, scale: m.scale, items: pen.items };
 }
 
-function slabSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[]): DrawingSheet {
+function slabSheet(
+  meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[],
+  o: { no?: string; title?: { en: string; ar: string }; extraNote?: { en: string; ar: string } } = {},
+): DrawingSheet {
   const pen = new Pen();
   // beam reinforcement panel on the left (sheet reads right to left), plan beside the title block
   const panelW = (AREA.x1 - AREA.x0) * 0.3;
   const planArea = { ...AREA, x0: AREA.x0 + panelW + 6, y0: AREA.y0 + 10 };
   const m = planMapping(layout, planArea);
-  const title = { en: "TYPICAL FLOOR SLAB REINFORCEMENT", ar: "تسليح بلاطة الدور المتكرر" };
-  frame(pen, meta, "S-03", title, `1:${m.scale}`);
+  const no = o.no ?? "S-03";
+  const title = o.title ?? { en: "TYPICAL FLOOR SLAB REINFORCEMENT", ar: "تسليح بلاطة الدور المتكرر" };
+  frame(pen, meta, no, title, `1:${m.scale}`);
   beamPanel(pen, design, AREA.x0, AREA.y1 - 2, panelW);
   pen.line({ x: AREA.x0 + panelW + 3, y: AREA.y0 }, { x: AREA.x0 + panelW + 3, y: AREA.y1 }, "TABLE");
   drawGrid(pen, layout, m);
@@ -553,7 +558,97 @@ function slabSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
         : { en: `SLAB t = ${t10} cm`, ar: `سمك البلاطة ${t10} سم` };
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 8 }, 5, `${title.en}  1:${m.scale} — ${sysNote.en}`, `${title.ar}  1:${m.scale} — ${sysNote.ar}`, "TEXT", { bold: true });
   pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams with their length L (m)", "الأزرق: حديد سفلي — البرتقالي: حديد علوي فوق الكمرات بطوله ط (م)", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
-  return { no: "S-03", title, scale: m.scale, items: pen.items };
+  if (o.extraNote) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 5.5 }, 2.4, o.extraNote.en, o.extraNote.ar, "TEXT", { align: "l", arRight: AREA.x1 - 2 });
+  return { no, title, scale: m.scale, items: pen.items };
+}
+
+/** The roof slab: same plan as the typical floor, with the roof's own design. */
+function roofSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], inputs: DesignInputs, no: string): DrawingSheet {
+  const roof = design.roof!;
+  const roofDesign: DesignResult = { ...design, slabs: roof.slabs, beams: roof.beams, slabThickness: roof.slabThickness };
+  const used = inputs.roofAccessible !== false;
+  return slabSheet(meta, roofLayoutOf(layout), roofDesign, walls, {
+    no,
+    title: { en: "ROOF SLAB REINFORCEMENT", ar: "تسليح بلاطة السطح" },
+    extraNote: {
+      en: `Roof: finishes + insulation, live load ${used ? "for a used roof" : "for maintenance only"}; parapet on the edge beams, no partition walls.`,
+      ar: `السطح: تشطيبات وعزل، وحمل حي ${used ? "لسطح مستخدم" : "للصيانة بس"}؛ دروة على الكمرات الطرفية، ومفيش حيطان داخلية.`,
+    },
+  });
+}
+
+/** Basement retaining wall: a typical vertical section with its bars, and the table. */
+function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingSheet {
+  const pen = new Pen();
+  const w = design.basement!.wall;
+  const title = { en: "BASEMENT RETAINING WALL", ar: "حائط سند البدروم" };
+  const sc = 25; // section scale
+  frame(pen, meta, no, title, `1:${sc}`);
+  const k = 1 / sc; // mm → paper mm
+  const H = w.H * k, t = w.t * k, raftT = 600 * k, toe = 600 * k, topSlab = 200 * k;
+  // section on the right half: soil on the right of the wall, basement on the left
+  const x0 = AREA.x0 + (AREA.x1 - AREA.x0) * 0.62, yb = AREA.y0 + 60;
+  // raft under the wall
+  pen.rect(x0 - 3 * toe, yb - raftT, 4 * toe + t, raftT, "COLUMN");
+  // wall
+  pen.rect(x0, yb, t, H, "COLUMN");
+  // ground-floor slab on top
+  pen.rect(x0 - 3 * toe, yb + H, 3 * toe + t, topSlab, "COLUMN");
+  // soil: short hatched lines on the earth side
+  for (let y = yb; y < yb + H - 2; y += 4) pen.line({ x: x0 + t + 1, y }, { x: x0 + t + 5, y: y + 3 }, "PC");
+  pen.line({ x: x0 + t, y: yb + H }, { x: x0 + t + 30, y: yb + H }, "PC");
+  pen.text({ x: x0 + t + 18, y: yb + H / 2 }, 3, "SOIL", "ردم / تربة", "TEXT");
+  pen.text({ x: x0 - 3 * toe / 2, y: yb + H / 2 }, 3, "BASEMENT", "البدروم", "TEXT");
+  // bars: outside face (earth), inside face, dowels into the raft
+  const c = 50 * k;
+  pen.line({ x: x0 + t - c, y: yb - raftT + c }, { x: x0 + t - c, y: yb + H + topSlab - c }, "STEEL");
+  pen.line({ x: x0 + t - c, y: yb - raftT + c }, { x: x0 - 1.5 * toe, y: yb - raftT + c }, "STEEL");
+  pen.line({ x: x0 + c, y: yb - raftT + c }, { x: x0 + c, y: yb + H + topSlab - c }, "STEEL");
+  pen.line({ x: x0 + c, y: yb - raftT + c }, { x: x0 + c + 1.2 * toe, y: yb - raftT + c }, "STEEL");
+  for (let y = yb + 3; y < yb + H - 1; y += 6) {
+    pen.circle({ x: x0 + t - c - 0.9, y }, 0.5, "STEEL", true);
+    pen.circle({ x: x0 + c + 0.9, y }, 0.5, "STEEL", true);
+  }
+  // labels with leaders
+  const lab = (y: number, fromX: number, toX: number, en: string, ar: string) => {
+    pen.line({ x: fromX, y }, { x: toX, y }, "TEXT");
+    pen.text({ x: toX + (toX > fromX ? 1 : -1), y: y - 1 }, 2.6, en, ar, "TEXT", { align: toX > fromX ? "l" : "r" });
+  };
+  lab(yb + H * 0.25, x0 + t - c, x0 + t + 40, `outside (earth) ${w.outside.label}`, `الوش الخارجي (ناحية الردم) ${arLabel(w.outside.label)}`);
+  lab(yb + H * 0.6, x0 + c, x0 - 3 * toe - 8, `inside ${w.inside.label}`, `الوش الداخلي ${arLabel(w.inside.label)}`);
+  lab(yb + H * 0.8, x0 + c + 0.9, x0 - 3 * toe - 8, `horizontal each face ${w.horizontal.label}`, `أفقي كل وش ${arLabel(w.horizontal.label)}`);
+  // dimensions
+  pen.line({ x: x0 + t + 34, y: yb }, { x: x0 + t + 34, y: yb + H }, "DIM");
+  pen.text({ x: x0 + t + 36, y: yb + H / 2 + 8 }, 2.6, `H = ${(w.H / 1000).toFixed(2)} m`, `H = ${(w.H / 1000).toFixed(2)} م`, "DIM", { align: "l" });
+  pen.line({ x: x0, y: yb + H + topSlab + 4 }, { x: x0 + t, y: yb + H + topSlab + 4 }, "DIM");
+  pen.text({ x: x0 + t / 2, y: yb + H + topSlab + 6 }, 2.6, `t = ${w.t / 10} cm`, `t = ${w.t / 10} سم`, "DIM");
+  pen.text({ x: x0 + t / 2, y: yb - raftT - 8 }, 4, `TYPICAL SECTION  1:${sc}`, `قطاع نموذجي  1:${sc}`, "TEXT", { bold: true });
+  // table and notes on the left
+  const x = AREA.x0 + 4, panelW = (AREA.x1 - AREA.x0) * 0.4;
+  let y = AREA.y1 - 6;
+  const v = (en: string, ar: string) => ({ en, ar });
+  y -= pen.table(x, y, [panelW * 0.6, panelW * 0.4], [v("ITEM", "البند"), v("VALUE", "القيمة")], [
+    [v("Retained height", "ارتفاع الردم"), `${(w.H / 1000).toFixed(2)} m`],
+    [v("Wall thickness", "سمك الحائط"), `${w.t / 10} cm`],
+    [v("Ultimate pressure at the base", "الضغط الأقصى عند القاعدة"), `${w.pBase.toFixed(1)} kN/m²`],
+    [v("Surcharge pressure", "ضغط الحمل الإضافي"), `${w.qSur.toFixed(1)} kN/m²`],
+    [v("Moment at the base (earth face)", "العزم عند القاعدة (ناحية الردم)"), `${w.mBase.toFixed(1)} kN.m/m`],
+    [v("Span moment (inside face)", "عزم البحر (الوش الداخلي)"), `${w.mSpan.toFixed(1)} kN.m/m`],
+    [v("Shear at the base", "القص عند القاعدة"), `${w.vBase.toFixed(1)} kN/m`],
+    [v("Outside vertical", "رأسي خارجي"), w.outside.label],
+    [v("Inside vertical", "رأسي داخلي"), w.inside.label],
+    [v("Horizontal, each face", "أفقي كل وش"), w.horizontal.label],
+    [v("Wall length around the basement", "طول الحائط حوالين البدروم"), `${w.perimeter.toFixed(1)} m`],
+  ], v("RETAINING WALL DESIGN", "تصميم حائط السند"));
+  const notes = [
+    v("Wall fixed in the raft and propped by the ground-floor slab; at-rest earth pressure (K0 = 0.5), surcharge 10 kN/m².", "الحائط مثبت في اللبشة ومسنود على سقف البدروم؛ ضغط التربة في حالة السكون (K0 = 0.5)، وحمل إضافي 10 كن/م²."),
+    v("Outside bars continue into the raft as dowels; laps staggered.", "حديد الوش الخارجي بيكمّل جوه اللبشة كأشاير، والوصلات بالتبادل."),
+    v("Waterproofing on the earth face and a water stop at the raft joint.", "عزل رطوبة على الوش الخارجي، وواتر ستوب عند وصلة اللبشة."),
+    v("Backfill in layers and only after the ground-floor slab is cast.", "الردم على طبقات، وبعد صب سقف البدروم بس."),
+  ];
+  if (!w.ok) notes.unshift(v("Wall needs review: steel or shear exceeds the limits at this thickness.", "الحائط محتاج مراجعة: الحديد أو القص أكبر من المسموح بالسمك ده."));
+  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + panelW, bold: !w.ok && i === 0 }));
+  return { no, title, scale: sc, items: pen.items };
 }
 
 /**
@@ -998,9 +1093,12 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
     foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs),
     slabSheet(meta, layout, design, walls),
   ];
+  const next = () => `S-${String(sheets.length + 1).padStart(2, "0")}`;
+  if (design.roof) sheets.push(roofSheet(meta, layout, design, walls, inputs, next()));
   for (let i = 0; i * 8 < Math.max(1, types.length); i++) {
-    sheets.push(beamSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`, i + 1, types.slice(i * 8, i * 8 + 8)));
+    sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 8, i * 8 + 8)));
   }
+  if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic));

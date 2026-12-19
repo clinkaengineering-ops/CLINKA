@@ -181,6 +181,22 @@ describe("final drawing set", () => {
     expect(back.layers).toEqual(expect.arrayContaining(["GRID", "COLUMN", "SLAB-BOT", "FOOTING"]));
   });
 
+  it("draws the roof slab and the basement wall on their own sheets", () => {
+    const multi = { ...inputs, floors: 4, basement: { height: 3000, groundLive: 2, water: false } };
+    const rm = designStructure(layout, multi);
+    const sm = buildDrawingSet(layout, rm, walls, multi, { project: "x", date: "-" });
+    const titles = sm.sheets.map((s) => s.title.en);
+    expect(titles).toContain("ROOF SLAB REINFORCEMENT");
+    expect(titles).toContain("BASEMENT RETAINING WALL");
+    expect(sm.sheets.map((s) => s.no)).toEqual(sm.sheets.map((_, i) => `S-${String(i + 1).padStart(2, "0")}`));
+    const wallSvg = sheetSvg(sm.sheets.find((s) => s.title.en === "BASEMENT RETAINING WALL")!, "ar");
+    expect(wallSvg).toContain("رأسي خارجي");
+    expect(sheetSvg(sm.sheets.find((s) => s.title.en === "BASEMENT RETAINING WALL")!, "en")).toContain(rm.basement!.wall.outside.label);
+    // single-storey, no basement: neither sheet
+    expect(titles.length).toBeGreaterThan(set.sheets.length);
+    expect(set.sheets.map((s) => s.title.en)).not.toContain("BASEMENT RETAINING WALL");
+  });
+
   it("asks for a raft when footings would run into each other", () => {
     const heavy = { ...inputs, floors: 20, soilBearing: 60 };
     const r2 = designStructure(layout, heavy);
