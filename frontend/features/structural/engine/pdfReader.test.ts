@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bezierArc, detectPdfScale, guessPdfScale, joinGlyphs, mergeArcs, pdfToDxf, scaleFromDimensions, scaleFromTitle, type PdfPage } from "./pdfReader";
+import { bezierArc, detectPdfScale, guessPdfScale, joinGlyphs, mergeArcs, pdfToDxf, scaleFromDimensions, scaleFromStairs, scaleFromTitle, type PdfPage } from "./pdfReader";
 import { parseDxf } from "./dxfParser";
 import { detectWalls } from "./walls";
 
@@ -67,6 +67,13 @@ describe("PDF plans", () => {
     }
     expect(scaleFromDimensions([pg])).toMatchObject({ scale: 100 });
     expect(detectPdfScale([pg])).toMatchObject({ scale: 100, source: "dims", sure: true }); // the walls agree
+  });
+
+  it("finds the scale from a stair: 10 steps 3 mm apart, 11 mm wide, is a stair only at 1:100", () => {
+    const pg = room();
+    for (let i = 0; i < 10; i++) pg.lines.push({ a: { x: 30 + i * 3, y: 30 }, b: { x: 30 + i * 3, y: 41 } });
+    expect(scaleFromStairs([pg])).toBe(100);
+    expect(detectPdfScale([pg])).toMatchObject({ scale: 100, source: "stairs", sure: true });
   });
 
   it("guesses 1:100 from 2 mm walls on paper (20 cm on site)", () => {

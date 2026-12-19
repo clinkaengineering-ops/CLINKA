@@ -2192,5 +2192,6 @@
   "st.pdf.from.none": "The drawing scale could not be found — 1:{s} assumed, choose the right one",
   "st.pdf.from.user": "Drawing scale 1:{s} — your choice",
   "st.pdf.change": "Change",
-  "st.pdf.titleDiffers": "The title block says 1:{t}, but the dimensions on the drawing say 1:{s}. The sheet was probably printed \"fit to page\", so the platform follows the dimensions."
+  "st.pdf.titleDiffers": "The title block says 1:{t}, but the dimensions on the drawing say 1:{s}. The sheet was probably printed \"fit to page\", so the platform follows the dimensions.",
+  "st.pdf.from.stairs": "Drawing scale 1:{s} — worked out from the stair steps (25–32 cm)"
 }

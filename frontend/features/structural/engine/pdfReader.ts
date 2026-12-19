@@ -9,6 +9,9 @@
 // The pdf.js library is passed in, so the same code runs in the browser and
 // in tests.
 
+import { parseDxf } from "./dxfParser";
+import { findStairs } from "./stairs";
+
 export interface PdfPathOps {
   /** pdf.js OPS codes needed here */
   save: number; restore: number; transform: number; constructPath: number;
@@ -298,10 +301,26 @@ export function scaleFromDimensions(pages: PdfPage[]): { scale: number; votes: n
   return n >= 3 ? { scale, votes: n } : null;
 }
 
+/**
+ * Scale from the stairs: steps have a fixed size (a going of 25–32 cm, a
+ * flight 0.8–1.8 m wide). At a wrong scale the step lines are 14 or 60 cm
+ * apart and no stair is found; at the right one a stair appears. Null when
+ * no scale, or more than one, shows a stair.
+ */
+export function scaleFromStairs(pages: PdfPage[]): number | null {
+  const hits: number[] = [];
+  for (const s of [20, 25, 50, 75, 100, 125, 150, 200, 250]) {
+    const d = parseDxf(pdfToDxf(pages, s), { trustHeader: true });
+    const good = findStairs(d).some((st) => st.flights.some((f) => f.going >= 250 && f.going <= 320 && f.treads >= 6));
+    if (good) hits.push(s);
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
 export interface PdfScale {
   scale: number;
-  /** where it came from: the title block, the dimensions, the wall thickness; none: 1:100 assumed */
-  source: "title" | "dims" | "walls" | "none";
+  /** where it came from: the dimensions, the title block, the stairs, the wall thickness; none: 1:100 assumed */
+  source: "title" | "dims" | "stairs" | "walls" | "none";
   /** two independent clues agree, or the sheet says it: no need to ask */
   sure: boolean;
 }
@@ -318,6 +337,9 @@ export function detectPdfScale(pages: PdfPage[]): PdfScale & { title: number | n
   const walls = guessPdfScale(pages);
   if (dims) return { scale: dims.scale, source: "dims", sure: dims.votes >= 5 || dims.scale === title || dims.scale === walls, title };
   if (title) return { scale: title, source: "title", sure: true, title };
+  // the stairs only when nothing written says it (they need the plan read at every scale)
+  const stairs = scaleFromStairs(pages);
+  if (stairs) return { scale: stairs, source: "stairs", sure: true, title };
   if (walls) return { scale: walls, source: "walls", sure: false, title };
   return { scale: 100, source: "none", sure: false, title };
 }
