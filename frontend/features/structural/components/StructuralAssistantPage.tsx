@@ -36,7 +36,7 @@ import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine
 import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
 import { isSpecialFloor } from "../engine/typicalFloor";
-import { autoColumns } from "../engine/autoColumns";
+import { autoColumns, completeArchitectColumns } from "../engine/autoColumns";
 
 type Stage = "upload" | "sheet" | "inputs" | "result";
 
@@ -103,6 +103,8 @@ export function StructuralAssistantPage() {
   const [useArch, setUseArch] = useState(true);
   /** how columns are placed when the architect drew none: on axes through the building, or where the walls meet */
   const [colMode, setColMode] = useState<"axes" | "walls">("axes");
+  /** the engineer asked to add columns where the architect's leave holes */
+  const [fillHoles, setFillHoles] = useState(false);
   const [project, setProject] = useState("");
   const [engineer, setEngineer] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -388,16 +390,29 @@ export function StructuralAssistantPage() {
   // Automatic proposal, then the engineer's edits applied on top of it.
   const wallColumns = useMemo(() => (loaded ? autoColumns(loaded.walls, { maxSpan: inputs.maxSpan }) : []), [loaded, inputs.maxSpan]);
   const architectCols = !!loaded && useArch && loaded.archColumns.length >= 4;
+  // what completing the architect's columns would add (offered, never applied unasked:
+  // across 181 plans it would have tripled columns where the architect had drawn them all)
+  const completed = useMemo(
+    () => (loaded && architectCols ? completeArchitectColumns(loaded.archColumns, loaded.walls, { maxSpan: inputs.maxSpan }) : []),
+    [loaded, architectCols, inputs.maxSpan],
+  );
+  const holesToFill = architectCols && loaded ? completed.length - loaded.archColumns.length : 0;
   const baseOpts = useMemo(
     () =>
       loaded
         ? {
-            archColumns: architectCols ? loaded.archColumns : colMode === "walls" && wallColumns.length >= 4 ? wallColumns : undefined,
+            archColumns: architectCols
+              ? fillHoles && holesToFill > 0
+                ? completed
+                : loaded.archColumns
+              : colMode === "walls" && wallColumns.length >= 4
+                ? wallColumns
+                : undefined,
             edges: loaded.edges,
             archAxes: loaded.axes ?? undefined,
           }
         : {},
-    [loaded, architectCols, colMode, wallColumns],
+    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed],
   );
   const auto = useMemo<Layout | null>(
     () => (loaded && stage === "result" ? finishLayout(proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts), loaded) : null),
@@ -994,6 +1009,22 @@ export function StructuralAssistantPage() {
                 </Button>
               </div>
             </div>
+            {mode === "layout" && architectCols && holesToFill >= 4 && (
+              <div className="flex flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-sm">
+                <span>{t(fillHoles ? "st.fill.on" : "st.fill.offer", { a: loaded.archColumns.length, n: holesToFill })}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFillHoles(!fillHoles);
+                    setEditsRaw(NO_EDITS);
+                    setHistory([]);
+                  }}
+                  className="rounded-full border border-teal-600 px-3 py-1 text-teal-800 dark:text-teal-200"
+                >
+                  {t(fillHoles ? "st.fill.undo" : "st.fill.do")}
+                </button>
+              </div>
+            )}
             {mode === "layout" && !architectCols && (
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 text-sm dark:border-slate-800">
                 <span className="text-slate-500">{t("st.colmode.label")}</span>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoColumns, wallNodes } from "./autoColumns";
+import { autoColumns, completeArchitectColumns, wallNodes } from "./autoColumns";
 import { proposeLayout } from "./layout";
 import { designStructure } from "./design";
 import { detectDoors, detectWalls } from "./walls";
@@ -27,6 +27,25 @@ describe("columns where the walls meet", () => {
     for (const a of c) for (const b of c) if (a !== b) expect(Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y)).toBeGreaterThanOrEqual(2200);
     // a larger gap drops the weaker points
     expect(autoColumns(walls, { minGap: 4500 }).length).toBeLessThan(6);
+  });
+
+  it("completes an architect's columns only where they leave a hole", () => {
+    // a 16 × 4 m strip, the architect drew columns at the left end only
+    const strip = [w(0, 0, 16000, 0), w(0, 4000, 16000, 4000), w(0, 0, 0, 4000), w(16000, 0, 16000, 4000), w(8000, 0, 8000, 4000)];
+    const arch = [{ at: { x: 0, y: 0 }, w: 250, h: 500 }, { at: { x: 0, y: 4000 }, w: 250, h: 500 }];
+    const done = completeArchitectColumns(arch, strip, { maxSpan: 5000, maxArea: 10 });
+    expect(done.slice(0, 2)).toEqual(arch); // the architect's stay
+    expect(done.length).toBeGreaterThan(2);
+    for (const c of done.slice(2)) expect(Math.min(...arch.map((a) => Math.hypot(a.at.x - c.at.x, a.at.y - c.at.y)))).toBeGreaterThanOrEqual(4000);
+    // enough columns already: nothing added
+    expect(completeArchitectColumns(arch, strip, { maxArea: 1000 })).toEqual(arch);
+  });
+
+  it("no dropped beam shallower than offices build (50 cm)", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const L = proposeLayout(detectWalls(d), detectDoors(d), TEST_INPUTS);
+    const r = designStructure(L, TEST_INPUTS);
+    for (const b of r.beams.filter((x) => !x.hidden)) expect(b.h).toBeGreaterThanOrEqual(500);
   });
 
   it("the sample villa designs with them, and every check passes", () => {

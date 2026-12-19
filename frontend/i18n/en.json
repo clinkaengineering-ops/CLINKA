@@ -2206,5 +2206,9 @@
   "st.colmode.axes": "Regular axes",
   "st.colmode.walls": "Following the walls",
   "st.colmode.axes.hint": "Straight axes across the building, columns on their crossings — regular and easy to build.",
-  "st.colmode.walls.hint": "Columns at the corners, junctions and ends of walls, as many engineers place them — closer to the architecture; review it before adopting."
+  "st.colmode.walls.hint": "Columns at the corners, junctions and ends of walls, as many engineers place them — closer to the architecture; review it before adopting.",
+  "st.fill.offer": "The architect drew {a} columns. Some areas are far from any column — the platform can add {n} columns where the walls meet there.",
+  "st.fill.on": "{n} columns added in the empty areas beside the architect's {a}.",
+  "st.fill.do": "Add the missing columns",
+  "st.fill.undo": "Back to the architect's columns only"
 }

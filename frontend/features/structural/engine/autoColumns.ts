@@ -61,6 +61,29 @@ export function wallNodes(walls: Wall[], minWall = 100): Node[] {
 }
 
 /**
+ * The architect's columns, completed where they are too few: an architect
+ * sometimes draws only the main columns (benchmark U2: 17 for a whole floor,
+ * which made 60×240 columns and a 21 cm slab). When there is more than
+ * `maxArea` of floor per column, columns where the walls meet are added,
+ * away from the architect's.
+ */
+export function completeArchitectColumns(arch: ArchColumn[], walls: Wall[], o: AutoColumnOptions & { maxArea?: number } = {}): ArchColumn[] {
+  if (!walls.length) return arch;
+  const xs = walls.flatMap((w) => [w.a.x, w.b.x]), ys = walls.flatMap((w) => [w.a.y, w.b.y]);
+  const area = ((Math.max(...xs) - Math.min(...xs)) / 1000) * ((Math.max(...ys) - Math.min(...ys)) / 1000);
+  if (area / Math.max(1, arch.length) <= (o.maxArea ?? 30)) return arch;
+  // only the holes: a wall-junction column where no column stands within most of a span
+  const hole = 0.8 * (o.maxSpan ?? 5000);
+  const extra: ArchColumn[] = [];
+  for (const c of autoColumns(walls, o)) {
+    const all = [...arch, ...extra];
+    if (all.some((a) => Math.hypot(a.at.x - c.at.x, a.at.y - c.at.y) < hole)) continue;
+    extra.push(c);
+  }
+  return [...arch, ...extra];
+}
+
+/**
  * The columns: corners and junctions first (more walls meeting, thicker
  * walls, the outline), then the ends of walls, each at least `minGap` from
  * the others. Sized 250 × 500 along the longer wall through the point (the

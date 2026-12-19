@@ -21,7 +21,11 @@ export const ASSUMPTIONS = {
   footingSelfWeight: a("footings.selfWeight", "Footing self weight and soil above", "وزن القاعدة والردم فوقها", "+10 % of the column working load"),
   workingLoad: a("loads.working", "Working load from ultimate", "الحمل التشغيلي من الأقصى", "P = Pu / 1.45"),
   floorsIdentical: a("model.floors", "All floors like the typical floor", "كل الأدوار زي الدور المتكرر", "the typical floor is repeated over the height"),
+  beamPractice: a("beams.practice", "Least depth of a dropped beam as offices build it", "أقل عمق للكمرة الساقطة زي ما المكاتب بتنفذ", "h ≥ 500 mm (nine designed projects: 25×50 to 25×70), and h ≥ L/14 – L/10 by continuity"),
 } as const;
+
+/** Least depth of a dropped beam, mm: practice, deeper than the span/depth rule asks for short spans. */
+export const PRACTICE_MIN_BEAM_DEPTH = 500;
 
 /** Stiffness modifiers and restraints (values used by the engine). */
 export const CRACKED = { wall: 0.5, column: 0.7 } as const;

@@ -23,6 +23,7 @@ import { beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
 import { cantileverBeamLoads, designCantilever } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
+import { PRACTICE_MIN_BEAM_DEPTH } from "./codes/assumptions";
 import { roofRoomLoads } from "./roofRoom";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
@@ -254,7 +255,9 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     const hidden = opts.hidden?.(bm) ?? false;
     const b0 = bm.length > 7000 ? 300 : 250;
     const div = bm.contStart && bm.contEnd ? 12 : bm.contStart || bm.contEnd ? 10 : 8;
-    const h0 = Math.max(400, up(bm.length / (div + 2), 50));
+    // the span/depth rule, but never shallower than offices build a dropped beam
+    // (compared with nine designed projects: 25×50 to 25×70, never 25×40)
+    const h0 = Math.max(PRACTICE_MIN_BEAM_DEPTH, up(bm.length / (div + 2), 50));
     const notes: string[] = [];
     let result: BeamDesign | null = null;
     // dropped beams get deeper; hidden beams keep the slab depth and get wider
