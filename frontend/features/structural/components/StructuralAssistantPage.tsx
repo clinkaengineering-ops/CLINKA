@@ -32,6 +32,8 @@ import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, ParsedDrawing, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
+import { guessPdfScale, pdfToDxf, type PdfPage } from "../engine/pdfReader";
+import { loadPdfPages } from "./pdfLoad";
 
 type Stage = "upload" | "sheet" | "inputs" | "result";
 
@@ -168,14 +170,14 @@ export function StructuralAssistantPage() {
     setStage("inputs");
   };
 
-  const load = (name: string, text: string) => {
+  const load = (name: string, text: string, opts: { trustHeader?: boolean } = {}) => {
     // a new building: forget the previous one's ground floor plan and picked area
     setGroundFile(null);
     setGroundSheet(null);
     setFullDrawing(null);
     setPicking(false);
     try {
-      const drawing = parseDxf(text);
+      const drawing = parseDxf(text, opts);
       const sheets = findSheets(drawing);
       if (sheets.length > 1) {
         setRaw({ name, drawing, sheets });
@@ -198,9 +200,38 @@ export function StructuralAssistantPage() {
     }
   };
 
+  /** A PDF read in the browser: its pages, the scale in use, and whether it was guessed. */
+  const [pdf, setPdf] = useState<{ name: string; pages: PdfPage[]; scale: number; guessed: boolean } | null>(null);
+  const readPdf = async (file: File) => {
+    let pages: PdfPage[];
+    try {
+      pages = await loadPdfPages(file);
+    } catch {
+      setError(t("st.err.pdfRead"));
+      return null;
+    }
+    const vector = pages.reduce((s, p) => s + p.lines.length, 0);
+    if (vector < 50) {
+      setError(t(pages.some((p) => p.images > 0) ? "st.err.pdfScan" : "st.err.pdfEmpty"));
+      return null;
+    }
+    const g = guessPdfScale(pages);
+    return { pages, scale: g ?? 100, guessed: g !== null };
+  };
+  /** The engineer corrects the PDF's scale: read it again at that scale. */
+  const setPdfScale = (scale: number) => {
+    if (!pdf) return;
+    setPdf({ ...pdf, scale, guessed: false });
+    load(pdf.name, pdfToDxf(pdf.pages, scale), { trustHeader: true });
+  };
+
   /** A DXF as text, or a DWG converted on the server; null (with the error shown) when it fails. */
   const toDxfText = async (file: File): Promise<string | null> => {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    if (ext === "pdf") {
+      const r = await readPdf(file);
+      return r ? pdfToDxf(r.pages, r.scale) : null;
+    }
     if (ext !== "dxf" && ext !== "dwg") {
       setError(t("st.err.soon"));
       return null;
@@ -229,6 +260,14 @@ export function StructuralAssistantPage() {
     setBusy(true);
     setError(null);
     try {
+      if (/\.pdf$/i.test(file.name)) {
+        const r = await readPdf(file);
+        if (!r) return;
+        setPdf({ name: file.name, ...r });
+        load(file.name, pdfToDxf(r.pages, r.scale), { trustHeader: true });
+        return;
+      }
+      setPdf(null);
       const text = await toDxfText(file);
       if (text !== null) load(file.name.replace(/\.dwg$/i, ".dxf"), text);
     } finally {
@@ -544,7 +583,7 @@ export function StructuralAssistantPage() {
                   { k: "st.fmt.dxf", ok: true },
                   { k: "st.fmt.dwg", ok: true },
                   { k: "st.fmt.revit", ok: false },
-                  { k: "st.fmt.pdf", ok: false },
+                  { k: "st.fmt.pdf", ok: true },
                 ].map((f) => (
                   <li key={f.k} className="flex items-start gap-2">
                     <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", f.ok ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600")} />
@@ -639,6 +678,31 @@ export function StructuralAssistantPage() {
               <Button variant="ghost" onClick={() => setStage("sheet")}>
                 {t("st.auto.change")}
               </Button>
+            </div>
+          )}
+
+          {/* a PDF has no units: the scale it was plotted at, guessed from the walls, and the engineer can change it */}
+          {pdf && (
+            <div className="mt-5 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
+              <span className="block text-sm font-semibold">{t(pdf.guessed ? "st.pdf.guessed" : "st.pdf.scale", { s: pdf.scale })}</span>
+              <span className="mb-2 block text-xs text-slate-500">{t("st.pdf.hint")}</span>
+              <span className="flex flex-wrap gap-2">
+                {[20, 25, 50, 75, 100, 125, 200].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setPdfScale(s)}
+                    className={cn(
+                      "rounded-full border px-3 py-1 text-sm",
+                      pdf.scale === s
+                        ? "border-teal-600 bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200"
+                        : "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300",
+                    )}
+                  >
+                    1:{s}
+                  </button>
+                ))}
+              </span>
             </div>
           )}
 

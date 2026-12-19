@@ -217,7 +217,8 @@ function gapScale(segments: Segment[], minGaps: number): number | null {
   return fits.length === 1 ? fits[0] : null;
 }
 
-export function parseDxf(text: string): ParsedDrawing {
+/** `trustHeader`: the file was written by the platform itself (from a PDF), its units are certain. */
+export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): ParsedDrawing {
   if (text.startsWith("AutoCAD Binary DXF")) {
     throw new DxfError("binary");
   }
@@ -407,7 +408,7 @@ export function parseDxf(text: string): ParsedDrawing {
   // Architects often leave the header wrong or stack many sheets in one file,
   // so trust what is drawn: door swings and wall thicknesses have known sizes.
   // (text heights only help when the header says nothing: they never overrule it)
-  const fromContent = inferUnitScale(segments, arcs, unitSource === "header" ? [] : texts);
+  const fromContent = opts.trustHeader && unitSource === "header" ? null : inferUnitScale(segments, arcs, unitSource === "header" ? [] : texts);
   if (fromContent !== null && (unitSource === "guessed" || fromContent !== unitScale)) {
     unitScale = fromContent;
     unitSource = "content";

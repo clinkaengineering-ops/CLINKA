@@ -1790,7 +1790,7 @@
   "st.fmt.dxf": "AutoCAD DXF — available",
   "st.fmt.dwg": "AutoCAD DWG — available (every version from R13 to the latest)",
   "st.fmt.revit": "Revit (IFC) — coming soon",
-  "st.fmt.pdf": "PDF — coming soon with AI",
+  "st.fmt.pdf": "PDF — available (plotted from AutoCAD or Revit, not scans)",
   "st.tips.title": "For a better result",
   "st.tips.1": "Upload the typical floor plan only (not the whole sheet with elevations and sections).",
   "st.tips.2": "Walls on a layer whose name contains Wall work best.",
@@ -2179,5 +2179,11 @@
   "st.tool.beamOn": "Add a beam here",
   "st.tool.beamOff": "Remove this beam",
   "st.bbs.el.footing": "Footing",
-  "st.bbs.el.tie-beam": "Tie beam"
+  "st.bbs.el.tie-beam": "Tie beam",
+  "st.pdf.guessed": "PDF file — scale worked out from the wall thickness: 1:{s}",
+  "st.pdf.scale": "PDF file — scale in use: 1:{s}",
+  "st.pdf.hint": "A PDF has no units. Check this is the scale the sheet was plotted at (usually in its title block); if not, choose the right one and the platform reads the drawing again.",
+  "st.err.pdfRead": "This PDF could not be opened. If it is password-protected, remove the protection and upload it again.",
+  "st.err.pdfScan": "This PDF is a scanned picture, not a CAD drawing, so it has no lines to measure. Upload the PDF plotted from AutoCAD or Revit, or the DWG.",
+  "st.err.pdfEmpty": "No drawing found in this PDF. Upload the PDF plotted from AutoCAD or Revit."
 }

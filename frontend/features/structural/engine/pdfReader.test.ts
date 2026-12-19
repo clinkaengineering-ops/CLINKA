@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { bezierArc, guessPdfScale, mergeArcs, pdfToDxf, type PdfPage } from "./pdfReader";
+import { parseDxf } from "./dxfParser";
+import { detectWalls } from "./walls";
+
+// the standard cubic Bézier of a quarter circle of radius r about the origin
+const K = 0.5523;
+const quarter = (r: number) => bezierArc({ x: r, y: 0 }, { x: r, y: K * r }, { x: K * r, y: r }, { x: 0, y: r });
+
+describe("PDF plans", () => {
+  it("a circular Bézier is an arc: centre, radius and the quarter it sweeps", () => {
+    const a = quarter(9)!;
+    expect(a.c.x).toBeCloseTo(0, 1);
+    expect(a.c.y).toBeCloseTo(0, 1);
+    expect(a.r).toBeCloseTo(9, 1);
+    expect(a.start).toBeCloseTo(0, 0);
+    expect(a.end).toBeCloseTo(90, 0);
+  });
+
+  it("a curve that is not circular stays a curve", () => {
+    expect(bezierArc({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 10 }, { x: 10, y: 10 })).toBeNull();
+  });
+
+  it("two 45° pieces of one door swing join into one 90° arc", () => {
+    const m = mergeArcs([
+      { c: { x: 5, y: 5 }, r: 9, start: 0, end: 45 },
+      { c: { x: 5, y: 5 }, r: 9, start: 45, end: 90 },
+      { c: { x: 50, y: 5 }, r: 9, start: 180, end: 270 },
+    ]);
+    expect(m).toHaveLength(2);
+    expect(m.find((a) => a.c.x === 5)).toMatchObject({ start: 0, end: 90 });
+  });
+
+  // a 6 × 4 m room at 1:100 on paper: walls 2 mm apart (20 cm), as lines
+  const room = (): PdfPage => {
+    const lines: PdfPage["lines"] = [];
+    const box = (x0: number, y0: number, x1: number, y1: number) => {
+      lines.push({ a: { x: x0, y: y0 }, b: { x: x1, y: y0 } }, { a: { x: x1, y: y0 }, b: { x: x1, y: y1 } }, { a: { x: x1, y: y1 }, b: { x: x0, y: y1 } }, { a: { x: x0, y: y1 }, b: { x: x0, y: y0 } });
+    };
+    box(20, 20, 80, 60); // outer face
+    box(22, 22, 78, 58); // inner face, 2 mm in
+    box(100, 20, 140, 50);
+    box(102, 22, 138, 48);
+    return { lines, arcs: [], texts: [{ at: { x: 40, y: 40 }, h: 2.5, text: "صالة" }], width: 297, height: 210, images: 0 };
+  };
+
+  it("guesses 1:100 from 2 mm walls on paper (20 cm on site)", () => {
+    expect(guessPdfScale([room()])).toBe(100);
+  });
+
+  it("writes a DXF in millimetres the platform reads back: walls 200 mm, room 6 m", () => {
+    const d = parseDxf(pdfToDxf([room()], 100), { trustHeader: true });
+    expect(d.unitScale).toBe(1);
+    const walls = detectWalls(d);
+    expect(walls.length).toBeGreaterThanOrEqual(4);
+    expect(walls.every((w) => Math.abs(w.thickness - 200) < 5)).toBe(true);
+    const xs = d.segments.flatMap((s) => [s.a.x, s.b.x]);
+    expect(Math.min(...xs)).toBeCloseTo(2000, -1);
+    expect(d.texts.some((t) => t.text === "صالة")).toBe(true);
+  });
+});

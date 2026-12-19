@@ -1,0 +1,272 @@
+// Architectural plans as PDF. A PDF plotted from AutoCAD / Revit keeps the
+// drawing as vector paths: walls are lines, door swings are Bézier curves,
+// room names are text. We read those paths page by page (pdf.js operator
+// list), turn circular Béziers back into arcs, convert paper points to
+// millimetres at the drawing's scale, and write a plain DXF so the rest of the
+// platform reads it like any CAD file. A scanned PDF (only a picture) has no
+// paths: we say so instead of guessing.
+//
+// The pdf.js library is passed in, so the same code runs in the browser and
+// in tests.
+
+export interface PdfPathOps {
+  /** pdf.js OPS codes needed here */
+  save: number; restore: number; transform: number; constructPath: number;
+  moveTo: number; lineTo: number; curveTo: number; curveTo2: number; curveTo3: number; closePath: number; rectangle: number;
+  paintFormXObjectBegin: number; paintFormXObjectEnd: number; paintImageXObject: number;
+}
+
+type M = [number, number, number, number, number, number];
+type P = { x: number; y: number };
+
+export interface PdfPage {
+  /** paper millimetres, y up */
+  lines: { a: P; b: P }[];
+  arcs: { c: P; r: number; start: number; end: number }[];
+  texts: { at: P; h: number; text: string }[];
+  width: number;
+  height: number;
+  /** the page holds a picture (a scan) */
+  images: number;
+}
+
+const PT = 25.4 / 72; // mm per point
+const mul = (m: M, n: M): M => [
+  m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1],
+  m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+  m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5],
+];
+const apply = (m: M, x: number, y: number): P => ({ x: (m[0] * x + m[2] * y + m[4]) * PT, y: (m[1] * x + m[3] * y + m[5]) * PT });
+
+/** A cubic Bézier that is (nearly) a circular arc → the arc; else null. */
+export function bezierArc(p0: P, p1: P, p2: P, p3: P): { c: P; r: number; start: number; end: number } | null {
+  const at = (t: number): P => {
+    const u = 1 - t;
+    return {
+      x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+      y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
+    };
+  };
+  const m = at(0.5);
+  // circle through p0, m, p3
+  const ax = p0.x, ay = p0.y, bx = m.x, by = m.y, cx = p3.x, cy = p3.y;
+  const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  if (Math.abs(d) < 1e-9) return null;
+  const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d;
+  const uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d;
+  const r = Math.hypot(ax - ux, ay - uy);
+  if (r < 1e-6) return null;
+  for (const t of [0.25, 0.75]) {
+    const q = at(t);
+    if (Math.abs(Math.hypot(q.x - ux, q.y - uy) - r) > 0.03 * r) return null;
+  }
+  let a0 = (Math.atan2(ay - uy, ax - ux) * 180) / Math.PI;
+  let a1 = (Math.atan2(cy - uy, cx - ux) * 180) / Math.PI;
+  const am = (Math.atan2(by - uy, bx - ux) * 180) / Math.PI;
+  // DXF arcs run counter-clockwise from start to end: pick the direction through the middle point
+  const norm = (a: number) => {
+    const v = ((a % 360) + 360) % 360;
+    return v > 359.95 ? 0 : v; // rounding drift just under a full turn is 0°
+  };
+  const ccwHas = (s: number, e: number, x: number) => norm(x - s) <= norm(e - s);
+  if (!ccwHas(a0, a1, am)) [a0, a1] = [a1, a0];
+  return { c: { x: ux, y: uy }, r, start: norm(a0), end: norm(a1) };
+}
+
+/** Geometry of one page, in paper millimetres. */
+export async function readPdfPage(
+  page: {
+    getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[] }>;
+    getTextContent(): Promise<{ items: unknown[] }>;
+    getViewport(o: { scale: number }): { width: number; height: number };
+  },
+  OPS: PdfPathOps,
+): Promise<PdfPage> {
+  const vp = page.getViewport({ scale: 1 });
+  const ops = await page.getOperatorList();
+  const lines: PdfPage["lines"] = [];
+  const arcs: PdfPage["arcs"] = [];
+  let images = 0;
+  let ctm: M = [1, 0, 0, 1, 0, 0];
+  const stack: M[] = [];
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const fn = ops.fnArray[i];
+    const args = ops.argsArray[i] as unknown[];
+    if (fn === OPS.save) stack.push(ctm);
+    else if (fn === OPS.restore) ctm = stack.pop() ?? ctm;
+    else if (fn === OPS.transform) ctm = mul(ctm, args as M);
+    else if (fn === OPS.paintFormXObjectBegin) {
+      stack.push(ctm);
+      const m = args[0] as M | null;
+      if (m && m.length === 6) ctm = mul(ctm, m);
+    } else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() ?? ctm;
+    else if (fn === OPS.paintImageXObject) images++;
+    else if (fn === OPS.constructPath) {
+      const sub = args[0] as number[];
+      const co = args[1] as number[];
+      let k = 0;
+      let cur: P | null = null, first: P | null = null;
+      let curRaw = { x: 0, y: 0 };
+      for (const op of sub) {
+        if (op === OPS.moveTo) {
+          curRaw = { x: co[k++], y: co[k++] };
+          cur = first = apply(ctm, curRaw.x, curRaw.y);
+        } else if (op === OPS.lineTo) {
+          curRaw = { x: co[k++], y: co[k++] };
+          const p = apply(ctm, curRaw.x, curRaw.y);
+          if (cur) lines.push({ a: cur, b: p });
+          cur = p;
+        } else if (op === OPS.curveTo || op === OPS.curveTo2 || op === OPS.curveTo3) {
+          // curveTo: c1 c2 p; curveTo2 (v): c2 p, c1 = current; curveTo3 (y): c1 p, c2 = p
+          let c1: { x: number; y: number }, c2: { x: number; y: number }, p: { x: number; y: number };
+          if (op === OPS.curveTo) {
+            c1 = { x: co[k++], y: co[k++] }; c2 = { x: co[k++], y: co[k++] }; p = { x: co[k++], y: co[k++] };
+          } else if (op === OPS.curveTo2) {
+            c1 = curRaw; c2 = { x: co[k++], y: co[k++] }; p = { x: co[k++], y: co[k++] };
+          } else {
+            c1 = { x: co[k++], y: co[k++] }; p = { x: co[k++], y: co[k++] }; c2 = p;
+          }
+          const P0 = cur ?? apply(ctm, curRaw.x, curRaw.y);
+          const P1 = apply(ctm, c1.x, c1.y), P2 = apply(ctm, c2.x, c2.y), P3 = apply(ctm, p.x, p.y);
+          const arc = bezierArc(P0, P1, P2, P3);
+          if (arc) arcs.push(arc);
+          else {
+            // not circular: a few straight pieces
+            let prev = P0;
+            for (let s = 1; s <= 6; s++) {
+              const t = s / 6, u = 1 - t;
+              const q = {
+                x: u * u * u * P0.x + 3 * u * u * t * P1.x + 3 * u * t * t * P2.x + t * t * t * P3.x,
+                y: u * u * u * P0.y + 3 * u * u * t * P1.y + 3 * u * t * t * P2.y + t * t * t * P3.y,
+              };
+              lines.push({ a: prev, b: q });
+              prev = q;
+            }
+          }
+          curRaw = p;
+          cur = P3;
+        } else if (op === OPS.closePath) {
+          if (cur && first && (cur.x !== first.x || cur.y !== first.y)) lines.push({ a: cur, b: first });
+          cur = first;
+        } else if (op === OPS.rectangle) {
+          const x = co[k++], y = co[k++], w = co[k++], h = co[k++];
+          const c = [apply(ctm, x, y), apply(ctm, x + w, y), apply(ctm, x + w, y + h), apply(ctm, x, y + h)];
+          for (let q = 0; q < 4; q++) lines.push({ a: c[q], b: c[(q + 1) % 4] });
+          curRaw = { x, y };
+          cur = first = c[0];
+        }
+      }
+    }
+  }
+  const tc = await page.getTextContent();
+  const texts: PdfPage["texts"] = [];
+  for (const it of tc.items as { str?: string; transform?: number[] }[]) {
+    if (!it.str?.trim() || !it.transform) continue;
+    const t = it.transform;
+    texts.push({ at: { x: t[4] * PT, y: t[5] * PT }, h: Math.hypot(t[2], t[3]) * PT, text: it.str.trim() });
+  }
+  // drop zero-length pieces
+  const kept = lines.filter((l) => Math.hypot(l.a.x - l.b.x, l.a.y - l.b.y) > 0.05);
+  return { lines: kept, arcs: mergeArcs(arcs), texts, width: vp.width * PT, height: vp.height * PT, images };
+}
+
+/**
+ * Plotters split a door swing into several Bézier pieces (two of 45°, or
+ * four of 22.5°). Pieces on the same circle that touch end to start are one arc.
+ */
+export function mergeArcs(arcs: PdfPage["arcs"]): PdfPage["arcs"] {
+  const norm = (a: number) => ((a % 360) + 360) % 360;
+  const tol = (r: number) => Math.max(0.02, r * 0.01);
+  const groups: PdfPage["arcs"][] = [];
+  for (const a of arcs) {
+    const g = groups.find((q) => Math.abs(q[0].r - a.r) < tol(a.r) && Math.hypot(q[0].c.x - a.c.x, q[0].c.y - a.c.y) < tol(a.r));
+    if (g) g.push(a);
+    else groups.push([a]);
+  }
+  const out: PdfPage["arcs"] = [];
+  for (const g of groups) {
+    const rest = [...g];
+    while (rest.length) {
+      let cur = { ...rest.shift()! };
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (let i = 0; i < rest.length; i++) {
+          const o = rest[i];
+          const span = (x: { start: number; end: number }) => norm(x.end - x.start);
+          if (Math.abs(norm(o.start - cur.end)) < 1 || Math.abs(norm(o.start - cur.end) - 360) < 1) {
+            if (span(cur) + span(o) > 359) continue; // a full circle: leave as pieces
+            cur = { ...cur, end: o.end };
+          } else if (Math.abs(norm(cur.start - o.end)) < 1 || Math.abs(norm(cur.start - o.end) - 360) < 1) {
+            if (span(cur) + span(o) > 359) continue;
+            cur = { ...cur, start: o.start };
+          } else continue;
+          rest.splice(i, 1);
+          grew = true;
+          break;
+        }
+      }
+      out.push(cur);
+    }
+  }
+  return out;
+}
+
+const SCALES = [20, 25, 50, 75, 100, 125, 150, 200, 250];
+
+/**
+ * The drawing's scale from its walls: the most common gap between close
+ * parallel lines is a wall thickness, 100–300 mm on site. Returns the usual
+ * scale that makes it so (1:100 and 1:50 preferred), or null.
+ */
+export function guessPdfScale(pages: PdfPage[]): number | null {
+  const gaps: number[] = [];
+  for (const pg of pages) {
+    for (const axis of ["h", "v"] as const) {
+      const ls = pg.lines
+        .filter((l) => (axis === "h" ? Math.abs(l.a.y - l.b.y) < 0.01 && Math.abs(l.a.x - l.b.x) > 3 : Math.abs(l.a.x - l.b.x) < 0.01 && Math.abs(l.a.y - l.b.y) > 3))
+        .map((l) => (axis === "h" ? { c: l.a.y, lo: Math.min(l.a.x, l.b.x), hi: Math.max(l.a.x, l.b.x) } : { c: l.a.x, lo: Math.min(l.a.y, l.b.y), hi: Math.max(l.a.y, l.b.y) }))
+        .sort((p, q) => p.c - q.c);
+      for (let i = 0; i < ls.length && gaps.length < 6000; i++) {
+        for (let j = i + 1; j < ls.length && j < i + 12; j++) {
+          const g = ls[j].c - ls[i].c;
+          if (g <= 0.3) continue; // double strokes
+          if (g > 8) break;
+          const ov = Math.min(ls[i].hi, ls[j].hi) - Math.max(ls[i].lo, ls[j].lo);
+          if (ov > 3 * g) {
+            gaps.push(g);
+            break;
+          }
+        }
+      }
+    }
+  }
+  if (gaps.length < 8) return null;
+  // the commonest gap (0.1 mm bins), not the median: hatching and furniture add noise
+  const bins = new Map<number, number>();
+  for (const g of gaps) bins.set(Math.round(g * 10), (bins.get(Math.round(g * 10)) ?? 0) + 1);
+  const top = [...bins].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([b]) => b / 10);
+  for (const g of top) {
+    const fits = SCALES.filter((s) => g * s >= 100 && g * s <= 300);
+    if (fits.includes(100)) return 100;
+    if (fits.includes(50)) return 50;
+    if (fits.length) return fits[0];
+  }
+  return null;
+}
+
+/** Pages → a DXF in millimetres at `scale` (pages side by side, 20 % apart). */
+export function pdfToDxf(pages: PdfPage[], scale: number): string {
+  const out: string[] = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"];
+  const n = (v: number) => (Math.round(v * 1000) / 1000).toString();
+  const ascii = (s: string) => s.replace(/[^\x20-\x7E]/g, (ch) => `\\U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`);
+  let dx = 0;
+  for (const pg of pages) {
+    const X = (x: number) => (x + dx) * scale, Y = (y: number) => y * scale;
+    for (const l of pg.lines) out.push("0", "LINE", "8", "PDF", "10", n(X(l.a.x)), "20", n(Y(l.a.y)), "11", n(X(l.b.x)), "21", n(Y(l.b.y)));
+    for (const a of pg.arcs) out.push("0", "ARC", "8", "PDF", "10", n(X(a.c.x)), "20", n(Y(a.c.y)), "40", n(a.r * scale), "50", n(a.start), "51", n(a.end));
+    for (const t of pg.texts) out.push("0", "TEXT", "8", "PDF-TEXT", "10", n(X(t.at.x)), "20", n(Y(t.at.y)), "40", n(t.h * scale), "1", ascii(t.text));
+    dx += pg.width * 1.2;
+  }
+  out.push("0", "ENDSEC", "0", "EOF");
+  return out.join("\n");
+}
