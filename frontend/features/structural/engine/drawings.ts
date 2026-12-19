@@ -30,6 +30,44 @@ export interface DrawingSheet {
   /** 1:scale of the plan on this sheet (details note their own scale) */
   scale: number;
   items: Item[];
+  /** outlines of the concrete in the details (not drawn): the bars must lie inside */
+  concrete?: Pt[][];
+}
+
+/** Bars (STEEL lines sampled along their length, and dots) that lie outside every concrete outline of a sheet. */
+export function barsOutsideConcrete(sheet: DrawingSheet, tol = 0.35): { at: Pt; what: string }[] {
+  const polys = sheet.concrete ?? [];
+  const inside = (p: Pt) =>
+    polys.some((poly) => {
+      // inside, or within tol of an edge (bars drawn on a cover line close to the face)
+      let c = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j];
+        if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+        const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1)));
+        if (Math.hypot(p.x - (a.x + t * (b.x - a.x)), p.y - (a.y + t * (b.y - a.y))) <= tol) return true;
+      }
+      return c;
+    });
+  const out: { at: Pt; what: string }[] = [];
+  for (const it of sheet.items) {
+    if (it.layer !== "STEEL") continue;
+    if (it.k === "circle") {
+      if (!inside(it.c)) out.push({ at: it.c, what: "dot" });
+    } else if (it.k === "line") {
+      const n = Math.max(2, Math.ceil(Math.hypot(it.b.x - it.a.x, it.b.y - it.a.y) / 1.5));
+      for (let s = 0; s <= n; s++) {
+        const p = { x: it.a.x + ((it.b.x - it.a.x) * s) / n, y: it.a.y + ((it.b.y - it.a.y) * s) / n };
+        if (!inside(p)) {
+          out.push({ at: p, what: "bar" });
+          break;
+        }
+      }
+    } else if (it.k === "rect") {
+      for (const p of [{ x: it.x, y: it.y }, { x: it.x + it.w, y: it.y + it.h }]) if (!inside(p)) out.push({ at: p, what: "tie" });
+    }
+  }
+  return out;
 }
 
 export interface SheetMeta {
@@ -91,6 +129,15 @@ export function arLabel(s: string): string {
 
 class Pen {
   items: Item[] = [];
+  /**
+   * The concrete of every detail, as closed outlines (not drawn): every bar
+   * drawn on the STEEL layer must lie inside one of them (checked by the tests).
+   */
+  concrete: Pt[][] = [];
+  solid(poly: Pt[]) { this.concrete.push(poly); }
+  solidRect(x: number, y: number, w: number, h: number) {
+    this.concrete.push([{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]);
+  }
   line(a: Pt, b: Pt, layer: Layer, dash = false) { this.items.push({ k: "line", a, b, layer, dash }); }
   rect(x: number, y: number, w: number, h: number, layer: Layer, o: { fill?: boolean; dash?: boolean } = {}) {
     this.items.push({ k: "rect", x, y, w, h, layer, ...o });
@@ -380,7 +427,7 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
   pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
   pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });
-  return { no: "S-01", title, scale: m.scale, items: pen.items };
+  return { no: "S-01", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
 function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], footings: FootingDesign[], raft: RaftDesign | null, warnings: string[], inputs: DesignInputs, ties: TieBeamDesign[] = []): DrawingSheet {
@@ -476,7 +523,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   }
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
   notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + W }));
-  return { no: "S-02", title, scale: m.scale, items: pen.items };
+  return { no: "S-02", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
 function slabSheet(
@@ -585,7 +632,7 @@ function slabSheet(
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 8 }, 5, `${title.en}  1:${m.scale} — ${sysNote.en}`, `${title.ar}  1:${m.scale} — ${sysNote.ar}`, "TEXT", { bold: true });
   pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams with their length L (m)", "الأزرق: حديد سفلي — البرتقالي: حديد علوي فوق الكمرات بطوله ط (م)", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   if (o.extraNote) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 5.5 }, 2.4, o.extraNote.en, o.extraNote.ar, "TEXT", { align: "l", arRight: AREA.x1 - 2 });
-  return { no, title, scale: m.scale, items: pen.items };
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
 /** The roof slab: same plan as the typical floor, with the roof's own design. */
@@ -658,6 +705,7 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
       const w = bb * k, h = tt * k; // drawn with the long side vertical
       const cx = x0 + labelW + (j + 0.5) * cw, cy = rowTop - ch / 2 + 3;
       pen.rect(cx - w / 2, cy - h / 2, w, h, "COLUMN");
+      pen.solidRect(cx - w / 2, cy - h / 2, w, h);
       const c = 30 * k; // cover to the bar centre ≈ 25 + tie
       pen.rect(cx - w / 2 + c * 0.7, cy - h / 2 + c * 0.7, w - 1.4 * c, h - 1.4 * c, "STEEL");
       const { along, across } = columnBarLayout(l.bars.count, bb, tt);
@@ -688,10 +736,13 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
   const ex = AREA.x0 + elevW / 2, eb = AREA.y0 + 30, storey = (AREA.y1 - AREA.y0 - 70) / 2;
   const cwid = 14;
   pen.rect(ex - 30, eb - 12, 60, 12, "FOOTING"); // footing
+  pen.solidRect(ex - 30, eb - 12, 60, 12);
   for (let s = 0; s < 2; s++) {
     const y0 = eb + s * storey;
     pen.rect(ex - cwid / 2, y0, cwid, storey - 8, "COLUMN");
     pen.rect(ex - 40, y0 + storey - 8, 80, 8, "BEAM"); // slab + beam band
+    pen.solidRect(ex - cwid / 2, y0, cwid, storey - 8);
+    pen.solidRect(ex - 40, y0 + storey - 8, 80, 8);
     // lap zone just above the slab / footing
     const lapH = Math.min(storey * 0.3, (lapDiameters(inputs) * 16) / 25);
     for (const side of [-1, 1]) {
@@ -718,7 +769,7 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
   ];
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 16 - i * 5 }, 2.2, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x0 + elevW + 4 }));
   pen.line({ x: AREA.x0 + elevW + 6, y: AREA.y0 }, { x: AREA.x0 + elevW + 6, y: AREA.y1 }, "TABLE");
-  return { no, title, scale: sc, items: pen.items };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
 /**
@@ -753,6 +804,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     const px = cx0 + cw / 2, py = cyTop - 14 - (B + 2 * pc) / 2;
     pen.rect(px - L / 2 - pc, py - B / 2 - pc, L + 2 * pc, B + 2 * pc, "PC", { dash: true });
     pen.rect(px - L / 2, py - B / 2, L, B, "FOOTING");
+    pen.solidRect(px - L / 2, py - B / 2, L, B);
     pen.rect(px - cL / 2, py - cB / 2, cL, cB, "COLUMN", { fill: true });
     const c = 50 * k;
     for (let i = 1; i <= 5; i++) {
@@ -768,8 +820,10 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     const sx = cx0 + cw / 2, sy = py - B / 2 - pc - 22 - pcT - h - 25; // bottom of plain concrete, under the plan
     pen.rect(sx - L / 2 - pc, sy, L + 2 * pc, pcT, "PC");
     pen.rect(sx - L / 2, sy + pcT, L, h, "FOOTING");
+    pen.solidRect(sx - L / 2, sy + pcT, L, h);
     const stub = 25;
     pen.rect(sx - cL / 2, sy + pcT + h, cL, stub, "COLUMN");
+    pen.solidRect(sx - cL / 2, sy + pcT + h, cL, stub);
     pen.line({ x: sx - cL / 2, y: sy + pcT + h + stub }, { x: sx - cL / 2 + 3, y: sy + pcT + h + stub + 2 }, "COLUMN");
     // bottom mesh: bars along L as a line, bars along B as dots
     const yb = sy + pcT + c;
@@ -806,6 +860,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     const bw = t0.b * ks, bh = t0.h * ks;
     const sx = x + tieW / 2 - bw / 2, sy = y - 20 - bh;
     pen.rect(sx, sy, bw, bh, "BEAM");
+    pen.solidRect(sx, sy, bw, bh);
     pen.rect(sx + 1.5, sy + 1.5, bw - 3, bh - 3, "STEEL");
     const dots = (n: number, yy: number) => {
       for (let i = 0; i < n; i++) pen.circle({ x: sx + 2.5 + (i * (bw - 5)) / Math.max(1, n - 1), y: yy }, 0.6, "STEEL", true);
@@ -823,7 +878,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
   }
   if (footings.length && new Set(footings.map((f) => f.type)).size > 6) pen.text({ x: AREA.x0 + tieW + 12, y: AREA.y0 + 2 }, 2.4, "Details for the first 6 footing types; the others follow the schedule on the foundation plan.", "التفاصيل لأول 6 أنواع قواعد، والباقي حسب الجدول في لوحة الأساسات.", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   void inputs;
-  return { no, title, scale: sc, items: pen.items };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
 /**
@@ -890,29 +945,60 @@ function stairSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingS
     pen.rect(x0 + run + landing, top - beamH, beam, beamH, "BEAM");
     pen.line({ x: x0 - beam - 15, y: y0 }, { x: x0, y: y0 }, "COLUMN");
     pen.text({ x: x0 - beam - 8, y: y0 + 1.5 }, 2.4, "floor", "الدور", "TEXT");
-    // bars: bottom along the flight up to the landing top (crossing at the knee),
-    // bottom of the landing down into the flight; top bars at both ends (L/4)
+    // the concrete: the two beams, and the flight with its steps and the landing as one outline
+    const xR = x0 + run + landing + beam; // far face of the landing beam
+    pen.solidRect(x0 - beam, y0 - beamH, beam, beamH);
+    pen.solidRect(x0 + run + landing, top - beamH, beam, beamH);
+    {
+      const poly: Pt[] = [{ x: x0, y: soffitAt(x0) }, { x: x0, y: y0 }];
+      let qx = x0, qy = y0;
+      for (let i = 0; i <= treads; i++) {
+        qy += s.riser * k;
+        poly.push({ x: qx, y: qy });
+        if (i < treads) {
+          qx += s.going * k;
+          poly.push({ x: qx, y: qy });
+        }
+      }
+      poly.push({ x: x0 + run + landing, y: top }, { x: x0 + run + landing, y: top - t }, { x: knee, y: top - t });
+      pen.solid(poly);
+    }
+    // bars (25 mm cover to the bar centre line)
     const c = 25 * k;
-    const sb = (x: number) => soffitAt(x) + c;
-    const kneeBar = knee;
+    const sb = (x: number) => soffitAt(x) + c; // bottom bars, along the soffit
+    const wt = (x: number) => y0 + (x - x0) * slope - c; // top bars, just under the step corners
     const ld = 40 * 12 * k; // development length past the knee (40 Φ)
-    pen.line({ x: x0 - beam + c, y: y0 - beamH + c }, { x: x0 - beam + c, y: sb(x0) - 0.5 }, "STEEL");
-    // flight bottom bar: straight up the soffit until the landing's top cover, then along the landing top
-    const xa = x0 + (top - c + tv - c - y0) / slope; // where sb(x) reaches top − c
-    pen.line({ x: x0 - beam + c, y: sb(x0) - 0.5 }, { x: xa, y: top - c }, "STEEL");
-    pen.line({ x: xa, y: top - c }, { x: xa + ld, y: top - c }, "STEEL");
-    // landing bottom bar: along the landing soffit to the knee, then up the flight near its top face
-    pen.line({ x: kneeBar, y: top - t + c }, { x: x0 + run + landing + beam - c, y: top - t + c }, "STEEL");
-    const wt = (x: number) => y0 + (x - x0) * slope - c; // just under the step corners
-    const xb = Math.max(x0, kneeBar - ld * cosT);
-    pen.line({ x: kneeBar, y: top - t + c }, { x: xb, y: Math.min(top - t + c, wt(xb)) }, "STEEL");
-    pen.line({ x: x0 + run + landing + beam - c, y: top - t + c }, { x: x0 + run + landing + beam - c, y: top - beamH + c }, "STEEL");
+    // flight bottom bar: from a leg in the floor beam, along the soffit, through the
+    // knee into the landing up to its top cover, then along the landing top
+    const xLeg = x0 - beam + c;
+    // it ends a little under the landing's top bars (and their distribution bars), not on them
+    const yAnchor = top - 2.2 * c;
+    const xa = x0 + (yAnchor + tv - c - y0) / slope; // where sb(x) reaches that level
+    pen.line({ x: xLeg, y: y0 - beamH + c }, { x: xLeg, y: sb(xLeg) }, "STEEL");
+    pen.line({ x: xLeg, y: sb(xLeg) }, { x: xa, y: yAnchor }, "STEEL");
+    pen.line({ x: xa, y: yAnchor }, { x: Math.min(xa + ld, xR - 2.2 * c), y: yAnchor }, "STEEL");
+    // landing bottom bar: from a leg in the landing beam along the landing soffit,
+    // through the knee and up into the flight near its top face (the bars cross)
+    pen.line({ x: xR - c, y: top - beamH + c }, { x: xR - c, y: top - t + c }, "STEEL");
+    pen.line({ x: xR - c, y: top - t + c }, { x: knee, y: top - t + c }, "STEEL");
+    const xb = Math.max(x0, knee - ld * cosT);
+    pen.line({ x: knee, y: top - t + c }, { x: xb, y: Math.min(top - t + c, wt(xb)) }, "STEEL");
+    // top bars over both supports, a quarter of the span in, each with a leg down into its beam
     const span = run + landing;
     const tl = span / 4;
-    pen.line({ x: x0 - beam + c, y: y0 - c - 0.5 }, { x: x0 + tl, y: y0 + tl * slope - c - 0.5 }, "STEEL");
-    pen.line({ x: x0 + run + landing + beam - c, y: top - c }, { x: x0 + run + landing - tl, y: top - c }, "STEEL");
-    for (let x = x0 + 4; x < kneeBar - 2; x += 6) pen.circle({ x, y: sb(x) + 0.9 }, 0.45, "STEEL", true);
+    const xT1 = x0 - beam + 2.2 * c; // the leg in the floor beam, clear of the bottom bar's
+    pen.line({ x: xT1, y: y0 - beamH * 0.6 }, { x: xT1, y: y0 - c }, "STEEL");
+    pen.line({ x: xT1, y: y0 - c }, { x: x0, y: y0 - c }, "STEEL");
+    pen.line({ x: x0, y: y0 - c }, { x: x0 + tl, y: wt(x0 + tl) }, "STEEL");
+    const xT2 = xR - 2.2 * c;
+    const endT2 = Math.max(x0 + run + c, x0 + run + landing - tl); // stays in the landing
+    pen.line({ x: xT2, y: top - beamH * 0.6 }, { x: xT2, y: top - c }, "STEEL");
+    pen.line({ x: xT2, y: top - c }, { x: endT2, y: top - c }, "STEEL");
+    // distribution bars (فرش): on the inner side of every layer of main bars
+    for (let x = x0 + 4; x < knee - 2; x += 6) pen.circle({ x, y: sb(x) + 0.9 }, 0.45, "STEEL", true);
     for (let x = x0 + run + 3; x < x0 + run + landing - 2; x += 6) pen.circle({ x, y: top - t + c + 0.9 }, 0.45, "STEEL", true);
+    for (let x = x0 + 3; x < x0 + tl - 1; x += 6) pen.circle({ x, y: wt(x) - 0.9 }, 0.45, "STEEL", true);
+    for (let x = endT2 + 2; x < x0 + run + landing - 1; x += 6) pen.circle({ x, y: top - c - 0.9 }, 0.45, "STEEL", true);
     // labels
     const mid = x0 + run * 0.45;
     pen.line({ x: mid, y: sb(mid) }, { x: mid + 8, y: sb(mid) - 14 }, "TEXT");
@@ -946,7 +1032,7 @@ function stairSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingS
   if (types.length > 2) notes.push(v("Sections drawn for the first two types; the others follow the schedule.", "القطاعات لأول نوعين، والباقي حسب الجدول."));
   if (types.some((s) => !s.ok)) notes.unshift(v("Types marked ! need a thicker waist slab.", "الأنواع اللي عليها ! محتاجة سمك أكبر."));
   notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + tableW }));
-  return { no, title, scale: sc, items: pen.items };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
 /** Basement retaining wall: a typical vertical section with its bars, and the table. */
@@ -962,10 +1048,13 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
   const x0 = AREA.x0 + (AREA.x1 - AREA.x0) * 0.62, yb = AREA.y0 + 60;
   // raft under the wall
   pen.rect(x0 - 3 * toe, yb - raftT, 4 * toe + t, raftT, "COLUMN");
+  pen.solidRect(x0 - 3 * toe, yb - raftT, 4 * toe + t, raftT);
   // wall
   pen.rect(x0, yb, t, H, "COLUMN");
+  pen.solidRect(x0, yb, t, H);
   // ground-floor slab on top
   pen.rect(x0 - 3 * toe, yb + H, 3 * toe + t, topSlab, "COLUMN");
+  pen.solidRect(x0 - 3 * toe, yb + H, 3 * toe + t, topSlab);
   // soil: short hatched lines on the earth side
   for (let y = yb; y < yb + H - 2; y += 4) pen.line({ x: x0 + t + 1, y }, { x: x0 + t + 5, y: y + 3 }, "PC");
   pen.line({ x: x0 + t, y: yb + H }, { x: x0 + t + 30, y: yb + H }, "PC");
@@ -1034,7 +1123,7 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
   if (u?.needsAnchors) notes.unshift(v("NOT SAFE AGAINST FLOATING: tension piles or ground anchors required (geotechnical design).", "غير آمن ضد الطفو: محتاج خوازيق شد أو أنكور (تصميم جيوتقني)."));
   else if (u && !u.ok) notes.unshift(v("Weight below 1.1 × water uplift: thicken the floor or add tension piles.", "الوزن أقل من 1.1 × ضغط المية: زوّد سمك الأرضية أو اعمل خوازيق شد."));
   notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + panelW, bold: (!w.ok || (!!u && !u.ok)) && i === 0 }));
-  return { no, title, scale: sc, items: pen.items };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
 /**
@@ -1118,7 +1207,9 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     for (let i = 0; i <= spans; i++) {
       const sx = bx0 + i * (span + sup);
       pen.rect(sx, by - 8, sup, h + 16, "COLUMN", { fill: true });
+      pen.solidRect(sx, by - 8, sup, h + 16);
     }
+    pen.solidRect(bx0, by, bx1 - bx0, h);
     pen.line({ x: bx0, y: by }, { x: bx1, y: by }, "BEAM");
     pen.line({ x: bx0, y: by + h }, { x: bx1, y: by + h }, "BEAM");
     // bottom bars per span, anchored into the supports
@@ -1189,8 +1280,10 @@ function ribDetail(pen: Pen, design: DesignResult, x: number, top: number, w: nu
     pen.line({ x: bx, y: y0 }, { x: bx + bw, y: y0 + hb }, "PC");
     pen.line({ x: bx, y: y0 + hb }, { x: bx + bw, y: y0 }, "PC");
   }
+  pen.solidRect(x0 - 4, y0 + hb, totalW + 8, t - hb); // the topping
   for (let i = 0; i <= n; i++) {
     const rx = x0 + i * (bw + rw);
+    pen.solidRect(rx, y0, rw, hb); // the rib between two blocks
     pen.line({ x: rx, y: y0 }, { x: rx + rw, y: y0 }, "BEAM");
     pen.circle({ x: rx + rw / 2, y: y0 + 2.5 }, 0.8, "STEEL", true); // straight bar
     pen.circle({ x: rx + rw / 2, y: y0 + 4.5 }, 0.8, "STEEL", true); // bent bar
@@ -1266,6 +1359,9 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     pen.rect(ex, ey - hh - 8, sw, hh + 16, "COLUMN", { fill: true });
     pen.rect(ex + sw + len, ey - hh - 8, sw, hh + 16, "COLUMN", { fill: true });
     pen.rect(ex + sw, ey - hh, len, hh, "BEAM");
+    pen.solidRect(ex, ey - hh - 8, sw, hh + 16);
+    pen.solidRect(ex + sw + len, ey - hh - 8, sw, hh + 16);
+    pen.solidRect(ex + sw, ey - hh, len, hh);
     const cov = 40 / ds;
     const yb = ey - hh + cov, yt = ey - cov;
     const xa = ex + sw * 0.35, xz = ex + sw * 1.65 + len; // bar ends inside the supports
@@ -1314,6 +1410,8 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
       const slabT = Math.min(design.slabThickness, b.h) / cs;
       pen.rect(sx - 10, sy - slabT, bw + 20, slabT, "BEAM");
       pen.rect(sx, sy - bh, bw, bh, "BEAM");
+      pen.solidRect(sx - 10, sy - slabT, bw + 20, slabT);
+      pen.solidRect(sx, sy - bh, bw, bh);
       const c2 = 30 / cs;
       pen.rect(sx + c2, sy - bh + c2, bw - 2 * c2, bh - 2 * c2, "STEEL");
       const dot = (cnt: number, yy: number, dia: number) => {
@@ -1336,7 +1434,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     section(AREA.x1 - 2 * secW + (secW - bw) / 2, "A");
     section(AREA.x1 - secW + (secW - bw) / 2, "B");
   });
-  return { no, title, scale: 25, items: pen.items };
+  return { no, title, scale: 25, items: pen.items, concrete: pen.concrete };
 }
 
 function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string): DrawingSheet {
@@ -1402,7 +1500,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y1 - 10 }, 7, title.en, title.ar, "TEXT", { bold: true });
   const gap = Math.min(12, (AREA.y1 - AREA.y0 - 40) / Math.max(1, notes.length));
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 20, y: AREA.y1 - 30 - i * gap }, 4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x1 - 20 }));
-  return { no, title, scale: 1, items: pen.items };
+  return { no, title, scale: 1, items: pen.items, concrete: pen.concrete };
 }
 
 const ZONE_AR = (z: string | number) => String(z).replace("A", " أ").replace("B", " ب");
@@ -1464,7 +1562,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     notes.unshift(w("NOT FOR CONSTRUCTION: this building needs a full dynamic analysis (ETABS / SAP) — see reasons in the review notes.", "غير صالح للتنفيذ: المبنى ده محتاج تحليل ديناميكي كامل (ETABS / SAP) — شوف الأسباب في ملاحظات المراجعة."));
   }
   notes.forEach((n, i) => pen.text({ x, y: y - 2 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + panelW, bold: i === 0 && L.needsDynamic }));
-  return { no, title, scale: m.scale, items: pen.items };
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
 /**
