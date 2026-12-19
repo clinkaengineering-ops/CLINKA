@@ -13,7 +13,7 @@
 // line by line against the printed code.
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 
-import { CONCRETE_UNIT, WIND_FACTOR, fyd, shearQcu, shearQmax, stressBlock } from "./codes/ecp203";
+import { CONCRETE_UNIT, WIND_FACTOR, fyd, shearQcuCracked, shearQmax, stressBlock } from "./codes/ecp203";
 import { ECP201, designSpectrum, windExposure, type SeismicZone, type SoilClass } from "./codes/ecp201";
 import { CRACKED, DRIFT_SHAPE, FRAME_MIN_SHARE, FRAME_RESTRAINT } from "./codes/assumptions";
 
@@ -137,7 +137,7 @@ const barArea = (d: number) => (Math.PI * d * d) / 4;
 /** Web steel for wall shear (ECP 203): qu = Vu/(0.8·L·t) against qcu and qu,max. */
 function wallWeb(vu: number, L: number, t: number, fcu: number, fy: number) {
   const qu = (vu * 1000) / (0.8 * L * t); // N/mm²
-  const qcu = shearQcu(fcu);
+  const qcu = shearQcuCracked(fcu); // concrete's share when there is web steel
   const qmax = shearQmax(fcu);
   const minRatio = 0.0025;
   const need = Math.max(minRatio * t * 1000, qu > qcu ? ((qu - qcu) * t * 1000) / fyd(fy) : 0); // mm² per metre, both faces

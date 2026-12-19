@@ -26,7 +26,7 @@ import { validateDesign } from "./validation";
 
 import {
   CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR, SEISMIC_AXIAL,
-  cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcu, shearQmax, stressBlock,
+  cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcuCracked, shearQmax, stressBlock,
 } from "./codes/ecp203";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
@@ -259,7 +259,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const asNeg = flexureSteel(mNeg, b, d, inputs.fcu, inputs.fy);
       const vu = f ? f.vu * s : (wu * L) / 2 * (bm.contStart || bm.contEnd ? 1.15 : 1);
       const qu = (vu * 1000) / (b * d);
-      const qcu = shearQcu(inputs.fcu);
+      const qcuShare = shearQcuCracked(inputs.fcu); // concrete's share with stirrups
       const quMax = shearQmax(inputs.fcu);
       if (asPos === null || asNeg === null || qu > quMax) continue; // deepen
 
@@ -268,8 +268,8 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const bottom = beamBars(pick(asPos), b);
       const top = beamBars(mNeg > 0 ? pick(asNeg) : area(12) * 2, b);
 
-      // Stirrups: 2 legs; ECP shear with qcu/2 taken by concrete.
-      const qsu = Math.max(0, qu - qcu / 2);
+      // Stirrups: 2 legs; the concrete takes 0.12 √(fcu/γc), the stirrups the rest.
+      const qsu = Math.max(0, qu - qcuShare);
       let stirrups = "5Φ8/m'";
       if (qsu > 0) {
         for (const dia of [8, 10, 12]) {

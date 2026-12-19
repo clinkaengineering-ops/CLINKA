@@ -2,7 +2,7 @@
 // pressure, depth from punching shear, bottom mesh from bending.
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
-import { punchingQcupFooting } from "./codes/ecp203";
+import { punchingQcupFooting, shearQcu } from "./codes/ecp203";
 
 export interface FootingDesign {
   id: string; // column id it carries
@@ -113,7 +113,8 @@ export function designFootings(
     const B = Math.max(1000, up((b0 + 2 * e) * 1000, 50));
     const qu = (cd.pu / ((L / 1000) * (B / 1000))); // kN/m²
 
-    // punching shear at d/2 from the column faces
+    // punching shear at d/2 from the column faces, and one-way (wide beam)
+    // shear at d from the faces in both directions — concrete only, no stirrups
     let h = 500;
     for (; h <= 2000; h += 50) {
       const d = h - 70;
@@ -121,7 +122,10 @@ export function designFootings(
       const Qp = cd.pu - qu * pa * pb;
       const qp = (Qp * 1000) / (2 * (pa + pb) * 1000 * d);
       const lim = punchingQcupFooting(inputs.fcu, cd.b, cd.t);
-      if (qp <= lim) break;
+      const reachL = Math.max(0, (L - cd.t) / 2 - d) / 1000, reachB = Math.max(0, (B - cd.b) / 2 - d) / 1000; // m
+      const qL = (qu * reachL * (B / 1000) * 1000) / (B * d), qB = (qu * reachB * (L / 1000) * 1000) / (L * d); // N/mm²
+      const oneWay = shearQcu(inputs.fcu);
+      if (qp <= lim && qL <= oneWay && qB <= oneWay) break;
     }
     const d = h - 70;
     // bending at the column faces, per metre

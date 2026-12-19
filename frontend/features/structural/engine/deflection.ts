@@ -34,6 +34,9 @@ export interface DeflectionResult {
   total: number;
   /** allowed, mm */
   allowed: number;
+  /** immediate deflection from the live load, mm, and its limit L/360 */
+  live: number;
+  liveAllowed: number;
   ok: boolean;
   /** effective / gross inertia at mid-span (how cracked the beam is) */
   ieRatio: number;
@@ -70,5 +73,10 @@ export function beamDeflection(p: DeflectionInput): DeflectionResult {
   const sustained = deflect(ws, p.m1 * k, p.m2 * k);
   const total = all.delta + DEFLECTION.creep * sustained.delta;
   const allowed = p.L / DEFLECTION.limit;
-  return { total, allowed, ok: total <= allowed + 1e-9, ieRatio: all.ie };
+  // immediate deflection from the live load alone (walls and partitions): ≤ L/360
+  const kd = wAll > 0 ? p.wd / wAll : 0;
+  const live = Math.max(0, all.delta - deflect(p.wd, p.m1 * kd, p.m2 * kd).delta);
+  const liveAllowed = p.L / DEFLECTION.liveLimit;
+  const ok = total <= allowed + 1e-9 && live <= liveAllowed + 1e-9;
+  return { total, allowed, live, liveAllowed, ok, ieRatio: all.ie };
 }

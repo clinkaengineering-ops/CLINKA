@@ -32,18 +32,27 @@ export const ECP203_RULES = {
   windCombo: rule("loads.wind", "Load combination with wind", "تجميعة الأحمال مع الرياح", "U = 0.8 (1.4 D + 1.6 L + 1.6 W) → wind × 1.28"),
   stressBlock: rule("flexure.stressBlock", "Rectangular stress block", "مستطيل الإجهادات المكافئ", "0.67 fcu / γc over a = 0.8 c"),
   cMax: rule("flexure.cMax", "Maximum neutral axis depth (ductility)", "أقصى عمق لمحور التعادل", "c ≤ (2/3)·600/(600 + fy/γs)·d"),
-  shearQcu: rule("shear.qcu", "Concrete shear strength of beams", "مقاومة الخرسانة للقص في الكمرات", "qcu = 0.24 √(fcu/γc)"),
+  shearQcu: rule(
+    "shear.qcu",
+    "Concrete shear strength: without shear steel / its share with stirrups",
+    "مقاومة الخرسانة للقص: من غير حديد قص / نصيبها مع الكانات",
+    "qcu = 0.16 √(fcu/γc) (no shear steel) ; 0.12 √(fcu/γc) (concrete share, stirrups take qu − 0.12 √(fcu/γc))",
+    {
+      en: "Cross-checked (secondary source citing ECP 203-2020 Eq. 4-29 / 4-30): 0.16 uncracked, 0.12 cracked. The platform used 0.24 for ribs and walls before — 0.24 is not a concrete shear strength in that edition; corrected.",
+      ar: "متطابق مع مصدر ثانوي بيستشهد بـ ECP 203-2020 معادلة 4-29 و4-30: 0.16 من غير تشرخ و0.12 مع الكانات. المنصة كانت بتستخدم 0.24 في الأعصاب والحوائط، واتصلحت.",
+    },
+  ),
   shearQmax: rule(
     "shear.qmax",
     "Maximum ultimate shear stress",
     "أقصى إجهاد قص أقصى",
     "qu,max = 0.7 √(fcu/γc) ≤ 4 N/mm²",
     {
-      en: "The engine used 4.4 N/mm² for beams and 4.0 for walls before the library; unified to 4.0 (the lower) until checked on the printed code.",
-      ar: "كان مكتوب 4.4 في الكمرات و4.0 في الحوائط؛ اتوحّد على 4.0 (الأقل) لحد المراجعة على الكود المطبوع.",
+      en: "A secondary source citing ECP 203-2020 Eq. 4-27 gives the cap as 4.4 N/mm²; the platform keeps 4.0 (on the safe side) until checked on the printed code.",
+      ar: "مصدر ثانوي بيستشهد بـ ECP 203-2020 معادلة 4-27 بيقول الحد 4.4؛ المنصة سايبة 4.0 (في الجانب الآمن) لحد المراجعة على الكود المطبوع.",
     },
   ),
-  ribShear: rule("shear.ribs", "Concrete shear strength of ribs (ribbed slabs)", "مقاومة الخرسانة للقص في الأعصاب", "qcu,rib = 1.1 × 0.24 √(fcu/γc)"),
+  ribShear: rule("shear.ribs", "Concrete shear strength of ribs (ribbed slabs, no stirrups)", "مقاومة الخرسانة للقص في الأعصاب (من غير كانات)", "qcu,rib = 1.1 × 0.16 √(fcu/γc)"),
   punching: rule(
     "punching.qcup",
     "Punching shear strength",
@@ -82,10 +91,10 @@ export const ECP203_RULES = {
     "serviceability.deflection",
     "Beam deflection under service loads",
     "ترخيم الكمرات تحت أحمال التشغيل",
-    "Ie = Icr + (Ig − Icr)(Mcr/Ma)³, Mcr = 0.6√fcu·Ig/yt ; δ = 5wL⁴/384EIe − (M1+M2)L²/16EIe ; total = δ(D+L) + 2·δ(D+0.25L) ≤ L/250",
+    "Ie = Icr + (Ig − Icr)(Mcr/Ma)³, Mcr = 0.6√fcu·Ig/yt ; δ = 5wL⁴/384EIe − (M1+M2)L²/16EIe ; total = δ(D+L) + 2·δ(D+0.25L) ≤ L/250 ; live δ ≤ L/360",
     {
-      en: "Effective inertia (Branson) and a creep factor of 2; the code's own long-term factor and limits to be checked on the printed code.",
-      ar: "العزم الفعّال (برانسون) ومعامل زحف 2؛ معامل المدى الطويل والحدود تتراجع على الكود المطبوع.",
+      en: "Published sources on ECP 203 give total long-term ≤ L/250 and live-load ≤ L/360 (both used). The code's creep coefficient α (on the dead-load deflection) was not found in public sources: the platform's ×2 on D + 0.25 L is to be checked on the printed code.",
+      ar: "المصادر المنشورة عن ECP 203 بتقول: الكلي على المدى الطويل ≤ البحر/250، والحي ≤ البحر/360 (الاتنين مستخدمين). معامل الزحف α في الكود ملقتهوش في مصادر عامة، والمنصة بتستخدم ×2 على الميت + ربع الحي لحد المراجعة على الكود المطبوع.",
     },
   ),
   spanDepth: rule("serviceability.spanDepth", "Span / depth of beams without a deflection calculation", "نسبة البحر للعمق للكمرات من غير حساب ترخيم", "L/h ≤ 16 (simple), 18.5 (one end continuous), 21 (both)"),
@@ -123,8 +132,10 @@ export const WIND_FACTOR = 0.8 * 1.6;
 /** Seismic combinations as fractions of the gravity Pu (approximation, see rule note). */
 export const SEISMIC_AXIAL = { high: 0.75, low: 0.55 } as const;
 /** Concrete shear strength of beams, N/mm². */
-export const shearQcu = (fcu: number) => 0.24 * Math.sqrt(fcu / GAMMA_C);
-/** Concrete shear strength of hourdi ribs, N/mm² (10 % above beams). */
+export const shearQcu = (fcu: number) => 0.16 * Math.sqrt(fcu / GAMMA_C);
+/** Concrete's share of the shear when there is shear steel (stirrups / wall web steel), N/mm². */
+export const shearQcuCracked = (fcu: number) => 0.12 * Math.sqrt(fcu / GAMMA_C);
+/** Concrete shear strength of hourdi ribs (no stirrups), N/mm² (10 % above slabs). */
 export const ribShearQcu = (fcu: number) => 1.1 * shearQcu(fcu);
 /** Maximum ultimate shear stress, N/mm². */
 export const shearQmax = (fcu: number) => Math.min(0.7 * Math.sqrt(fcu / GAMMA_C), 4);
@@ -159,7 +170,7 @@ export const slenderMoment = (pu: number, lambda: number, side: number) =>
 /** Approximate frame coefficients for the gravity moment a floor puts on a column. */
 export const GRAVITY_MOMENT = { exterior: 1 / 16, exteriorFlat: 0.3 / 8, interior: 0.07 } as const;
 /** Deflection under service loads: limit span/250, creep ×2 on the sustained load (D + 0.25 L), fctr = 0.6 √fcu. */
-export const DEFLECTION = { limit: 250, creep: 2.0, sustainedLive: 0.25, ruptureFactor: 0.6 } as const;
+export const DEFLECTION = { limit: 250, liveLimit: 360, creep: 2.0, sustainedLive: 0.25, ruptureFactor: 0.6 } as const;
 /** Span / total depth above which a beam's deflection must be checked: simple, one end continuous, both. */
 export const SPAN_DEPTH = { simple: 16, oneEnd: 18.5, bothEnds: 21 } as const;
 /** Modulus of elasticity of concrete, N/mm². */
