@@ -13,12 +13,14 @@
 // adjusts them on the final shop drawings.
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import type { ColumnTypeLevels } from "./levels";
+import type { FootingDesign } from "./footings";
+import type { TieBeamDesign } from "./tieBeams";
 import { lapDiameters } from "./drawings";
 
 export type BarShape = "straight" | "hooked" | "stirrup" | "bent";
 
 export interface BbsRow {
-  element: "beam" | "column" | "slab" | "rib" | "stair" | "cantilever" | "wall";
+  element: "beam" | "column" | "slab" | "rib" | "stair" | "cantilever" | "wall" | "footing" | "tie-beam";
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
@@ -61,7 +63,10 @@ const tieOf = (label: string) => {
   return m ? { dia: Number(m[1]), s: Number(m[2]) } : { dia: 8, s: 200 };
 };
 
-export function barSchedule(layout: Layout, design: DesignResult, inputs: DesignInputs, levels: ColumnTypeLevels[]): BarSchedule {
+export function barSchedule(
+  layout: Layout, design: DesignResult, inputs: DesignInputs, levels: ColumnTypeLevels[],
+  foundation?: { footings: FootingDesign[]; ties: TieBeamDesign[] },
+): BarSchedule {
   const rows: BbsRow[] = [];
   const lap = lapDiameters(inputs); // in diameters
   const H = inputs.floorHeight / 1000;
@@ -190,7 +195,39 @@ export function barSchedule(layout: Layout, design: DesignResult, inputs: Design
     add({ element: "wall", mark: "W", bar: "bottom-x", dia: w.horizontal.dia, shape: "straight", perMember: 2 * Math.ceil(w.horizontal.count * H), members: 1, length: P * (1 + (lap * w.horizontal.dia) / 1000 / 12) });
     for (const r of rows.slice(before)) r.times = 1;
   }
-  const floorKg = rows.filter((r) => r.element !== "column" && !r.mark.startsWith("R-") && !r.mark.startsWith("BS-") && r.element !== "wall").reduce((a, r) => a + r.weight, 0);
+  // the foundations, once: footing meshes (legs bent up half the depth at both
+  // ends) and tie beams (bars over the span + a lap into the starter zone, stirrups)
+  if (foundation) {
+    const before = rows.length;
+    const ftypes = new Map<string, { f: FootingDesign; n: number }>();
+    for (const f of foundation.footings) {
+      const g = ftypes.get(f.type);
+      if (g) g.n++;
+      else ftypes.set(f.type, { f, n: 1 });
+    }
+    for (const { f, n } of ftypes.values()) {
+      const L = f.L / 1000, B = f.B / 1000, leg = f.h / 2000, c = 0.1;
+      add({ element: "footing", mark: f.type, bar: "bottom-x", dia: f.meshL.dia, shape: "hooked", perMember: Math.ceil(f.meshL.count * B) + 1, members: n, length: L - c + 2 * leg });
+      add({ element: "footing", mark: f.type, bar: "bottom-y", dia: f.meshB.dia, shape: "hooked", perMember: Math.ceil(f.meshB.count * L) + 1, members: n, length: B - c + 2 * leg });
+    }
+    const tgroups = new Map<string, { t: TieBeamDesign; n: number }>();
+    for (const t of foundation.ties) {
+      const key = `${t.type}|${Math.round(t.length / 50)}`;
+      const g = tgroups.get(key);
+      if (g) g.n++;
+      else tgroups.set(key, { t, n: 1 });
+    }
+    for (const { t, n } of tgroups.values()) {
+      const L = t.length / 1000;
+      add({ element: "tie-beam", mark: t.type, bar: "bottom", dia: t.bottom.dia, shape: "straight", perMember: t.bottom.count, members: n, length: L + (lap * t.bottom.dia) / 1000 });
+      add({ element: "tie-beam", mark: t.type, bar: "top", dia: t.top.dia, shape: "straight", perMember: t.top.count, members: n, length: L + (lap * t.top.dia) / 1000 });
+      const st = tieOf(t.stirrups);
+      const perim = (2 * (t.b + t.h) - 8 * COVER) / 1000 + (2 * HOOK * st.dia) / 1000;
+      add({ element: "tie-beam", mark: t.type, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil((L * 1000) / st.s) + 1, members: n, length: perim });
+    }
+    for (const r of rows.slice(before)) r.times = 1;
+  }
+  const floorKg = rows.filter((r) => r.element !== "column" && !r.mark.startsWith("R-") && !r.mark.startsWith("BS-") && r.element !== "wall" && r.element !== "footing" && r.element !== "tie-beam").reduce((a, r) => a + r.weight, 0);
   const byDia = new Map<number, number>();
   for (const r of rows) byDia.set(r.dia, (byDia.get(r.dia) ?? 0) + r.weight * (r.times ?? 1));
   const byDiameter = [...byDia].sort((a, b) => a[0] - b[0]).map(([dia, kg]) => ({ dia, kg: Math.round(kg) }));

@@ -2177,5 +2177,7 @@
   "st.tool.addY.hint": "دوس على المكان اللي عايز فيه محور أفقي جديد (Esc للإلغاء).",
   "st.tool.delAxis.hint": "دوس على دايرة المحور اللي عايز تحذفه (Esc للإلغاء).",
   "st.tool.beamOn": "إضافة كمرة هنا",
-  "st.tool.beamOff": "شيل الكمرة دي"
+  "st.tool.beamOff": "شيل الكمرة دي",
+  "st.bbs.el.footing": "قاعدة",
+  "st.bbs.el.tie-beam": "ميدة"
 }

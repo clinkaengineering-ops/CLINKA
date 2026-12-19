@@ -2177,5 +2177,7 @@
   "st.tool.addY.hint": "Click where the new horizontal axis goes (Esc to cancel).",
   "st.tool.delAxis.hint": "Click the bubble of the axis to delete (Esc to cancel).",
   "st.tool.beamOn": "Add a beam here",
-  "st.tool.beamOff": "Remove this beam"
+  "st.tool.beamOff": "Remove this beam",
+  "st.bbs.el.footing": "Footing",
+  "st.bbs.el.tie-beam": "Tie beam"
 }

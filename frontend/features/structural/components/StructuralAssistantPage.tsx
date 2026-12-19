@@ -301,12 +301,8 @@ export function StructuralAssistantPage() {
       throw e;
     }
   }, [layout, inputs]);
-  // bar bending schedule of the whole building (columns per group of floors)
-  const bbs = useMemo(() => {
-    if (!layout || !design) return null;
-    return barSchedule(layout, design, inputs, columnLevels(layout, design, inputs));
-  }, [layout, design, inputs]);
   const edited = isEdited(edits);
+
   // The final sheets follow every edit of columns and axes.
   const drawingSet = useMemo(() => {
     if (!loaded || !layout || !design || !layout.columns.length) return null;
@@ -316,6 +312,12 @@ export function StructuralAssistantPage() {
       date: new Date().toISOString().slice(0, 10),
     });
   }, [loaded, layout, design, inputs, project, engineer]);
+  // bar bending schedule of the whole building (columns per group of floors, the foundations once)
+  const bbs = useMemo(() => {
+    if (!layout || !design) return null;
+    const foundation = drawingSet ? { footings: drawingSet.raft ? [] : drawingSet.footings, ties: drawingSet.ties } : undefined;
+    return barSchedule(layout, design, inputs, drawingSet?.levels ?? columnLevels(layout, design, inputs), foundation);
+  }, [layout, design, inputs, drawingSet]);
 
   const run = () => {
     if (!loaded) return;

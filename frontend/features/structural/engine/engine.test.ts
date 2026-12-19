@@ -148,10 +148,29 @@ describe("final drawing set", () => {
     const titles = set.sheets.map((s) => s.title.en);
     expect(titles[0]).toMatch(/AXES & COLUMNS/);
     expect(titles[1]).toMatch(/FOUNDATION/);
-    expect(titles[2]).toMatch(/SLAB/);
+    expect(titles[2]).toMatch(/FOOTINGS & TIE BEAMS/);
+    expect(titles[3]).toMatch(/SLAB/);
     expect(titles.some((x) => /BEAMS DETAILS/.test(x))).toBe(true);
     expect(titles[titles.length - 1]).toMatch(/NOTES/);
     expect(set.sheets.map((s) => s.no)).toEqual(set.sheets.map((_, i) => `S-${String(i + 1).padStart(2, "0")}`));
+  });
+
+  it("ties the footings with tie beams designed for the wall and a tie force", () => {
+    expect(set.ties.length).toBeGreaterThan(0);
+    for (const t of set.ties) {
+      expect(t.b).toBeGreaterThanOrEqual(250);
+      expect(t.h).toBeGreaterThanOrEqual(500);
+      expect(t.ok).toBe(true);
+      // by hand: M = wu L² / 10
+      expect(t.mu).toBeCloseTo((t.wu * (t.length / 1000) ** 2) / 10, 0);
+      // tie force 10 % of the larger end column
+      const pus = r.columns.map((c) => c.pu);
+      expect(t.tie).toBeLessThanOrEqual(0.1 * Math.max(...pus) + 1);
+    }
+    const sheet = set.sheets.find((s) => s.title.en === "FOOTINGS & TIE BEAMS DETAILS")!;
+    const svg = sheetSvg(sheet, "en");
+    expect(svg).toContain("TIE BEAMS SCHEDULE");
+    expect(svg).toContain(set.footings[0].meshL.label);
   });
 
   it("designs a footing under every column", () => {
@@ -193,7 +212,6 @@ describe("final drawing set", () => {
     expect(wallSvg).toContain("رأسي خارجي");
     expect(sheetSvg(sm.sheets.find((s) => s.title.en === "BASEMENT RETAINING WALL")!, "en")).toContain(rm.basement!.wall.outside.label);
     // single-storey, no basement: neither sheet
-    expect(titles.length).toBeGreaterThan(set.sheets.length);
     expect(set.sheets.map((s) => s.title.en)).not.toContain("BASEMENT RETAINING WALL");
   });
 

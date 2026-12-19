@@ -138,6 +138,16 @@ export const ECP203_RULES = {
       ar: "K0 ووزن التربة والحمل الإضافي ومعامل ضغط التربة يتاخدوا من تقرير التربة ويتراجعوا على الكود المطبوع؛ لو اخترت 'مية جوفية عالية' بنفترض المية لحد سطح الأرض.",
     },
   ),
+  tieBeam: rule(
+    "foundations.tieBeam",
+    "Tie beams between footings: ground-floor wall + own weight, and a tie force",
+    "الميدات بين القواعد: حيطة الدور الأرضي ووزنها، وقوة ربط",
+    "wu = 1.4 (γ t H_ground + 25 b h) ; M = wu L² / 10 ; T = 0.1 × larger column Pu, half each face ; b ≥ 250, h ≥ 500 and L/12 ; stirrups Φ8@200",
+    {
+      en: "The 10 % tie force follows common practice for footings tied against seismic movement; to be confirmed on the printed ECP 201/203. Tie beams on soil are not taken as carrying the slab.",
+      ar: "قوة الربط 10% من الممارسة المعتادة لربط القواعد ضد حركة الزلازل؛ لازم تتراجع على الكود المطبوع. الميدات مش محسوب إنها شايلة أرضية الدور.",
+    },
+  ),
   roofRoom: rule(
     "roof.room",
     "Stair / lift room and water tanks on the roof, carried by the core columns",
@@ -247,6 +257,11 @@ export const ROOF = { finishes: 3.0, liveAccessible: 2.0, liveInaccessible: 1.0,
  * and plaster (kN/m² of wall), its slab (m), finishes and live load on it
  * (kN/m²); the weight of an empty tank per m³ of capacity (kN).
  */
+/**
+ * Tie beams between footings: least width and depth (mm), span/depth for the
+ * first try, and the axial tie force as a share of the larger column load.
+ */
+export const TIE_BEAM = { minWidth: 250, minDepth: 500, spanDepth: 12, tieShare: 0.1 } as const;
 export const ROOF_ROOM = { height: 3.0, wallThickness: 0.12, plaster: 0.6, slabThickness: 0.12, finishes: 3.0, live: 1.0, tankSelf: 1.5 } as const;
 /**
  * Basement retaining walls: soil unit weight (kN/m³) and submerged, at-rest

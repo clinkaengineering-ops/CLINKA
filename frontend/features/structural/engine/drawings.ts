@@ -11,7 +11,8 @@ import { beamSchedule } from "./schedules";
 import { verificationSummary } from "./codes";
 import { checkDesignInputs } from "./codes/basis";
 import { roofLayoutOf } from "./design";
-import { STAIR } from "./codes/ecp203";
+import { STAIR, TIE_BEAM } from "./codes/ecp203";
+import { designTieBeams, type TieBeamDesign } from "./tieBeams";
 
 export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
@@ -382,7 +383,7 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   return { no: "S-01", title, scale: m.scale, items: pen.items };
 }
 
-function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], footings: FootingDesign[], raft: RaftDesign | null, warnings: string[], inputs: DesignInputs): DrawingSheet {
+function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], footings: FootingDesign[], raft: RaftDesign | null, warnings: string[], inputs: DesignInputs, ties: TieBeamDesign[] = []): DrawingSheet {
   const pen = new Pen();
   const footingTypes = new Set(footings.map((f) => f.type)).size;
   const { planArea, m, box } = arrange(layout, ((raft ? 5 : footingTypes) + 1) * 8 + 55);
@@ -434,6 +435,30 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       const c = m.P({ x: f.at.x - hx, y: f.at.y - hy }), d = m.P({ x: f.at.x + hx, y: f.at.y + hy });
       pen.rect(c.x, c.y, d.x - c.x, d.y - c.y, "FOOTING");
       pen.label({ x: (c.x + d.x) / 2, y: c.y + 1.2 }, 2.6, f.type, "FOOTING", { bold: true });
+    }
+    // tie beams between the footings: two dashed lines and the type
+    const gxs = layout.grid.x.map((g) => g.pos), gys = layout.grid.y.map((g) => g.pos);
+    // half the footing's size along a direction, at a column position (tie beams stop at the footing's edge)
+    const halfAlong = (p: { x: number; y: number }, axis: "X" | "Y") => {
+      const f = footings.find((g) => Math.abs(g.at.x - p.x) < 1 && Math.abs(g.at.y - p.y) < 1);
+      if (!f) return 0;
+      return (axis === f.orient ? f.L : f.B) / 2;
+    };
+    for (const t of ties) {
+      const a0 = t.axis === "X" ? { x: gxs[t.from], y: gys[t.line] } : { x: gxs[t.line], y: gys[t.from] };
+      const b0 = t.axis === "X" ? { x: gxs[t.to], y: gys[t.line] } : { x: gxs[t.line], y: gys[t.to] };
+      const ha = halfAlong(a0, t.axis), hb = halfAlong(b0, t.axis);
+      const a = t.axis === "X" ? { x: a0.x + ha, y: a0.y } : { x: a0.x, y: a0.y + ha };
+      const b = t.axis === "X" ? { x: b0.x - hb, y: b0.y } : { x: b0.x, y: b0.y - hb };
+      if ((t.axis === "X" ? b.x - a.x : b.y - a.y) <= 0) continue; // footings touching: no visible tie
+      for (const s of [-1, 1]) {
+        const o = (s * t.b) / 2;
+        const p = m.P(t.axis === "X" ? { x: a.x, y: a.y + o } : { x: a.x + o, y: a.y });
+        const q = m.P(t.axis === "X" ? { x: b.x, y: b.y + o } : { x: b.x + o, y: b.y });
+        pen.line(p, q, "BEAM", true);
+      }
+      const mid = m.P({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      pen.label(t.axis === "X" ? { x: mid.x, y: mid.y + 1.5 } : { x: mid.x - 1.5, y: mid.y }, 2.2, t.type, "BEAM", t.axis === "X" ? {} : { rot: 90 });
     }
     drawColumns(pen, layout, design, walls, m, false);
     const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
@@ -578,6 +603,111 @@ function roofSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
       ar: `السطح: تشطيبات وعزل، وحمل حي ${used ? "لسطح مستخدم" : "للصيانة بس"}؛ دروة على الكمرات الطرفية، ومفيش حيطان داخلية.${rr ? ` غرفة سلم${inputs.roofRoom?.tanks ? ` + خزانات ${inputs.roofRoom.tanks} م³` : ""} فوق بيت السلم على الأعمدة ${cols}.` : ""}`,
     },
   });
+}
+
+/**
+ * Footing and tie beam details: for each footing type a plan with its bottom
+ * mesh both ways and a section through it (plain concrete, the footing, the
+ * mesh, the column with its starter bars hooked on the mesh, the tie beam
+ * meeting it), then the tie beam schedule and a typical tie beam section.
+ */
+function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, footings: FootingDesign[], ties: TieBeamDesign[], no: string): DrawingSheet {
+  const pen = new Pen();
+  const title = { en: "FOOTINGS & TIE BEAMS DETAILS", ar: "تفاصيل تسليح القواعد والميدات" };
+  const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true })).slice(0, 6);
+  const colOf = new Map(design.columns.map((c) => [c.id, c]));
+  const W = AREA.x1 - AREA.x0, H = AREA.y1 - AREA.y0;
+  const tieW = ties.length ? W * 0.3 : 0;
+  const cols = 3, rows = 2;
+  const cw = (W - tieW - 10) / cols, ch = (H - 10) / rows;
+  const largest = Math.max(...types.map((f) => Math.max(f.L, f.B) + 2 * PC_PROJECTION), 1000);
+  // plan on top of the section in each cell: both get almost the whole cell width
+  const tallest = Math.max(...types.map((f) => Math.min(f.L, f.B) + 2 * PC_PROJECTION + PC_THICKNESS + f.h + 900), 1000);
+  const sc = [20, 25, 30, 40, 50].find((s) => largest / s <= cw * 0.85 && tallest / s <= ch - 40) ?? 50;
+  frame(pen, meta, no, title, `1:${sc}`);
+  const k = 1 / sc;
+  types.forEach((f, idx) => {
+    const cx0 = AREA.x0 + tieW + 10 + (idx % cols) * cw; // cell left
+    const cyTop = AREA.y1 - Math.floor(idx / cols) * ch; // cell top
+    const col = colOf.get(f.id);
+    const cL = (col ? Math.max(col.b, col.t) : 300) * k, cB = (col ? Math.min(col.b, col.t) : 300) * k;
+    const L = f.L * k, B = f.B * k, h = f.h * k, pc = PC_PROJECTION * k, pcT = PC_THICKNESS * k;
+    pen.text({ x: cx0 + cw / 2, y: cyTop - 6 }, 4, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} cm (${footings.filter((g) => g.type === f.type).length})`, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} سم (عدد ${footings.filter((g) => g.type === f.type).length})`, "TEXT", { bold: true });
+    // plan (left half of the cell)
+    const px = cx0 + cw / 2, py = cyTop - 14 - (B + 2 * pc) / 2;
+    pen.rect(px - L / 2 - pc, py - B / 2 - pc, L + 2 * pc, B + 2 * pc, "PC", { dash: true });
+    pen.rect(px - L / 2, py - B / 2, L, B, "FOOTING");
+    pen.rect(px - cL / 2, py - cB / 2, cL, cB, "COLUMN", { fill: true });
+    const c = 50 * k;
+    for (let i = 1; i <= 5; i++) {
+      const yy = py - B / 2 + (i * B) / 6;
+      pen.line({ x: px - L / 2 + c, y: yy }, { x: px + L / 2 - c, y: yy }, "STEEL");
+      const xx = px - L / 2 + (i * L) / 6;
+      pen.line({ x: xx, y: py - B / 2 + c }, { x: xx, y: py + B / 2 - c }, "STEEL");
+    }
+    pen.text({ x: px, y: py + B / 2 + pc + 2 }, 2.4, `∥L ${f.meshL.label}`, `في اتجاه L ${arLabel(f.meshL.label)}`, "TEXT");
+    pen.text({ x: px, y: py - B / 2 - pc - 4 }, 2.4, `∥B ${f.meshB.label}`, `في اتجاه B ${arLabel(f.meshB.label)}`, "TEXT");
+    pen.text({ x: px, y: py - B / 2 - pc - 8 }, 2.6, "PLAN", "مسقط", "TEXT", { bold: true });
+    // section (right half): plain concrete, footing, column stub with starter bars
+    const sx = cx0 + cw / 2, sy = py - B / 2 - pc - 22 - pcT - h - 25; // bottom of plain concrete, under the plan
+    pen.rect(sx - L / 2 - pc, sy, L + 2 * pc, pcT, "PC");
+    pen.rect(sx - L / 2, sy + pcT, L, h, "FOOTING");
+    const stub = 25;
+    pen.rect(sx - cL / 2, sy + pcT + h, cL, stub, "COLUMN");
+    pen.line({ x: sx - cL / 2, y: sy + pcT + h + stub }, { x: sx - cL / 2 + 3, y: sy + pcT + h + stub + 2 }, "COLUMN");
+    // bottom mesh: bars along L as a line, bars along B as dots
+    const yb = sy + pcT + c;
+    pen.line({ x: sx - L / 2 + c, y: yb + 1.2 }, { x: sx + L / 2 - c, y: yb + 1.2 }, "STEEL");
+    pen.line({ x: sx - L / 2 + c, y: yb + 1.2 }, { x: sx - L / 2 + c, y: yb + h * 0.5 }, "STEEL");
+    pen.line({ x: sx + L / 2 - c, y: yb + 1.2 }, { x: sx + L / 2 - c, y: yb + h * 0.5 }, "STEEL");
+    for (let x = sx - L / 2 + c + 2; x < sx + L / 2 - c - 1; x += Math.max(2.5, L / 12)) pen.circle({ x, y: yb + 0.4 }, 0.45, "STEEL", true);
+    // starter bars (أشاير): down to the mesh, hooked outward along it
+    for (const s of [-1, 1]) {
+      const xb = sx + s * (cL / 2 - 25 * k);
+      pen.line({ x: xb, y: sy + pcT + h + stub }, { x: xb, y: yb + 2.2 }, "STEEL");
+      pen.line({ x: xb, y: yb + 2.2 }, { x: xb + s * Math.min(L / 4, 12), y: yb + 2.2 }, "STEEL");
+    }
+    // ties inside the footing hold the starter bars
+    for (let yy = yb + 6; yy < sy + pcT + h - 1; yy += 6) pen.line({ x: sx - cL / 2 + 25 * k, y: yy }, { x: sx + cL / 2 - 25 * k, y: yy }, "STEEL");
+    // dimensions
+    pen.text({ x: sx + L / 2 + pc + 1.5, y: sy + pcT + h / 2 }, 2.2, `${f.h / 10}`, `${f.h / 10}`, "DIM", { align: "l" });
+    pen.text({ x: sx + L / 2 + pc + 1.5, y: sy + pcT / 2 }, 2.2, `${PC_THICKNESS / 10} PC`, `${PC_THICKNESS / 10} ع`, "DIM", { align: "l" });
+    pen.text({ x: sx, y: sy - 4 }, 2.4, `${f.L / 10}`, `${f.L / 10}`, "DIM");
+    pen.text({ x: sx, y: sy + pcT + h + stub + 4 }, 2.4, `starters as column ${col?.bars.label ?? ""}`, `أشاير زي العمود ${col ? arLabel(col.bars.label) : ""}`, "TEXT");
+    pen.text({ x: sx, y: sy - 8 }, 2.6, "SECTION", "قطاع", "TEXT", { bold: true });
+  });
+  // tie beams: schedule and a typical section on the left
+  if (ties.length) {
+    const x = AREA.x0 + 4, v = (en: string, ar: string) => ({ en, ar });
+    let y = AREA.y1 - 6;
+    const tt = [...new Map(ties.map((t) => [t.type, t])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
+    y -= pen.table(x, y, [tieW * 0.14, tieW * 0.1, tieW * 0.22, tieW * 0.18, tieW * 0.18, tieW * 0.18],
+      [v("TYPE", "النوع"), v("No.", "العدد"), v("b×h cm", "القطاع سم"), v("TOP", "علوي"), v("BOTTOM", "سفلي"), v("STIRRUPS", "كانات")],
+      tt.map((t) => [`${t.type}${t.ok ? "" : " !"}`, String(ties.filter((u) => u.type === t.type).length), `${t.b / 10}×${t.h / 10}`, t.top.label, t.bottom.label, t.stirrups]),
+      v("TIE BEAMS SCHEDULE", "جدول الميدات"));
+    // typical section of the deepest type
+    const t0 = tt[0], ks = 1 / 20;
+    const bw = t0.b * ks, bh = t0.h * ks;
+    const sx = x + tieW / 2 - bw / 2, sy = y - 20 - bh;
+    pen.rect(sx, sy, bw, bh, "BEAM");
+    pen.rect(sx + 1.5, sy + 1.5, bw - 3, bh - 3, "STEEL");
+    const dots = (n: number, yy: number) => {
+      for (let i = 0; i < n; i++) pen.circle({ x: sx + 2.5 + (i * (bw - 5)) / Math.max(1, n - 1), y: yy }, 0.6, "STEEL", true);
+    };
+    dots(Math.min(t0.bottom.count, 5), sy + 2.5);
+    dots(Math.min(t0.top.count, 5), sy + bh - 2.5);
+    pen.text({ x: sx + bw / 2, y: sy - 4 }, 2.4, `${t0.type} ${t0.b / 10}×${t0.h / 10} — 1:20`, `${t0.type} ${t0.b / 10}×${t0.h / 10} — 1:20`, "TEXT", { bold: true });
+    const notes = [
+      v("Tie beams join every two neighbouring footings at their top; their bars run into the column starter zone a lap length.", "الميدات بتربط كل قاعدتين جنب بعض من فوق؛ وحديدها بيدخل منطقة أشاير العمود بطول وصلة."),
+      v("Ground-floor walls stand on the tie beams; the floor slab on grade is separate.", "حيطان الدور الأرضي واقفة على الميدات؛ وبلاطة الأرضية على التربة منفصلة."),
+      v(`Tie force ${Math.round(TIE_BEAM.tieShare * 100)} % of the larger column load (seismic tie), half each face.`, `قوة ربط ${Math.round(TIE_BEAM.tieShare * 100)}% من حمل العمود الأكبر (ربط ضد الزلازل)، نصها في كل وش.`),
+    ];
+    notes.forEach((n, i) => pen.text({ x, y: sy - 10 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + tieW }));
+    pen.line({ x: AREA.x0 + tieW + 5, y: AREA.y0 }, { x: AREA.x0 + tieW + 5, y: AREA.y1 }, "TABLE");
+  }
+  if (footings.length && new Set(footings.map((f) => f.type)).size > 6) pen.text({ x: AREA.x0 + tieW + 12, y: AREA.y0 + 2 }, 2.4, "Details for the first 6 footing types; the others follow the schedule on the foundation plan.", "التفاصيل لأول 6 أنواع قواعد، والباقي حسب الجدول في لوحة الأساسات.", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
+  void inputs;
+  return { no, title, scale: sc, items: pen.items };
 }
 
 /**
@@ -1220,6 +1350,8 @@ export interface DrawingSet {
   levels: ColumnTypeLevels[];
   footings: FootingDesign[];
   raft: RaftDesign | null;
+  /** tie beams between the footings (none under a raft) */
+  ties: TieBeamDesign[];
   warnings: string[];
 }
 
@@ -1228,12 +1360,14 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
   const { footings, warnings } = designFootings(layout, design, inputs, (c) => columnOrientation(c, walls));
   const raft = warnings.includes("raft-recommended") ? designRaft(layout, design, inputs) : null;
   const types = beamSchedule(design);
+  const ties = raft ? [] : designTieBeams(layout, design, inputs);
   const sheets: DrawingSheet[] = [
     axesColumnsSheet(meta, layout, design, walls, levels, inputs),
-    foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs),
-    slabSheet(meta, layout, design, walls),
+    foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs, ties),
   ];
   const next = () => `S-${String(sheets.length + 1).padStart(2, "0")}`;
+  if (!raft && footings.length) sheets.push(footingDetailSheet(meta, design, inputs, footings, ties, next()));
+  sheets.push(slabSheet(meta, layout, design, walls, { no: next() }));
   if (design.roof) sheets.push(roofSheet(meta, layout, design, walls, inputs, next()));
   for (let i = 0; i * 8 < Math.max(1, types.length); i++) {
     sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 8, i * 8 + 8)));
@@ -1243,5 +1377,5 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic));
-  return { sheets, levels, footings, raft, warnings };
+  return { sheets, levels, footings, raft, ties, warnings };
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildDrawingSet } from "./drawings";
 import { barSchedule, barScheduleCsv, kgPerM } from "./bbs";
 import { designStructure } from "./design";
 import { columnLevels } from "./levels";
@@ -21,6 +22,24 @@ describe("bar bending schedule", () => {
   it("unit weights: Φ²/162 (Φ16 = 1.58 kg/m, Φ12 = 0.888)", () => {
     expect(kgPerM(16)).toBeCloseTo(1.58, 2);
     expect(kgPerM(12)).toBeCloseTo(0.889, 3);
+  });
+
+  it("the foundations once: footing meshes by hand, tie beams", () => {
+    const { layout, r, levels } = villa();
+    const d = parseDxf(sampleVillaDxf());
+    const set = buildDrawingSet(layout, r, detectWalls(d), inputs, { project: "x", date: "-" });
+    const s = barSchedule(layout, r, inputs, levels, { footings: set.footings, ties: set.ties });
+    const plain = barSchedule(layout, r, inputs, levels);
+    const f = set.footings[0];
+    const row = s.rows.find((k) => k.element === "footing" && k.mark === f.type && k.bar === "bottom-x")!;
+    // bars along L spread over B: count/m × B + 1; length L − cover + two legs of h/2
+    expect(row.perMember).toBe(Math.ceil(f.meshL.count * (f.B / 1000)) + 1);
+    expect(row.length).toBeCloseTo(f.L / 1000 - 0.1 + f.h / 1000, 2);
+    expect(row.members).toBe(set.footings.filter((g) => g.type === f.type).length);
+    expect(row.times).toBe(1);
+    expect(s.rows.some((k) => k.element === "tie-beam" && k.bar === "stirrup")).toBe(true);
+    expect(s.totalKg).toBeGreaterThan(plain.totalKg);
+    expect(s.floorKg).toBe(plain.floorKg); // the foundations are not part of a floor
   });
 
   it("a beam's bottom bars by hand: span + one lap + two hooks, × bars × members", () => {
