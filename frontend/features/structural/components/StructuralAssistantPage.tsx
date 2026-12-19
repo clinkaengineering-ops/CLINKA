@@ -34,6 +34,8 @@ import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
 import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine/pdfReader";
 import { loadPdfPages } from "./pdfLoad";
+import { combineDrawings, fileTitle } from "../engine/multiFile";
+import { isSpecialFloor } from "../engine/typicalFloor";
 
 type Stage = "upload" | "sheet" | "inputs" | "result";
 
@@ -261,6 +263,7 @@ export function StructuralAssistantPage() {
     setBusy(true);
     setError(null);
     try {
+      setFiles(null);
       if (/\.pdf$/i.test(file.name)) {
         const r = await readPdf(file);
         if (!r) return;
@@ -275,6 +278,75 @@ export function StructuralAssistantPage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  /**
+   * Several files for one building (each floor its own PDF / DWG): each file is
+   * one sheet titled by its name; the typical floor and the ground floor are
+   * then found by those titles. A PDF keeps its own scale.
+   */
+  const [files, setFiles] = useState<{ name: string; pdf?: { pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user" | "siblings"; sure: boolean }; drawing: ParsedDrawing }[] | null>(null);
+  const loadFiles = (list: NonNullable<typeof files>) => {
+    setFiles(list);
+    setPdf(null);
+    setGroundFile(null);
+    setGroundSheet(null);
+    setFullDrawing(null);
+    setPicking(false);
+    const { drawing, sheets } = combineDrawings(list.map((x) => ({ title: fileTitle(x.name), drawing: x.drawing })));
+    const name = list.map((x) => x.name).join(" + ");
+    setRaw({ name, drawing, sheets });
+    const pick = pickTypicalFloor(drawing, sheets);
+    if (pick) {
+      pickSheet(name, cropToSheet(drawing, pick.sheet), pick.sheet.title, pick);
+      return;
+    }
+    setLoaded(null);
+    setError(null);
+    setStage("sheet");
+  };
+  const onFiles = async (list: File[]) => {
+    if (list.length <= 1) {
+      setFiles(null);
+      return onFile(list[0]);
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const out: NonNullable<typeof files> = [];
+      for (const file of list.slice(0, 8)) {
+        if (/\.pdf$/i.test(file.name)) {
+          const r = await readPdf(file);
+          if (!r) return; // the error is on screen
+          out.push({ name: file.name, pdf: { pages: r.pages, scale: r.scale, how: r.how, sure: r.sure }, drawing: parseDxf(pdfToDxf(r.pages, r.scale), { trustHeader: true }) });
+        } else {
+          const text = await toDxfText(file);
+          if (text === null) return;
+          out.push({ name: file.name, drawing: parseDxf(text) });
+        }
+      }
+      // files of one project are plotted at one scale: a file with no clue of its
+      // own takes the scale the sure files agree on
+      const sure = [...new Set(out.filter((x) => x.pdf?.sure).map((x) => x.pdf!.scale))];
+      if (sure.length === 1) {
+        for (const x of out) {
+          if (x.pdf && !x.pdf.sure && x.pdf.scale !== sure[0]) {
+            x.pdf = { ...x.pdf, scale: sure[0], how: "siblings", sure: true };
+            x.drawing = parseDxf(pdfToDxf(x.pdf.pages, sure[0]), { trustHeader: true });
+          } else if (x.pdf && !x.pdf.sure) x.pdf = { ...x.pdf, how: "siblings", sure: true };
+        }
+      }
+      loadFiles(out);
+    } catch {
+      setError(t("st.err.empty"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  /** The engineer corrects one PDF's scale among several files. */
+  const setFileScale = (i: number, scale: number) => {
+    if (!files) return;
+    loadFiles(files.map((x, k) => (k === i && x.pdf ? { ...x, pdf: { ...x.pdf, scale, how: "user", sure: true }, drawing: parseDxf(pdfToDxf(x.pdf.pages, scale), { trustHeader: true }) } : x)));
   };
 
   // ---- the ground floor plan, to check where the columns land
@@ -547,7 +619,7 @@ export function StructuralAssistantPage() {
             onDrop={(e) => {
               e.preventDefault();
               setDragOver(false);
-              void onFile(e.dataTransfer.files[0]);
+              void onFiles([...e.dataTransfer.files]);
             }}
           >
             <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-teal/10 text-brand-teal dark:text-electric-300">
@@ -561,9 +633,10 @@ export function StructuralAssistantPage() {
               ref={fileRef}
               type="file"
               accept=".dxf,.dwg,.ifc,.rvt,.pdf"
+              multiple
               className="hidden"
               onChange={(e) => {
-                void onFile(e.target.files?.[0]);
+                void onFiles([...(e.target.files ?? [])]);
                 e.target.value = "";
               }}
             />
@@ -718,6 +791,50 @@ export function StructuralAssistantPage() {
                   </button>
                 ))}
               </span>}
+            </div>
+          )}
+
+          {/* the plan being designed is not named the typical floor: say what that means */}
+          {isSpecialFloor(loaded.sheetTitle || loaded.name) && (
+            <div className="mt-5 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
+              <span className="block font-semibold">{t("st.notTypical.title", { f: loaded.sheetTitle || fileTitle(loaded.name) })}</span>
+              <span className="block text-xs text-slate-500">{t("st.notTypical.hint")}</span>
+            </div>
+          )}
+
+          {/* several files: each with its floor name and, for a PDF, its scale */}
+          {files && (
+            <div className="mt-5 rounded-xl border border-slate-200 p-4 text-sm dark:border-slate-800">
+              <span className="mb-2 block font-semibold">{t("st.files.title", { n: files.length })}</span>
+              <ul className="space-y-2">
+                {files.map((x, i) => (
+                  <li key={x.name} className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <span className="font-medium">{fileTitle(x.name)}</span>
+                      {x.pdf && (
+                        <span className={cn("ms-2 text-xs", x.pdf.sure ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300")}>
+                          {x.pdf.sure ? "✓ " : "⚠ "}
+                          {t(`st.pdf.from.${x.pdf.how}`, { s: x.pdf.scale })}
+                        </span>
+                      )}
+                    </span>
+                    {x.pdf && (
+                      <select
+                        className="rounded-md border border-slate-300 bg-transparent px-2 py-1 text-xs dark:border-slate-700"
+                        value={x.pdf.scale}
+                        onChange={(e) => setFileScale(i, Number(e.target.value))}
+                      >
+                        {[20, 25, 50, 75, 100, 125, 150, 200, 250].map((s) => (
+                          <option key={s} value={s}>
+                            1:{s}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <span className="mt-2 block text-xs text-slate-500">{t("st.files.hint")}</span>
             </div>
           )}
 

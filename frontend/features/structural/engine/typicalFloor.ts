@@ -26,6 +26,8 @@ const SPECIAL = /أرضي|ارضي|الأرضى|ارضى|بدروم|بدرون|�
 const UPPER = /الأول|الاول|الثاني|الثانى|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|علوي|first|second|third|upper|\d+(st|nd|rd|th)\s*floor/i;
 
 const GROUND = /أرضي|ارضي|الأرضى|ارضى|ground/i;
+/** A title that names a floor other than the typical one (ground, basement, first, roof…). */
+export const isSpecialFloor = (title: string) => !TYPICAL.test(title) && (SPECIAL.test(title) || /الأول|الاول|علوي|first|upper/i.test(title));
 
 /** The ground floor plan of a file with many sheets (title says "ground"), never the typical sheet. */
 export function pickGroundFloor(d: ParsedDrawing, sheets: Sheet[], typical?: Sheet): Sheet | null {

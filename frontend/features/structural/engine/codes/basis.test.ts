@@ -14,7 +14,8 @@ const layout = proposeLayout(detectWalls(d), detectDoors(d), TEST_INPUTS);
 describe("input gate: essential data is never assumed", () => {
   it("the app's starting values alone cannot produce a design", () => {
     const { missing } = checkDesignInputs(DEFAULT_INPUTS);
-    expect(missing.map((m) => m.key).sort()).toEqual(["materials", "profile", "seismicZone", "soil"]);
+    // the number of floors too: a building type only suggests it
+    expect(missing.map((m) => m.key).sort()).toEqual(["floors", "materials", "profile", "seismicZone", "soil"]);
     expect(() => designStructure(layout, DEFAULT_INPUTS)).toThrow(MissingDataError);
   });
 

@@ -43,7 +43,7 @@ export function checkDesignInputs(inputs: DesignInputs): { missing: MissingItem[
   else if (!profile?.available) missing.push({ key: "profile-unavailable" });
   // a code from outside the profile needs a written reason
   if ((inputs.codeOverrides ?? []).some((o) => !o.reason || o.reason.trim().length < 10)) missing.push({ key: "code-mixing" });
-  if (!(inputs.floors >= 1)) missing.push({ key: "floors" });
+  if (!(inputs.floors >= 1) || !inputs.floorsConfirmed) missing.push({ key: "floors" });
   if (!(inputs.floorHeight >= 2000)) missing.push({ key: "floorHeight" });
   if (inputs.seismicZone === undefined) missing.push({ key: "seismicZone" });
   if (!inputs.soilSource) missing.push({ key: "soil" });

@@ -97,6 +97,8 @@ export interface DesignInputs {
   codeOverrides?: import("./codes/basis").CodeOverride[];
   /** the engineer chose the concrete and steel grades (they are never assumed) */
   materialsConfirmed?: boolean;
+  /** the engineer gave the number of floors and their heights (a building type only suggests them) */
+  floorsConfirmed?: boolean;
   /** the soil pressure was typed from a soil report */
   soilBearingFromReport?: boolean;
 }

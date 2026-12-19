@@ -10,4 +10,5 @@ export const TEST_INPUTS: DesignInputs = {
   seismicZone: 3,
   soilSource: "sand",
   materialsConfirmed: true,
+  floorsConfirmed: true,
 };

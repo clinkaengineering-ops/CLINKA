@@ -165,6 +165,8 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
   const { t, lang } = useI18n();
   const [advanced, setAdvanced] = useState(false);
   const set = <K extends keyof DesignInputs>(k: K, v: DesignInputs[K]) => setInputs((s) => ({ ...s, [k]: v }));
+  const setFloor = <K extends "floors" | "floorHeight" | "floorsPerGroup" | "groundHeight">(k: K, v: DesignInputs[K]) =>
+    setInputs((s) => ({ ...s, [k]: v, floorsConfirmed: true }));
   const system = inputs.system ?? "solid";
   const soil = inputs.soilSource;
   // concrete and steel grades are confirmed only when the engineer picked both
@@ -240,21 +242,30 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
         )}
       </Question>
 
-      <Question id="q-floors" n={4} title={t("st.q.floors")}>
+      <Question id="q-floors" n={4} title={t("st.q.floors")} hint={t("st.q.floorsHint")} need={!inputs.floorsConfirmed}>
         <div className="grid gap-4 sm:grid-cols-3" id="q-floorHeight">
-          <Num label={t("st.in.floors")} value={inputs.floors} step={1} min={1} max={40} onChange={(v) => set("floors", Math.round(v))} />
-          <Num label={t("st.in.floorHeight")} value={inputs.floorHeight / 1000} step={0.1} min={2.5} max={12} onChange={(v) => set("floorHeight", v * 1000)} suffix={t("st.unit.m")} />
-          <Num label={t("st.in.group")} value={inputs.floorsPerGroup} step={1} min={1} max={20} onChange={(v) => set("floorsPerGroup", Math.round(v))} />
+          <Num label={t("st.in.floors")} value={inputs.floors} step={1} min={1} max={40} onChange={(v) => setFloor("floors", Math.round(v))} />
+          <Num label={t("st.in.floorHeight")} value={inputs.floorHeight / 1000} step={0.1} min={2.5} max={12} onChange={(v) => setFloor("floorHeight", v * 1000)} suffix={t("st.unit.m")} />
+          <Num label={t("st.in.group")} value={inputs.floorsPerGroup} step={1} min={1} max={20} onChange={(v) => setFloor("floorsPerGroup", Math.round(v))} />
           <Num
             label={t("st.in.groundHeight")}
             value={(inputs.groundHeight ?? inputs.floorHeight) / 1000}
             step={0.1}
             min={2.5}
             max={12}
-            onChange={(v) => set("groundHeight", v * 1000)}
+            onChange={(v) => setFloor("groundHeight", v * 1000)}
             suffix={t("st.unit.m")}
           />
         </div>
+        {!inputs.floorsConfirmed && (
+          <button
+            type="button"
+            onClick={() => setInputs((s) => ({ ...s, floorsConfirmed: true }))}
+            className="mt-3 rounded-full border border-teal-600 px-3 py-1 text-sm text-teal-800 dark:text-teal-200"
+          >
+            {t("st.q.floorsOk", { n: inputs.floors })}
+          </button>
+        )}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <span className="text-sm text-slate-600 dark:text-slate-300">{t("st.in.roof")}</span>
           {[true, false].map((acc) => (

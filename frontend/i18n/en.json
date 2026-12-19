@@ -2193,5 +2193,12 @@
   "st.pdf.from.user": "Drawing scale 1:{s} — your choice",
   "st.pdf.change": "Change",
   "st.pdf.titleDiffers": "The title block says 1:{t}, but the dimensions on the drawing say 1:{s}. The sheet was probably printed \"fit to page\", so the platform follows the dimensions.",
-  "st.pdf.from.stairs": "Drawing scale 1:{s} — worked out from the stair steps (25–32 cm)"
+  "st.pdf.from.stairs": "Drawing scale 1:{s} — worked out from the stair steps (25–32 cm)",
+  "st.files.title": "{n} files uploaded — one floor each",
+  "st.files.hint": "Each floor was recognised from its file name: the typical floor is designed, the ground floor is used to check where the columns land. To design another floor, pick it from the sheets.",
+  "st.q.floorsHint": "Enter the real number of floors and their heights — the platform does not assume them.",
+  "st.q.floorsOk": "These numbers are right ({n} floors)",
+  "st.notTypical.title": "This plan is “{f}” — not the typical floor",
+  "st.notTypical.hint": "The platform will design this plan as the floor repeated on every storey. If the upper floors differ, upload the typical floor plan too (all the floors can be uploaded together).",
+  "st.pdf.from.siblings": "Drawing scale 1:{s} — the same as the project's other files"
 }
