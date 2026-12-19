@@ -75,6 +75,8 @@ export interface DesignInputs {
   groundHeight?: number;
   /** people use the roof (2 kN/m²) or only for maintenance (1 kN/m²) */
   roofAccessible?: boolean;
+  /** a basement under the building */
+  basement?: import("./basement").BasementInputs;
   /** slab system: solid slab on dropped beams, hollow-block ribbed (هوردي) with hidden beams, flat slab */
   system?: SlabSystem;
   /** where the soil pressure comes from */
@@ -278,6 +280,15 @@ export interface DesignResult {
     floorLoad: number;
     /** the roof's load on each column, kN */
     columnLoads: Record<string, number>;
+  };
+  /** the basement: the ground floor slab over it and its retaining walls */
+  basement?: {
+    slabThickness: number;
+    slabs: SlabDesign[];
+    beams: BeamDesign[];
+    floorLoad: number;
+    columnLoads: Record<string, number>;
+    wall: import("./basement").RetainingWallDesign;
   };
   /** gravity frame analysis: plane frames and solves (absent: code coefficients) */
   analysis?: { frames: number; solves: number };

@@ -22,12 +22,13 @@ import { FrameError } from "./frame2d";
 import { beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
 import { cantileverBeamLoads, designCantilever } from "./cantilevers";
+import { designRetainingWall, outlineLength } from "./basement";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
 
 import {
-  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR, ROOF, SEISMIC_AXIAL,
+  BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR, ROOF, SEISMIC_AXIAL,
   cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcuCracked, shearQmax, stressBlock,
 } from "./codes/ecp203";
 
@@ -202,6 +203,10 @@ export interface FloorOptions {
   roofLoad?: Map<string, number>;
   /** height of the walls standing on the beams, mm (the roof: the parapet) */
   wallHeight?: number;
+  /** one more floor below (the ground floor slab over a basement): its load on each column, kN */
+  extraLoad?: Map<string, number>;
+  /** the basement storey's height, mm (more column below) */
+  extraHeight?: number;
 }
 
 export interface BeamOptions {
@@ -423,10 +428,10 @@ export function designColumns(
     // load); the columns' own weight with the lowest storey at its own height.
     const n = Math.max(1, inputs.floors);
     const roofPer = floors.roofLoad?.get(c.id);
-    const floorsLoad = roofPer !== undefined && n > 1 ? (n - 1) * perFloor + roofPer : n * perFloor;
+    const floorsLoad = (roofPer !== undefined && n > 1 ? (n - 1) * perFloor + roofPer : n * perFloor) + (floors.extraLoad?.get(c.id) ?? 0);
     const Hg = inputs.groundHeight ?? inputs.floorHeight;
     const colSelf = (bb: number, tv: number) =>
-      DEAD_FACTOR * (bb / 1000) * (tv / 1000) * (((n - 1) * inputs.floorHeight + Hg) / 1000) * CONCRETE_UNIT;
+      DEAD_FACTOR * (bb / 1000) * (tv / 1000) * (((n - 1) * inputs.floorHeight + Hg + (floors.extraHeight ?? 0)) / 1000) * CONCRETE_UNIT;
     const puFor = (bb: number, tv: number) => 1.1 * (floorsLoad + colSelf(bb, tv));
     // the lowest storey's height decides its slenderness
     const lowInputs = Hg !== inputs.floorHeight ? { ...inputs, floorHeight: Hg } : inputs;
@@ -677,7 +682,26 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   const parapet = { wallHeight: ROOF.parapetHeight * 1000 };
   const roofDesign = n > 1 && layout.slabs.length ? designGravity(roofLay, { ...roofIn, floors: 1 }, parapet) : null;
   const roofLoad = roofDesign ? new Map(roofDesign.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
-  let r = n > 1 ? designGravity(layout, inputs, { roofLoad }) : designGravity(roofLay, roofIn, parapet);
+  // A basement: the ground floor slab over it (the ground floor's own use and
+  // walls) is one more floor on the columns, and the basement one more storey.
+  const bm = inputs.basement;
+  const groundLive = bm ? Math.max(bm.groundLive, BASEMENT.groundLiveMin) : 0;
+  const groundSlab = bm && layout.slabs.length ? designGravity(layout, { ...inputs, liveLoad: groundLive, floors: 1 }) : null;
+  const extraLoad = groundSlab ? new Map(groundSlab.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
+  const below = { extraLoad, extraHeight: bm?.height };
+  let r = n > 1 ? designGravity(layout, inputs, { roofLoad, ...below }) : designGravity(roofLay, roofIn, { ...parapet, ...below });
+  if (bm && groundSlab)
+    r = {
+      ...r,
+      basement: {
+        slabThickness: groundSlab.slabThickness,
+        slabs: groundSlab.slabs,
+        beams: groundSlab.beams,
+        floorLoad: Math.round(groundSlab.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
+        columnLoads: Object.fromEntries(extraLoad ?? []),
+        wall: designRetainingWall(bm, inputs, outlineLength(layout)),
+      },
+    };
   if (roofDesign)
     r = {
       ...r,

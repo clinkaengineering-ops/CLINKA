@@ -813,6 +813,42 @@ export function StructuralAssistantPage() {
             />
           )}
 
+          {design.basement && (
+            <Card className="overflow-x-auto p-5">
+              <h3 className="mb-1 font-semibold">{t("st.bsm.title")}</h3>
+              <p className="mb-3 text-sm text-slate-500">{t("st.bsm.hint")}</p>
+              <Table
+                head={[t("st.bsm.H"), t("st.bsm.t"), t("st.bsm.p"), t("st.bsm.out"), t("st.bsm.in"), t("st.bsm.hor"), t("st.bsm.len")]}
+                rows={[
+                  [
+                    (design.basement.wall.H / 1000).toFixed(2),
+                    design.basement.wall.ok ? design.basement.wall.t : `${design.basement.wall.t} ⚠`,
+                    `${design.basement.wall.pBase} + ${design.basement.wall.qSur}`,
+                    design.basement.wall.outside.label,
+                    design.basement.wall.inside.label,
+                    design.basement.wall.horizontal.label,
+                    design.basement.wall.perimeter.toFixed(1),
+                  ],
+                ]}
+              />
+              <h4 className="mb-2 mt-4 text-sm font-semibold">
+                {t("st.bsm.slab")} — t = {design.basement.slabThickness} {t("st.unit.mm")}
+              </h4>
+              <Table
+                head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.span"), t("st.col.bottom"), t("st.col.top"), t("st.col.stirrups")]}
+                rows={beamSchedule({ ...design, beams: design.basement.beams }).map((b) => [
+                  b.ok ? b.type : `${b.type} ⚠`,
+                  `${b.b}×${b.h}`,
+                  b.count,
+                  (b.maxLength / 1000).toFixed(2),
+                  b.bottom.label,
+                  b.top.label,
+                  b.stirrups,
+                ])}
+              />
+            </Card>
+          )}
+
           {design.roof && (
             <Card className="overflow-x-auto p-5">
               <h3 className="mb-1 font-semibold">

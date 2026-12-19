@@ -66,7 +66,9 @@ export function validateDesign(layout: Layout, design: DesignResult, inputs: Des
       colSelf;
   }
   // the average floor the columns carry: (n − 1) typical floors and the roof
-  const expected = n > 1 ? ((n - 1) * typicalFloor + roofFloor) / n : typicalFloor;
+  // a basement: the ground floor slab over it is one more floor on the columns
+  const basementFloor = design.basement ? design.basement.floorLoad + colSelf * ((inputs.basement?.height ?? 0) / inputs.floorHeight) : 0;
+  const expected = (n > 1 ? (n - 1) * typicalFloor + roofFloor : typicalFloor) / n + basementFloor / n;
   const delivered = design.columns.reduce((s, c) => s + c.pu, 0) / (1.1 * n); // design adds 10 % and repeats the floor n times
   const ratio = expected > 0 ? delivered / expected : 0;
   add(

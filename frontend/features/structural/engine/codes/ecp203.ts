@@ -128,6 +128,16 @@ export const ECP203_RULES = {
       ar: "تشطيبات وحمل حي السطح تتراجع على ECP 201؛ الخزانات وغرف السلم والأسانسير فوق السطح مش متحسوبة لسه (تتضاف كأحمال).",
     },
   ),
+  retainingWall: rule(
+    "walls.basement",
+    "Basement retaining wall (earth and water pressure), fixed on the raft, held by the ground floor slab",
+    "حيطة سند البدروم (ضغط التربة والمية)، مثبتة في اللبشة ومسنودة بسقف الأرضي",
+    "p = 1.6 [K0 (γ z + q) + γw zw] , K0 = 0.5, γ = 18 (8 under water), q = 10 kN/m² ; fixed–pinned: M_base = pH²/15 (triangle) + qH²/8 (uniform), M_span = 0.0298 pH² + 9qH²/128 ; shear ≤ 0.16 √(fcu/γc) ; t ≥ 250 mm",
+    {
+      en: "K0, soil unit weight, surcharge and the earth-pressure factor to be taken from the soil report and checked on the printed codes; water assumed up to ground level when 'high water table' is chosen.",
+      ar: "K0 ووزن التربة والحمل الإضافي ومعامل ضغط التربة يتاخدوا من تقرير التربة ويتراجعوا على الكود المطبوع؛ لو اخترت 'مية جوفية عالية' بنفترض المية لحد سطح الأرض.",
+    },
+  ),
   columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (متغطية في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
   columnSlenderness: rule(
     "columns.slenderness",
@@ -212,6 +222,13 @@ export const CANTILEVER = {
 } as const;
 /** Roof slab: finishes (insulation, screed, tiles) kN/m², live load accessible / not (kN/m²), brick parapet (m). */
 export const ROOF = { finishes: 3.0, liveAccessible: 2.0, liveInaccessible: 1.0, parapetHeight: 1.0, parapetThickness: 120 } as const;
+/**
+ * Basement retaining walls: soil unit weight (kN/m³) and submerged, at-rest
+ * pressure coefficient K0 = 1 − sin φ (φ ≈ 30°), surcharge at ground level
+ * (kN/m²), water (kN/m³), load factor on earth and water pressure, least
+ * wall thickness (mm), least ground-floor live load over a basement (kN/m²).
+ */
+export const BASEMENT = { soilUnit: 18, soilSubmerged: 8, K0: 0.5, surcharge: 10, waterUnit: 10, factor: 1.6, minWall: 250, groundLiveMin: 2 } as const;
 /** Modulus of elasticity of concrete, N/mm². */
 export const concreteE = (fcu: number) => 4400 * Math.sqrt(fcu);
 /** Dead load on spans without live load in the pattern cases, as a share of the factored dead load (1.0 D / 1.4 D). */

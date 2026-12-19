@@ -18,7 +18,7 @@ import { lapDiameters } from "./drawings";
 export type BarShape = "straight" | "hooked" | "stirrup" | "bent";
 
 export interface BbsRow {
-  element: "beam" | "column" | "slab" | "rib" | "stair" | "cantilever";
+  element: "beam" | "column" | "slab" | "rib" | "stair" | "cantilever" | "wall";
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
@@ -177,7 +177,20 @@ export function barSchedule(layout: Layout, design: DesignResult, inputs: Design
     const rs = barSchedule(layout, { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, stairs: [], cantilevers: [], roof: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of rs.rows) rows.push({ ...r, mark: `R-${r.mark}`, times: 1 });
   }
-  const floorKg = rows.filter((r) => r.element !== "column" && !r.mark.startsWith("R-")).reduce((a, r) => a + r.weight, 0);
+  // the basement: its roof (the ground floor slab) once, and the retaining walls all round
+  if (design.basement) {
+    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, stairs: [], cantilevers: [], roof: undefined, basement: undefined }, { ...inputs, floors: 1 }, []);
+    for (const r of bs.rows) rows.push({ ...r, mark: `BS-${r.mark}`, times: 1 });
+    const w = design.basement.wall;
+    const P = w.perimeter, H = w.H / 1000;
+    const before = rows.length;
+    add({ element: "wall", mark: "W", bar: "vertical", dia: w.outside.dia, shape: "hooked", perMember: Math.ceil(w.outside.count * P), members: 1, length: H + (lap * w.outside.dia) / 1000 + (2 * HOOK * w.outside.dia) / 1000 });
+    add({ element: "wall", mark: "W", bar: "vertical", dia: w.inside.dia, shape: "hooked", perMember: Math.ceil(w.inside.count * P), members: 1, length: H + (lap * w.inside.dia) / 1000 + (2 * HOOK * w.inside.dia) / 1000 });
+    // horizontal bars on both faces, a lap every 12 m bar
+    add({ element: "wall", mark: "W", bar: "bottom-x", dia: w.horizontal.dia, shape: "straight", perMember: 2 * Math.ceil(w.horizontal.count * H), members: 1, length: P * (1 + (lap * w.horizontal.dia) / 1000 / 12) });
+    for (const r of rows.slice(before)) r.times = 1;
+  }
+  const floorKg = rows.filter((r) => r.element !== "column" && !r.mark.startsWith("R-") && !r.mark.startsWith("BS-") && r.element !== "wall").reduce((a, r) => a + r.weight, 0);
   const byDia = new Map<number, number>();
   for (const r of rows) byDia.set(r.dia, (byDia.get(r.dia) ?? 0) + r.weight * (r.times ?? 1));
   const byDiameter = [...byDia].sort((a, b) => a[0] - b[0]).map(([dia, kg]) => ({ dia, kg: Math.round(kg) }));

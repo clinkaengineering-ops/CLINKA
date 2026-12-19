@@ -42,7 +42,13 @@ export function columnLevels(layout: Layout, design: DesignResult, inputs: Desig
     const carried = n - start + 1; // floors this level's columns hold up
     // the floors above this group: typical ones and, on top, the roof
     const roofLoad = design.roof ? new Map(Object.entries(design.roof.columnLoads)) : undefined;
-    const atLevel = designColumns(layout, design.beams, design.slabThickness, { ...inputs, floors: carried }, undefined, undefined, { roofLoad });
+    // the lowest group also carries the ground floor slab over a basement
+    const extraLoad = start === 1 && design.basement ? new Map(Object.entries(design.basement.columnLoads)) : undefined;
+    const atLevel = designColumns(layout, design.beams, design.slabThickness, { ...inputs, floors: carried }, undefined, undefined, {
+      roofLoad,
+      extraLoad,
+      extraHeight: start === 1 ? inputs.basement?.height : undefined,
+    });
     for (const row of rows) {
       const base = design.columns.filter((c) => c.type === row.type);
       const members = atLevel.filter((c) => typeOf.get(c.id)?.type === row.type);

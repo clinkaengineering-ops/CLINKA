@@ -126,6 +126,18 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
     });
   }
 
+  // Basement retaining walls
+  if (design.basement) {
+    const w = design.basement.wall;
+    out.push({
+      rule: ECP203_RULES.retainingWall.id,
+      subject: { en: "basement retaining wall", ar: "حيطة سند البدروم" },
+      inputs: { H: w.H, t: w.t, "p base": w.pBase, surcharge: w.qSur },
+      output: { "M base": w.mBase, "M span": w.mSpan, "V base": w.vBase, outside: w.outside.label, inside: w.inside.label },
+      check: { demand: w.t, capacity: 600, unit: "mm", ok: w.ok },
+    });
+  }
+
   // Lateral loads
   const L = design.lateral;
   if (L) {

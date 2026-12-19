@@ -103,6 +103,20 @@ function Choice({ on, onClick, children, className, disabled }: { on: boolean; o
   );
 }
 
+function Chip({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-full border px-3 py-1 text-sm ${
+        on ? "border-teal-600 bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200" : "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
 function Num({ label, value, onChange, step, min, max, suffix, placeholder }: { label: string; value: number | undefined; onChange: (v: number) => void; step: number; min: number; max: number; suffix?: string; placeholder?: string }) {
   const [text, setText] = useState(value === undefined ? "" : String(value));
   const [last, setLast] = useState(value);
@@ -259,6 +273,48 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
           ))}
         </div>
         <p className="mt-2 text-xs text-slate-500">{t("st.in.roofHint")}</p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <span className="text-sm text-slate-600 dark:text-slate-300">{t("st.in.basement")}</span>
+          {[false, true].map((has) => (
+            <Chip
+              key={String(has)}
+              on={!!inputs.basement === has}
+              onClick={() => set("basement", has ? inputs.basement ?? { height: 3000, groundLive: 4, water: false } : undefined)}
+              label={t(has ? "st.in.basementYes" : "st.in.basementNo")}
+            />
+          ))}
+        </div>
+        {inputs.basement && (
+          <div className="mt-3 space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Num
+                label={t("st.in.basementHeight")}
+                value={inputs.basement.height / 1000}
+                step={0.1}
+                min={2.4}
+                max={8}
+                onChange={(v) => set("basement", { ...inputs.basement!, height: v * 1000 })}
+                suffix={t("st.unit.m")}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-slate-600 dark:text-slate-300">{t("st.in.groundUse")}</span>
+              {[
+                { k: "home", v: 2 },
+                { k: "shops", v: 5 },
+              ].map((o) => (
+                <Chip key={o.k} on={inputs.basement!.groundLive === o.v} onClick={() => set("basement", { ...inputs.basement!, groundLive: o.v })} label={t(`st.in.groundUse.${o.k}`)} />
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-slate-600 dark:text-slate-300">{t("st.in.water")}</span>
+              {[false, true].map((w) => (
+                <Chip key={String(w)} on={inputs.basement!.water === w} onClick={() => set("basement", { ...inputs.basement!, water: w })} label={t(w ? "st.in.waterHigh" : "st.in.waterLow")} />
+              ))}
+            </div>
+            <p className="text-xs text-slate-500">{t("st.in.basementHint")}</p>
+          </div>
+        )}
       </Question>
 
       <Question id="q-materials" n={5} title={t("st.q.materials")} hint={t("st.q.materialsHint")} need={!inputs.materialsConfirmed}>
