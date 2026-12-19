@@ -1,0 +1,178 @@
+// Bar bending schedule (جدول تكسيح الحديد): every bar of the design with its
+// diameter, shape, cut length, number and weight, and the steel to order per
+// diameter. Detailing follows the drawings of the platform:
+//   beams    bottom bars over the span + a lap beyond each support centre
+//            (continuous through the supports), 2Φ12 hangers the same, top
+//            bars over every support a quarter span each side (a fifth at the
+//            ends) + anchorage, closed stirrups along the clear span
+//   columns  vertical bars per group of floors + one lap, ties at their spacing
+//   slabs    bottom bars both ways over the panel + a lap, top bars over the
+//            continuous edges a quarter of the span into the panel + anchorage;
+//            hourdi: two bars per rib
+// The cut lengths are for ordering and checking quantities; the engineer
+// adjusts them on the final shop drawings.
+import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
+import type { ColumnTypeLevels } from "./levels";
+import { lapDiameters } from "./drawings";
+
+export type BarShape = "straight" | "hooked" | "stirrup" | "bent";
+
+export interface BbsRow {
+  element: "beam" | "column" | "slab" | "rib";
+  /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
+  mark: string;
+  /** what the bar is, e.g. "bottom", "top over supports", "ties" */
+  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-edges" | "rib";
+  dia: number;
+  shape: BarShape;
+  /** bars of this row in one member, members of this mark */
+  perMember: number;
+  members: number;
+  /** cut length of one bar, m */
+  length: number;
+  /** kg for the whole row */
+  weight: number;
+}
+
+export interface BarSchedule {
+  rows: BbsRow[];
+  /** kg per diameter for the whole building (typical floor × floors + columns) */
+  byDiameter: { dia: number; kg: number }[];
+  totalKg: number;
+  /** kg of one typical floor (slabs + beams), and of all the columns */
+  floorKg: number;
+  columnsKg: number;
+}
+
+/** Weight of a bar, kg per metre: Φ² / 162. */
+export const kgPerM = (dia: number) => (dia * dia) / 162;
+const COVER = 25; // mm, to the stirrup / tie
+const HOOK = 10; // hook legs, in diameters
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+const stirrupOf = (label: string) => {
+  const m = /^(\d+)Φ(\d+)\/m/.exec(label);
+  return m ? { perM: Number(m[1]), dia: Number(m[2]) } : { perM: 5, dia: 8 };
+};
+const tieOf = (label: string) => {
+  const m = /Φ(\d+)\s*@\s*(\d+)/.exec(label);
+  return m ? { dia: Number(m[1]), s: Number(m[2]) } : { dia: 8, s: 200 };
+};
+
+export function barSchedule(layout: Layout, design: DesignResult, inputs: DesignInputs, levels: ColumnTypeLevels[]): BarSchedule {
+  const rows: BbsRow[] = [];
+  const lap = lapDiameters(inputs); // in diameters
+  const H = inputs.floorHeight / 1000;
+  const floors = Math.max(1, inputs.floors);
+  const add = (r: Omit<BbsRow, "weight" | "length"> & { length: number }) => {
+    if (r.perMember <= 0 || r.members <= 0 || r.length <= 0) return;
+    rows.push({ ...r, length: round2(r.length), weight: r.perMember * r.members * r.length * kgPerM(r.dia) });
+  };
+  const layoutBeam = new Map(layout.beams.map((b) => [b.id, b]));
+
+  // ---- beams: one row set per member (spans differ), grouped by type and span
+  const beamGroups = new Map<string, { mark: string; n: number; L: number; b: (typeof design.beams)[number]; cs: boolean; ce: boolean }>();
+  for (const b of design.beams) {
+    const lb = layoutBeam.get(b.id);
+    const cs = !!lb?.contStart, ce = !!lb?.contEnd;
+    const key = `${b.type}|${Math.round(b.length / 50)}|${cs}|${ce}`;
+    const g = beamGroups.get(key);
+    if (g) g.n++;
+    else beamGroups.set(key, { mark: b.type, n: 1, L: b.length / 1000, b, cs, ce });
+  }
+  for (const { mark, n, L, b, cs, ce } of beamGroups.values()) {
+    const bars = (s: BarSet) => s.count;
+    const anchor = (dia: number) => (lap * dia) / 1000; // m
+    // bottom: continuous through the supports, half a lap each side of the centre line
+    add({ element: "beam", mark, bar: "bottom", dia: b.bottom.dia, shape: "hooked", perMember: bars(b.bottom), members: n, length: L + anchor(b.bottom.dia) + (2 * HOOK * b.bottom.dia) / 1000 });
+    // hangers 2Φ12 full length
+    add({ element: "beam", mark, bar: "hanger", dia: 12, shape: "hooked", perMember: 2, members: n, length: L + anchor(12) + (2 * HOOK * 12) / 1000 });
+    // top bars over the supports: L/4 into this span at continuous ends, L/5 at the ends, + anchorage
+    if (!b.hidden || b.top.area > 0) {
+      const ends = [cs ? L / 4 : L / 5, ce ? L / 4 : L / 5];
+      for (const reach of ends) add({ element: "beam", mark, bar: "top", dia: b.top.dia, shape: "hooked", perMember: bars(b.top), members: n, length: reach + anchor(b.top.dia) / 2 + (HOOK * b.top.dia) / 1000 });
+    }
+    // closed stirrups along the span
+    const st = stirrupOf(b.stirrups);
+    const perim = (2 * (b.b + b.h) - 8 * COVER) / 1000 + (2 * HOOK * st.dia) / 1000;
+    add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil(st.perM * L) + 1, members: n, length: perim });
+  }
+
+  // ---- columns: per type and group of floors (the schedule on the drawings)
+  let columnsKg = 0;
+  for (const t of levels) {
+    for (const l of t.levels) {
+      const storeys = l.toFloor - l.fromFloor + 1;
+      const mark = `${t.type} (${l.fromFloor}–${l.toFloor})`;
+      const before = rows.length;
+      add({ element: "column", mark, bar: "vertical", dia: l.bars.dia, shape: "straight", perMember: l.bars.count, members: t.count, length: storeys * H + (lap * l.bars.dia) / 1000 });
+      const tie = tieOf(l.ties);
+      const perStorey = Math.ceil((H * 1000) / tie.s) + 2; // two more at each slab
+      const perim = (2 * (l.b + l.t) - 8 * COVER) / 1000 + (2 * HOOK * tie.dia) / 1000;
+      add({ element: "column", mark, bar: "tie", dia: tie.dia, shape: "stirrup", perMember: perStorey * storeys, members: t.count, length: perim });
+      for (const r of rows.slice(before)) columnsKg += r.weight;
+    }
+  }
+
+  // ---- slabs: per panel (bars per metre × panel width)
+  for (const s of design.slabs) {
+    const panel = layout.slabs.find((p) => p.id === s.id);
+    if (!panel) continue;
+    const wx = (panel.max.x - panel.min.x) / 1000, wy = (panel.max.y - panel.min.y) / 1000;
+    const shortIsX = wx <= wy;
+    const [shortL, longL] = shortIsX ? [wx, wy] : [wy, wx];
+    if (s.kind === "ribbed" && s.rib) {
+      // two bars per rib along the rib direction(s), ribs every 0.5 m
+      const dirs = s.rib.dir === "both" ? ["X", "Y"] : [s.rib.dir];
+      const bar = s.bottomShort;
+      for (const d of dirs) {
+        const span = d === "X" ? wx : wy, across = d === "X" ? wy : wx;
+        add({ element: "rib", mark: s.id, bar: "rib", dia: bar.dia, shape: "bent", perMember: 2 * Math.max(1, Math.floor(across / (s.rib.spacing / 1000))), members: 1, length: span + (lap * bar.dia) / 1000 });
+      }
+      // mesh in the topping over the blocks, both ways
+      const m = s.top;
+      add({ element: "rib", mark: s.id, bar: "top-edges", dia: m.dia, shape: "straight", perMember: Math.ceil(m.count * wy) + 1, members: 1, length: wx + (lap * m.dia) / 1000 });
+      add({ element: "rib", mark: s.id, bar: "top-edges", dia: m.dia, shape: "straight", perMember: Math.ceil(m.count * wx) + 1, members: 1, length: wy + (lap * m.dia) / 1000 });
+      continue;
+    }
+    const perWidth = (set: BarSet, width: number) => Math.ceil(set.count * width) + 1;
+    add({ element: "slab", mark: s.id, bar: shortIsX ? "bottom-x" : "bottom-y", dia: s.bottomShort.dia, shape: "straight", perMember: perWidth(s.bottomShort, longL), members: 1, length: shortL + (lap * s.bottomShort.dia) / 1000 });
+    add({ element: "slab", mark: s.id, bar: shortIsX ? "bottom-y" : "bottom-x", dia: s.bottomLong.dia, shape: "straight", perMember: perWidth(s.bottomLong, shortL), members: 1, length: longL + (lap * s.bottomLong.dia) / 1000 });
+    // top bars over each continuous edge, a quarter of the span across it into this panel
+    const edges: [boolean, number, number][] = [
+      [panel.cont.left, wy, wx], [panel.cont.right, wy, wx], [panel.cont.bottom, wx, wy], [panel.cont.top, wx, wy],
+    ];
+    for (const [cont, edgeLen, spanAcross] of edges) {
+      if (!cont) continue;
+      add({ element: "slab", mark: s.id, bar: "top-edges", dia: s.top.dia, shape: "hooked", perMember: perWidth(s.top, edgeLen), members: 1, length: spanAcross / 4 + (lap * s.top.dia) / 2000 + (HOOK * s.top.dia) / 1000 });
+    }
+  }
+  const floorKg = rows.filter((r) => r.element !== "column").reduce((a, r) => a + r.weight, 0);
+  const byDia = new Map<number, number>();
+  for (const r of rows) byDia.set(r.dia, (byDia.get(r.dia) ?? 0) + r.weight * (r.element === "column" ? 1 : floors));
+  const byDiameter = [...byDia].sort((a, b) => a[0] - b[0]).map(([dia, kg]) => ({ dia, kg: Math.round(kg) }));
+  return { rows, byDiameter, totalKg: Math.round(floorKg * floors + columnsKg), floorKg: Math.round(floorKg), columnsKg: Math.round(columnsKg) };
+}
+
+const cell = (v: string | number) => {
+  const s = String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** CSV of the bar schedule (BOM so Excel shows Arabic). */
+export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, floors: number): string {
+  const out: (string | number)[][] = [];
+  out.push([label("st.bbs.title")]);
+  out.push([label("st.bbs.element"), label("st.bbs.mark"), label("st.bbs.bar"), "Φ", label("st.bbs.shape"), label("st.bbs.perMember"), label("st.bbs.members"), label("st.bbs.length"), label("st.bbs.totalLength"), label("st.bbs.weight")]);
+  for (const r of s.rows)
+    out.push([
+      label(`st.bbs.el.${r.element}`), r.mark, label(`st.bbs.b.${r.bar}`), r.dia, label(`st.bbs.sh.${r.shape}`),
+      r.perMember, r.members, r.length.toFixed(2), (r.perMember * r.members * r.length).toFixed(1), r.weight.toFixed(1),
+    ]);
+  out.push([]);
+  out.push([label("st.bbs.summary"), label("st.bbs.floors").replace("{n}", String(floors))]);
+  out.push(["Φ", label("st.bbs.weightT")]);
+  for (const d of s.byDiameter) out.push([d.dia, (d.kg / 1000).toFixed(2)]);
+  out.push([label("st.bbs.total"), (s.totalKg / 1000).toFixed(2)]);
+  return "﻿" + out.map((r) => r.map(cell).join(",")).join("\r\n");
+}

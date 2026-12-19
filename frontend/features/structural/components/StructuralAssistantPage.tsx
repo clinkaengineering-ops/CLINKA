@@ -22,6 +22,8 @@ import { buildCalcReport } from "../engine/codes/report";
 import { buildDrawingSet } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
+import { barSchedule, barScheduleCsv } from "../engine/bbs";
+import { columnLevels } from "../engine/levels";
 import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, ParsedDrawing, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode } from "./PlanCanvas";
@@ -222,6 +224,11 @@ export function StructuralAssistantPage() {
       throw e;
     }
   }, [layout, inputs]);
+  // bar bending schedule of the whole building (columns per group of floors)
+  const bbs = useMemo(() => {
+    if (!layout || !design) return null;
+    return barSchedule(layout, design, inputs, columnLevels(layout, design, inputs));
+  }, [layout, design, inputs]);
   const isEdited = !!(edits.gridX || edits.gridY || Object.keys(edits.columns).length);
   // The final sheets follow every edit of columns and axes.
   const drawingSet = useMemo(() => {
@@ -739,6 +746,32 @@ export function StructuralAssistantPage() {
               />
             </Card>
           </div>
+
+          {bbs && (
+            <Card className="overflow-x-auto p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold">{t("st.bbs.title")}</h3>
+                  <p className="text-sm text-slate-500">{t("st.bbs.hint", { n: bbs.rows.length, floors: inputs.floors })}</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => download(`${baseName}-bar-schedule.csv`, barScheduleCsv(bbs, (k) => t(k), inputs.floors), "text/csv;charset=utf-8")}
+                >
+                  {t("st.bbs.download")}
+                </Button>
+              </div>
+              <Table
+                head={["Φ", t("st.bbs.weightT")]}
+                rows={[
+                  ...bbs.byDiameter.map((d) => [`Φ${d.dia}`, (d.kg / 1000).toFixed(2)]),
+                  [t("st.bbs.total"), (bbs.totalKg / 1000).toFixed(2)],
+                ]}
+              />
+              <p className="mt-2 text-xs text-slate-500">{t("st.bbs.note")}</p>
+            </Card>
+          )}
 
           <div className="flex justify-between">
             <Button variant="ghost" onClick={() => { setStage("upload"); setLoaded(null); setRaw(null); }}>
