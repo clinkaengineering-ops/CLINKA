@@ -2004,5 +2004,12 @@
   "st.val.title": "Independent validation",
   "st.val.counts": "({pass} pass, {review} to review, {fail} fail)",
   "st.val.hint": "Checks of the result the way a reviewing engineer does: load balance, beam and column capacity, quantities, earthquake — computed independently of the design itself.",
-  "st.warn.column-added": "Columns the platform added to the architect's at: {id} — the architect's columns left a beam longer than the allowed span. Agree them with the architect, or remove them and deepen the beam"
+  "st.warn.column-added": "Columns the platform added to the architect's at: {id} — the architect's columns left a beam longer than the allowed span. Agree them with the architect, or remove them and deepen the beam",
+  "st.auto.picked": "We picked the sheet “{title}” out of {n} sheets in the file",
+  "st.auto.untitled": "untitled",
+  "st.auto.change": "Choose another floor",
+  "st.auto.why.typical-title": "Its title says it is the typical floor — the floor designed first.",
+  "st.auto.why.only-plan": "It is the only floor plan in the file; the rest are elevations, sections or tables.",
+  "st.auto.why.upper-floor": "No sheet is titled \"typical\", so we picked an upper floor, which is usually the same. Make sure it is the floor you want to design.",
+  "st.auto.why.most-walls": "No sheet is titled \"typical\", so we picked the plan with the most walls. Make sure it is the floor you want to design."
 }

@@ -12,6 +12,7 @@ import { markWetPanels } from "../engine/systems";
 import { decodeArabic, fileUsesKeyCodedArabic } from "../engine/arabicText";
 import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
 import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
+import { pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
 import { findAxes } from "../engine/axes";
 import { proposeLayout } from "../engine/layout";
@@ -85,6 +86,8 @@ export function StructuralAssistantPage() {
   const [stage, setStage] = useState<Stage>("upload");
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [raw, setRaw] = useState<RawFile | null>(null);
+  /** the floor the platform picked by itself from a file with many sheets */
+  const [autoPick, setAutoPick] = useState<Pick<TypicalPick, "reason" | "confident"> | null>(null);
   const [useArch, setUseArch] = useState(true);
   const [project, setProject] = useState("");
   const [engineer, setEngineer] = useState("");
@@ -108,7 +111,8 @@ export function StructuralAssistantPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   /** Reads one sheet (or the whole drawing) as the floor to design. */
-  const pickSheet = (name: string, drawing: ParsedDrawing, sheetTitle: string) => {
+  const pickSheet = (name: string, drawing: ParsedDrawing, sheetTitle: string, auto: TypicalPick | null = null) => {
+    setAutoPick(auto ? { reason: auto.reason, confident: auto.confident } : null);
     const walls = detectWalls(drawing);
     if (walls.length < 3) {
       setError(t("st.err.noWalls"));
@@ -139,6 +143,12 @@ export function StructuralAssistantPage() {
       const sheets = findSheets(drawing);
       if (sheets.length > 1) {
         setRaw({ name, drawing, sheets });
+        // the engineer designs the typical floor first: pick it, and let them change it
+        const pick = pickTypicalFloor(drawing, sheets);
+        if (pick) {
+          pickSheet(name, cropToSheet(drawing, pick.sheet), pick.sheet.title, pick);
+          return;
+        }
         setLoaded(null);
         setError(null);
         setStage("sheet");
@@ -475,6 +485,26 @@ export function StructuralAssistantPage() {
               {loaded.drawing.unitSource === "guessed" && t("st.read.guessed")}
             </p>
           </div>
+
+          {autoPick && raw && (
+            <div
+              className={`mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${
+                autoPick.confident
+                  ? "border-brand-teal/30 bg-brand-teal/5"
+                  : "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30"
+              }`}
+            >
+              <span className="text-sm">
+                <span className="block font-semibold" dir="auto">
+                  {t("st.auto.picked", { title: loaded.sheetTitle || t("st.auto.untitled"), n: raw.sheets.length })}
+                </span>
+                <span className="block text-xs text-slate-500">{t(`st.auto.why.${autoPick.reason}`)}</span>
+              </span>
+              <Button variant="ghost" onClick={() => setStage("sheet")}>
+                {t("st.auto.change")}
+              </Button>
+            </div>
+          )}
 
           {loaded.archColumns.length >= 4 && (
             <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-brand-teal/30 bg-brand-teal/5 p-4">

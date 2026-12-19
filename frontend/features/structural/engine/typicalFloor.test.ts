@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { pickTypicalFloor } from "./typicalFloor";
+import type { Sheet } from "./sheets";
+import type { ParsedDrawing, Segment } from "./types";
+
+const seg = (x1: number, y1: number, x2: number, y2: number): Segment => ({ a: { x: x1, y: y1 }, b: { x: x2, y: y2 }, layer: "WALL" });
+/** a floor plan with `rooms` inner walls, 12 × 15 m, starting at x0 */
+function plan(x0: number, rooms: number): Segment[] {
+  const out: Segment[] = [];
+  for (const t of [0, 250]) {
+    out.push(seg(x0 + t, t, x0 + 12000 - t, t), seg(x0 + 12000 - t, t, x0 + 12000 - t, 15000 - t));
+    out.push(seg(x0 + 12000 - t, 15000 - t, x0 + t, 15000 - t), seg(x0 + t, 15000 - t, x0 + t, t));
+  }
+  for (let k = 1; k <= rooms; k++) {
+    const x = x0 + (k * 12000) / (rooms + 1), y = 500 + (k % 4) * 3000;
+    out.push(seg(x, y, x, y + 2500), seg(x + 120, y, x + 120, y + 2500));
+  }
+  return out;
+}
+const sheet = (id: number, x0: number, title: string): Sheet => ({ id, min: { x: x0, y: 0 }, max: { x: x0 + 12000, y: 15000 }, title, segments: 0, plan: true });
+
+function file(titles: string[], rooms: number[]) {
+  const segments = titles.flatMap((_, k) => plan(k * 20000, rooms[k]));
+  const d: ParsedDrawing = {
+    segments, arcs: [], texts: [], layers: ["WALL"], unitScale: 1, unitSource: "header",
+    bounds: { min: { x: 0, y: 0 }, max: { x: titles.length * 20000, y: 15000 } },
+  };
+  return { d, sheets: titles.map((t, k) => sheet(k, k * 20000, t)) };
+}
+
+describe("picking the typical floor from a file with many sheets", () => {
+  it("takes the sheet titled typical, even when another has more walls", () => {
+    const { d, sheets } = file(["المسقط الأفقي للدور الأرضي", "المسقط الأفقي للدور المتكرر", "السطح"], [30, 20, 25]);
+    const p = pickTypicalFloor(d, sheets)!;
+    expect(p.sheet.title).toBe("المسقط الأفقي للدور المتكرر");
+    expect(p).toMatchObject({ reason: "typical-title", confident: true });
+  });
+
+  it("never takes the reinforcement or services sheet of the typical floor", () => {
+    const { d, sheets } = file(["تسليح سقف الدور المتكرر", "الصحي والكهرباء للدور المتكرر", "المسقط الأفقي للدور المتكرر"], [30, 30, 20]);
+    expect(pickTypicalFloor(d, sheets)!.sheet.title).toBe("المسقط الأفقي للدور المتكرر");
+  });
+
+  it("without a typical title, prefers an upper floor over the ground floor and basement — and says to check", () => {
+    const { d, sheets } = file(["البدروم", "الدور الأرضي", "الدور الأول العلوي"], [30, 30, 20]);
+    const p = pickTypicalFloor(d, sheets)!;
+    expect(p.sheet.title).toBe("الدور الأول العلوي");
+    expect(p.confident).toBe(false);
+  });
+
+  it("with untitled sheets, takes the plan with the most walls and asks to check", () => {
+    const { d, sheets } = file(["", "", ""], [20, 35, 25]);
+    const p = pickTypicalFloor(d, sheets)!;
+    expect(p.sheet.id).toBe(1);
+    expect(p).toMatchObject({ reason: "most-walls", confident: false });
+  });
+
+  it("the only plan among elevations and tables is picked with confidence", () => {
+    const { d, sheets } = file(["الواجهة الرئيسية", "المسقط الأفقي", "جدول الأعمدة"], [25, 25, 25]);
+    expect(pickTypicalFloor(d, sheets)).toMatchObject({ reason: "only-plan", confident: true });
+  });
+});
