@@ -4,7 +4,7 @@
 // only, so nothing appears in a report that the engine did not compute.
 import type { DesignInputs, DesignResult } from "../types";
 import type { CalcRecord } from "./types";
-import { ECP203_RULES, STAIR, columnAxial, concreteE, shearQmax } from "./ecp203";
+import { CANTILEVER, ECP203_RULES, STAIR, columnAxial, concreteE, shearQmax } from "./ecp203";
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 
@@ -112,6 +112,17 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
       inputs: { span: s.span, t: s.t, risers: s.risers, riser: s.riser, going: s.going, wu: s.wu },
       output: { Mu: s.mu, main: s.main.label, distribution: s.distribution.label, top: s.top.label },
       check: { demand: s.riser, capacity: STAIR.riserMax, unit: "mm riser", ok: s.ok && !s.notes.includes("stair-riser") },
+    });
+  }
+
+  // Balconies: cantilever slabs
+  for (const c of design.cantilevers ?? []) {
+    out.push({
+      rule: ECP203_RULES.cantilever.id,
+      subject: { en: `balcony ${c.id} on beam ${c.beamId}`, ar: `البلكونة ${c.id} على الكمرة ${c.beamId}` },
+      inputs: { L: c.projection, t: c.t, wu: c.wu, parapet: c.parapet },
+      output: { Mu: c.mu, top: c.top.label, bottom: c.bottom.label, "beam load (kN/m)": c.beamLoad },
+      check: { demand: c.projection / c.t, capacity: CANTILEVER.spanDepth, unit: "L/t", ok: c.ok && c.projection / c.t <= CANTILEVER.spanDepth + 1e-9 },
     });
   }
 

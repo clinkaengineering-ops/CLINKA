@@ -16,6 +16,7 @@ import { pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
 import { findAxes } from "../engine/axes";
 import { findStairs, type Stair } from "../engine/stairs";
+import { findCantilevers } from "../engine/cantilevers";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
 import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine/codes/basis";
@@ -72,7 +73,7 @@ function roomNames(drawing: ParsedDrawing) {
 
 /** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
 function finishLayout(l: Layout, ld: Loaded): Layout {
-  return markWetPanels({ ...l, openings: ld.openings, stairs: ld.stairs }, ld.rooms);
+  return markWetPanels({ ...l, openings: ld.openings, stairs: ld.stairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms);
 }
 
 function download(name: string, content: string, mime: string) {
@@ -765,6 +766,25 @@ export function StructuralAssistantPage() {
                   s.main.label,
                   s.distribution.label,
                   s.top.label,
+                ])}
+              />
+            </Card>
+          )}
+
+          {design.cantilevers && design.cantilevers.length > 0 && (
+            <Card className="overflow-x-auto p-5">
+              <h3 className="mb-1 font-semibold">{t("st.cant.title")}</h3>
+              <p className="mb-3 text-sm text-slate-500">{t("st.cant.hint")}</p>
+              <Table
+                head={[t("st.cant.id"), t("st.cant.beam"), t("st.cant.size"), t("st.cant.t"), t("st.cant.top"), t("st.cant.bottom"), t("st.cant.back")]}
+                rows={design.cantilevers.map((c) => [
+                  c.ok ? c.id : `${c.id} ⚠`,
+                  c.beamId,
+                  `${(c.projection / 1000).toFixed(2)} × ${(c.length / 1000).toFixed(2)}`,
+                  c.t,
+                  c.top.label,
+                  c.bottom.label,
+                  (c.anchorBack / 1000).toFixed(2),
                 ])}
               />
             </Card>

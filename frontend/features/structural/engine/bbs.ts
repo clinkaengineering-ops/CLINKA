@@ -18,7 +18,7 @@ import { lapDiameters } from "./drawings";
 export type BarShape = "straight" | "hooked" | "stirrup" | "bent";
 
 export interface BbsRow {
-  element: "beam" | "column" | "slab" | "rib" | "stair";
+  element: "beam" | "column" | "slab" | "rib" | "stair" | "cantilever";
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
@@ -156,6 +156,14 @@ export function barSchedule(layout: Layout, design: DesignResult, inputs: Design
     add({ element: "stair", mark: st.id, bar: "bottom", dia: st.main.dia, shape: "bent", perMember: Math.ceil(st.main.count * W) + 1, members: flights, length: slopeLen + (lap * st.main.dia) / 1000 });
     add({ element: "stair", mark: st.id, bar: "bottom-x", dia: st.distribution.dia, shape: "straight", perMember: Math.ceil(st.distribution.count * slopeLen) + 1, members: flights, length: W - 0.05 });
     add({ element: "stair", mark: st.id, bar: "top", dia: st.top.dia, shape: "hooked", perMember: 2 * (Math.ceil(st.top.count * W) + 1), members: flights, length: st.span / 4000 + (lap * st.top.dia) / 1000 });
+  }
+
+  // ---- balconies: top bars over the beam (out to the tip + back into the floor), bottom mesh
+  for (const c of design.cantilevers ?? []) {
+    const P = c.projection / 1000, W = c.length / 1000;
+    add({ element: "cantilever", mark: c.id, bar: "top", dia: c.top.dia, shape: "hooked", perMember: Math.ceil(c.top.count * W) + 1, members: 1, length: P + c.anchorBack / 1000 + (2 * HOOK * c.top.dia) / 1000 });
+    add({ element: "cantilever", mark: c.id, bar: "bottom-x", dia: c.bottom.dia, shape: "straight", perMember: Math.ceil(c.bottom.count * W) + 1, members: 1, length: P + (lap * c.bottom.dia) / 1000 });
+    add({ element: "cantilever", mark: c.id, bar: "bottom-y", dia: c.bottom.dia, shape: "straight", perMember: Math.ceil(c.bottom.count * P) + 1, members: 1, length: W - 0.05 });
   }
 
   const floorKg = rows.filter((r) => r.element !== "column").reduce((a, r) => a + r.weight, 0);

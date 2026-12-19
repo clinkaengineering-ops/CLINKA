@@ -21,6 +21,7 @@ import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type Gr
 import { FrameError } from "./frame2d";
 import { beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
+import { cantileverBeamLoads, designCantilever } from "./cantilevers";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
@@ -218,9 +219,11 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     }
   }
 
+  // balconies hanging from outer beams (ultimate line loads)
+  const kLoads = cantileverBeamLoads(layout, t, inputs);
   return layout.beams.map((bm: Beam) => {
     // Slab load: length-weighted over the grid intervals the beam crosses.
-    let slabLoad = 0;
+    let slabLoad = kLoads.get(bm.id) ?? 0;
     for (let k = bm.from; k < bm.to; k++) {
       const seg = bm.axis === "X" ? xs[k + 1] - xs[k] : ys[k + 1] - ys[k];
       const sides =
@@ -370,11 +373,12 @@ export function designColumns(
           for (let q = 0; q < ny; q++)
             tribOf[nearestCol(xs[i] + ((p + 0.5) * (xs[i + 1] - xs[i])) / nx, ys[j] + ((q + 0.5) * (ys[j + 1] - ys[j])) / ny)] += a;
       }
+    const kLoads = cantileverBeamLoads(layout, t, inputs);
     for (const bm of layout.beams) {
       const d = beamById.get(bm.id);
       if (!d) continue;
       const self = DEAD_FACTOR * (d.b / 1000) * (Math.max(0, d.h - t) / 1000) * CONCRETE_UNIT;
-      const wall = bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((inputs.floorHeight - d.h) / 1000) * inputs.wallUnitWeight : 0;
+      const wall = (bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((inputs.floorHeight - d.h) / 1000) * inputs.wallUnitWeight : 0) + (kLoads.get(bm.id) ?? 0);
       const pieces = Math.max(1, Math.round(bm.length / STEP));
       for (let p = 0; p < pieces; p++) {
         const f = (p + 0.5) / pieces;
@@ -686,10 +690,14 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   if (stairs.length) warnings.push(`stairs-found:${stairs.length}`);
   if (stairs.some((s) => s.notes.includes("stair-riser"))) warnings.push("stair-riser");
   if (stairs.some((s) => !s.ok)) warnings.push("stair-thicken");
+  // balconies: their slabs (their loads are already on the beams and columns)
+  const cantilevers = (layout.cantilevers ?? []).map((c) => designCantilever(c, r.slabThickness, inputs));
+  if (cantilevers.length) warnings.push(`cantilevers-found:${cantilevers.length}`);
+  if (cantilevers.some((c) => !c.ok)) warnings.push("cantilever-thicken");
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
-  const result = { ...r, columns, lateral, warnings, stairs };
+  const result = { ...r, columns, lateral, warnings, stairs, cantilevers };
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs) };
 }
 

@@ -2064,5 +2064,17 @@
   "st.warn.stairs-found": "{id} stair(s) found on the architectural plan and designed as waist slabs — check their position and supports",
   "st.warn.stair-riser": "The stair riser is outside the comfortable 140–190 mm for this storey height — check the number of steps with the architect",
   "st.warn.stair-thicken": "The stair slab is not enough at this thickness — thicken it or add a landing beam",
-  "st.bbs.el.stair": "Stair"
+  "st.bbs.el.stair": "Stair",
+  "st.cant.title": "Balconies (cantilever slabs)",
+  "st.cant.hint": "Balconies were found from their outline on the architectural plan (a parapet parallel to the façade with returns to it). Each hangs from its edge beam; the top bars run back into the floor slab. Their load is in the beams and columns.",
+  "st.cant.id": "Balcony",
+  "st.cant.beam": "On beam",
+  "st.cant.size": "Projection × length (m)",
+  "st.cant.t": "Thickness (mm)",
+  "st.cant.top": "Top bars (main)",
+  "st.cant.bottom": "Bottom bars",
+  "st.cant.back": "Top bars back into the slab (m)",
+  "st.warn.cantilevers-found": "{id} cantilever balcony(ies) found on the architectural plan; their load was added to the edge beams and columns — check their positions",
+  "st.warn.cantilever-thicken": "The balcony slab is not enough at this thickness — thicken it or reduce the projection",
+  "st.bbs.el.cantilever": "Balcony"
 }

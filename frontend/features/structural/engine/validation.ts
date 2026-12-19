@@ -43,7 +43,9 @@ export function validateDesign(layout: Layout, design: DesignResult, inputs: Des
     .filter((b) => b.carriesWall && built.has(b.id))
     .reduce((s, b) => s + DEAD_FACTOR * (b.wallThickness / 1000) * Math.max(0, inputs.floorHeight / 1000 - 0.5) * (b.length / 1000) * inputs.wallUnitWeight, 0);
   const colSelf = design.columns.reduce((s, c) => s + DEAD_FACTOR * (c.b / 1000) * (c.t / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT, 0);
-  const expected = slabLoad + beamSelf + wallLoad + colSelf;
+  // balconies hang from the outer beams: their load reaches the columns too
+  const balconies = (design.cantilevers ?? []).reduce((s, c) => s + c.beamLoad * (c.length / 1000), 0);
+  const expected = slabLoad + beamSelf + wallLoad + colSelf + balconies;
   const delivered = design.columns.reduce((s, c) => s + c.pu, 0) / (1.1 * n); // design adds 10 % and repeats the floor n times
   const ratio = expected > 0 ? delivered / expected : 0;
   add(

@@ -108,6 +108,16 @@ export const ECP203_RULES = {
       ar: "نسبة البحر للسمك، والحمل الحي للسلالم، ومدى القائمة (14–19 سم) تتراجع على الكود المطبوع (ECP 203 / ECP 201).",
     },
   ),
+  cantilever: rule(
+    "slabs.cantilever",
+    "Cantilever slab (balcony) and its load on the edge beam",
+    "البلاطة الكابولي (البلكونة) وحملها على الكمرة الطرفية",
+    "t ≥ L/10 ≥ max(120 mm, floor slab) ; w = t·25 + finishes, live ≥ 3 kN/m² ; parapet 0.12 m × 1.0 m brick at the tip ; M = wL²/2 + P·L ; top bars back ≥ 1.5 L (≥ 1 m) ; beam load = wL + P",
+    {
+      en: "Span/depth for cantilever slabs, the balcony live load and the parapet weight to be checked on the printed codes. The torsion this puts on the edge beam is taken by the floor slab behind (continuous top bars).",
+      ar: "نسبة البحر للسمك للكوابيل، والحمل الحي للبلكونات، ووزن الدروة تتراجع على الكود المطبوع. اللي في الكمرة الطرفية بتشيله بلاطة الدور اللي ورا (الحديد العلوي مستمر).",
+    },
+  ),
   columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (متغطية في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
   columnSlenderness: rule(
     "columns.slenderness",
@@ -185,6 +195,11 @@ export const DEFLECTION = { limit: 250, liveLimit: 360, creep: 2.0, sustainedLiv
 export const SPAN_DEPTH = { simple: 16, oneEnd: 18.5, bothEnds: 21 } as const;
 /** Stairs: waist slab span/depth, minimum thickness (mm), comfortable riser range (mm), least live load (kN/m²). */
 export const STAIR = { spanDepth: 25, minThickness: 140, riserMin: 140, riserMax: 190, liveMin: 3 } as const;
+/** Cantilever slabs: span/depth, minimum thickness (mm), projection range found (mm), least live load (kN/m²), parapet (m), top bars back into the slab (× projection). */
+export const CANTILEVER = {
+  spanDepth: 10, minThickness: 120, minProjection: 700, maxProjection: 2500, liveMin: 3,
+  parapetThickness: 0.12, parapetHeight: 1.0, anchorBackRatio: 1.5,
+} as const;
 /** Modulus of elasticity of concrete, N/mm². */
 export const concreteE = (fcu: number) => 4400 * Math.sqrt(fcu);
 /** Dead load on spans without live load in the pattern cases, as a share of the factored dead load (1.0 D / 1.4 D). */
