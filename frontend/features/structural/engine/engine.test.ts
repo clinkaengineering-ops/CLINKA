@@ -197,6 +197,21 @@ describe("final drawing set", () => {
     expect(set.sheets.map((s) => s.title.en)).not.toContain("BASEMENT RETAINING WALL");
   });
 
+  it("draws a stair sheet only when the plan has stairs", () => {
+    expect(set.sheets.map((s) => s.title.en)).not.toContain("STAIR DETAILS");
+    const withStair = {
+      ...r,
+      stairs: [{ id: "ST1", span: 4000, t: 150, risers: 20, riser: 165, going: 300, width: 1200, wu: 15, mu: 30, main: { dia: 12, count: 7, spacing: 140, area: 792, label: "7Φ12/m'" }, distribution: { dia: 8, count: 5, spacing: 200, area: 251, label: "5Φ8/m'" }, top: { dia: 10, count: 5, spacing: 200, area: 393, label: "5Φ10/m'" }, ok: true, notes: [] }],
+    } as typeof r;
+    const s2 = buildDrawingSet(layout, withStair, walls, inputs, { project: "x", date: "-" });
+    const sheet = s2.sheets.find((s) => s.title.en === "STAIR DETAILS")!;
+    expect(sheet).toBeDefined();
+    const svg = sheetSvg(sheet, "en");
+    expect(svg).toContain("7Φ12/m'");
+    expect(svg).toContain("STAIR SCHEDULE");
+    expect(s2.sheets.map((s) => s.no)).toEqual(s2.sheets.map((_, i) => `S-${String(i + 1).padStart(2, "0")}`));
+  });
+
   it("asks for a raft when footings would run into each other", () => {
     const heavy = { ...inputs, floors: 20, soilBearing: 60 };
     const r2 = designStructure(layout, heavy);

@@ -11,6 +11,7 @@ import { beamSchedule } from "./schedules";
 import { verificationSummary } from "./codes";
 import { checkDesignInputs } from "./codes/basis";
 import { roofLayoutOf } from "./design";
+import { STAIR } from "./codes/ecp203";
 
 export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
@@ -579,6 +580,129 @@ function roofSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
   });
 }
 
+/**
+ * Stair details: a longitudinal section of each stair type (the flight and
+ * its landing as one waist slab between the floor beam and the landing beam),
+ * with the steps, the bottom bars along the soffit crossing at the knee, top
+ * bars over both supports and the distribution bars; and the stair schedule.
+ */
+function stairSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingSheet {
+  const pen = new Pen();
+  const title = { en: "STAIR DETAILS", ar: "تفاصيل السلالم" };
+  // one section per different design
+  const seen = new Set<string>();
+  const types = (design.stairs ?? []).filter((s) => {
+    const key = `${s.span}|${s.t}|${s.main.label}|${s.going}|${s.riser}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const shown = types.slice(0, 2);
+  const tableW = (AREA.x1 - AREA.x0) * 0.42;
+  const secX0 = AREA.x0 + tableW + 20;
+  const secW = AREA.x1 - secX0 - 10;
+  const slotH = (AREA.y1 - AREA.y0 - 20) / Math.max(1, shown.length);
+  // the largest usual scale that fits every section (with room for the beams and labels)
+  const need = Math.max(1, ...shown.map((s) => (s.span + 600) / (secW - 30)), ...shown.map((s) => (s.risers * s.riser) / 2 / (slotH - 70)));
+  const sc = [20, 25, 30, 40, 50].find((v) => v >= need) ?? 50;
+  frame(pen, meta, no, title, `1:${sc}`);
+  const k = 1 / sc;
+  shown.forEach((s, idx) => {
+    const name = `ST${idx + 1}`;
+    const treads = Math.max(1, Math.round((s.span - s.width) / s.going));
+    const run = treads * s.going * k, landing = (s.span - treads * s.going) * k;
+    const rise = (treads + 1) * s.riser * k;
+    const t = s.t * k;
+    const beam = 250 * k, beamH = 500 * k;
+    const total = run + landing + 2 * beam;
+    const x0 = secX0 + Math.max(0, (secW - total) / 2) + beam;
+    // centred in its slot (slots stack from the top of the sheet)
+    const y0 = AREA.y1 - 10 - (idx + 1) * slotH + (slotH - rise) / 2 + 10;
+    const cosT = s.going / Math.hypot(s.going, s.riser);
+    const tv = t / cosT; // waist thickness measured vertically
+    const slope = s.riser / s.going; // the pitch line through the steps' inner corners
+    // steps (nosings from the bottom floor up to the landing)
+    let px = x0, py = y0;
+    for (let i = 0; i <= treads; i++) {
+      const ny = py + s.riser * k;
+      pen.line({ x: px, y: py }, { x: px, y: ny }, "COLUMN");
+      const nx = i < treads ? px + s.going * k : px;
+      if (i < treads) pen.line({ x: px, y: ny }, { x: nx, y: ny }, "COLUMN");
+      px = nx;
+      py = ny;
+    }
+    const top = y0 + rise; // landing level
+    // landing slab top and bottom
+    pen.line({ x: x0 + run, y: top }, { x: x0 + run + landing, y: top }, "COLUMN");
+    // waist soffit, parallel to the pitch line, from the bottom beam to the knee
+    const soffitAt = (x: number) => y0 + (x - x0) * slope - tv;
+    const knee = x0 + (top - t + tv - y0) / slope; // where the soffit meets the landing bottom
+    pen.line({ x: knee, y: top - t }, { x: x0 + run + landing, y: top - t }, "COLUMN");
+    pen.line({ x: x0, y: soffitAt(x0) }, { x: knee, y: soffitAt(knee) }, "COLUMN");
+    // supports: floor beam at the foot, landing beam at the far end
+    pen.rect(x0 - beam, y0 - beamH, beam, beamH, "BEAM");
+    pen.rect(x0 + run + landing, top - beamH, beam, beamH, "BEAM");
+    pen.line({ x: x0 - beam - 15, y: y0 }, { x: x0, y: y0 }, "COLUMN");
+    pen.text({ x: x0 - beam - 8, y: y0 + 1.5 }, 2.4, "floor", "الدور", "TEXT");
+    // bars: bottom along the flight up to the landing top (crossing at the knee),
+    // bottom of the landing down into the flight; top bars at both ends (L/4)
+    const c = 25 * k;
+    const sb = (x: number) => soffitAt(x) + c;
+    const kneeBar = knee;
+    const ld = 40 * 12 * k; // development length past the knee (40 Φ)
+    pen.line({ x: x0 - beam + c, y: y0 - beamH + c }, { x: x0 - beam + c, y: sb(x0) - 0.5 }, "STEEL");
+    // flight bottom bar: straight up the soffit until the landing's top cover, then along the landing top
+    const xa = x0 + (top - c + tv - c - y0) / slope; // where sb(x) reaches top − c
+    pen.line({ x: x0 - beam + c, y: sb(x0) - 0.5 }, { x: xa, y: top - c }, "STEEL");
+    pen.line({ x: xa, y: top - c }, { x: xa + ld, y: top - c }, "STEEL");
+    // landing bottom bar: along the landing soffit to the knee, then up the flight near its top face
+    pen.line({ x: kneeBar, y: top - t + c }, { x: x0 + run + landing + beam - c, y: top - t + c }, "STEEL");
+    const wt = (x: number) => y0 + (x - x0) * slope - c; // just under the step corners
+    const xb = Math.max(x0, kneeBar - ld * cosT);
+    pen.line({ x: kneeBar, y: top - t + c }, { x: xb, y: Math.min(top - t + c, wt(xb)) }, "STEEL");
+    pen.line({ x: x0 + run + landing + beam - c, y: top - t + c }, { x: x0 + run + landing + beam - c, y: top - beamH + c }, "STEEL");
+    const span = run + landing;
+    const tl = span / 4;
+    pen.line({ x: x0 - beam + c, y: y0 - c - 0.5 }, { x: x0 + tl, y: y0 + tl * slope - c - 0.5 }, "STEEL");
+    pen.line({ x: x0 + run + landing + beam - c, y: top - c }, { x: x0 + run + landing - tl, y: top - c }, "STEEL");
+    for (let x = x0 + 4; x < kneeBar - 2; x += 6) pen.circle({ x, y: sb(x) + 0.9 }, 0.45, "STEEL", true);
+    for (let x = x0 + run + 3; x < x0 + run + landing - 2; x += 6) pen.circle({ x, y: top - t + c + 0.9 }, 0.45, "STEEL", true);
+    // labels
+    const mid = x0 + run * 0.45;
+    pen.line({ x: mid, y: sb(mid) }, { x: mid + 8, y: sb(mid) - 14 }, "TEXT");
+    pen.text({ x: mid + 9, y: sb(mid) - 15 }, 2.6, `bottom ${s.main.label}`, `سفلي ${arLabel(s.main.label)}`, "TEXT", { align: "l" });
+    pen.text({ x: mid + 9, y: sb(mid) - 19 }, 2.4, `distribution ${s.distribution.label}`, `توزيع ${arLabel(s.distribution.label)}`, "TEXT", { align: "l" });
+    pen.line({ x: x0 + tl * 0.6, y: y0 + tl * 0.6 * slope - c }, { x: x0 + tl * 0.6 - 6, y: y0 + tl * 0.6 * slope + 10 }, "TEXT");
+    pen.text({ x: x0 + tl * 0.6 - 7, y: y0 + tl * 0.6 * slope + 11 }, 2.4, `top ${s.top.label}`, `علوي ${arLabel(s.top.label)}`, "TEXT", { align: "r" });
+    pen.text({ x: x0 + run + landing - tl / 2, y: top + 2 }, 2.4, `top ${s.top.label}`, `علوي ${arLabel(s.top.label)}`, "TEXT");
+    // dimensions
+    pen.line({ x: x0, y: y0 - beamH - 6 }, { x: x0 + run, y: y0 - beamH - 6 }, "DIM");
+    pen.text({ x: x0 + run / 2, y: y0 - beamH - 10 }, 2.4, `${treads} × ${s.going} = ${treads * s.going}`, `${treads} × ${s.going} = ${treads * s.going}`, "DIM");
+    pen.line({ x: x0 + run, y: y0 - beamH - 6 }, { x: x0 + run + landing, y: y0 - beamH - 6 }, "DIM");
+    pen.text({ x: x0 + run + landing / 2, y: y0 - beamH - 10 }, 2.4, `landing ${Math.round(landing * sc)}`, `بسطة ${Math.round(landing * sc)}`, "DIM");
+    pen.text({ x: x0 + run + landing + beam + 3, y: (y0 + top) / 2 }, 2.4, `${treads + 1} × ${s.riser}`, `${treads + 1} × ${s.riser}`, "DIM", { align: "l" });
+    pen.text({ x: x0 + run * 0.25, y: soffitAt(x0 + run * 0.25) - 4 }, 2.4, `t = ${s.t / 10} cm`, `t = ${s.t / 10} سم`, "DIM");
+    pen.text({ x: x0 + run / 2, y: y0 - beamH - 18 }, 4, `${name} — SECTION 1:${sc}`, `${name} — قطاع 1:${sc}`, "TEXT", { bold: true });
+  });
+  // schedule and notes on the left
+  const x = AREA.x0 + 4;
+  let y = AREA.y1 - 6;
+  const v = (en: string, ar: string) => ({ en, ar });
+  y -= pen.table(x, y, [tableW * 0.1, tableW * 0.13, tableW * 0.1, tableW * 0.17, tableW * 0.17, tableW * 0.17, tableW * 0.16],
+    [v("TYPE", "النوع"), v("SPAN m", "البحر م"), v("t cm", "السمك سم"), v("STEPS", "الدرج"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("DIST.", "توزيع")],
+    types.map((s, i) => [`ST${i + 1}${s.ok ? "" : " !"}`, (s.span / 1000).toFixed(2), String(s.t / 10), `${s.riser}/${s.going}`, s.main.label, s.top.label, s.distribution.label]),
+    v("STAIR SCHEDULE", "جدول السلالم"));
+  const notes = [
+    v("Flight and landing act as one waist slab simply supported between the floor beam and the landing beam (wL²/8, on the safe side).", "القلبة والبسطة بلاطة واحدة بسيطة الارتكاز بين كمرة الدور وكمرة البسطة (wL²/8 في الأمان)."),
+    v("At the knee the bottom bars of the flight and of the landing cross and continue a development length — never bend one bar around the inner corner.", "عند الكسرة الحديد السفلي للقلبة والبسطة بيتقاطعوا ويكمّلوا طول تماسك — ممنوع ثني السيخ حوالين الركن الداخلي."),
+    v(`Steps cast with the waist; live load ${STAIR.liveMin} kN/m² at least.`, `الدرج بيتصب مع البلاطة؛ الحمل الحي ${STAIR.liveMin} ك.ن/م² على الأقل.`),
+  ];
+  if (types.length > 2) notes.push(v("Sections drawn for the first two types; the others follow the schedule.", "القطاعات لأول نوعين، والباقي حسب الجدول."));
+  if (types.some((s) => !s.ok)) notes.unshift(v("Types marked ! need a thicker waist slab.", "الأنواع اللي عليها ! محتاجة سمك أكبر."));
+  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + tableW }));
+  return { no, title, scale: sc, items: pen.items };
+}
+
 /** Basement retaining wall: a typical vertical section with its bars, and the table. */
 function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingSheet {
   const pen = new Pen();
@@ -1114,6 +1238,7 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
   for (let i = 0; i * 8 < Math.max(1, types.length); i++) {
     sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 8, i * 8 + 8)));
   }
+  if (design.stairs?.length) sheets.push(stairSheet(meta, design, next()));
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
