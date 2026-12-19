@@ -243,8 +243,10 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     let result: BeamDesign | null = null;
     // dropped beams get deeper; hidden beams keep the slab depth and get wider
     const sizes: { b: number; h: number }[] = [];
+    // a hidden beam that cannot carry its load in the slab depth (a girder with
+    // beams resting on it) is dropped, as engineers do
     if (hidden) for (let bw = 400; bw <= 2000; bw += 50) sizes.push({ b: bw, h: t });
-    else for (let hh = h0; hh <= 1200; hh += 50) sizes.push({ b: b0, h: hh });
+    for (let hh = h0; hh <= 1200; hh += 50) sizes.push({ b: b0, h: hh });
 
     for (const { b, h } of sizes) {
       const self = DEAD_FACTOR * (b / 1000) * (Math.max(0, h - t) / 1000) * CONCRETE_UNIT;
@@ -312,12 +314,14 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
         stirrups,
         ok: true,
         notes,
-        hidden,
+        hidden: hidden && h === t,
         deflection: { total: Math.round(defl.total * 10) / 10, allowed: Math.round(defl.allowed * 10) / 10, ok: defl.ok },
       };
       result = candidate;
       if (defl.ok) break;
     }
+    // meant to be hidden but dropped to carry its load / stay stiff enough
+    if (hidden && result && !result.hidden) notes.push("hidden-dropped");
     // strong enough but never stiff enough: the stiffest size tried, for the engineer
     if (result && !result.deflection?.ok) notes.push("deflection");
     if (!result) {
@@ -685,6 +689,7 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   else if (columns.some((c) => c.notes.includes("gravity-moment"))) warnings.push("column-gravity-moment");
   if (columns.some((c) => c.notes.includes("slender"))) warnings.push("column-slender");
   if (r.beams.some((b) => b.notes.includes("deflection"))) warnings.push("beam-deflection");
+  for (const b of r.beams) if (b.notes.includes("hidden-dropped")) warnings.push(`hidden-dropped:${b.id}`);
   // stairs found on the plan: their waist slabs
   const stairs = (layout.stairs ?? []).map((s) => designStair(s, inputs));
   if (stairs.length) warnings.push(`stairs-found:${stairs.length}`);

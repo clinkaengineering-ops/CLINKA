@@ -159,38 +159,50 @@ const ARCH_SNAP = 450; // mm: an architect's column this close to an intersectio
  */
 export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions = {}): Layout {
   const added = new Set<string>();
-  let L = layoutOnce(walls, doors, inputs, opts, added);
+  const restOn = new Set<string>(); // "X:i,j" — beams along X split at (i, j), resting on the Y beam through it
+  let L = layoutOnce(walls, doors, inputs, opts, added, restOn);
   const arch = opts.archColumns && opts.archColumns.length >= 4;
   if (!arch) return L;
   const maxBeam = inputs.maxSpan * 1.35;
   const xs = L.grid.x.map((g) => g.pos), ys = L.grid.y.map((g) => g.pos);
   const onWall = (p: Pt) => walls.some((w) => distToWall(p, w) <= Math.max(300, w.thickness));
-  for (let guard = 0; guard < 40; guard++) {
+  for (let guard = 0; guard < 60; guard++) {
     const long = L.beams
       .filter((b) => b.length > maxBeam && b.to - b.from > 1)
       .sort((a, b) => b.length - a.length);
-    let pick: string | null = null;
+    let pick: { kind: "column" | "beam"; key: string } | null = null;
     for (const b of long) {
       const pos = b.axis === "X" ? xs : ys;
       const mid = (pos[b.from] + pos[b.to]) / 2;
-      let best: { key: string; score: number } | null = null;
+      let bestCol: { key: string; score: number } | null = null;
+      let bestBeam: { key: string; score: number } | null = null;
       for (let k = b.from + 1; k < b.to; k++) {
         const [i, j] = b.axis === "X" ? [k, b.line] : [b.line, k];
         const key = `${i},${j}`;
         if (added.has(key) || opts.columnOverrides?.[key] !== undefined) continue;
         const score = Math.abs(pos[k] - mid) + (onWall({ x: xs[i], y: ys[j] }) ? 0 : inputs.maxSpan / 4);
-        if (!best || score < best.score) best = { key, score };
+        // Beam on beam, as engineers do: a beam crossing here, itself framed by
+        // columns within the span, carries the long one — no extra column.
+        const girder = L.beams.find(
+          (g) => g.axis !== b.axis && g.line === k && Math.min(g.from, g.to) < b.line && Math.max(g.from, g.to) > b.line && g.length <= maxBeam,
+        );
+        const restKey = `${b.axis}:${key}`;
+        if (girder && !restOn.has(restKey) && (!bestBeam || score < bestBeam.score)) bestBeam = { key: restKey, score };
+        if (!bestCol || score < bestCol.score) bestCol = { key, score };
       }
-      if (best) { pick = best.key; break; }
+      // the beam is preferred when it is about as well placed as the column
+      if (bestBeam && (!bestCol || bestBeam.score <= bestCol.score + inputs.maxSpan / 4)) { pick = { kind: "beam", key: bestBeam.key }; break; }
+      if (bestCol) { pick = { kind: "column", key: bestCol.key }; break; }
     }
     if (!pick) break;
-    added.add(pick);
-    L = layoutOnce(walls, doors, inputs, opts, added);
+    if (pick.kind === "beam") restOn.add(pick.key);
+    else added.add(pick.key);
+    L = layoutOnce(walls, doors, inputs, opts, added, restOn);
   }
   return L;
 }
 
-function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>): Layout {
+function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>, restOn: Set<string> = new Set()): Layout {
   const warnings: string[] = [];
   const vWalls = walls.filter((w) => w.orientation === "V");
   const hWalls = walls.filter((w) => w.orientation === "H");
@@ -492,7 +504,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     const flush = () => {
       if (run.length === 0) return;
       const pts = [run[0], ...run.map((i) => i + 1)];
-      const supports = pts.filter((i, k) => k === 0 || k === pts.length - 1 || colAt[i][j]);
+      const supports = pts.filter((i, k) => k === 0 || k === pts.length - 1 || colAt[i][j] || restOn.has(`X:${i},${j}`));
       for (let k = 0; k + 1 < supports.length; k++) {
         const i0 = supports[k];
         const i1 = supports[k + 1];
@@ -526,7 +538,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     const flush = () => {
       if (run.length === 0) return;
       const pts = [run[0], ...run.map((j) => j + 1)];
-      const supports = pts.filter((j, k) => k === 0 || k === pts.length - 1 || colAt[i][j]);
+      const supports = pts.filter((j, k) => k === 0 || k === pts.length - 1 || colAt[i][j] || restOn.has(`Y:${i},${j}`));
       for (let k = 0; k + 1 < supports.length; k++) {
         const j0 = supports[k];
         const j1 = supports[k + 1];
@@ -571,6 +583,12 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
         warnings.push(`edge-without-column:${id}`);
       }
     }
+  }
+
+  // beams resting on beams (instead of a column the platform would have added)
+  for (const key of restOn) {
+    const [i, j] = key.split(":")[1].split(",").map(Number);
+    if (i < nx && j < ny && !colAt[i]?.[j]) warnings.push(`beam-on-beam:${grid.x[i].id}${grid.y[j].id}`);
   }
 
   const comps = panels();

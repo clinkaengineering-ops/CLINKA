@@ -12,6 +12,8 @@ export interface FrameNode {
   y: number;
   /** restrained directions: horizontal, vertical, rotation */
   fix?: [boolean, boolean, boolean];
+  /** vertical spring support, kN/m (a beam resting on a flexible girder) */
+  spring?: number;
 }
 
 export interface FrameMember {
@@ -23,6 +25,8 @@ export interface FrameMember {
   EA: number;
   /** uniform load in local −y, kN/m */
   w?: number;
+  /** point loads in local −y: P (kN) at a (m) from node i */
+  points?: { a: number; P: number }[];
 }
 
 /** End forces on a member in its local axes (counter-clockwise moments +). */
@@ -35,6 +39,7 @@ export interface MemberEnds {
   Mj: number;
   L: number;
   w: number;
+  points: { a: number; P: number }[];
 }
 
 export interface FrameResult {
@@ -65,8 +70,18 @@ function localStiffness(EA: number, EI: number, L: number): number[][] {
   ];
 }
 
-/** Local end forces of a fixed-ended member under its uniform load (on the member). */
-const fixedEnd = (w: number, L: number) => [0, (w * L) / 2, (w * L * L) / 12, 0, (w * L) / 2, (-w * L * L) / 12];
+/** Local end forces of a fixed-ended member under its uniform and point loads (on the member). */
+const fixedEnd = (w: number, L: number, points: { a: number; P: number }[] = []) => {
+  const f = [0, (w * L) / 2, (w * L * L) / 12, 0, (w * L) / 2, (-w * L * L) / 12];
+  for (const { a, P } of points) {
+    const b = L - a;
+    f[1] += (P * b * b * (3 * a + b)) / L ** 3;
+    f[2] += (P * a * b * b) / (L * L);
+    f[4] += (P * a * a * (a + 3 * b)) / L ** 3;
+    f[5] -= (P * a * a * b) / (L * L);
+  }
+  return f;
+};
 
 /** global → local: local = T · global */
 function transform(c: number, s: number): number[][] {
@@ -121,7 +136,7 @@ export function analyzeFrame(nodes: FrameNode[], members: FrameMember[]): FrameR
     const T = transform(g.c, g.s);
     const k = localStiffness(m.EA, m.EI, g.L);
     const kg = mul(mul(tr(T), k), T);
-    const fe = fixedEnd(m.w ?? 0, g.L);
+    const fe = fixedEnd(m.w ?? 0, g.L, m.points);
     const feGlobal = mulVec(tr(T), fe);
     const dofs = [3 * m.i, 3 * m.i + 1, 3 * m.i + 2, 3 * m.j, 3 * m.j + 1, 3 * m.j + 2];
     for (let a = 0; a < 6; a++) {
@@ -129,6 +144,9 @@ export function analyzeFrame(nodes: FrameNode[], members: FrameMember[]): FrameR
       for (let b = 0; b < 6; b++) K[dofs[a]][dofs[b]] += kg[a][b];
     }
     return { g, T, k, fe, dofs };
+  });
+  nodes.forEach((nd, i) => {
+    if (nd.spring) K[3 * i + 1][3 * i + 1] += nd.spring;
   });
   const free: number[] = [];
   nodes.forEach((nd, i) => {
@@ -144,22 +162,39 @@ export function analyzeFrame(nodes: FrameNode[], members: FrameMember[]): FrameR
     const { g, T, k, fe, dofs } = cache[idx];
     const dl = mulVec(T, dofs.map((d) => u[d]));
     const f = mulVec(k, dl).map((v, a) => v + fe[a]);
-    return { Ni: f[0], Vi: f[1], Mi: f[2], Nj: f[3], Vj: f[4], Mj: f[5], L: g.L, w: m.w ?? 0 };
+    return { Ni: f[0], Vi: f[1], Mi: f[2], Nj: f[3], Vj: f[4], Mj: f[5], L: g.L, w: m.w ?? 0, points: m.points ?? [] };
   });
   return { disp, members: res };
 }
 
 /** Bending moment along a member, sagging (tension at local −y side… bottom of a beam) positive. */
-export const momentAt = (e: MemberEnds, x: number) => -e.Mi + e.Vi * x - (e.w * x * x) / 2;
+export const momentAt = (e: MemberEnds, x: number) =>
+  -e.Mi + e.Vi * x - (e.w * x * x) / 2 - e.points.reduce((s, p) => s + (x > p.a ? p.P * (x - p.a) : 0), 0);
 
 /** Largest sagging moment along the member (kN·m, ≥ 0 when there is any). */
 export function maxSagging(e: MemberEnds): number {
-  let best = Math.max(momentAt(e, 0), momentAt(e, e.L));
+  // the maximum is at an end, under a point load, or where the shear is zero between loads
+  const xs = [0, e.L, ...e.points.map((p) => p.a)];
   if (e.w > 1e-12) {
-    const x = e.Vi / e.w; // zero shear
-    if (x > 0 && x < e.L) best = Math.max(best, momentAt(e, x));
+    const cuts = [0, ...e.points.map((p) => p.a).sort((a, b) => a - b), e.L];
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      const before = e.points.filter((p) => p.a <= cuts[k]).reduce((s, p) => s + p.P, 0);
+      const x = (e.Vi - before) / e.w;
+      if (x > cuts[k] && x < cuts[k + 1]) xs.push(x);
+    }
   }
-  return best;
+  return Math.max(...xs.map((x) => momentAt(e, x)));
+}
+
+/** Vertical reaction a spring / support takes at a node, from the member ends meeting there (kN, + upward on the frame). */
+export function nodeReaction(r: FrameResult, members: FrameMember[], node: number): number {
+  let s = 0;
+  members.forEach((m, k) => {
+    const e = r.members[k];
+    if (m.i === node) s += e.Vi;
+    if (m.j === node) s += e.Vj;
+  });
+  return s;
 }
 
 /** Hogging (top tension) moments at the two ends of a beam, kN·m (≥ 0 when hogging). */

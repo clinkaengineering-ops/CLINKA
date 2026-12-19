@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeFrame, endHogging, maxSagging, type FrameNode } from "./frame2d";
+import { analyzeFrame, endHogging, maxSagging, nodeReaction, type FrameNode } from "./frame2d";
 
 // textbook cases solved by hand
 const EI = 50_000, EA = 5e6, w = 20, L = 6;
@@ -49,6 +49,33 @@ describe("plane frame, stiffness method", () => {
     const r = analyzeFrame(nodes, [{ i: 0, j: 1, EI, EA, w: 10 }, { i: 1, j: 2, EI: 2 * EI, EA, w: 30 }]);
     const total = r.members.reduce((s, m) => s + m.Vi + m.Vj, 0);
     expect(total).toBeCloseTo(10 * 4 + 30 * 7, 6);
+  });
+
+  it("point load: PL/4 simply supported, PL/8 at the ends and mid-span when fixed", () => {
+    const P = 50;
+    const ss = analyzeFrame([{ x: 0, y: 0, fix: PIN }, { x: L, y: 0, fix: ROLLER }], [{ i: 0, j: 1, EI, EA, points: [{ a: L / 2, P }] }]);
+    expect(maxSagging(ss.members[0])).toBeCloseTo((P * L) / 4, 6);
+    const fx = analyzeFrame([{ x: 0, y: 0, fix: FIXED }, { x: L, y: 0, fix: FIXED }], [{ i: 0, j: 1, EI, EA, points: [{ a: L / 2, P }] }]);
+    expect(endHogging(fx.members[0]).i).toBeCloseTo((P * L) / 8, 6);
+    expect(maxSagging(fx.members[0])).toBeCloseTo((P * L) / 8, 6);
+    // off-centre on a fixed beam: Pab²/L² at the near end
+    const a = 2, b = L - a;
+    const off = analyzeFrame([{ x: 0, y: 0, fix: FIXED }, { x: L, y: 0, fix: FIXED }], [{ i: 0, j: 1, EI, EA, points: [{ a, P }] }]);
+    expect(endHogging(off.members[0]).i).toBeCloseTo((P * a * b * b) / (L * L), 6);
+  });
+
+  it("a spring support between a knife edge (stiff) and nothing (soft)", () => {
+    const run = (spring: number) => {
+      const nodes: FrameNode[] = [{ x: 0, y: 0, fix: PIN }, { x: L, y: 0, fix: [false, false, false], spring }, { x: 2 * L, y: 0, fix: ROLLER }];
+      const members = [{ i: 0, j: 1, EI, EA, w }, { i: 1, j: 2, EI, EA, w }];
+      const r = analyzeFrame(nodes, members);
+      return nodeReaction(r, members, 1);
+    };
+    expect(run(1e12)).toBeCloseTo((10 / 8) * w * L, 3); // rigid: the continuous beam's middle reaction
+    expect(run(1e-6)).toBeCloseTo(0, 3); // no support
+    const mid = run(5000);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan((10 / 8) * w * L);
   });
 
   it("a mechanism is reported, not solved", () => {

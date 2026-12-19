@@ -62,6 +62,34 @@ describe("sub-frame gravity analysis of a floor", () => {
     expect(c0.mXTop).toBeGreaterThan(c0.mX);
   });
 
+  it("a beam resting on two girders: its reactions go onto the girders as point loads", () => {
+    // columns only at the four corners of 10 × 6 m; the middle beam (x = 5) sits on the two long girders
+    const x = [0, 5000, 10000].map((pos, i) => ({ id: `${i}`, axis: "X" as const, pos }));
+    const y = [0, 6000].map((pos, i) => ({ id: `${i}`, axis: "Y" as const, pos }));
+    const columns = [[0, 0], [2, 0], [0, 1], [2, 1]].map(([i, j]) => ({ id: `C${i}${j}`, xi: i, yi: j, at: { x: x[i].pos, y: y[j].pos }, inRoom: false }));
+    const mk = (id: string, axis: "X" | "Y", line: number, from: number, to: number, length: number) => ({
+      id, axis, line, from, to, length, a: { x: 0, y: 0 }, b: { x: 0, y: 0 }, carriesWall: false, wallThickness: 0, contStart: false, contEnd: false,
+    });
+    const lay: Layout = {
+      grid: { x, y }, inside: [[true], [true]], columns, slabs: [], warnings: [],
+      beams: [mk("G0", "X", 0, 0, 2, 10000), mk("G1", "X", 1, 0, 2, 10000), mk("E0", "Y", 0, 0, 1, 6000), mk("E2", "Y", 2, 0, 1, 6000), mk("S", "Y", 1, 0, 1, 6000)],
+    };
+    const ws = 40, wg = 10;
+    const designs = [
+      { ...bd("G0", wg, 0), length: 10000, h: 800 }, { ...bd("G1", wg, 0), length: 10000, h: 800 },
+      { ...bd("E0", wg, 0), length: 6000 }, { ...bd("E2", wg, 0), length: 6000 }, { ...bd("S", ws, 0), length: 6000 },
+    ];
+    const r = analyzeGravityFrames(lay, designs, columns.map((c) => ({ id: c.id, b: 400, t: 400 })), 150, inputs);
+    expect(r.transfers).toBe(2);
+    // the middle beam is analysed (on springs) and spans 6 m: about wL²/8
+    expect(r.beams.get("S")!.mPos).toBeGreaterThan(0.9 * ((ws * 36) / 8));
+    // each girder carries half of the middle beam at mid-span: P ≈ 40 × 6 / 2 = 120 kN, PL/4 = 300 kN·m on its own
+    const P = (ws * 6) / 2;
+    const g = r.beams.get("G0")!;
+    expect(g.mPos).toBeGreaterThan(0.6 * ((P * 10) / 4)); // columns hold the ends a little
+    expect(g.vu).toBeGreaterThan(P / 2);
+  });
+
   it("flat slab: equivalent frames of slab strips, close to the code's direct design for regular bays", () => {
     // 3 × 3 bays of 6 m, columns at every node
     const n = 3, span = 6000;

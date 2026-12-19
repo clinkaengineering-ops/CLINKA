@@ -2076,5 +2076,7 @@
   "st.cant.back": "Top bars back into the slab (m)",
   "st.warn.cantilevers-found": "{id} cantilever balcony(ies) found on the architectural plan; their load was added to the edge beams and columns — check their positions",
   "st.warn.cantilever-thicken": "The balcony slab is not enough at this thickness — thicken it or reduce the projection",
-  "st.bbs.el.cantilever": "Balcony"
+  "st.bbs.el.cantilever": "Balcony",
+  "st.warn.beam-on-beam": "Beams rest on beams instead of extra columns at: {id} — their reactions are carried by the supporting beam. Check with the architect",
+  "st.warn.hidden-dropped": "Hidden beams could not carry their load within the slab depth (usually girders carrying other beams) and were dropped: {id} — check with the architect"
 }
