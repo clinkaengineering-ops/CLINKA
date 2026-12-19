@@ -156,16 +156,84 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
   });
 }
 
+const NOT_CONTENT = /cen|center|centre|axis|axes|grid|dim|text|txt|hatch|محور|ابعاد|أبعاد|نص/i;
+
+/**
+ * The border architects draw around a sheet (often a double line, sometimes on
+ * a layer called "WALL") is not a wall: read as one, it makes the whole sheet
+ * look like the building. Long lines hugging the sheet's edges are a frame when
+ * there is a clear empty margin between them and the drawing inside on at least
+ * three sides; an outer wall at the edge of a frameless file has rooms right
+ * behind it, so it is kept.
+ */
+export function dropSheetFrame(segments: Segment[], s: Pick<Sheet, "min" | "max">): Segment[] {
+  const W = s.max.x - s.min.x, H = s.max.y - s.min.y;
+  if (W <= 0 || H <= 0) return segments;
+  const tol = Math.max(0.03 * Math.max(W, H), 500);
+  const MARGIN = 1000;
+  const side = (g: Segment): "L" | "R" | "B" | "T" | null => {
+    const horiz = Math.abs(g.a.y - g.b.y) < 1e-6 * Math.max(W, H) + 1;
+    const vert = Math.abs(g.a.x - g.b.x) < 1e-6 * Math.max(W, H) + 1;
+    if (horiz && Math.abs(g.b.x - g.a.x) >= 0.4 * W) {
+      if (g.a.y <= s.min.y + tol) return "B";
+      if (g.a.y >= s.max.y - tol) return "T";
+    }
+    if (vert && Math.abs(g.b.y - g.a.y) >= 0.4 * H) {
+      if (g.a.x <= s.min.x + tol) return "L";
+      if (g.a.x >= s.max.x - tol) return "R";
+    }
+    return null;
+  };
+  const frame = new Map<Segment, "L" | "R" | "B" | "T">();
+  for (const g of segments) {
+    const k = side(g);
+    if (k) frame.set(g, k);
+  }
+  if (frame.size === 0) return segments;
+  // the drawing inside: everything else except axes, dimensions, text and hatching
+  // (where most of it sits: a stray property line or a note must not hide the margin)
+  const xs: number[] = [], ys: number[] = [];
+  for (const g of segments) {
+    if (frame.has(g) || NOT_CONTENT.test(g.layer)) continue;
+    // short chamfers joining frame lines at the corners belong to the frame too
+    const len = Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y);
+    const nearEdge = (p: Pt) => p.x <= s.min.x + tol || p.x >= s.max.x - tol || p.y <= s.min.y + tol || p.y >= s.max.y - tol;
+    if (len < 0.1 * Math.max(W, H) && nearEdge(g.a) && nearEdge(g.b)) continue;
+    for (const p of [g.a, g.b]) { xs.push(p.x); ys.push(p.y); }
+  }
+  if (xs.length < 20) return segments;
+  xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+  const q = (v: number[], f: number) => v[Math.min(v.length - 1, Math.max(0, Math.round(f * (v.length - 1))))];
+  const x0 = q(xs, 0.01), x1 = q(xs, 0.99), y0 = q(ys, 0.01), y1 = q(ys, 0.99);
+  const inner = { L: -Infinity, R: Infinity, B: -Infinity, T: Infinity };
+  for (const [g, k] of frame) {
+    if (k === "L") inner.L = Math.max(inner.L, g.a.x);
+    if (k === "R") inner.R = Math.min(inner.R, g.a.x);
+    if (k === "B") inner.B = Math.max(inner.B, g.a.y);
+    if (k === "T") inner.T = Math.min(inner.T, g.a.y);
+  }
+  const gap = { L: x0 - inner.L, R: inner.R - x1, B: y0 - inner.B, T: inner.T - y1 };
+  const clear = (Object.keys(gap) as (keyof typeof gap)[]).filter((k) => Number.isFinite(gap[k]) && gap[k] >= MARGIN);
+  if (clear.length < 3) return segments;
+  return segments.filter((g) => {
+    if (frame.has(g)) return false;
+    const len = Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y);
+    const nearEdge = (p: Pt) => p.x <= s.min.x + tol || p.x >= s.max.x - tol || p.y <= s.min.y + tol || p.y >= s.max.y - tol;
+    return !(len < 0.1 * Math.max(W, H) && nearEdge(g.a) && nearEdge(g.b) && !NOT_CONTENT.test(g.layer));
+  });
+}
+
 /** The drawing restricted to one sheet. */
 export function cropToSheet(d: ParsedDrawing, s: Pick<Sheet, "min" | "max">): ParsedDrawing {
   const tol = 1;
   const inside = (p: Pt) => p.x >= s.min.x - tol && p.x <= s.max.x + tol && p.y >= s.min.y - tol && p.y <= s.max.y + tol;
-  const segments = d.segments.filter((g) => inside(g.a) && inside(g.b));
+  const segments = dropSheetFrame(d.segments.filter((g) => inside(g.a) && inside(g.b)), s);
   return {
     ...d,
     segments,
     arcs: d.arcs.filter((a) => inside(a.c)),
     texts: d.texts.filter((t) => inside(t.at)),
+    fills: d.fills?.filter((f) => f.pts.every(inside)),
     bounds: { min: { ...s.min }, max: { ...s.max } },
   };
 }

@@ -378,8 +378,11 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
                 y={-r.maxY}
                 width={r.maxX - r.minX}
                 height={r.maxY - r.minY}
-                fill={c.inRoom ? COPPER : "#0f3d50"}
-                className={c.inRoom ? undefined : "dark:fill-[#5fb3d1]"}
+                fill={c.inRoom || c.added ? COPPER : "#0f3d50"}
+                className={c.inRoom || c.added ? undefined : "dark:fill-[#5fb3d1]"}
+                strokeDasharray={c.added ? `${u * 0.25} ${u * 0.15}` : undefined}
+                stroke={c.added ? "#7a3d12" : undefined}
+                strokeWidth={c.added ? u * 0.06 : undefined}
               />
               <text x={r.maxX + u * 0.4} y={-r.maxY - u * 0.3} fontSize={textH * 0.75} className="fill-slate-800 dark:fill-slate-200" fontWeight={700}>
                 {d.type}

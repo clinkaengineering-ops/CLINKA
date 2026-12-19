@@ -37,6 +37,14 @@ export interface ParsedDrawing {
   unitScale: number;
   unitSource: "header" | "guessed" | "content";
   bounds: { min: Pt; max: Pt };
+  /** filled shapes (SOLID / TRACE): architects often draw columns this way */
+  fills?: Fill[];
+}
+
+/** A filled 3- or 4-corner shape (DXF SOLID / TRACE). */
+export interface Fill {
+  pts: Pt[];
+  layer: string;
 }
 
 /** A wall found from two parallel lines: centreline + thickness. */
@@ -100,6 +108,8 @@ export interface Column {
   inRoom: boolean;
   /** set by the engineer */
   manual?: boolean;
+  /** added by the platform where the architect's columns left too long a beam (needs agreement) */
+  added?: boolean;
   /** drawn by the architect: size along X (w) and Y (h), mm */
   arch?: { w: number; h: number; round?: boolean };
 }

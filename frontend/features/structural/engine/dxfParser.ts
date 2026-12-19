@@ -1,8 +1,8 @@
 // Minimal ASCII DXF reader for architectural plans (AutoCAD "Save As → DXF").
-// Reads LINE, LWPOLYLINE, POLYLINE/VERTEX, ARC, CIRCLE, TEXT/MTEXT and expands
+// Reads LINE, LWPOLYLINE, POLYLINE/VERTEX, ARC, CIRCLE, TEXT/MTEXT, SOLID/TRACE, HATCH (extent) and expands
 // INSERT block references (doors, windows, furniture) with their transform.
 // Everything is converted to millimetres.
-import type { Arc, DrawingText, ParsedDrawing, Pt, Segment } from "./types";
+import type { Arc, DrawingText, Fill, ParsedDrawing, Pt, Segment } from "./types";
 
 type Pair = { code: number; value: string };
 
@@ -253,6 +253,7 @@ export function parseDxf(text: string): ParsedDrawing {
   const segments: Segment[] = [];
   const arcs: Arc[] = [];
   const texts: DrawingText[] = [];
+  const fills: Fill[] = [];
   const layers = new Set<string>();
 
   const addSeg = (t: Transform, a: Pt, b: Pt, layer: string) => {
@@ -319,9 +320,37 @@ export function parseDxf(text: string): ParsedDrawing {
           });
           break;
         }
+        case "SOLID":
+        case "TRACE": {
+          // corners come in zig-zag order (1, 2, 4, 3); a triangle repeats its 3rd corner
+          const c = [10, 11, 12, 13].map((k) => local({ x: num(e, k), y: num(e, k + 10) }));
+          const ring = [c[0], c[1], c[3], c[2]].filter((p, k, a) => k === 0 || Math.hypot(p.x - a[k - 1].x, p.y - a[k - 1].y) > 1e-9);
+          if (ring.length >= 3) fills.push({ pts: ring.map((p) => apply(t, p)), layer });
+          break;
+        }
+        case "HATCH": {
+          // boundary points only: each path starts at code 92 and ends at 97
+          // (the elevation point before and the seed points after are skipped)
+          const xs: number[] = [], ys: number[] = [];
+          let inPath = false;
+          for (let k = 0; k + 1 < e.pairs.length; k++) {
+            const p = e.pairs[k], q = e.pairs[k + 1];
+            if (p.code === 92) inPath = true;
+            else if (p.code === 97 || p.code === 75) inPath = false;
+            else if (inPath && ((p.code === 10 && q.code === 20) || (p.code === 11 && q.code === 21))) {
+              xs.push(parseFloat(p.value)); ys.push(parseFloat(q.value));
+            }
+          }
+          if (xs.length >= 3) {
+            const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+            fills.push({ pts: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }].map((p) => apply(t, local(p))), layer });
+          }
+          break;
+        }
         case "INSERT": {
           if (depth > 4) break;
-          const block = blocks.get(str(e, 2));
+          const name = str(e, 2);
+          const block = blocks.get(name);
           if (!block) break;
           const inner: Transform = {
             dx: num(e, 10) - base.x,
@@ -330,7 +359,16 @@ export function parseDxf(text: string): ParsedDrawing {
             sy: num(e, 42, 1),
             rot: (num(e, 50) * Math.PI) / 180,
           };
+          const before = segments.length;
           walk(block, compose(t, inner), depth + 1, layer);
+          // "*X…" anonymous blocks are hatches saved the old way: their lines fill a region
+          if (/^\*X/i.test(name) && segments.length > before) {
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (let k = before; k < segments.length; k++) for (const p of [segments[k].a, segments[k].b]) {
+              x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
+            }
+            fills.push({ pts: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], layer });
+          }
           break;
         }
         default:
@@ -368,6 +406,7 @@ export function parseDxf(text: string): ParsedDrawing {
     segments: segments.map((s) => ({ a: sc(s.a), b: sc(s.b), layer: s.layer })),
     arcs: arcs.map((a) => ({ ...a, c: sc(a.c), r: a.r * k })),
     texts: texts.map((tx) => ({ ...tx, at: sc(tx.at), height: tx.height * k })),
+    fills: fills.map((f) => ({ ...f, pts: f.pts.map(sc) })),
     layers: [...layers],
     unitScale: k,
     unitSource,

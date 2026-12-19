@@ -19,10 +19,65 @@ export function columnLayers(d: ParsedDrawing): string[] {
 }
 
 /** Groups touching segments and keeps the small rectangles they form. */
+const columnSized = (w: number, h: number) =>
+  Math.min(w, h) >= 150 && Math.max(w, h) <= 2000 && Math.max(w, h) / Math.min(w, h) <= 6 && !(w > 1200 && h > 1200);
+
+/** Layers whose filled shapes can never be columns, whatever their size. */
+const NOT_COLUMN_FILL = /text|txt|tag|dim|hatch|axis|grid|furn|fern|fixt|sanit|stair|title|frame|border|نص|اثاث|أثاث/i;
+
+/**
+ * Columns drawn as filled shapes (SOLID). Many Egyptian architects draw them
+ * this way on a layer named only "1" or "D", so a layer counts when most of its
+ * filled shapes are column-sized — not only when its name says "column".
+ */
+function fillColumns(d: ParsedDrawing, colLayers: Set<string>): ArchColumn[] {
+  const fills = d.fills ?? [];
+  if (!fills.length) return [];
+  // two triangles (or a shape cut in pieces) make one column: merge touching boxes per layer
+  const boxes = new Map<string, { x0: number; y0: number; x1: number; y1: number }[]>();
+  for (const f of fills) {
+    if (NOT_COLUMN_FILL.test(f.layer)) continue;
+    const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const p of f.pts) { b.x0 = Math.min(b.x0, p.x); b.y0 = Math.min(b.y0, p.y); b.x1 = Math.max(b.x1, p.x); b.y1 = Math.max(b.y1, p.y); }
+    const list = boxes.get(f.layer) ?? [];
+    const touch = list.find((o) => b.x0 <= o.x1 + 20 && b.x1 >= o.x0 - 20 && b.y0 <= o.y1 + 20 && b.y1 >= o.y0 - 20);
+    if (touch) {
+      touch.x0 = Math.min(touch.x0, b.x0); touch.y0 = Math.min(touch.y0, b.y0);
+      touch.x1 = Math.max(touch.x1, b.x1); touch.y1 = Math.max(touch.y1, b.y1);
+    } else list.push(b);
+    boxes.set(f.layer, list);
+  }
+  type Box = { x0: number; y0: number; x1: number; y1: number };
+  const toColumn = (b: Box): ArchColumn => ({ at: { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, w: Math.round((b.x1 - b.x0) / 10) * 10, h: Math.round((b.y1 - b.y0) / 10) * 10 });
+  const out: ArchColumn[] = [];
+  // a layer named "column" is trusted as it is
+  for (const [layer, list] of boxes) {
+    if (colLayers.has(layer)) out.push(...list.filter((b) => columnSized(b.x1 - b.x0, b.y1 - b.y0)).map(toColumn));
+  }
+  // otherwise the one layer that looks most like a column layout: enough shapes,
+  // mostly column-sized, typically 18–45 cm thick (not kitchen counters or wall
+  // pieces), and spread over the building rather than bunched in one corner
+  const W = d.bounds.max.x - d.bounds.min.x, H = d.bounds.max.y - d.bounds.min.y;
+  let best: Box[] = [];
+  for (const [layer, list] of boxes) {
+    if (colLayers.has(layer)) continue;
+    const cols = list.filter((b) => columnSized(b.x1 - b.x0, b.y1 - b.y0));
+    if (cols.length < 8 || cols.length < 0.4 * list.length) continue;
+    const thick = cols.map((b) => Math.min(b.x1 - b.x0, b.y1 - b.y0)).sort((a, b) => a - b);
+    const median = thick[Math.floor(thick.length / 2)];
+    if (median < 180 || median > 450) continue;
+    const xs = cols.map((b) => (b.x0 + b.x1) / 2), ys = cols.map((b) => (b.y0 + b.y1) / 2);
+    if (Math.max(...xs) - Math.min(...xs) < 0.3 * W || Math.max(...ys) - Math.min(...ys) < 0.3 * H) continue;
+    if (cols.length > best.length) best = cols;
+  }
+  out.push(...best.map(toColumn));
+  return out;
+}
+
 export function findArchColumns(d: ParsedDrawing): ArchColumn[] {
   const layers = new Set(columnLayers(d));
   const segs = d.segments.filter((s) => layers.has(s.layer));
-  if (segs.length < 8) return [];
+  if (segs.length < 8) return fillColumns(d, layers);
 
   // union-find over segments sharing an endpoint (snap 20 mm)
   const parent = segs.map((_, i) => i);
@@ -68,6 +123,7 @@ export function findArchColumns(d: ParsedDrawing): ArchColumn[] {
     const dia = Math.round((2 * a.r) / 50) * 50;
     out.push({ at: { ...a.c }, w: dia, h: dia, round: true });
   }
+  out.push(...fillColumns(d, layers));
   // the same column drawn twice (outline + hatch border) → keep one
   return out.filter((c, i) => !out.some((o, j) => j < i && Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
 }

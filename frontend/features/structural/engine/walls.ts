@@ -41,8 +41,21 @@ function classify(s: Segment): { axis: Axis; seg: AxSeg } | null {
 /** Segments that are likely to be wall faces. */
 export function wallCandidateSegments(d: ParsedDrawing): Segment[] {
   const byWallLayer = d.segments.filter((s) => WALL_LAYER.test(s.layer) && !/curtain/i.test(s.layer));
-  if (byWallLayer.length >= 8) return byWallLayer;
-  return d.segments.filter((s) => !IGNORE_LAYER.test(s.layer));
+  const others = d.segments.filter((s) => !IGNORE_LAYER.test(s.layer));
+  if (byWallLayer.length < 8) return others;
+  // A layer named "WALL" is usually right — but some architects keep the sheet
+  // border or the plot line there and draw the real walls on a layer called "2".
+  // Trust the name only when it gives a fair share of the walls the drawing has.
+  return pairedLength(byWallLayer) >= 0.3 * pairedLength(others) ? byWallLayer : others;
+}
+
+function pairedLength(segs: Segment[]): number {
+  const h: AxSeg[] = [], v: AxSeg[] = [];
+  for (const s of segs) {
+    const k = classify(s);
+    if (k) (k.axis === "H" ? h : v).push(k.seg);
+  }
+  return [...merge(pairUp(h)), ...merge(pairUp(v))].reduce((t, w) => t + (w.hi - w.lo), 0);
 }
 
 const OPENING_LAYER = /^(d|w|dr|win)$|door|window|wind|glaz|glass|opening|باب|ابواب|أبواب|شباك|شبابيك|col|column|عمود|اعمدة|أعمدة/i;

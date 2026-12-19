@@ -150,12 +150,47 @@ export interface LayoutOptions {
 
 const ARCH_SNAP = 450; // mm: an architect's column this close to an intersection sits on it
 
-export function proposeLayout(
-  walls: Wall[],
-  doors: Door[],
-  inputs: DesignInputs,
-  opts: LayoutOptions = {},
-): Layout {
+/**
+ * The structural layout. When the architect drew the columns they are kept as
+ * they are — but where they leave a beam much longer than the allowed span
+ * (seen on the dataset: 12–44 m façade beams), an engineer adds a column. The
+ * platform does the same, on the wall nearest the middle of that beam, and marks
+ * it "added" so the architect and the engineer agree on it.
+ */
+export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions = {}): Layout {
+  const added = new Set<string>();
+  let L = layoutOnce(walls, doors, inputs, opts, added);
+  const arch = opts.archColumns && opts.archColumns.length >= 4;
+  if (!arch) return L;
+  const maxBeam = inputs.maxSpan * 1.35;
+  const xs = L.grid.x.map((g) => g.pos), ys = L.grid.y.map((g) => g.pos);
+  const onWall = (p: Pt) => walls.some((w) => distToWall(p, w) <= Math.max(300, w.thickness));
+  for (let guard = 0; guard < 40; guard++) {
+    const long = L.beams
+      .filter((b) => b.length > maxBeam && b.to - b.from > 1)
+      .sort((a, b) => b.length - a.length);
+    let pick: string | null = null;
+    for (const b of long) {
+      const pos = b.axis === "X" ? xs : ys;
+      const mid = (pos[b.from] + pos[b.to]) / 2;
+      let best: { key: string; score: number } | null = null;
+      for (let k = b.from + 1; k < b.to; k++) {
+        const [i, j] = b.axis === "X" ? [k, b.line] : [b.line, k];
+        const key = `${i},${j}`;
+        if (added.has(key) || opts.columnOverrides?.[key] !== undefined) continue;
+        const score = Math.abs(pos[k] - mid) + (onWall({ x: xs[i], y: ys[j] }) ? 0 : inputs.maxSpan / 4);
+        if (!best || score < best.score) best = { key, score };
+      }
+      if (best) { pick = best.key; break; }
+    }
+    if (!pick) break;
+    added.add(pick);
+    L = layoutOnce(walls, doors, inputs, opts, added);
+  }
+  return L;
+}
+
+function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>): Layout {
   const warnings: string[] = [];
   const vWalls = walls.filter((w) => w.orientation === "V");
   const hWalls = walls.filter((w) => w.orientation === "H");
@@ -246,10 +281,11 @@ export function proposeLayout(
     return sx <= maxBeam && sy <= maxBeam;
   };
   if (arch) {
-    // The architect decided where the columns go; keep exactly those.
+    // The architect decided where the columns go; keep exactly those — plus any
+    // the platform added where the architect's columns leave too long a beam.
     for (let i = 0; i < nx; i++) {
       for (let j = 0; j < ny; j++) {
-        present[i][j] = !!archAt(xs[i], ys[j]);
+        present[i][j] = !!archAt(xs[i], ys[j]) || added.has(`${i},${j}`);
         inRoom[i][j] = false;
       }
     }
@@ -327,6 +363,10 @@ export function proposeLayout(
       };
       const a = archAt(at.x, at.y);
       if (a) col.arch = { w: a.w, h: a.h, round: a.round };
+      else if (added.has(`${i},${j}`)) {
+        col.added = true;
+        warnings.push(`column-added:${grid.x[i].id}${grid.y[j].id}`);
+      }
       if (col.inRoom) warnings.push(`column-in-room:${grid.x[i].id}${grid.y[j].id}`);
       if (doors.some((d) => Math.hypot(d.c.x - at.x, d.c.y - at.y) < d.r * 0.85 && Math.hypot(d.c.x - at.x, d.c.y - at.y) > 250)) {
         warnings.push(`column-near-door:${grid.x[i].id}${grid.y[j].id}`);

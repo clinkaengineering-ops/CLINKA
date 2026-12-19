@@ -2003,5 +2003,6 @@
   "st.warn.columns-enlarged-drift": "Columns were enlarged by {id} cm to keep the lateral drift within the code — check this suits the architecture",
   "st.val.title": "Independent validation",
   "st.val.counts": "({pass} pass, {review} to review, {fail} fail)",
-  "st.val.hint": "Checks of the result the way a reviewing engineer does: load balance, beam and column capacity, quantities, earthquake — computed independently of the design itself."
+  "st.val.hint": "Checks of the result the way a reviewing engineer does: load balance, beam and column capacity, quantities, earthquake — computed independently of the design itself.",
+  "st.warn.column-added": "Columns the platform added to the architect's at: {id} — the architect's columns left a beam longer than the allowed span. Agree them with the architect, or remove them and deepen the beam"
 }
