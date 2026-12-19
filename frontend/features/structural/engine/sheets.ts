@@ -17,6 +17,8 @@ export interface Sheet {
 interface Box {
   lo: Pt;
   hi: Pt;
+  /** layer of the line the box came from */
+  layer?: string;
 }
 
 function bbox(boxes: Box[]): Box {
@@ -44,6 +46,40 @@ function splitAxis(boxes: Box[], axis: "x" | "y", minGap: number): Box[][] {
   }
   if (cur.length) groups.push(cur);
   return groups;
+}
+
+/**
+ * Sheet frames: rectangles of long lines (top and bottom with the same ends,
+ * and sides at both ends) at least 15 m wide. The outermost ones that do not
+ * overlap split the group: every line goes to the frame holding its middle.
+ */
+function splitByFrames(g: Box[], gs: number): Box[][] {
+  const minW = Math.max(15_000, 0.05 * gs);
+  const tol = 500;
+  const flatH = g.filter((q) => q.hi.y - q.lo.y < 1 && q.hi.x - q.lo.x >= minW);
+  const flatV = g.filter((q) => q.hi.x - q.lo.x < 1 && q.hi.y - q.lo.y >= 0.5 * minW);
+  const frames: Box[] = [];
+  for (let i = 0; i < flatH.length; i++)
+    for (let j = i + 1; j < flatH.length; j++) {
+      const a = flatH[i], c = flatH[j];
+      if (Math.abs(a.lo.x - c.lo.x) > tol || Math.abs(a.hi.x - c.hi.x) > tol) continue;
+      const y0 = Math.min(a.lo.y, c.lo.y), y1 = Math.max(a.lo.y, c.lo.y), x0 = Math.min(a.lo.x, c.lo.x), x1 = Math.max(a.hi.x, c.hi.x);
+      if (y1 - y0 < 0.3 * (x1 - x0)) continue;
+      const side = (x: number) => flatV.some((v) => Math.abs(v.lo.x - x) <= tol && v.lo.y <= y0 + tol && v.hi.y >= y1 - tol);
+      if (side(x0) && side(x1)) frames.push({ lo: { x: x0, y: y0 }, hi: { x: x1, y: y1 } });
+    }
+  const within = (p: Box, q: Box, pad = 0) => p.lo.x >= q.lo.x - pad && p.hi.x <= q.hi.x + pad && p.lo.y >= q.lo.y - pad && p.hi.y <= q.hi.y + pad;
+  const outer = frames.filter((f, i) => !frames.some((o, k) => k !== i && within(f, o, tol) && !(within(o, f, tol) && k > i)));
+  const apart = outer.filter((f, i) => outer.every((o, k) => k === i || f.hi.x <= o.lo.x + tol || o.hi.x <= f.lo.x + tol || f.hi.y <= o.lo.y + tol || o.hi.y <= f.lo.y + tol));
+  if (apart.length < 2) return [g];
+  // a line belongs to the frame it lies in whole; lines running across frames
+  // (an axis through every sheet) belong to none
+  const parts: Box[][] = apart.map(() => []);
+  for (const q of g) {
+    const k = apart.findIndex((f) => within(q, f, tol));
+    if (k >= 0) parts[k].push(q);
+  }
+  return parts;
 }
 
 function cut(boxes: Box[], minGap: number, depth: number, out: Box[][]) {
@@ -125,6 +161,7 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
   const boxes: Box[] = d.segments.map((s) => ({
     lo: { x: Math.min(s.a.x, s.b.x), y: Math.min(s.a.y, s.b.y) },
     hi: { x: Math.max(s.a.x, s.b.x), y: Math.max(s.a.y, s.b.y) },
+    layer: s.layer,
   }));
   if (boxes.length === 0) return [];
   const all = bbox(boxes);
@@ -147,10 +184,16 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
     const b = bbox(g);
     const gs = Math.max(b.hi.x - b.lo.x, b.hi.y - b.lo.y);
     if (gs < 100_000) return [g];
+    // framed sheets in a row closer than any safe gap (V13: five A1 frames 2 m
+    // apart, 271 m in all): split by the frames themselves
+    const framed = splitByFrames(g, gs).filter((p) => p.length >= minSegs);
+    if (framed.length >= 2) return framed;
     const parts: Box[][] = [];
     // a stray line longer than half the group ties drawings that are apart
     // (B03: one 162 m line on the DOOR layer down the edge of the file)
-    const short = g.filter((q) => Math.max(q.hi.x - q.lo.x, q.hi.y - q.lo.y) < 0.5 * gs);
+    // and axis / dimension / border lines tie plans drawn side by side (Saudi
+    // villas: ground, first and roof in one 267 m row) without being part of any
+    const short = g.filter((q) => Math.max(q.hi.x - q.lo.x, q.hi.y - q.lo.y) < 0.5 * gs && !CONNECTOR_LAYER.test(q.layer ?? ""));
     cut(short, Math.max(gs * 0.02, 3000), 0, parts);
     const big = parts.filter((p) => p.length >= minSegs);
     if (big.length < 2) return [g];

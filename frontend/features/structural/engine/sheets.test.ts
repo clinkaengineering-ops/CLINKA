@@ -56,6 +56,17 @@ describe("a file whose drawings are scattered far apart (Saudi office file)", ()
     expect(sheets.some((s) => s.title === "FIRST FLOOR PLAN")).toBe(true);
   });
 
+  it("splits framed sheets in a row only 2 m apart, by their frames (V13: five A1 frames, 271 m)", () => {
+    const row = [0, 1, 2, 3, 4].flatMap((k) => [
+      ...frame(k * 54000, 0, 52000, 40000),
+      ...frame(k * 54000 + 1000, 1000, 50000, 38000), // inner frame line
+      ...shift(plan(0, 25000, 20000), k * 54000 + 10000, 10000),
+    ]);
+    // the plans are tied by one long axis line running through all the sheets
+    const sheets = findSheets(drawing([...row, seg(-2000, 20000, 272000, 20000, "CEN")], [{ at: { x: 63000, y: 3000 }, text: "FIRST FLOOR PLAN", height: 800 }]));
+    expect(sheets.filter((s) => s.max.x - s.min.x > 40000 && s.max.x - s.min.x < 60000).length).toBe(5);
+  });
+
   it("leaves one building alone (no re-cut under 100 m)", () => {
     const one = findSheets(drawing(plan(0, 40000, 30000), []));
     expect(one).toHaveLength(1);
