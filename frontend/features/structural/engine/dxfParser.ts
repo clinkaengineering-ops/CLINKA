@@ -138,13 +138,22 @@ const median = (v: number[]) => {
  * Drawing unit → mm from content. Door swings (quarter arcs) are 0.6–1.4 m;
  * wall faces are 0.08–0.45 m apart. Returns null when the evidence is unclear.
  */
-export function inferUnitScale(segments: Segment[], arcs: Arc[]): number | null {
+export function inferUnitScale(segments: Segment[], arcs: Arc[], texts: { height: number }[] = []): number | null {
   // 1) Walls on a wall layer are the strongest evidence: their thickness (80–400 mm)
   //    fits one unit only. Door arcs can be confused with furniture and fixtures
   //    (seen in the dataset: 12 cm walls in metres read as feet from sink arcs).
   const wallSegs = segments.filter((s) => /wall|حائط|حوائط|^w$/i.test(s.layer));
   const wallFit = gapScale(wallSegs, 5);
   if (wallFit !== null) return wallFit;
+  // Room names and notes are 10–60 cm tall on a plan: a second, independent clue
+  // (project 11: bay curves taken for doors made metres look like feet; its
+  // 0.17 m texts settle it).
+  const heights = texts.map((t) => t.height).filter((h) => h > 0);
+  const textFit = heights.length >= 5 ? (() => {
+    const h = median(heights);
+    const fits = CANDIDATE_SCALES.filter((s) => h * s >= 100 && h * s <= 600);
+    return fits.length === 1 ? fits[0] : null;
+  })() : null;
   // 2) Door swings are drawn as arcs of roughly 60–100° (some offices draw 75°).
   // When the drawing has a door layer, only its arcs count.
   const swingArcs = arcs.filter((a) => {
@@ -159,8 +168,14 @@ export function inferUnitScale(segments: Segment[], arcs: Arc[]): number | null 
     // how many arcs would be door-sized under each unit and take the clear winner.
     const votes = CANDIDATE_SCALES.map((s) => ({ s, n: swings.filter((r) => r * s >= 550 && r * s <= 1400).length }))
       .sort((a, b) => b.n - a.n);
-    if (votes[0].n >= 3 && votes[0].n >= 1.5 * votes[1].n) return votes[0].s;
+    if (votes[0].n >= 3 && votes[0].n >= 1.5 * votes[1].n) {
+      // the doors must agree with the texts, unless they win by a wide margin
+      const sure = votes[0].n >= 6 && votes[0].n >= 3 * votes[1].n;
+      if (textFit === null || textFit === votes[0].s || sure) return votes[0].s;
+      return textFit;
+    }
   }
+  if (textFit !== null) return textFit;
   // 3) Fall back to the most common gap between close parallel lines of any layer.
   return gapScale(segments, 10);
 }
@@ -391,7 +406,8 @@ export function parseDxf(text: string): ParsedDrawing {
   }
   // Architects often leave the header wrong or stack many sheets in one file,
   // so trust what is drawn: door swings and wall thicknesses have known sizes.
-  const fromContent = inferUnitScale(segments, arcs);
+  // (text heights only help when the header says nothing: they never overrule it)
+  const fromContent = inferUnitScale(segments, arcs, unitSource === "header" ? [] : texts);
   if (fromContent !== null && (unitSource === "guessed" || fromContent !== unitScale)) {
     unitScale = fromContent;
     unitSource = "content";
