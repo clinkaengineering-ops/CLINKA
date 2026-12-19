@@ -78,6 +78,17 @@ export const ECP203_RULES = {
       ar: "طريقة الإطار الجزئي؛ عزوم الأعمدة من نفس التحليل. شفة الكمرة (T) والتشرخ مش متمثلين (قطاعات مستطيلة كاملة).",
     },
   ),
+  deflection: rule(
+    "serviceability.deflection",
+    "Beam deflection under service loads",
+    "ترخيم الكمرات تحت أحمال التشغيل",
+    "Ie = Icr + (Ig − Icr)(Mcr/Ma)³, Mcr = 0.6√fcu·Ig/yt ; δ = 5wL⁴/384EIe − (M1+M2)L²/16EIe ; total = δ(D+L) + 2·δ(D+0.25L) ≤ L/250",
+    {
+      en: "Effective inertia (Branson) and a creep factor of 2; the code's own long-term factor and limits to be checked on the printed code.",
+      ar: "العزم الفعّال (برانسون) ومعامل زحف 2؛ معامل المدى الطويل والحدود تتراجع على الكود المطبوع.",
+    },
+  ),
+  spanDepth: rule("serviceability.spanDepth", "Span / depth of beams without a deflection calculation", "نسبة البحر للعمق للكمرات من غير حساب ترخيم", "L/h ≤ 16 (simple), 18.5 (one end continuous), 21 (both)"),
   columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (متغطية في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
   columnSlenderness: rule(
     "columns.slenderness",
@@ -147,6 +158,10 @@ export const slenderMoment = (pu: number, lambda: number, side: number) =>
   lambda > SHORT_COLUMN_LIMIT ? (pu * ((lambda * lambda * side) / 2000)) / 1000 : 0;
 /** Approximate frame coefficients for the gravity moment a floor puts on a column. */
 export const GRAVITY_MOMENT = { exterior: 1 / 16, exteriorFlat: 0.3 / 8, interior: 0.07 } as const;
+/** Deflection under service loads: limit span/250, creep ×2 on the sustained load (D + 0.25 L), fctr = 0.6 √fcu. */
+export const DEFLECTION = { limit: 250, creep: 2.0, sustainedLive: 0.25, ruptureFactor: 0.6 } as const;
+/** Span / total depth above which a beam's deflection must be checked: simple, one end continuous, both. */
+export const SPAN_DEPTH = { simple: 16, oneEnd: 18.5, bothEnds: 21 } as const;
 /** Modulus of elasticity of concrete, N/mm². */
 export const concreteE = (fcu: number) => 4400 * Math.sqrt(fcu);
 /** Dead load on spans without live load in the pattern cases, as a share of the factored dead load (1.0 D / 1.4 D). */

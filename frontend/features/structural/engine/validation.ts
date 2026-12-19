@@ -7,7 +7,7 @@
 //   review  unusual — an engineer should look at it
 //   fail    inconsistent or unsafe as reported
 import type { DesignInputs, DesignResult, Layout } from "./types";
-import { CONCRETE_UNIT, DEAD_FACTOR, columnAxial, fyd, shearQmax, stressBlock } from "./codes/ecp203";
+import { CONCRETE_UNIT, DEAD_FACTOR, SPAN_DEPTH, columnAxial, fyd, shearQmax, stressBlock } from "./codes/ecp203";
 
 export type ValidationStatus = "pass" | "review" | "fail";
 
@@ -101,6 +101,24 @@ export function validateDesign(layout: Layout, design: DesignResult, inputs: Des
       staticsLow ? "fail" : "pass",
       `${design.beams.filter((b) => b.analysis === "frame").length} analysed beams, below wL²/8: ${staticsLow}, lowest (M+ + M−)/(wL²/8) = ${staticsWorst.toFixed(2)}`,
     );
+
+  // 2c. Beam stiffness: span / depth against the code's limits for beams
+  // without a deflection calculation. Beyond them the design's own deflection
+  // calculation must say it is fine — else an engineer looks.
+  const cont = new Map(layout.beams.map((b) => [b.id, Number(b.contStart) + Number(b.contEnd)]));
+  let slenderBeams = 0, deflFail = 0;
+  for (const b of design.beams) {
+    const limit = [SPAN_DEPTH.simple, SPAN_DEPTH.oneEnd, SPAN_DEPTH.bothEnds][cont.get(b.id) ?? 0];
+    if (b.length / b.h > limit) slenderBeams++;
+    if (b.deflection && !b.deflection.ok) deflFail++;
+  }
+  add(
+    "beams-deflection",
+    "Beams: stiff enough (span/depth, deflection ≤ L/250)",
+    "الكمرات: جساءة كفاية (البحر/العمق، والترخيم ≤ البحر/250)",
+    deflFail ? "review" : "pass",
+    `${design.beams.length} beams, beyond span/depth ${slenderBeams} (checked by calculation), deflection over L/250 ${deflFail}`,
+  );
 
   // 3. Columns: axial capacity and steel ratio limits.
   let colFail = 0, colReview = 0;

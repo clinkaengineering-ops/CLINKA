@@ -207,6 +207,8 @@ export interface BeamDesign {
   notes: string[];
   /** hidden in the slab depth (hourdi) instead of dropped */
   hidden?: boolean;
+  /** long-term deflection under service loads, mm, against L/250 */
+  deflection?: { total: number; allowed: number; ok: boolean };
 }
 
 export interface ColumnDesign {

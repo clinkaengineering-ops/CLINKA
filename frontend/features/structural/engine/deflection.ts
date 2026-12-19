@@ -1,0 +1,74 @@
+// Deflection of reinforced concrete beams under service loads (serviceability
+// limit state). Strength alone does not stop a shallow beam sagging enough to
+// crack the tiles and the walls under it — the hidden beams of hourdi floors
+// above all.
+//
+//   cracking moment       Mcr = fctr · Ig / yt, fctr = 0.6 √fcu
+//   cracked section       Icr from the transformed section (n = Es / Ec)
+//   effective inertia     Ie = Icr + (Ig − Icr)(Mcr / Ma)³ ≤ Ig (Branson)
+//   immediate deflection  δ = 5 w L⁴ / (384 Ec Ie) − (M1 + M2) L² / (16 Ec Ie)
+//   long term             sustained part (D + 0.25 L) × 2 more for creep and shrinkage
+//   limit                 total ≤ L / 250
+import { DEFLECTION, concreteE } from "./codes/ecp203";
+
+export { DEFLECTION };
+const ES = 200_000;
+
+export interface DeflectionInput {
+  b: number; // mm
+  h: number; // mm
+  d: number; // mm, depth to the bottom steel
+  as: number; // mm², bottom steel
+  L: number; // mm, span
+  /** service loads, kN/m: dead and live */
+  wd: number;
+  wl: number;
+  /** service hogging moments at the two ends under the full service load, kN·m (≥ 0) */
+  m1: number;
+  m2: number;
+  fcu: number;
+}
+
+export interface DeflectionResult {
+  /** total long-term deflection, mm */
+  total: number;
+  /** allowed, mm */
+  allowed: number;
+  ok: boolean;
+  /** effective / gross inertia at mid-span (how cracked the beam is) */
+  ieRatio: number;
+}
+
+/** Cracked transformed inertia of a rectangle with tension steel only, mm⁴. */
+export function crackedInertia(b: number, d: number, as: number, n: number): number {
+  // neutral axis: b x² / 2 = n As (d − x)
+  const A = b / 2, B = n * as, C = -n * as * d;
+  const x = (-B + Math.sqrt(B * B - 4 * A * C)) / (2 * A);
+  return (b * x ** 3) / 3 + n * as * (d - x) ** 2;
+}
+
+export function beamDeflection(p: DeflectionInput): DeflectionResult {
+  const Ec = concreteE(p.fcu); // N/mm²
+  const n = ES / Ec;
+  const Ig = (p.b * p.h ** 3) / 12;
+  const Icr = Math.min(Ig, crackedInertia(p.b, p.d, Math.max(p.as, 1), n));
+  const fctr = DEFLECTION.ruptureFactor * Math.sqrt(p.fcu);
+  const Mcr = (fctr * Ig) / (p.h / 2) / 1e6; // kN·m
+  const L = p.L / 1000; // m
+  const deflect = (w: number, m1: number, m2: number) => {
+    // mid-span service moment decides how cracked the beam is
+    const ma = Math.max(1e-6, (w * L * L) / 8 - (m1 + m2) / 2);
+    const Ie = Math.min(Ig, Icr + (Ig - Icr) * Math.min(1, (Mcr / ma) ** 3));
+    const EI = (Ec * Ie) / 1e9; // kN·m²
+    const delta = (5 * w * L ** 4) / (384 * EI) - ((m1 + m2) * L * L) / (16 * EI); // m
+    return { delta: Math.max(0, delta) * 1000, ie: Ie / Ig };
+  };
+  const wAll = p.wd + p.wl;
+  const all = deflect(wAll, p.m1, p.m2);
+  const ws = p.wd + DEFLECTION.sustainedLive * p.wl;
+  const k = wAll > 0 ? ws / wAll : 0;
+  const sustained = deflect(ws, p.m1 * k, p.m2 * k);
+  const total = all.delta + DEFLECTION.creep * sustained.delta;
+  const allowed = p.L / DEFLECTION.limit;
+  return { total, allowed, ok: total <= allowed + 1e-9, ieRatio: all.ie };
+}

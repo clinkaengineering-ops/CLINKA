@@ -2015,5 +2015,6 @@
   "st.warn.column-gravity-moment": "Edge and corner columns are designed for axial load + beam moments (corner columns biaxial) — they need more steel than interior ones, check the column schedule",
   "st.warn.column-gravity-failed": "Some edge or corner columns cannot carry axial load + beam moments even after enlarging — enlarge them by hand or bring the columns closer",
   "st.warn.column-slender": "Some columns are slender (tall storey for their width) — an additional moment was added; widening them is better",
-  "st.warn.frame-analysis-failed": "The frame analysis could not be solved (part of the building is not properly supported) — beams and columns use the approximate coefficients; check the column positions"
+  "st.warn.frame-analysis-failed": "The frame analysis could not be solved (part of the building is not properly supported) — beams and columns use the approximate coefficients; check the column positions",
+  "st.warn.beam-deflection": "Some beams are strong enough but deflect more than span/250 even when enlarged (usually long hidden beams) — drop them or bring the columns closer, so tiles and walls do not crack"
 }

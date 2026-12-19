@@ -91,6 +91,19 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
     });
   }
 
+  // Beams: long-term deflection of the worst member of each type
+  const withDefl = design.beams.filter((b) => b.deflection);
+  for (const b of worstOfType(withDefl, (k) => k.deflection!.total / Math.max(1e-9, k.deflection!.allowed))) {
+    const dfl = b.deflection!;
+    out.push({
+      rule: ECP203_RULES.deflection.id,
+      subject: { en: `beam ${b.type} (${b.id})${b.hidden ? ", hidden" : ""}`, ar: `الكمرة ${b.type} (${b.id})${b.hidden ? "، مخفية" : ""}` },
+      inputs: { b: b.b, h: b.h, L: b.length, bottom: b.bottom.label },
+      output: { "δ (mm)": dfl.total, "L/250 (mm)": dfl.allowed },
+      check: { demand: dfl.total, capacity: dfl.allowed, unit: "mm", ok: dfl.ok },
+    });
+  }
+
   // Lateral loads
   const L = design.lateral;
   if (L) {

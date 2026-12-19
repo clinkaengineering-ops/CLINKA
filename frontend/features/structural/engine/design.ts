@@ -19,6 +19,7 @@ import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
 import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type GravityAnalysis } from "./frameAnalysis";
 import { FrameError } from "./frame2d";
+import { beamDeflection } from "./deflection";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
@@ -280,14 +281,24 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
           }
         }
       }
-      result = {
+      // Deflection under service loads (long term ≤ L/250): too much → the next
+      // size (deeper, or wider for hidden beams). The end restraint is the
+      // analysis' support moment, never more than a fully fixed end.
+      const wlU = slabLoad * liveShare;
+      const wdS = (wu - wlU) / DEAD_FACTOR, wlS = wlU / LIVE_FACTOR, wS = wdS + wlS;
+      const fixedEnd = (wS * L * L) / 12;
+      const endM = (m: number) => Math.min(fixedEnd, (m * wS) / Math.max(1e-9, wu));
+      const m1 = f ? endM(f.mNegStart * s) : bm.contStart ? endM(mNeg) : 0;
+      const m2 = f ? endM(f.mNegEnd * s) : bm.contEnd ? endM(mNeg) : 0;
+      const defl = beamDeflection({ b, h, d, as: bottom.area, L: bm.length, wd: wdS, wl: wlS, m1, m2, fcu: inputs.fcu });
+      const candidate: BeamDesign = {
         id: bm.id,
         type: "",
         b,
         h,
         length: bm.length,
         wu,
-        wl: slabLoad * liveShare,
+        wl: wlU,
         analysis: f ? "frame" : "coefficients",
         mPos,
         mNeg,
@@ -298,9 +309,13 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
         ok: true,
         notes,
         hidden,
+        deflection: { total: Math.round(defl.total * 10) / 10, allowed: Math.round(defl.allowed * 10) / 10, ok: defl.ok },
       };
-      break;
+      result = candidate;
+      if (defl.ok) break;
     }
+    // strong enough but never stiff enough: the stiffest size tried, for the engineer
+    if (result && !result.deflection?.ok) notes.push("deflection");
     if (!result) {
       // no size works — or the span is so long that even the first depth tried is past
       // the largest one (h0 > 1200): report it as "span too long", never crash
@@ -664,6 +679,7 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   if (columns.some((c) => c.notes.includes("gravity-moment-failed"))) warnings.push("column-gravity-failed");
   else if (columns.some((c) => c.notes.includes("gravity-moment"))) warnings.push("column-gravity-moment");
   if (columns.some((c) => c.notes.includes("slender"))) warnings.push("column-slender");
+  if (r.beams.some((b) => b.notes.includes("deflection"))) warnings.push("beam-deflection");
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
