@@ -23,7 +23,7 @@ import { beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
 import { cantileverBeamLoads, designCantilever } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
-import { PRACTICE_MIN_BEAM_DEPTH } from "./codes/assumptions";
+import { PRACTICE_MIN_BEAM_DEPTH, PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
 import { roofRoomLoads } from "./roofRoom";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
@@ -443,7 +443,9 @@ export function designColumns(
     // Size: start at 250 wide, ECP short tied column with 1% steel, +10% for eccentricity.
     // The architect's column size is the starting (minimum) section.
     const archB = c.arch ? Math.max(200, up(Math.min(c.arch.w, c.arch.h), 50)) : 250;
-    const archT = c.arch ? Math.max(400, up(Math.max(c.arch.w, c.arch.h), 50)) : 400;
+    // no column shorter than 50 cm (practice: the designed projects used 20×50 to
+    // 40×60, never 25×40 — the same lesson as the 50 cm beams)
+    const archT = c.arch ? Math.max(400, up(Math.max(c.arch.w, c.arch.h), 50)) : PRACTICE_MIN_COLUMN_LENGTH;
     let b = archB;
     let tt = archT;
     let pu = 0;

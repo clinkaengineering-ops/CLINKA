@@ -49,8 +49,9 @@ describe("drift of a frame building", () => {
     const r = designStructure(layout, inputs);
     expect(r.lateral!.drift.ok).toBe(true);
     expect(r.lateral!.needsDynamic).toBe(false);
-    expect(r.warnings.some((w) => w.startsWith("columns-enlarged-drift"))).toBe(true);
-    expect(Math.min(...r.columns.map((c) => c.b))).toBeGreaterThan(250);
+    // with 50 cm columns (practice) the frame is stiff enough; if not, the columns were widened
+    const enlarged = r.warnings.some((w) => w.startsWith("columns-enlarged-drift"));
+    expect(enlarged || Math.min(...r.columns.map((c) => Math.max(c.b, c.t))) >= 500).toBe(true);
   });
 });
 
