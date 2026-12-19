@@ -14,6 +14,7 @@ import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
 import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
 import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { GroundCheckPanel } from "./GroundCheckPanel";
+import { AreaPicker } from "./AreaPicker";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
 import { findAxes } from "../engine/axes";
 import { findStairs, type Stair } from "../engine/stairs";
@@ -116,6 +117,9 @@ export function StructuralAssistantPage() {
   const [mode, setMode] = useState<CanvasMode>("layout");
   const [showArch, setShowArch] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
+  /** the engineer is drawing a box around the building; the sheet before that box */
+  const [picking, setPicking] = useState(false);
+  const [fullDrawing, setFullDrawing] = useState<ParsedDrawing | null>(null);
 
   /** Reads one sheet (or the whole drawing) as the floor to design. */
   const pickSheet = (name: string, drawing: ParsedDrawing, sheetTitle: string, auto: TypicalPick | null = null) => {
@@ -146,9 +150,11 @@ export function StructuralAssistantPage() {
   };
 
   const load = (name: string, text: string) => {
-    // a new building: forget the previous one's ground floor plan
+    // a new building: forget the previous one's ground floor plan and picked area
     setGroundFile(null);
     setGroundSheet(null);
+    setFullDrawing(null);
+    setPicking(false);
     try {
       const drawing = parseDxf(text);
       const sheets = findSheets(drawing);
@@ -501,7 +507,10 @@ export function StructuralAssistantPage() {
               <button
                 key={s.id}
                 type="button"
-                onClick={() => pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title)}
+                onClick={() => {
+                  setFullDrawing(null);
+                  pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title);
+                }}
                 className="group overflow-hidden rounded-xl border border-slate-200 text-start transition hover:border-[#c97a51] hover:shadow-md dark:border-slate-700"
               >
                 <SheetThumb drawing={raw.drawing} sheet={s} />
@@ -564,6 +573,47 @@ export function StructuralAssistantPage() {
               </Button>
             </div>
           )}
+
+          {/* more than one plan on the sheet: the engineer draws a box around the building */}
+          <div className="mt-5 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+            {picking ? (
+              <AreaPicker
+                drawing={fullDrawing ?? loaded.drawing}
+                onPick={(area) => {
+                  const whole = fullDrawing ?? loaded.drawing;
+                  setFullDrawing(whole);
+                  setPicking(false);
+                  pickSheet(loaded.name, cropToSheet(whole, area), loaded.sheetTitle);
+                }}
+                onCancel={() => setPicking(false)}
+              />
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-sm">
+                  <span className="block font-semibold">{t(fullDrawing ? "st.area.done" : "st.area.title")}</span>
+                  <span className="block text-xs text-slate-500">{t("st.area.hint")}</span>
+                </span>
+                <span className="flex gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => setPicking(true)}>
+                    {t(fullDrawing ? "st.area.again" : "st.area.pick")}
+                  </Button>
+                  {fullDrawing && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const whole = fullDrawing;
+                        setFullDrawing(null);
+                        pickSheet(loaded.name, whole, loaded.sheetTitle);
+                      }}
+                    >
+                      {t("st.area.reset")}
+                    </Button>
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
 
           {loaded.archColumns.length >= 4 && (
             <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-brand-teal/30 bg-brand-teal/5 p-4">

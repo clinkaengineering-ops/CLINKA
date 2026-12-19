@@ -2128,5 +2128,15 @@
   "st.bsm.hor": "Horizontal (each face)",
   "st.bsm.len": "Length around (m)",
   "st.bsm.slab": "Basement roof (ground floor slab)",
-  "st.bbs.el.wall": "Basement wall"
+  "st.bbs.el.wall": "Basement wall",
+  "st.area.title": "More than one plan on the sheet?",
+  "st.area.done": "The platform reads only the area you picked",
+  "st.area.hint": "If the sheet holds two plans side by side (or a table or a section), draw a box around the building to design, and the platform reads only what is inside.",
+  "st.area.pick": "Pick the building's area",
+  "st.area.again": "Pick another area",
+  "st.area.reset": "Back to the whole sheet",
+  "st.area.how": "Press and drag to draw a box around the building to design.",
+  "st.area.use": "Use this area",
+  "st.area.cancel": "Cancel",
+  "st.area.tooSmall": "The box is too small — draw it around the whole building"
 }
