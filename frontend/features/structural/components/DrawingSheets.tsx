@@ -43,7 +43,7 @@ export function DrawingSheets({ set, baseName, onDownload }: Props) {
           <p className="text-sm text-slate-500">{t("st.sheets.subtitle", { n: set.sheets.length })}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={print}>
+          <Button size="sm" onClick={print}>
             {t("st.sheets.pdf")}
           </Button>
           <Button size="sm" onClick={() => onDownload(`${baseName}-CLINKA-structural.dxf`, drawingSetDxf(set.sheets, { lang, measure: canvasMeasure() }), "application/dxf")}>
@@ -51,6 +51,7 @@ export function DrawingSheets({ set, baseName, onDownload }: Props) {
           </Button>
         </div>
       </div>
+      <p className="border-b border-slate-200 px-4 py-3 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-300">{t("st.sheets.dxfNote")}</p>
       {blocked && <p className="px-4 pt-3 text-sm text-rose-600">{t("st.sheets.popup")}</p>}
       <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3 pt-3 dark:border-slate-800">
         {set.sheets.map((s, i) => (
@@ -97,7 +98,6 @@ export function DrawingSheets({ set, baseName, onDownload }: Props) {
           ))}
         </div>
       </div>
-      <p className="px-4 py-3 text-xs text-slate-500">{t("st.sheets.dxfNote")}</p>
     </Card>
   );
 }
