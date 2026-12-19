@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DesignResult, Layout, ParsedDrawing, Wall } from "../engine/types";
 import { columnOrientation, columnRect } from "../engine/orientation";
 import { useI18n } from "@/i18n";
+import { cn } from "@/lib/utils";
 
 const TEAL = "#196481";
 const COPPER = "#c97a51";
@@ -16,6 +17,8 @@ interface View {
 }
 
 export type CanvasMode = "layout" | "slab";
+/** select: columns, beams and axis drags; addX / addY: click to place an axis; delAxis: click an axis bubble */
+export type EditTool = "select" | "addX" | "addY" | "delAxis";
 
 interface Props {
   drawing: ParsedDrawing;
@@ -26,6 +29,11 @@ interface Props {
   showArch: boolean;
   onToggleColumn: (xi: number, yi: number) => void;
   onMoveGrid: (axis: "X" | "Y", index: number, pos: number) => void;
+  tool?: EditTool;
+  /** key "X:j,i" / "Y:i,j" of a grid edge, and whether a beam is there now */
+  onToggleBeam?: (key: string, present: boolean) => void;
+  onAddAxis?: (axis: "X" | "Y", pos: number) => void;
+  onDeleteAxis?: (axis: "X" | "Y", index: number) => void;
 }
 
 type Drag =
@@ -33,7 +41,7 @@ type Drag =
   | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis }: Props) {
   const { t } = useI18n();
   const svgRef = useRef<SVGSVGElement>(null);
   const xs = layout.grid.x.map((g) => g.pos);
@@ -114,10 +122,18 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
   };
   const startGridDrag = (e: React.PointerEvent, axis: "X" | "Y", index: number) => {
     e.stopPropagation();
+    if (tool === "delAxis") {
+      onDeleteAxis?.(axis, index);
+      return;
+    }
     (e.target as Element).setPointerCapture?.(e.pointerId);
     setDrag({ kind: "grid", axis, index, pos: axis === "X" ? xs[index] : ys[index] });
   };
   const onPointerMove = (e: React.PointerEvent) => {
+    if (tool === "addX" || tool === "addY") {
+      const w = toWorld(e.clientX, e.clientY);
+      setHover({ x: Math.round(w.x / 50) * 50, y: Math.round(w.y / 50) * 50 });
+    }
     const d = drag;
     if (!d) return;
     if (d.kind === "pan") {
@@ -140,11 +156,17 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
       setDrag({ ...d, pos });
     }
   };
-  const onPointerUp = () => {
+  const onPointerUp = (e: React.PointerEvent) => {
     const d = drag;
     if (d?.kind === "grid") onMoveGrid(d.axis, d.index, d.pos);
+    // a click (no drag) on the plan places a new axis
+    if (d?.kind === "pan" && !d.moved && (tool === "addX" || tool === "addY") && onAddAxis) {
+      const w = toWorld(e.clientX, e.clientY);
+      onAddAxis(tool === "addX" ? "X" : "Y", Math.round((tool === "addX" ? w.x : w.y) / 50) * 50);
+    }
     setDrag(null);
   };
+  const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
 
   // Grid positions including a line being dragged.
   const gx = xs.map((p, i) => (drag?.kind === "grid" && drag.axis === "X" && drag.index === i ? drag.pos : p));
@@ -163,11 +185,12 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         ref={svgRef}
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         className="h-full w-full touch-none select-none bg-[#f7fafb] dark:bg-slate-950"
-        style={{ cursor: drag?.kind === "pan" && drag.moved ? "grabbing" : "grab" }}
+        style={{ cursor: tool === "addX" ? "col-resize" : tool === "addY" ? "row-resize" : drag?.kind === "pan" && drag.moved ? "grabbing" : "grab" }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onPointerLeave={() => setHover(null)}
         role="img"
         aria-label={t("st.step.result")}
       >
@@ -360,8 +383,63 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             );
           })}
 
+        {/* grid edges: click to add a beam where there is none, or take one away */}
+        {mode === "layout" &&
+          tool === "select" &&
+          onToggleBeam &&
+          (["X", "Y"] as const).flatMap((axis) => {
+            const lines = axis === "X" ? gy : gx; // the lines the edges lie on
+            const along = axis === "X" ? gx : gy; // positions along the edge
+            return lines.flatMap((_, line) =>
+              along.slice(0, -1).map((__, k) => {
+                const inside = axis === "X" ? cellIn(k, line - 1) || cellIn(k, line) : cellIn(line - 1, k) || cellIn(line, k);
+                if (!inside) return null;
+                const present = layout.beams.some((b) => b.axis === axis && b.line === line && b.from <= k && b.to > k);
+                const pad = Math.min(u * 1.4, (along[k + 1] - along[k]) * 0.3);
+                const a = along[k] + pad, b = along[k + 1] - pad;
+                if (b <= a) return null;
+                const key = `${axis}:${line},${k}`;
+                const [x1, y1, x2, y2] = axis === "X" ? [a, -gy[line], b, -gy[line]] : [gx[line], -a, gx[line], -b];
+                return (
+                  <line
+                    key={key}
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    strokeWidth={u * 0.9}
+                    strokeLinecap="round"
+                    className={cn(
+                      "cursor-pointer stroke-transparent",
+                      present ? "hover:stroke-[rgba(225,29,72,0.45)]" : "hover:stroke-[rgba(25,100,129,0.45)]",
+                    )}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onToggleBeam(key, present)}
+                  >
+                    <title>{t(present ? "st.tool.beamOff" : "st.tool.beamOn")}</title>
+                  </line>
+                );
+              }),
+            );
+          })}
+
+        {/* a new axis following the pointer */}
+        {mode === "layout" && hover && (tool === "addX" || tool === "addY") && (
+          <line
+            x1={tool === "addX" ? hover.x : X0 - gridExt}
+            y1={tool === "addX" ? -(Y1 + gridExt) : -hover.y}
+            x2={tool === "addX" ? hover.x : X1 + gridExt}
+            y2={tool === "addX" ? -(Y0 - gridExt) : -hover.y}
+            stroke={COPPER}
+            strokeWidth={u * 0.2}
+            strokeDasharray={`${u} ${u * 0.5}`}
+            pointerEvents="none"
+          />
+        )}
+
         {/* intersections: click to add/remove a column */}
         {mode === "layout" &&
+          tool === "select" &&
           gx.map((x, i) =>
             gy.map((y, j) => {
               const touches = cellIn(i - 1, j - 1) || cellIn(i, j - 1) || cellIn(i - 1, j) || cellIn(i, j);
@@ -393,7 +471,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
               key={c.id}
               className={mode === "layout" ? "cursor-pointer" : undefined}
               onPointerDown={(e) => mode === "layout" && e.stopPropagation()}
-              onClick={() => mode === "layout" && onToggleColumn(c.xi, c.yi)}
+              onClick={() => mode === "layout" && tool === "select" && onToggleColumn(c.xi, c.yi)}
             >
               <title>{`${d.type}: ${d.b}×${d.t} — ${d.bars.label}, ${d.ties} — Pu ${Math.round(d.pu)} kN`}</title>
               <rect
@@ -419,7 +497,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           const off = stagger(gx)[i] * bubbleR * 2.3;
           const cy = -(Y1 + gridExt + bubbleR + off);
           return (
-            <g key={`bx${i}`} className="cursor-ew-resize" onPointerDown={(e) => startGridDrag(e, "X", i)}>
+            <g key={`bx${i}`} className={tool === "delAxis" ? "cursor-pointer [&>circle]:hover:fill-red-100" : "cursor-ew-resize"} onPointerDown={(e) => startGridDrag(e, "X", i)}>
               {off > 0 && <line x1={x} y1={cy + bubbleR} x2={x} y2={cy + bubbleR + off} stroke={COPPER} strokeWidth={u * 0.1} />}
               <circle cx={x} cy={cy} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
               <text x={x} y={cy} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
@@ -432,7 +510,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           const off = stagger(gy)[j] * bubbleR * 2.3;
           const cx = X0 - gridExt - bubbleR - off;
           return (
-            <g key={`by${j}`} className="cursor-ns-resize" onPointerDown={(e) => startGridDrag(e, "Y", j)}>
+            <g key={`by${j}`} className={tool === "delAxis" ? "cursor-pointer [&>circle]:hover:fill-red-100" : "cursor-ns-resize"} onPointerDown={(e) => startGridDrag(e, "Y", j)}>
               {off > 0 && <line x1={cx + bubbleR} y1={-y} x2={cx + bubbleR + off} y2={-y} stroke={COPPER} strokeWidth={u * 0.1} />}
               <circle cx={cx} cy={-y} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
               <text x={cx} y={-y} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>

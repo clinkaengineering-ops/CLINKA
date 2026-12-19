@@ -2165,5 +2165,17 @@
   "st.rr.cols": "Carrying columns",
   "st.rr.each": "Added per column (kN)",
   "st.rr.centre": "No stair or lift shaft found on the plan, so it was placed in the middle of the building — check where it is.",
-  "st.warn.roof-room": "The stair room and tanks on the roof load columns {id}"
+  "st.warn.roof-room": "The stair room and tanks on the roof load columns {id}",
+  "st.tool.label": "Edit:",
+  "st.tool.select": "Columns & beams",
+  "st.tool.addX": "+ Vertical axis",
+  "st.tool.addY": "+ Horizontal axis",
+  "st.tool.delAxis": "Delete axis",
+  "st.tool.undo": "Undo",
+  "st.tool.select.hint": "Click an intersection to add or remove a column, the stretch between two columns to add or remove a beam, and drag an axis bubble to move it.",
+  "st.tool.addX.hint": "Click where the new vertical axis goes (Esc to cancel).",
+  "st.tool.addY.hint": "Click where the new horizontal axis goes (Esc to cancel).",
+  "st.tool.delAxis.hint": "Click the bubble of the axis to delete (Esc to cancel).",
+  "st.tool.beamOn": "Add a beam here",
+  "st.tool.beamOff": "Remove this beam"
 }

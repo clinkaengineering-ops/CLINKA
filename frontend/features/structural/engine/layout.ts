@@ -140,6 +140,11 @@ export interface LayoutOptions {
   gridY?: number[];
   /** engineer toggled columns: key "xi,yi" → present? */
   columnOverrides?: Record<string, boolean>;
+  /**
+   * engineer toggled beams, one grid edge each: "X:j,i" is the edge on Y line j
+   * between X lines i and i+1; "Y:i,j" the edge on X line i between Y lines j and j+1
+   */
+  beamOverrides?: Record<string, boolean>;
   /** columns already drawn by the architect: the grid and columns follow them */
   archColumns?: ArchColumn[];
   /** all wall lines, incl. slanted/curved ones, to tell inside from outside */
@@ -512,6 +517,21 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       let j = c.y0 + 1;
       for (let k = c.y0 + 1; k < c.y1; k++) if (Math.abs(ys[k] - mid) < Math.abs(ys[j] - mid)) j = k;
       for (let i = c.x0; i < c.x1; i++) if (cellIn(i, j - 1) || cellIn(i, j)) beamX[j][i] = true;
+    }
+  }
+
+  // The engineer's word is final: beams added or taken away edge by edge
+  // (only where the edge borders the building).
+  for (const [key, on] of Object.entries(opts.beamOverrides ?? {})) {
+    const m = /^([XY]):(\d+),(\d+)$/.exec(key);
+    if (!m) continue;
+    const a = Number(m[2]), b = Number(m[3]);
+    if (m[1] === "X") {
+      if (a >= ny || b >= nx - 1) continue;
+      beamX[a][b] = on && (cellIn(b, a - 1) || cellIn(b, a));
+    } else {
+      if (a >= nx || b >= ny - 1) continue;
+      beamY[a][b] = on && (cellIn(a - 1, b) || cellIn(a, b));
     }
   }
 

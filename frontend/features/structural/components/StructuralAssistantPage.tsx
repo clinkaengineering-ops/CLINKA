@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card } from "@/components/UI";
 import { IconUpload, IconLayers, IconFile } from "@/components/Icons";
 import { useI18n } from "@/i18n";
@@ -30,7 +30,8 @@ import { barSchedule, barScheduleCsv } from "../engine/bbs";
 import { columnLevels } from "../engine/levels";
 import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, ParsedDrawing, Wall } from "../engine/types";
-import { PlanCanvas, type CanvasMode } from "./PlanCanvas";
+import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
+import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
 
 type Stage = "upload" | "sheet" | "inputs" | "result";
 
@@ -59,11 +60,9 @@ interface RawFile {
   sheets: Sheet[];
 }
 
-interface Edits {
-  gridX?: number[];
-  gridY?: number[];
-  columns: Record<string, boolean>;
-}
+type Edits = LayoutEdits;
+/** where the engineer's edits of one drawing are kept in this browser */
+const editsKey = (name: string, walls: number) => `clinka.st.edits:${name}:${walls}`;
 
 const UNIT_NAMES: Record<number, string> = { 1: "mm", 10: "cm", 1000: "m", 25.4: "in", 304.8: "ft" };
 
@@ -113,7 +112,26 @@ export function StructuralAssistantPage() {
   // once the engineer pressed "design", the list follows what is still missing
   const stillMissing = missing.length ? checkDesignInputs(inputs).missing : missing;
   const assumptions = useMemo(() => checkDesignInputs(inputs).assumptions, [inputs]);
-  const [edits, setEdits] = useState<Edits>({ columns: {} });
+  const [edits, setEditsRaw] = useState<Edits>(NO_EDITS);
+  /** earlier edit states, newest last (undo) */
+  const [history, setHistory] = useState<Edits[]>([]);
+  // every edit is one click, so the current state is the one on screen: no updater side effects
+  const setEdits = (next: Edits | ((e: Edits) => Edits)) => {
+    const n = typeof next === "function" ? next(edits) : next;
+    if (n === edits) return;
+    setHistory((h) => [...h.slice(-49), edits]);
+    setEditsRaw(n);
+  };
+  const undo = () => {
+    if (!history.length) return;
+    setEditsRaw(history[history.length - 1]);
+    setHistory(history.slice(0, -1));
+  };
+  const undoRef = useRef(undo);
+  useEffect(() => {
+    undoRef.current = undo;
+  });
+  const [tool, setTool] = useState<EditTool>("select");
   const [mode, setMode] = useState<CanvasMode>("layout");
   const [showArch, setShowArch] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -144,7 +162,8 @@ export function StructuralAssistantPage() {
       rooms: roomNames(drawing),
       axes: findAxes(drawing),
     });
-    setEdits({ columns: {} });
+    setEditsRaw(NO_EDITS);
+    setHistory([]);
     setError(null);
     setStage("inputs");
   };
@@ -261,14 +280,14 @@ export function StructuralAssistantPage() {
   );
   const layout = useMemo<Layout | null>(() => {
     if (!loaded || !auto) return null;
-    const edited = edits.gridX || edits.gridY || Object.keys(edits.columns).length > 0;
-    if (!edited) return auto;
+    if (!isEdited(edits)) return auto;
     return finishLayout(
       proposeLayout(loaded.walls, loaded.doors, inputs, {
         ...baseOpts,
         gridX: edits.gridX ?? auto.grid.x.map((g) => g.pos),
         gridY: edits.gridY ?? auto.grid.y.map((g) => g.pos),
         columnOverrides: edits.columns,
+        beamOverrides: edits.beams,
       }),
       loaded,
     );
@@ -287,7 +306,7 @@ export function StructuralAssistantPage() {
     if (!layout || !design) return null;
     return barSchedule(layout, design, inputs, columnLevels(layout, design, inputs));
   }, [layout, design, inputs]);
-  const isEdited = !!(edits.gridX || edits.gridY || Object.keys(edits.columns).length);
+  const edited = isEdited(edits);
   // The final sheets follow every edit of columns and axes.
   const drawingSet = useMemo(() => {
     if (!loaded || !layout || !design || !layout.columns.length) return null;
@@ -312,7 +331,17 @@ export function StructuralAssistantPage() {
       return;
     }
     setError(null);
-    setEdits({ columns: {} });
+    // the engineer's earlier edits of this drawing come back
+    let saved: Edits = NO_EDITS;
+    try {
+      const s = localStorage.getItem(editsKey(loaded.name, loaded.walls.length));
+      if (s) saved = { ...NO_EDITS, ...(JSON.parse(s) as Edits) };
+    } catch {
+      /* storage blocked or bad data: start clean */
+    }
+    setEditsRaw(saved);
+    setHistory([]);
+    setTool("select");
     setStage("result");
   };
 
@@ -330,6 +359,43 @@ export function StructuralAssistantPage() {
       return axis === "X" ? { ...e, gridX: next } : { ...e, gridY: next };
     });
   };
+  /** a beam along one grid edge: on if it is not there, off if it is */
+  const toggleBeam = (key: string, present: boolean) => setEdits((e) => ({ ...e, beams: { ...e.beams, [key]: !present } }));
+  const gridOf = (e: Edits, axis: "X" | "Y") => (axis === "X" ? e.gridX : e.gridY) ?? (axis === "X" ? layout!.grid.x : layout!.grid.y).map((g) => g.pos);
+  const placeAxis = (axis: "X" | "Y", pos: number) => {
+    if (!layout) return;
+    setEdits((e) => addAxis(e, axis, gridOf(e, axis), pos) ?? e);
+  };
+  const removeAxis = (axis: "X" | "Y", index: number) => {
+    if (!layout) return;
+    setEdits((e) => deleteAxis(e, axis, gridOf(e, axis), index) ?? e);
+  };
+  // keep the edits of this drawing in the browser, so closing the page loses nothing
+  useEffect(() => {
+    if (stage !== "result" || !loaded) return;
+    try {
+      const key = editsKey(loaded.name, loaded.walls.length);
+      if (isEdited(edits)) localStorage.setItem(key, JSON.stringify(edits));
+      else localStorage.removeItem(key);
+    } catch {
+      /* storage full or blocked: editing still works */
+    }
+  }, [edits, stage, loaded]);
+  // Ctrl+Z undoes the last edit
+  useEffect(() => {
+    if (stage !== "result") return;
+    const onKey = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "z") {
+        const tag = (ev.target as HTMLElement)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        ev.preventDefault();
+        undoRef.current();
+      }
+      if (ev.key === "Escape") setTool("select");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stage]);
 
   const warnings = useMemo(() => {
     if (!layout || !design) return [];
@@ -701,8 +767,8 @@ export function StructuralAssistantPage() {
                   <input type="checkbox" checked={showArch} onChange={(e) => setShowArch(e.target.checked)} />
                   {t("st.view.arch")}
                 </label>
-                {isEdited && (
-                  <Button size="sm" variant="ghost" onClick={() => setEdits({ columns: {} })}>
+                {edited && (
+                  <Button size="sm" variant="ghost" onClick={() => setEdits(NO_EDITS)}>
                     {t("st.edit.reset")}
                   </Button>
                 )}
@@ -718,6 +784,36 @@ export function StructuralAssistantPage() {
                 </Button>
               </div>
             </div>
+            {mode === "layout" && (
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 text-sm dark:border-slate-800">
+                <span className="text-slate-500">{t("st.tool.label")}</span>
+                {(["select", "addX", "addY", "delAxis"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setTool(k)}
+                    className={cn(
+                      "rounded-full border px-3 py-1",
+                      tool === k
+                        ? "border-teal-600 bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200"
+                        : "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300",
+                    )}
+                  >
+                    {t(`st.tool.${k}`)}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={undo}
+                  disabled={!history.length}
+                  title="Ctrl+Z"
+                  className="rounded-full border border-slate-300 px-3 py-1 text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300"
+                >
+                  ↶ {t("st.tool.undo")}
+                </button>
+                <span className="text-xs text-slate-500">{t(`st.tool.${tool}.hint`)}</span>
+              </div>
+            )}
             <div className="h-[62vh] min-h-[420px]">
               <PlanCanvas
                 drawing={loaded.drawing}
@@ -728,6 +824,16 @@ export function StructuralAssistantPage() {
                 showArch={showArch}
                 onToggleColumn={toggleColumn}
                 onMoveGrid={moveGrid}
+                tool={tool}
+                onToggleBeam={toggleBeam}
+                onAddAxis={(axis, pos) => {
+                  placeAxis(axis, pos);
+                  setTool("select");
+                }}
+                onDeleteAxis={(axis, index) => {
+                  removeAxis(axis, index);
+                  setTool("select");
+                }}
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 text-xs text-slate-500 dark:border-slate-800">
