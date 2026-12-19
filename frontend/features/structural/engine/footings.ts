@@ -34,34 +34,94 @@ function footingBars(asPerM: number): BarSet {
 }
 
 export interface RaftDesign {
-  x0: number; y0: number; x1: number; y1: number; // mm, concrete outline
+  /** bounding box of the raft, mm (the raft itself follows the building: outline) */
+  x0: number; y0: number; x1: number; y1: number;
   h: number;
   bottom: BarSet; // each direction
   top: BarSet; // each direction
   qWork: number; // kN/m² under working loads
-  span: number; // largest column spacing used for bending (mm)
+  span: number; // largest column spacing used for bending and shear (mm)
+  /** raft area, m² (the building outline grown by the projection) */
+  area: number;
+  /** edges of the raft and of the plain concrete under it (mm) */
+  outline: { a: { x: number; y: number }; b: { x: number; y: number } }[];
+  pcOutline: { a: { x: number; y: number }; b: { x: number; y: number } }[];
+  /** distance of the raft edge beyond the building's column lines, mm */
+  projection: number;
 }
 
-/** A raft under the whole building, used when isolated footings overlap. */
+type Rect = { x0: number; y0: number; x1: number; y1: number };
+type Seg = { a: { x: number; y: number }; b: { x: number; y: number } };
+
+/** Area and edges of a union of rectangles (coordinate compression). */
+export function rectUnion(rects: Rect[]): { area: number; edges: Seg[]; box: Rect } {
+  if (!rects.length) return { area: 0, edges: [], box: { x0: 0, y0: 0, x1: 0, y1: 0 } };
+  const X = [...new Set(rects.flatMap((r) => [r.x0, r.x1]))].sort((a, b) => a - b);
+  const Y = [...new Set(rects.flatMap((r) => [r.y0, r.y1]))].sort((a, b) => a - b);
+  const fill: boolean[][] = X.slice(1).map(() => new Array(Y.length - 1).fill(false));
+  for (const r of rects) {
+    const i0 = X.indexOf(r.x0), i1 = X.indexOf(r.x1), j0 = Y.indexOf(r.y0), j1 = Y.indexOf(r.y1);
+    for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) fill[i][j] = true;
+  }
+  // enclosed gaps (light wells, a courtyard) are part of the raft: fill what
+  // cannot be reached from outside
+  const nx = X.length - 1, ny = Y.length - 1;
+  const out: boolean[][] = fill.map((r) => r.map(() => false));
+  const stack: [number, number][] = [];
+  for (let i = 0; i < nx; i++) stack.push([i, 0], [i, ny - 1]);
+  for (let j = 0; j < ny; j++) stack.push([0, j], [nx - 1, j]);
+  while (stack.length) {
+    const [i, j] = stack.pop()!;
+    if (i < 0 || j < 0 || i >= nx || j >= ny || out[i][j] || fill[i][j]) continue;
+    out[i][j] = true;
+    stack.push([i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]);
+  }
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (!out[i][j]) fill[i][j] = true;
+  const at = (i: number, j: number) => i >= 0 && j >= 0 && i < X.length - 1 && j < Y.length - 1 && fill[i][j];
+  let area = 0;
+  for (let i = 0; i + 1 < X.length; i++) for (let j = 0; j + 1 < Y.length; j++) if (fill[i][j]) area += ((X[i + 1] - X[i]) / 1000) * ((Y[j + 1] - Y[j]) / 1000);
+  const edges: Seg[] = [];
+  // vertical edges on line X[i], merged along y
+  for (let i = 0; i < X.length; i++) {
+    let s = -1;
+    for (let j = 0; j <= Y.length - 1; j++) {
+      const e = j < Y.length - 1 && at(i - 1, j) !== at(i, j);
+      if (e && s < 0) s = j;
+      if (!e && s >= 0) { edges.push({ a: { x: X[i], y: Y[s] }, b: { x: X[i], y: Y[j] } }); s = -1; }
+    }
+  }
+  for (let j = 0; j < Y.length; j++) {
+    let s = -1;
+    for (let i = 0; i <= X.length - 1; i++) {
+      const e = i < X.length - 1 && at(i, j - 1) !== at(i, j);
+      if (e && s < 0) s = i;
+      if (!e && s >= 0) { edges.push({ a: { x: X[s], y: Y[j] }, b: { x: X[i], y: Y[j] } }); s = -1; }
+    }
+  }
+  return { area, edges, box: { x0: X[0], y0: Y[0], x1: X[X.length - 1], y1: Y[Y.length - 1] } };
+}
+
+/**
+ * A raft under the whole building, used when isolated footings overlap. It
+ * follows the building (its floor cells grown by the projection), not the
+ * rectangle around it: an L or U building on its bounding box made the soil
+ * pressure and the bending three times too small (benchmark U2: 2148 m² box
+ * for a 635 m² floor). Depth: punching at every column and one-way (wide
+ * beam) shear between columns, concrete only.
+ */
 export function designRaft(layout: Layout, design: DesignResult, inputs: DesignInputs): RaftDesign {
   const cols = layout.columns;
-  const projection = 1000;
-  const x0 = Math.min(...cols.map((c) => c.at.x)) - projection, x1 = Math.max(...cols.map((c) => c.at.x)) + projection;
-  const y0 = Math.min(...cols.map((c) => c.at.y)) - projection, y1 = Math.max(...cols.map((c) => c.at.y)) + projection;
-  const A = ((x1 - x0) / 1000) * ((y1 - y0) / 1000);
-  const sumPu = design.columns.reduce((s, c) => s + c.pu, 0);
-  const qWork = (1.1 * sumPu) / 1.45 / A;
-  const qu = sumPu / A;
-  let h = 600;
-  for (; h < 3000; h += 50) {
-    const d = h - 80;
-    const ok = design.columns.every((c) => {
-      const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
-      const qp = ((c.pu - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d);
-      return qp <= punchingQcupFooting(inputs.fcu, c.b, c.t);
-    });
-    if (ok) break;
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const cells: Rect[] = [];
+  for (let i = 0; i + 1 < xs.length; i++)
+    for (let j = 0; j + 1 < ys.length; j++) if (layout.inside[i]?.[j]) cells.push({ x0: xs[i], y0: ys[j], x1: xs[i + 1], y1: ys[j + 1] });
+  if (!cells.length) {
+    const bx = cols.map((c) => c.at.x), by = cols.map((c) => c.at.y);
+    cells.push({ x0: Math.min(...bx), y0: Math.min(...by), x1: Math.max(...bx), y1: Math.max(...by) });
   }
+  // every column stands on the raft, even one outside the floor cells
+  const colRects: Rect[] = cols.map((c) => ({ x0: c.at.x, y0: c.at.y, x1: c.at.x, y1: c.at.y }));
+  const grow = (p: number) => rectUnion([...cells, ...colRects].map((r) => ({ x0: r.x0 - p, y0: r.y0 - p, x1: r.x1 + p, y1: r.y1 + p })));
   // largest spacing between neighbouring columns on a grid line
   let span = 0;
   const along = (key: "xi" | "yi", pos: "x" | "y") => {
@@ -75,6 +135,39 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
   along("yi", "x");
   along("xi", "y");
   span = Math.min(span || 5000, 9000);
+  const sumPu = design.columns.reduce((s, c) => s + c.pu, 0);
+  const maxHalf = Math.max(0, ...design.columns.map((c) => Math.max(c.b, c.t) / 2));
+  const minSide = Math.min(...design.columns.map((c) => Math.min(c.b, c.t)), 1000);
+  const depthFor = (qu: number) => {
+    let h = 600;
+    for (; h < 3000; h += 50) {
+      const d = h - 80;
+      const punch = design.columns.every((c) => {
+        const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
+        const qp = ((c.pu - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d);
+        return qp <= punchingQcupFooting(inputs.fcu, c.b, c.t);
+      });
+      // wide beam: a 1 m strip, at d from the face of the column, half the span loaded
+      const v = qu * Math.max(0, span / 2 - minSide / 2 - d) / 1000; // kN per m
+      const oneWay = (v * 1000) / (1000 * d) <= shearQcu(inputs.fcu);
+      if (punch && oneWay) break;
+    }
+    return h;
+  };
+  // the edge at least 1 m beyond the column lines and d/2 + 25 cm beyond the
+  // widest column's face (whole punching perimeter inside the raft)
+  let projection = Math.max(1000, maxHalf + 500);
+  let u = grow(projection);
+  let h = depthFor(sumPu / u.area);
+  const need = Math.max(1000, maxHalf + (h - 80) / 2 + 250);
+  if (need > projection) {
+    projection = Math.ceil(need / 50) * 50;
+    u = grow(projection);
+    h = depthFor(sumPu / u.area);
+  }
+  const A = u.area;
+  const qu = sumPu / A;
+  const qWork = (1.1 * sumPu) / 1.45 / A;
   const d = h - 80;
   const M = (qu * (span / 1000) ** 2) / 10; // kN·m per m, both faces
   const asMin = 0.0015 * 1000 * h * 0.5;
@@ -87,7 +180,8 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
     const n = Math.ceil(v / area(25));
     return { count: n, dia: 25, label: `${n}Φ25/m'`, area: n * area(25) };
   };
-  return { x0, y0, x1, y1, h, bottom: mesh(as), top: mesh(as), qWork, span };
+  const pc = grow(projection + PC_PROJECTION);
+  return { ...u.box, h, bottom: mesh(as), top: mesh(as), qWork, span, area: A, outline: u.edges, pcOutline: pc.edges, projection };
 }
 
 export function designFootings(

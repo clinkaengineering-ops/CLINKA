@@ -448,11 +448,10 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
 
   if (raft) {
     // one raft under the whole building
-    const pc = PC_PROJECTION;
-    const a = m.P({ x: raft.x0 - pc, y: raft.y0 - pc }), b = m.P({ x: raft.x1 + pc, y: raft.y1 + pc });
-    pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "PC", { dash: true });
+    // the raft follows the building: its edges, and the plain concrete beyond them
+    for (const s of raft.pcOutline) pen.line(m.P(s.a), m.P(s.b), "PC", true);
+    for (const s of raft.outline) pen.line(m.P(s.a), m.P(s.b), "FOOTING");
     const c = m.P({ x: raft.x0, y: raft.y0 }), d = m.P({ x: raft.x1, y: raft.y1 });
-    pen.rect(c.x, c.y, d.x - c.x, d.y - c.y, "FOOTING");
     pen.text({ x: (c.x + d.x) / 2, y: c.y + 3 }, 3, `RAFT  t = ${raft.h / 10} cm`, `لبشة مسلحة  سمك ${raft.h / 10} سم`, "FOOTING", { bold: true });
     drawColumns(pen, layout, design, walls, m, false);
     y -= pen.table(
@@ -463,7 +462,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         [{ en: "Thickness", ar: "السمك" }, { en: `${raft.h / 10} cm`, ar: `${raft.h / 10} سم` }],
         [{ en: "Bottom mesh (each way)", ar: "الشبكة السفلية (في الاتجاهين)" }, raft.bottom.label],
         [{ en: "Top mesh (each way)", ar: "الشبكة العلوية (في الاتجاهين)" }, raft.top.label],
-        [{ en: "Size", ar: "الأبعاد" }, `${((raft.x1 - raft.x0) / 1000).toFixed(2)} × ${((raft.y1 - raft.y0) / 1000).toFixed(2)} m`],
+        [{ en: "Area (follows the building)", ar: "المساحة (ماشية مع شكل المبنى)" }, { en: `${Math.round(raft.area)} m², edge ${(raft.projection / 1000).toFixed(2)} m beyond the column lines`, ar: `${Math.round(raft.area)} م²، الحرف بعد محاور الأعمدة بـ ${(raft.projection / 1000).toFixed(2)} م` }],
         [{ en: "Working soil pressure", ar: "ضغط التربة التشغيلي" }, `${Math.round(raft.qWork)} kN/m²`],
       ],
       { en: "RAFT SCHEDULE", ar: "جدول اللبشة" },
