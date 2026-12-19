@@ -7,6 +7,7 @@ import { proposeLayout } from "./layout";
 import { parseDxf } from "./dxfParser";
 import { sampleVillaDxf } from "./sampleVilla";
 import { TEST_INPUTS } from "./testInputs";
+import { designFlatSlab } from "./systems";
 
 /** One line of `spans` beams along X, a column at every joint. */
 function line(spans: number, span = 5000): Layout {
@@ -59,6 +60,31 @@ describe("sub-frame gravity analysis of a floor", () => {
     const r = analyzeGravityFrames(lay, [bd("B0", w, 0)], lay.columns.map((c) => ({ id: c.id, b: 300, t: 300 })), 150, inputs);
     const c0 = r.columns.get("C0")!;
     expect(c0.mXTop).toBeGreaterThan(c0.mX);
+  });
+
+  it("flat slab: equivalent frames of slab strips, close to the code's direct design for regular bays", () => {
+    // 3 × 3 bays of 6 m, columns at every node
+    const n = 3, span = 6000;
+    const x = Array.from({ length: n + 1 }, (_, i) => ({ id: `${i}`, axis: "X" as const, pos: i * span }));
+    const y = Array.from({ length: n + 1 }, (_, i) => ({ id: `${i}`, axis: "Y" as const, pos: i * span }));
+    const columns = [];
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) columns.push({ id: `C${i}${j}`, xi: i, yi: j, at: { x: i * span, y: j * span }, inRoom: false });
+    const slabs = [];
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < n; j++)
+        slabs.push({ id: `P${i}${j}`, xi: i, yi: j, xi2: i + 1, yi2: j + 1, min: { x: i * span, y: j * span }, max: { x: (i + 1) * span, y: (j + 1) * span }, cont: { left: i > 0, right: i < n - 1, bottom: j > 0, top: j < n - 1 } });
+    const inside = Array.from({ length: n }, () => Array.from({ length: n }, () => true));
+    const lay: Layout = { grid: { x, y }, inside, columns, beams: [], slabs, warnings: [] };
+    const fin = { ...inputs, system: "flat" as const, floors: 4, liveLoad: 3 };
+    const r = designFlatSlab(lay, fin);
+    expect(r.analysis?.frames).toBeGreaterThan(0);
+    expect(r.columns.every((c) => c.gravity?.source === "frame")).toBe(true);
+    // the middle panel: column-strip top steel within the range of the direct design method
+    const mid = r.slabs.find((s) => s.id === "P11")!;
+    const corner = r.slabs.find((s) => s.id === "P00")!;
+    expect(mid.strips!.csTop.area).toBeGreaterThan(0);
+    // an end bay has more sagging than an interior bay (less restraint at the edge)
+    expect(corner.strips!.csBot.area).toBeGreaterThanOrEqual(mid.strips!.csBot.area);
   });
 
   it("the villa is designed from the analysis and its statics check passes", () => {

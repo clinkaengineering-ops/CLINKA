@@ -6,7 +6,9 @@
 //    offices build it (see the Al-Mir tower drawings).
 //  - flat slab: no interior beams, edge beams on the outline, column and
 //    middle strips, punching shear at every column with drop panels if needed.
-import type { Beam, BarSet, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
+import type { Beam, BarSet, BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
+import { analyzeGravityFrames } from "./frameAnalysis";
+import { FrameError } from "./frame2d";
 import {
   designBeams,
   designByFrames,
@@ -18,7 +20,7 @@ import {
   standardizeBeams,
   standardizeColumns,
 } from "./design";
-import { CONCRETE_UNIT, gravityUltimate, punchingQcup, ribShearQcu } from "./codes/ecp203";
+import { CONCRETE_UNIT, LIVE_FACTOR, gravityUltimate, punchingQcup, ribShearQcu } from "./codes/ecp203";
 
 const CONCRETE = CONCRETE_UNIT; // kN/m³
 const BLOCK_UNIT = 8; // kN/m³, hollow cement/clay blocks
@@ -189,15 +191,56 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResu
   const d = t - 30;
 
   const strip = (m: number) => slabBars(Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? (0.6 / inputs.fy) * 1000 * d * 3, (0.6 / inputs.fy) * 1000 * d));
+
+  // Equivalent frames: the slab strip on every column line (half the panels
+  // either side wide) with the columns above and below, solved like the beam
+  // lines of the other systems. Edge beams carry their own loads (designed apart).
+  const beams0 = designBeams(flat, t, inputs, { wuSlab: wu });
+  let columns = designColumns(flat, beams0, t, inputs, wu);
+  const { stripLayout, stripDesigns } = slabStrips(layout, t, wu, inputs);
+  let analysis: ReturnType<typeof analyzeGravityFrames> | null = null;
+  try {
+    for (let pass = 0; pass < 2; pass++) {
+      analysis = analyzeGravityFrames(stripLayout, stripDesigns, columns, t, inputs, { equivalentColumns: true });
+      columns = designColumns(flat, beams0, t, inputs, wu, analysis.columns);
+    }
+  } catch (e) {
+    if (!(e instanceof FrameError)) throw e;
+    warnings.push("frame-analysis-failed");
+    analysis = null;
+  }
+  // moments per metre of width along a panel edge, from the strips on that column line
+  const stripMoments = (p: SlabPanel, dir: "X" | "Y") => {
+    if (!analysis) return null;
+    const lines = dir === "X" ? [p.yi, p.yi2] : [p.xi, p.xi2];
+    const [lo, hi] = dir === "X" ? [p.xi, p.xi2] : [p.yi, p.yi2];
+    let neg = 0, pos = 0, found = false;
+    for (const sb of stripLayout.beams) {
+      if (sb.axis !== dir || !lines.includes(sb.line) || sb.to <= lo || sb.from >= hi) continue;
+      const f = analysis.beams.get(sb.id), w = stripWidth.get(sb.id);
+      if (!f || !w) continue;
+      found = true;
+      neg = Math.max(neg, Math.max(f.mNegStart, f.mNegEnd) / w);
+      pos = Math.max(pos, f.mPos / w);
+    }
+    return found ? { neg, pos } : null;
+  };
+  const stripWidth = new Map(stripDesigns.map((s) => [s.id, s.b / 1000]));
+
   const slabs: SlabDesign[] = layout.slabs.map((p) => {
     const s = spans(p);
-    // each direction: total static moment, split to column strip (half the short span wide) and middle strip
+    // each direction: total negative and positive moment across the panel,
+    // split to the column strip (half the short span wide) and the middle strip
     let cs = { top: 0, bot: 0 }, ms = { top: 0, bot: 0 };
-    for (const [L1, L2] of [[s.wx, s.wy], [s.wy, s.wx]]) {
+    for (const [L1, L2, dir] of [[s.wx, s.wy, "X"], [s.wy, s.wx, "Y"]] as const) {
       const m0 = (wu * (L2 / 1000) * (L1 / 1000) ** 2) / 8;
+      const fm = stripMoments(p, dir);
+      // from the equivalent frame, else the direct design coefficients (0.65 / 0.35 of M0)
+      const negT = fm ? fm.neg * (L2 / 1000) : 0.65 * m0;
+      const posT = fm ? fm.pos * (L2 / 1000) : 0.35 * m0;
       const csW = Math.min(L1, L2) / 2000, msW = Math.max(0.1, L2 / 1000 - csW);
-      cs = { top: Math.max(cs.top, (0.65 * 0.75 * m0) / csW), bot: Math.max(cs.bot, (0.35 * 0.6 * m0) / csW) };
-      ms = { top: Math.max(ms.top, (0.65 * 0.25 * m0) / msW), bot: Math.max(ms.bot, (0.35 * 0.4 * m0) / msW) };
+      cs = { top: Math.max(cs.top, (0.75 * negT) / csW), bot: Math.max(cs.bot, (0.6 * posT) / csW) };
+      ms = { top: Math.max(ms.top, (0.25 * negT) / msW), bot: Math.max(ms.bot, (0.4 * posT) / msW) };
     }
     const strips = { csTop: strip(cs.top), csBot: strip(cs.bot), msTop: strip(ms.top), msBot: strip(ms.bot) };
     return {
@@ -207,8 +250,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResu
     };
   });
 
-  const beams = designBeams(flat, t, inputs, { wuSlab: wu });
-  const columns = designColumns(flat, beams, t, inputs, wu);
+  const beams = beams0;
   standardizeColumns(columns);
   standardizeBeams(beams, 6);
 
@@ -245,7 +287,63 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs): DesignResu
     warnings,
     system: "flat",
     punching,
+    analysis: analysis ? { frames: analysis.frames, solves: analysis.solves } : undefined,
   };
+}
+
+/**
+ * Slab strips of the equivalent frames: one per pair of neighbouring columns
+ * on a grid line (the slab between, up to 12 m), as wide as half the panels
+ * on either side, loaded with the slab load over that width.
+ */
+export function slabStrips(layout: Layout, t: number, wu: number, inputs: DesignInputs) {
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
+  const live = LIVE_FACTOR * inputs.liveLoad;
+  const strips: Beam[] = [];
+  const designs: BeamDesign[] = [];
+  for (const dir of ["X", "Y"] as const) {
+    const byLine = new Map<number, Layout["columns"]>();
+    for (const c of layout.columns) {
+      const line = dir === "X" ? c.yi : c.xi;
+      if (!byLine.has(line)) byLine.set(line, []);
+      byLine.get(line)!.push(c);
+    }
+    for (const [line, cs] of byLine) {
+      const sorted = [...cs].sort((a, b) => (dir === "X" ? a.xi - b.xi : a.yi - b.yi));
+      for (let k = 0; k + 1 < sorted.length; k++) {
+        const a = sorted[k], b = sorted[k + 1];
+        const from = dir === "X" ? a.xi : a.yi, to = dir === "X" ? b.xi : b.yi;
+        const length = dir === "X" ? b.at.x - a.at.x : b.at.y - a.at.y;
+        if (length > 12000) continue;
+        // half the panel on each side, length-weighted along the span; no slab, no strip
+        let widthSum = 0, ok = true;
+        for (let s = from; s < to; s++) {
+          const seg = dir === "X" ? xs[s + 1] - xs[s] : ys[s + 1] - ys[s];
+          const before = dir === "X" ? cellIn(s, line - 1) : cellIn(line - 1, s);
+          const after = dir === "X" ? cellIn(s, line) : cellIn(line, s);
+          if (!before && !after) ok = false;
+          const pitch = dir === "X" ? ys : xs;
+          const wB = before ? (pitch[line] - pitch[line - 1]) / 2 : 0;
+          const wA = after ? (pitch[line + 1] - pitch[line]) / 2 : 0;
+          widthSum += (wB + wA) * seg;
+        }
+        if (!ok) continue;
+        const width = widthSum / length; // mm
+        const id = `S${dir}${line}-${from}`;
+        strips.push({
+          id, a: a.at, b: b.at, axis: dir, line, from, to, length,
+          carriesWall: false, wallThickness: 0, contStart: k > 0, contEnd: k + 2 < sorted.length,
+        });
+        const bar = { count: 0, dia: 0, label: "", area: 0 };
+        designs.push({
+          id, type: "", b: Math.round(width), h: t, length, wu: (wu * width) / 1000, wl: (live * width) / 1000,
+          mPos: 0, mNeg: 0, vu: 0, bottom: bar, top: bar, stirrups: "", ok: true, notes: [], hidden: true,
+        });
+      }
+    }
+  }
+  return { stripLayout: { ...layout, beams: strips } as Layout, stripDesigns: designs };
 }
 
 // ---------------------------------------------------------------- wet rooms

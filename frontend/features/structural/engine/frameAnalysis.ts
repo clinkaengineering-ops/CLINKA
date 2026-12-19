@@ -44,12 +44,24 @@ export interface GravityAnalysis {
 
 const FIXED: [boolean, boolean, boolean] = [true, true, true];
 
+export interface FrameOptions {
+  /**
+   * Flat slab (equivalent frame): the slab meets the column only over its
+   * width, and the slab beside the column twists. The columns' stiffness is
+   * replaced by the equivalent column's: 1/Kec = 1/ΣKc + 1/Kt, with
+   * Kt = Σ 9 E C / (l2 (1 − c2/l2)³), C = (1 − 0.63 x/y) x³ y / 3 (x = slab
+   * thickness, y = column side along the frame).
+   */
+  equivalentColumns?: boolean;
+}
+
 export function analyzeGravityFrames(
   layout: Layout,
   beams: BeamDesign[],
   columns: Pick<ColumnDesign, "id" | "b" | "t">[],
   t: number,
   inputs: DesignInputs,
+  opts: FrameOptions = {},
 ): GravityAnalysis {
   const E = concreteE(inputs.fcu) * 1000; // kN/m²
   const H = inputs.floorHeight / 1000;
@@ -131,7 +143,19 @@ export function analyzeGravityFrames(
         cols.forEach((c, k) => {
           if (!c) return;
           const { d, w } = along(c, v);
-          const EI = (E * w * d ** 3) / 12, EA = E * w * d;
+          let EI = (E * w * d ** 3) / 12;
+          const EA = E * w * d;
+          if (opts.equivalentColumns) {
+            // strip width at this joint (the spans either side), transverse span l2
+            const near = [chain[k - 1], chain[k]].filter(Boolean).map((b) => dById.get(b!.id)!.b / 1000);
+            const l2 = Math.max(...near, w + 0.1);
+            const x = t / 1000, y = d;
+            const [xs_, ys_] = x <= y ? [x, y] : [y, x];
+            const C = (1 - (0.63 * xs_) / ys_) * (xs_ ** 3 * ys_) / 3;
+            const Kt = 2 * ((9 * E * C) / (l2 * (1 - w / l2) ** 3));
+            const sumKc = (top ? 1 : 2) * ((4 * EI) / H);
+            EI *= 1 / (1 + sumKc / Kt); // Kec / ΣKc
+          }
           nodes.push({ x: pos[k], y: -H, fix: FIXED });
           colMembers.push({ k, member: members.length, id: c.id });
           members.push({ i: nodes.length - 1, j: k, EI, EA }); // below: base → joint

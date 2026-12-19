@@ -75,7 +75,8 @@ export function columnLevels(layout: Layout, design: DesignResult, inputs: Desig
         return need;
       };
       // a smaller section up the building only while it needs no more than 3 % steel
-      let t = Math.min(baseT, Math.max(400, archT, needT));
+      // never shallower than the width (the drift widening can make b > 400)
+      let t = Math.max(b, Math.min(baseT, Math.max(400, archT, needT)));
       let gSteel = gravitySteel(t);
       while (t < baseT && (gSteel === null || gSteel > PREFERRED_MAX_STEEL * b * t)) {
         t = Math.min(baseT, t + 50);
