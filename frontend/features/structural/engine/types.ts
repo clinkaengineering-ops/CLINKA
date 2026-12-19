@@ -216,6 +216,21 @@ export interface ColumnDesign {
   ties: string;
   ok: boolean;
   notes: string[];
+  /**
+   * Gravity moments from unbalanced spans (edge / corner columns): mX, mY the
+   * floor moments of the frames along X and Y, dX, dY the design moments at the
+   * lowest storey (storey share + slenderness), kN·m. The top storey (whole
+   * roof moment) is checked in the floor-by-floor schedule.
+   */
+  gravity?: {
+    mX: number;
+    mY: number;
+    dX: number;
+    dY: number;
+    position: "interior" | "edge" | "corner";
+    slender: boolean;
+    xIsLong: boolean;
+  };
 }
 
 export interface DesignResult {

@@ -2011,5 +2011,8 @@
   "st.auto.why.typical-title": "Its title says it is the typical floor — the floor designed first.",
   "st.auto.why.only-plan": "It is the only floor plan in the file; the rest are elevations, sections or tables.",
   "st.auto.why.upper-floor": "No sheet is titled \"typical\", so we picked an upper floor, which is usually the same. Make sure it is the floor you want to design.",
-  "st.auto.why.most-walls": "No sheet is titled \"typical\", so we picked the plan with the most walls. Make sure it is the floor you want to design."
+  "st.auto.why.most-walls": "No sheet is titled \"typical\", so we picked the plan with the most walls. Make sure it is the floor you want to design.",
+  "st.warn.column-gravity-moment": "Edge and corner columns are designed for axial load + beam moments (corner columns biaxial) — they need more steel than interior ones, check the column schedule",
+  "st.warn.column-gravity-failed": "Some edge or corner columns cannot carry axial load + beam moments even after enlarging — enlarge them by hand or bring the columns closer",
+  "st.warn.column-slender": "Some columns are slender (tall storey for their width) — an additional moment was added; widening them is better"
 }

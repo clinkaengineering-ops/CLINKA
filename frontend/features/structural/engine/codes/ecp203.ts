@@ -58,6 +58,27 @@ export const ECP203_RULES = {
     "εcu = 0.003, Es = 200 GPa, bars equal on both faces at 50 mm",
   ),
   columnMinSteel: rule("columns.minSteel", "Minimum column steel used by the platform", "أقل تسليح للأعمدة في المنصة", "As ≥ 0.8 % Ac"),
+  columnGravityMoment: rule(
+    "columns.gravityMoment",
+    "Gravity moment on edge and corner columns (biaxial at corners)",
+    "عزم الأحمال الرأسية على أعمدة الطرف والركن (عزم في اتجاهين للركن)",
+    "exterior M = w·L²/16 (beams), 0.30·w·L²/8 (flat slab) ; interior M = 0.07((fD + ½fL)·w1·L1² − fD·w2·L2²) ; ½ to the storey (all at the top) ; Mx/Mux + My/Muy ≤ 1",
+    {
+      en: "Approximate frame coefficients (not from the printed ECP 203); the linear biaxial interaction is on the safe side. To be replaced by the code's frame method after checking the printed code.",
+      ar: "معاملات تقريبية للإطار (مش من نص الكود المطبوع)، وطريقة الجمع الخطي للعزمين في الجانب الآمن. تتبدّل بطريقة الكود بعد المراجعة على النسخة المطبوعة.",
+    },
+  ),
+  columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (متغطية في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
+  columnSlenderness: rule(
+    "columns.slenderness",
+    "Slenderness of braced columns and additional moment",
+    "نحافة الأعمدة المقيدة والعزم الإضافي",
+    "λ = 0.85 H / t ; λ > 15 → Madd = Pu · λ² · t / 2000",
+    {
+      en: "The building is taken as braced; an unbraced frame has a lower limit and needs the full code check.",
+      ar: "المبنى معتبر مقيد جانبياً؛ الإطار غير المقيد حدّه أقل ومحتاج مراجعة الكود الكاملة.",
+    },
+  ),
 } as const;
 
 // ---- values (the only place they are written) ----
@@ -105,3 +126,14 @@ export const columnAxialSteel = (pu: number, fcu: number, fy: number, ac: number
 /** Concrete area for Pu (kN) with 1 % steel, mm². */
 export const columnAreaFor = (pu: number, fcu: number, fy: number) => (pu * 1000) / (0.35 * fcu + 0.67 * fy * 0.01);
 export const COLUMN_MIN_STEEL = 0.008;
+/** Minimum eccentricity of a column side (mm): 0.05·side ≥ 20 mm. */
+export const minEccentricity = (side: number) => Math.max(0.05 * side, 20);
+/** Effective height factor of a braced column framed at both ends. */
+export const EFFECTIVE_HEIGHT_BRACED = 0.85;
+/** Slenderness limit of a short braced column (He / side). */
+export const SHORT_COLUMN_LIMIT = 15;
+/** Additional moment of a long braced column, kN·m: Pu · λ² · side / 2000. */
+export const slenderMoment = (pu: number, lambda: number, side: number) =>
+  lambda > SHORT_COLUMN_LIMIT ? (pu * ((lambda * lambda * side) / 2000)) / 1000 : 0;
+/** Approximate frame coefficients for the gravity moment a floor puts on a column. */
+export const GRAVITY_MOMENT = { exterior: 1 / 16, exteriorFlat: 0.3 / 8, interior: 0.07 } as const;

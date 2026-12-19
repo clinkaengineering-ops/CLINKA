@@ -6,6 +6,7 @@ import type { DesignInputs, DesignResult } from "../types";
 import type { CalcRecord } from "./types";
 import { ECP203_RULES, columnAxial, shearQmax } from "./ecp203";
 import { ECP201, ECP201_RULES } from "./ecp201";
+import { biaxialUse, momentCovered } from "../gravityMoments";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -36,6 +37,27 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
       inputs: { b: c.b, t: c.t, fcu: inputs.fcu, fy: inputs.fy, As: Math.round(c.bars.area), bars: c.bars.label },
       output: { Pu: Math.round(c.pu), capacity: Math.round(cap) },
       check: { demand: Math.round(c.pu), capacity: Math.round(cap), unit: "kN", ok: c.pu <= cap + 1e-6 },
+    });
+  }
+
+  // Edge / corner columns: axial load + gravity moments (biaxial at corners),
+  // the governing member of each type, on its final section and bars
+  const bending = design.columns.filter((c) => c.gravity && (c.gravity.dX > 0 || c.gravity.dY > 0) && c.gravity.position !== "interior");
+  for (const c of worstOfType(bending, (k) => (k.gravity!.dX + k.gravity!.dY) / Math.max(1, k.b * k.t))) {
+    const g = c.gravity!;
+    const long = Math.max(c.b, c.t), short = Math.min(c.b, c.t);
+    const dx = g.xIsLong ? long : short, dy = g.xIsLong ? short : long;
+    // within the minimum eccentricity the axial formula is the check (record shows 0)
+    const use = momentCovered(dx, dy, c.pu, g.dX, g.dY) ? 0 : biaxialUse(dx, dy, c.bars.area, c.pu, g.dX, g.dY, inputs.fcu, inputs.fy);
+    out.push({
+      rule: ECP203_RULES.columnGravityMoment.id,
+      subject: {
+        en: `column ${c.type} (${c.id}), ${g.position}, lowest floor`,
+        ar: `العمود ${c.type} (${c.id})، ${g.position === "corner" ? "ركن" : "طرف"}، أسفل دور`,
+      },
+      inputs: { b: c.b, t: c.t, Pu: Math.round(c.pu), MX: g.dX, MY: g.dY, bars: c.bars.label, slender: g.slender ? "yes" : "no" },
+      output: { "Mx/Mux + My/Muy": Number.isFinite(use) ? r2(use) : "—" },
+      check: { demand: Number.isFinite(use) ? r2(use) : 99, capacity: 1, unit: "", ok: use <= 1 + 1e-6 },
     });
   }
 

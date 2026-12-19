@@ -40,6 +40,24 @@ export function pmOk(b: number, t: number, as: number, fcu: number, fy: number, 
 }
 
 /**
+ * Moment capacity (kN·m) of the section at axial load Pu, bending the side `t`
+ * (`b` the other side, `as` the steel on the two bending faces). null when the
+ * section cannot carry Pu at all.
+ */
+export function pmCapacity(b: number, t: number, as: number, fcu: number, fy: number, pu: number): number | null {
+  if (pu > columnAxial(fcu, fy, b * t, as)) return null;
+  let lo = 1, hi = 3 * t;
+  if (section(hi, b, t, as, fcu, fy).n < pu) return null;
+  if (section(lo, b, t, as, fcu, fy).n > pu) lo = 0.5;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (section(mid, b, t, as, fcu, fy).n < pu) lo = mid;
+    else hi = mid;
+  }
+  return Math.max(0, section(hi, b, t, as, fcu, fy).m);
+}
+
+/**
  * Smallest total steel (mm², both faces) so the section carries Pu with Mu,
  * from 1 % up to 4 % of the section; null when even 4 % is not enough.
  * `depth` is the side that bends (t), `width` the other side (b).

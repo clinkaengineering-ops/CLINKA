@@ -2,8 +2,9 @@
 // floor above, the top ones only a few, so each column type gets smaller
 // sections every `floorsPerGroup` floors (keeping its width for formwork).
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
-import { columnBars, designColumns } from "./design";
+import { columnBars, designColumns, withGravity } from "./design";
 import { columnSteelWithMoments } from "./columnPM";
+import { PREFERRED_MAX_STEEL, gravityColumnSteel } from "./gravityMoments";
 import { columnAxialSteel } from "./codes/ecp203";
 
 export interface ColumnLevel {
@@ -27,6 +28,7 @@ export function columnLevels(layout: Layout, design: DesignResult, inputs: Desig
   const n = Math.max(1, inputs.floors);
   const g = Math.max(1, Math.min(n, Math.round(inputs.floorsPerGroup || n)));
   const typeOf = new Map(design.columns.map((c) => [c.id, c]));
+  const colById = new Map(layout.columns.map((c) => [c.id, c]));
   const types = [...new Set(design.columns.map((c) => c.type))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 
   const rows: ColumnTypeLevels[] = types.map((type) => ({
@@ -50,17 +52,42 @@ export function columnLevels(layout: Layout, design: DesignResult, inputs: Desig
         const col = layout.columns.find((k) => k.id === c.id);
         return col?.arch ? Math.max(col.arch.w, col.arch.h) : 400;
       }));
-      const t = Math.min(baseT, Math.max(400, archT, needT));
-      let asReq = Math.max(0, columnAxialSteel(pu, inputs.fcu, inputs.fy, b * t));
+      // gravity moments of edge / corner columns (they do not shrink going up;
+      // the top storey takes the whole floor moment with the load of one floor)
+      const gravitySteel = (tv: number) => {
+        let need: number | null = 0;
+        for (const m of members) {
+          const col = colById.get(m.id);
+          const gm = { id: m.id, mX: m.gravity?.mX ?? 0, mY: m.gravity?.mY ?? 0, position: m.gravity?.position ?? "interior" as const };
+          if (!gm.mX && !gm.mY) continue;
+          const checks: [number, number][] = [[m.pu, n > 1 ? 0.5 : 1]];
+          if (end === n && n > 1) checks.push([m.pu / carried, 1]);
+          for (const [p, share] of checks) {
+            const d = gravityColumnSteel(col, b, tv, p, gm, share, inputs).steel;
+            need = d === null || need === null ? null : Math.max(need, d);
+          }
+        }
+        return need;
+      };
+      // a smaller section up the building only while it needs no more than 3 % steel
+      let t = Math.min(baseT, Math.max(400, archT, needT));
+      let gSteel = gravitySteel(t);
+      while (t < baseT && (gSteel === null || gSteel > PREFERRED_MAX_STEEL * b * t)) {
+        t = Math.min(baseT, t + 50);
+        gSteel = gravitySteel(t);
+      }
+      let asReq = Math.max(0, columnAxialSteel(pu, inputs.fcu, inputs.fy, b * t), gSteel ?? 0.04 * b * t);
       // earthquake / wind moments of the frames at this storey (they shrink going up)
       const L = design.lateral;
       if (L) {
         const ratio = L.shearRatio[start - 1] ?? 1;
         const ms = L.columnMoments.filter((m) => base.some((c) => c.id === m.id));
-        const strong = Math.max(0, ...ms.map((m) => m.strong)) * ratio;
-        const weak = Math.max(0, ...ms.map((m) => m.weak)) * ratio;
-        if (strong > 0 || weak > 0) {
-          const pm = columnSteelWithMoments(b, t, pu, strong, weak, inputs.fcu, inputs.fy);
+        for (const mm of ms) {
+          const member = members.find((k) => k.id === mm.id);
+          const seismic = { strong: mm.strong * ratio, weak: mm.weak * ratio };
+          if (seismic.strong <= 0 && seismic.weak <= 0) continue;
+          const g = member ? withGravity(seismic, { b, t, gravity: member.gravity }, colById.get(mm.id)) : seismic;
+          const pm = columnSteelWithMoments(b, t, member?.pu ?? pu, g.strong, g.weak, inputs.fcu, inputs.fy);
           asReq = Math.max(asReq, pm ?? 0.04 * b * t);
         }
       }

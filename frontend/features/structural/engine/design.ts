@@ -4,6 +4,7 @@
 import type {
   BarSet,
   Beam,
+  Column,
   BeamDesign,
   ColumnDesign,
   DesignInputs,
@@ -15,12 +16,13 @@ import type {
 import { designFlatSlab, designHourdi } from "./systems";
 import { designLateral, soilClassFor } from "./lateral";
 import { columnSteelWithMoments } from "./columnPM";
+import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
 
 import {
-  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR,
+  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR, SEISMIC_AXIAL,
   cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcu, shearQmax, stressBlock,
 } from "./codes/ecp203";
 
@@ -352,10 +354,15 @@ export function designColumns(
     }
   }
 
+  const gms = gravityMoments(layout, beams, t, inputs, wuSlab);
+  // the floor moment is shared by the column above and below; one floor: all of it
+  const share = inputs.floors > 1 ? 0.5 : 1;
+
   return layout.columns.map((c, ci) => {
     const trib = tribOf[ci];
     const beamLoad = beamLoadOf[ci];
     const perFloor = trib * wuSlab + beamLoad;
+    const gm = gms[ci];
 
     // Size: start at 250 wide, ECP short tied column with 1% steel, +10% for eccentricity.
     // The architect's column size is the starting (minimum) section.
@@ -376,21 +383,38 @@ export function designColumns(
       if (tNeed === tt) break;
       tt = tNeed;
     }
-    const ac = b * tt;
-    const asReq = Math.max(0, columnAxialSteel(pu, inputs.fcu, inputs.fy, ac));
-    const as = Math.max(asReq, COLUMN_MIN_STEEL * ac);
-    let bars: BarSet = { count: 4, dia: 16, label: "4Φ16", area: 4 * area(16) };
-    for (const dia of [16, 18, 20, 22, 25]) {
-      let n = Math.max(tt >= 500 ? 6 : 4, Math.ceil(as / area(dia)));
-      if (n % 2) n++;
-      if (n <= 12) {
-        bars = { count: n, dia, label: `${n}Φ${dia}`, area: n * area(dia) };
-        break;
-      }
+    // Edge / corner columns: axial load + the moment of the unbalanced spans
+    // (biaxial at corners), at the lowest storey (most load, half the floor
+    // moment) and the top storey (one floor of load, all the roof moment).
+    const perFloorWith = (bb: number, tv: number) => perFloor + DEAD_FACTOR * (bb / 1000) * (tv / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT;
+    // The top storey sizes the section (≤ 3 % steel there too) but its steel goes
+    // only on the top floors, in the floor-by-floor schedule (levels.ts); this
+    // design is the lowest storey's.
+    const topSteel = (bb: number, tv: number) =>
+      inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gm, 1, inputs).steel : 0;
+    let demand = gravityColumnSteel(c, b, tt, pu, gm, share, inputs);
+    let top = topSteel(b, tt);
+    // like an engineer: widen before going past 3 % steel, not only when 4 % fails
+    const over = (s: number | null) => s === null || s > PREFERRED_MAX_STEEL * b * tt;
+    for (let grow = 0; (over(demand.steel) || over(top)) && grow < 12; grow++) {
+      if (b + 50 <= tt) b += 50;
+      else tt += 50;
+      pu = 1.1 * inputs.floors * perFloorWith(b, tt);
+      demand = gravityColumnSteel(c, b, tt, pu, gm, share, inputs);
+      top = topSteel(b, tt);
     }
+    const ac = b * tt;
+    const asAxial = Math.max(0, columnAxialSteel(pu, inputs.fcu, inputs.fy, ac));
+    const asReq = Math.max(asAxial, demand.steel ?? 0.04 * ac);
+    const as = Math.max(asReq, COLUMN_MIN_STEEL * ac);
+    // (the old loop here stopped at 12 bars and kept 4Φ16 when more were needed)
+    const bars = columnBars(as, b, tt);
     const tieSpacing = Math.min(200, 15 * bars.dia, b);
     const notes: string[] = [];
     if (c.inRoom) notes.push("in-room");
+    if (demand.steel === null || top === null) notes.push("gravity-moment-failed");
+    else if (Math.max(demand.steel, top) > Math.max(asAxial, COLUMN_MIN_STEEL * ac)) notes.push("gravity-moment");
+    if (demand.slender) notes.push("slender");
     return {
       id: c.id,
       type: "",
@@ -400,8 +424,17 @@ export function designColumns(
       tribArea: trib,
       bars,
       ties: `Φ8 @ ${Math.floor(tieSpacing / 25) * 25}`,
-      ok: true,
+      ok: demand.steel !== null && top !== null && bars.area >= as - 1e-6,
       notes,
+      gravity: {
+        mX: Math.round(gm.mX * 10) / 10,
+        mY: Math.round(gm.mY * 10) / 10,
+        dX: Math.round(demand.mX * 10) / 10,
+        dY: Math.round(demand.mY * 10) / 10,
+        position: gm.position,
+        slender: demand.slender,
+        xIsLong: demand.xIsLong,
+      },
     };
   });
 }
@@ -512,6 +545,26 @@ export function standardizeColumns(columns: ColumnDesign[], maxTypes = 6) {
   });
 }
 
+/**
+ * Earthquake / wind moments about a column's strong and weak axis plus 0.75 of
+ * its gravity moments in the same directions. When the long side's direction
+ * is not known, the larger gravity moment is added to both.
+ */
+export function withGravity(
+  m: { strong: number; weak: number },
+  c: Pick<ColumnDesign, "b" | "t" | "gravity">,
+  col: Pick<Column, "arch"> | undefined,
+  ratio = 1,
+): { strong: number; weak: number } {
+  const g = c.gravity;
+  if (!g) return m;
+  const gx = SEISMIC_AXIAL.high * g.dX * ratio, gy = SEISMIC_AXIAL.high * g.dY * ratio;
+  const a = col?.arch;
+  if (c.b === c.t) return { strong: m.strong + Math.max(gx, gy), weak: m.weak + Math.max(gx, gy) };
+  if (a && a.w !== a.h) return a.w > a.h ? { strong: m.strong + gx, weak: m.weak + gy } : { strong: m.strong + gy, weak: m.weak + gx };
+  return { strong: m.strong + Math.max(gx, gy), weak: m.weak + Math.max(gx, gy) };
+}
+
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
 export function designStructure(layout: Layout, inputs: DesignInputs): DesignResult {
   // Essential data is never assumed: no design without it.
@@ -541,10 +594,13 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   if (enlarged) warnings.push(`columns-enlarged-drift:+${enlarged / 10}`);
   // Columns for axial load + the earthquake / wind moments of the frames (ground storey).
   const mOf = new Map(lateral.columnMoments.map((m) => [m.id, m]));
+  const colById = new Map(layout.columns.map((k) => [k.id, k]));
   const columns = r.columns.map((c) => {
     const m = mOf.get(c.id);
     if (!m || (m.strong <= 0 && m.weak <= 0)) return c;
-    const as = columnSteelWithMoments(c.b, c.t, c.pu, m.strong, m.weak, inputs.fcu, inputs.fy);
+    // the gravity moment is there during the earthquake too: 0.75 of it (as Pu)
+    const g = withGravity(m, c, colById.get(c.id));
+    const as = columnSteelWithMoments(c.b, c.t, c.pu, g.strong, g.weak, inputs.fcu, inputs.fy);
     if (as === null) {
       if (!warnings.some((w) => w.startsWith("column-pm-failed"))) warnings.push("column-pm-failed");
       return { ...c, ok: false, notes: [...c.notes, "pm"] };
@@ -557,6 +613,9 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   for (const c of columns) if (!heaviest.has(c.type) || heaviest.get(c.type)!.area < c.bars.area) heaviest.set(c.type, c.bars);
   for (const c of columns) c.bars = heaviest.get(c.type) ?? c.bars;
   if (columns.some((c) => c.notes.includes("pm"))) warnings.push("lateral-column-moment");
+  if (columns.some((c) => c.notes.includes("gravity-moment-failed"))) warnings.push("column-gravity-failed");
+  else if (columns.some((c) => c.notes.includes("gravity-moment"))) warnings.push("column-gravity-moment");
+  if (columns.some((c) => c.notes.includes("slender"))) warnings.push("column-slender");
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
