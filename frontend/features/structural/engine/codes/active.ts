@@ -51,9 +51,9 @@ export let cMaxRatio: (fy: number) => number = ECP.cMaxRatio;
 export let fyd: (fy: number) => number = ECP.fyd;
 /** design yield of the stirrups in shear */
 export let stirrupFyd: (fyt: number) => number = (fyt) => fyt / ECP.GAMMA_S;
-export let shearQcu: (fc: number, d?: number) => number = ECP.shearQcu;
+export let shearQcu: (fc: number, d?: number, rho?: number) => number = ECP.shearQcu;
 export let shearQcuCracked: (fc: number) => number = ECP.shearQcuCracked;
-export let ribShearQcu: (fc: number, d?: number) => number = ECP.ribShearQcu;
+export let ribShearQcu: (fc: number, d?: number, rho?: number) => number = ECP.ribShearQcu;
 export let shearQmax: (fc: number) => number = ECP.shearQmax;
 export let punchingQcup: (fc: number, a: number, b: number, alpha: number, d: number, b0: number) => number = ECP.punchingQcup;
 export let punchingQcupFooting: (fc: number, a: number, b: number, d?: number) => number = ECP.punchingQcupFooting;
@@ -120,14 +120,25 @@ export function setCodeFamily(f: CodeFamily) {
 }
 
 /** Run `fn` with the project's code, and put the previous one back after. */
-export function withCode<T>(profile: ProfileId | undefined, fn: () => T): T {
-  const before = family, beforeProfile = profileId;
+/** Switch to a profile: its family of equations, plus what its edition changes. */
+function applyProfile(profile: ProfileId | undefined) {
   setCodeFamily(familyOf(profile));
   profileId = profile ?? "EG";
+  // the American profile is ACI 318-19: the size effect on shear without stirrups and on punching
+  if (profileId === "US") {
+    shearQcu = ACI.shearQcu19;
+    ribShearQcu = ACI.ribShearQcu19;
+    punchingQcup = ACI.punchingQcup19;
+    punchingQcupFooting = ACI.punchingQcupFooting19;
+  }
+}
+
+export function withCode<T>(profile: ProfileId | undefined, fn: () => T): T {
+  const beforeProfile = profileId;
+  applyProfile(profile);
   try {
     return fn();
   } finally {
-    setCodeFamily(before);
-    profileId = beforeProfile;
+    applyProfile(beforeProfile);
   }
 }

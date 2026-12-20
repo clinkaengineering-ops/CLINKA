@@ -73,6 +73,23 @@ export const punchingQcupFooting = (fc: number, a: number, b: number) => {
   const beta = Math.max(a, b) / Math.max(1, Math.min(a, b));
   return PHI_SHEAR * Math.min(0.33, 0.17 * (1 + 2 / beta)) * Math.sqrt(fc);
 };
+// ---- ACI 318-19 (the American profile): the size effect on members without
+// shear reinforcement. SBC 304-2018 refers to the ACI 318-14 sections above
+// (0.17 √fc'), so the Saudi profile keeps them.
+/** ACI 318-19 Eq. 22.5.5.1.3: λs = √(2 / (1 + 0.004 d)) ≤ 1 (d in mm). */
+export const sizeFactor = (d?: number) => (d && d > 0 ? Math.min(1, Math.sqrt(2 / (1 + 0.004 * d))) : 1);
+/**
+ * One-way shear without stirrups (slabs, footings, ribs), ACI 318-19 Table
+ * 22.5.5.1 (c): φ 0.66 λs ρw^⅓ √fc' ≤ φ 0.42 √fc' (22.5.5.1.1). Without the
+ * steel ratio the least slab steel (0.18 %) is taken: on the safe side.
+ */
+export const shearQcu19 = (fc: number, d?: number, rho = 0.0018) =>
+  PHI_SHEAR * Math.min(0.66 * sizeFactor(d) * Math.cbrt(Math.max(rho, 1e-4)), 0.42) * Math.sqrt(fc);
+export const ribShearQcu19 = (fc: number, d?: number, rho?: number) => 1.1 * shearQcu19(fc, d, rho);
+/** Two-way (punching) shear, ACI 318-19 Table 22.6.5.2: every term times λs. */
+export const punchingQcup19 = (fc: number, a: number, b: number, alpha: number, d: number, b0: number) => sizeFactor(d) * punchingQcup(fc, a, b, alpha, d, b0);
+export const punchingQcupFooting19 = (fc: number, a: number, b: number, d?: number) => sizeFactor(d) * punchingQcupFooting(fc, a, b);
+
 const AXIAL = PHI_COL * 0.8;
 export const columnAxial = (fc: number, fy: number, ac: number, as: number) => (AXIAL * (0.85 * fc * (ac - as) + fy * as)) / 1000;
 export const columnAxialSteel = (pu: number, fc: number, fy: number, ac: number) => ((pu * 1000) / AXIAL - 0.85 * fc * ac) / (fy - 0.85 * fc);

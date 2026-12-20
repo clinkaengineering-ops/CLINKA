@@ -155,7 +155,9 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
       });
       // wide beam: a 1 m strip, at d from the face of the column, half the span loaded
       const v = qu * Math.max(0, span / 2 - minSide / 2 - d) / 1000; // kN per m
-      const oneWay = (v * 1000) / (1000 * d) <= shearQcu(inputs.fcu, d);
+      const asR = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
+      const rho = Math.max(flexureSteel((qu * (span / 1000) ** 2) / 10, 1000, d, inputs.fcu, inputs.fy) ?? asR, asR) / (1000 * d);
+      const oneWay = (v * 1000) / (1000 * d) <= shearQcu(inputs.fcu, d, rho);
       if (punch && oneWay) break;
     }
     return h;
@@ -224,7 +226,11 @@ export function designFootings(
       const lim = punchingQcupFooting(inputs.fcu, cd.b, cd.t, d);
       const reachL = Math.max(0, (L - cd.t) / 2 - d) / 1000, reachB = Math.max(0, (B - cd.b) / 2 - d) / 1000; // m
       const qL = (qu * reachL * (B / 1000) * 1000) / (B * d), qB = (qu * reachB * (L / 1000) * 1000) / (L * d); // N/mm²
-      const oneWay = shearQcu(inputs.fcu, d);
+      // the bending steel this depth needs (ACI 318-19 shear depends on it)
+      const cL0 = (L - cd.t) / 2 / 1000, cB0 = (B - cd.b) / 2 / 1000;
+      const asMin0 = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
+      const rho = Math.max(flexureSteel((qu * Math.max(cL0, cB0) ** 2) / 2, 1000, d, inputs.fcu, inputs.fy) ?? asMin0, asMin0) / (1000 * d);
+      const oneWay = shearQcu(inputs.fcu, d, rho);
       if (qp <= lim && qL <= oneWay && qB <= oneWay) break;
     }
     const d = h - 70;

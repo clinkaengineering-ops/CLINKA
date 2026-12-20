@@ -103,3 +103,34 @@ describe("SBC 301 / ASCE 7 earthquake by hand", () => {
     expect(rules.some((x) => x.startsWith("ECP201."))).toBe(false);
   });
 });
+
+describe("ACI 318-19 (the American profile) against SBC 304-2018 (the Saudi profile): the size effect", () => {
+  it("one-way shear without stirrups: 0.66 λs ρw^⅓ √fc' for US, 0.17 √fc' for SA (Table 22.5.5.1)", () => {
+    const d = 600, rho = 0.003;
+    const lambdaS = Math.sqrt(2 / (1 + 0.004 * d));
+    const us = A.withCode("US", () => A.shearQcu(28, d, rho));
+    const sa = A.withCode("SA", () => A.shearQcu(28, d, rho));
+    expect(us).toBeCloseTo(0.75 * 0.66 * lambdaS * Math.cbrt(rho) * Math.sqrt(28), 9);
+    expect(sa).toBeCloseTo(0.75 * 0.17 * Math.sqrt(28), 9);
+    expect(us / sa).toBeLessThan(0.5); // a 60 cm footing with ordinary steel: less than half
+    // never above φ 0.42 √fc' (22.5.5.1.1)
+    expect(A.withCode("US", () => A.shearQcu(28, 100, 0.05))).toBeLessThanOrEqual(0.75 * 0.42 * Math.sqrt(28) + 1e-9);
+  });
+
+  it("punching: every term times λs in US, nothing in SA (Table 22.6.5.2)", () => {
+    const lambdaS = Math.sqrt(2 / (1 + 0.004 * 700));
+    const us = A.withCode("US", () => A.punchingQcupFooting(28, 500, 500, 700));
+    const sa = A.withCode("SA", () => A.punchingQcupFooting(28, 500, 500, 700));
+    expect(us).toBeCloseTo(lambdaS * sa, 9);
+    expect(A.withCode("US", () => A.punchingQcupFooting(28, 500, 500, 200))).toBeCloseTo(sa, 9); // d ≤ 250 mm: no effect
+  });
+
+  it("a nested switch comes back to the outer profile with its edition", () => {
+    const v = A.withCode("US", () => {
+      A.withCode("EG", () => A.shearQcu(25));
+      return A.shearQcu(28, 600, 0.003);
+    });
+    expect(v).toBeCloseTo(A.withCode("US", () => A.shearQcu(28, 600, 0.003)), 12);
+    expect(A.profileId).toBe("EG");
+  });
+});
