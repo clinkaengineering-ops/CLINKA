@@ -894,7 +894,10 @@ export function roofLayoutOf(layout: Layout): Layout {
 }
 
 export function designGravity(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
-  if (inputs.system === "auto" || inputs.system === "hidden") return designMixed(layout, inputs, floors);
+  // a floor of several systems: chosen by the platform ("auto"), or the engineer set
+  // some slabs apart from the floor's system
+  const systemsOf = new Set(layout.slabs.map((p) => p.system).filter(Boolean));
+  if (inputs.system === "auto" || inputs.system === "hidden" || (inputs.system !== "flat" && systemsOf.size > 1)) return designMixed(layout, inputs, floors);
   if (inputs.system === "hourdi") return designHourdi(layout, inputs, floors);
   if (inputs.system === "flat") return designFlatSlab(layout, inputs, floors);
   const warnings: string[] = [];

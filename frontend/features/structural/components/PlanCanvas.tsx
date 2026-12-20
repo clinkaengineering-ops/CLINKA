@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DesignResult, Layout, ParsedDrawing, Wall } from "../engine/types";
+import type { DesignResult, Layout, PanelSystem, ParsedDrawing, Wall } from "../engine/types";
+import { panelKey } from "../engine/systemChoice";
 import { columnOrientation, columnRect } from "../engine/orientation";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -18,7 +19,7 @@ interface View {
 
 export type CanvasMode = "layout" | "slab";
 /** select: columns, beams and axis drags; addX / addY: click to place an axis; delAxis: click an axis bubble */
-export type EditTool = "select" | "addX" | "addY" | "delAxis";
+export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system";
 
 interface Props {
   drawing: ParsedDrawing;
@@ -34,6 +35,8 @@ interface Props {
   onToggleBeam?: (key: string, present: boolean) => void;
   onAddAxis?: (axis: "X" | "Y", pos: number) => void;
   onDeleteAxis?: (axis: "X" | "Y", index: number) => void;
+  /** a slab clicked with the "system" tool: its key and its system now */
+  onCycleSystem?: (key: string, current: PanelSystem | undefined) => void;
 }
 
 type Drag =
@@ -41,7 +44,7 @@ type Drag =
   | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem }: Props) {
   const { t } = useI18n();
   const svgRef = useRef<SVGSVGElement>(null);
   const xs = layout.grid.x.map((g) => g.pos);
@@ -217,6 +220,19 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         {/* slab panels */}
         {layout.slabs.map((p) => {
           const x0 = gx[p.xi], x1 = gx[p.xi2], y0 = gy[p.yi], y1 = gy[p.yi2];
+          // the "system" tool: each slab coloured by its system, clicked to change it
+          if (tool === "system" && mode === "layout") {
+            const sys = p.system ?? "solid";
+            const fill = sys === "hourdi" ? "rgba(201,122,81,0.28)" : sys === "hidden" ? "rgba(124,58,237,0.22)" : "rgba(25,100,129,0.16)";
+            return (
+              <g key={p.id} className="cursor-pointer" onPointerDown={(e) => e.stopPropagation()} onClick={() => onCycleSystem?.(panelKey(p), p.system)}>
+                <rect x={x0} y={-y1} width={x1 - x0} height={y1 - y0} fill={fill} stroke={TEAL} strokeWidth={u * 0.1} className="hover:opacity-80" />
+                <text x={(x0 + x1) / 2} y={-(y0 + y1) / 2} fontSize={textH * 0.9} textAnchor="middle" dominantBaseline="middle" className="fill-slate-900 dark:fill-slate-100" fontWeight={700}>
+                  {t(`st.psys.${sys}`)}
+                </text>
+              </g>
+            );
+          }
           return (
             <rect
               key={p.id}

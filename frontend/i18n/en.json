@@ -2340,5 +2340,10 @@
   "st.sys.hidden.hint": "A flat soffit with no dropped beams and no blocks: a 20–30 cm solid slab with wide beams inside it. Heavier than hourdi, simpler to build.",
   "st.warn.hall-grid": "Found {id} large hall(s) (span over 7.5 m): divided by a beam grid both ways about every 3.5 m, with no column inside.",
   "st.warn.hall-grid-beams": "Hall grid beams: {id}. The load is shared between the two directions by stiffness (Rankine–Grashof), each beam designed alone on the safe side, and the 3-D model checks them together.",
-  "st.type.assembly": "Mosque / hall"
+  "st.type.assembly": "Mosque / hall",
+  "st.tool.system": "Slab system",
+  "st.tool.system.hint": "Click any slab to change its system: solid → hourdi → solid with hidden beams → solid. The design and sheets update at once; a beam between two deep slabs is hidden.",
+  "st.psys.solid": "Solid",
+  "st.psys.hourdi": "Hourdi",
+  "st.psys.hidden": "Hidden"
 }

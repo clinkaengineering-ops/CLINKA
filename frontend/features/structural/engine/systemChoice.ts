@@ -34,6 +34,18 @@ export function autoPanelSystem(p: SlabPanel): PanelSystem {
   return la <= SYSTEM_SPANS.solid ? "solid" : "hourdi";
 }
 
+/**
+ * A slab's key for the engineer's choice of its system: its centre, to 10 cm —
+ * it stays the same when axes elsewhere are added or moved (grid indices do not).
+ */
+export const panelKey = (p: { min: { x: number; y: number }; max: { x: number; y: number } }) => `${Math.round((p.min.x + p.max.x) / 200) * 100},${Math.round((p.min.y + p.max.y) / 200) * 100}`;
+
+/** The engineer's choices of slab systems, on top of what the platform chose. */
+export function applySystemChoices(layout: Layout, choices: Record<string, PanelSystem> | undefined): Layout {
+  if (!choices || !Object.keys(choices).length) return layout;
+  return { ...layout, slabs: layout.slabs.map((p) => (choices[panelKey(p)] ? { ...p, system: choices[panelKey(p)] } : p)) };
+}
+
 /** Every panel gets its system: chosen per panel ("auto") or the floor's. */
 export function assignPanelSystems(layout: Layout, inputs: DesignInputs): Layout {
   const floor = inputs.system;

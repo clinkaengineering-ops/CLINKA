@@ -62,3 +62,20 @@ describe("the floor system chosen part by part", () => {
     expect(findAnomalies(layout, r, inputs).filter((a) => a.kind === "long-span")).toEqual([]);
   });
 });
+
+describe("the engineer sets a slab's system", () => {
+  it("one slab made hourdi in a solid building: that slab ribbed, the rest solid, a mixed floor", async () => {
+    const { applySystemChoices, panelKey } = await import("./systemChoice");
+    const d = parseDxf(sampleVillaDxf());
+    const inputs = { ...TEST_INPUTS, system: "solid" as const };
+    const layout = proposeWithSystems(detectWalls(d), detectDoors(d), inputs);
+    const target = [...layout.slabs].sort((a, b) => (b.max.x - b.min.x) * (b.max.y - b.min.y) - (a.max.x - a.min.x) * (a.max.y - a.min.y))[0];
+    const chosen = applySystemChoices(layout, { [panelKey(target)]: "hourdi" });
+    const r = designStructure(chosen, inputs);
+    expect(r.system).toBe("auto");
+    expect(r.slabs.find((s) => s.id === target.id)?.kind).toBe("ribbed");
+    expect(r.slabs.filter((s) => s.id !== target.id).every((s) => s.kind === "solid")).toBe(true);
+    // a key that matches no slab changes nothing
+    expect(applySystemChoices(layout, { "1,1": "hidden" }).slabs.map((p) => p.system)).toEqual(layout.slabs.map((p) => p.system));
+  });
+});

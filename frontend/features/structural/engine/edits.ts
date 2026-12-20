@@ -1,3 +1,4 @@
+import type { PanelSystem } from "./types";
 // The engineer's edits on top of the automatic proposal: grid positions,
 // columns switched on/off at intersections and beams on/off along grid edges.
 // Columns and beams are keyed by grid indices, so adding or deleting an axis
@@ -10,12 +11,14 @@ export interface LayoutEdits {
   columns: Record<string, boolean>;
   /** "X:j,i" (edge on Y line j between X lines i, i+1) / "Y:i,j" → beam? */
   beams?: Record<string, boolean>;
+  /** a slab's system set by the engineer, keyed by its centre (see panelKey) */
+  systems?: Record<string, PanelSystem>;
 }
 
 export const NO_EDITS: LayoutEdits = { columns: {} };
 
 export function isEdited(e: LayoutEdits): boolean {
-  return !!(e.gridX || e.gridY || Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length);
+  return !!(e.gridX || e.gridY || Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length || Object.keys(e.systems ?? {}).length);
 }
 
 /** Closest axes may be to each other, mm. */

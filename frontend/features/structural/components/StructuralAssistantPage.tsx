@@ -33,12 +33,12 @@ import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules"
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
 import { columnLevels } from "../engine/levels";
 import { sampleVillaDxf } from "../engine/sampleVilla";
-import type { DesignInputs, Layout, ParsedDrawing, Wall } from "../engine/types";
+import type { DesignInputs, Layout, PanelSystem, ParsedDrawing, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
 import { buildLearningRecord, learningRecordProblem } from "../engine/learning";
 import { columnSizeOf, findAnomalies } from "../engine/anomalies";
-import { proposeWithSystems } from "../engine/systemChoice";
+import { applySystemChoices, proposeWithSystems } from "../engine/systemChoice";
 import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine/pdfReader";
 import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
@@ -450,7 +450,7 @@ export function StructuralAssistantPage() {
   const layout = useMemo<Layout | null>(() => {
     if (!loaded || !auto) return null;
     if (!isEdited(edits)) return auto;
-    return finishLayout(
+    const editedLayout = finishLayout(
       proposeWithSystems(
         loaded.walls,
         loaded.doors,
@@ -466,6 +466,8 @@ export function StructuralAssistantPage() {
       ),
       loaded,
     );
+    // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
+    return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
   }, [loaded, auto, edits, inputs, baseOpts]);
   const design = useMemo(() => {
     if (!layout || !layout.slabs.length) return null;
@@ -538,6 +540,11 @@ export function StructuralAssistantPage() {
   };
   /** a beam along one grid edge: on if it is not there, off if it is */
   const toggleBeam = (key: string, present: boolean) => setEdits((e) => ({ ...e, beams: { ...e.beams, [key]: !present } }));
+  // a slab's system, clicked through: solid → hourdi → solid with hidden beams → solid
+  const cycleSystem = (key: string, current: PanelSystem | undefined) => {
+    const next: PanelSystem = current === "solid" || !current ? "hourdi" : current === "hourdi" ? "hidden" : "solid";
+    setEdits((e) => ({ ...e, systems: { ...e.systems, [key]: next } }));
+  };
   const gridOf = (e: Edits, axis: "X" | "Y") => (axis === "X" ? e.gridX : e.gridY) ?? (axis === "X" ? layout!.grid.x : layout!.grid.y).map((g) => g.pos);
   const placeAxis = (axis: "X" | "Y", pos: number) => {
     if (!layout) return;
@@ -1156,7 +1163,7 @@ export function StructuralAssistantPage() {
             {mode === "layout" && (
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 text-sm dark:border-slate-800">
                 <span className="text-slate-500">{t("st.tool.label")}</span>
-                {(["select", "addX", "addY", "delAxis"] as const).map((k) => (
+                {(inputs.system === "flat" ? (["select", "addX", "addY", "delAxis"] as const) : (["select", "addX", "addY", "delAxis", "system"] as const)).map((k) => (
                   <button
                     key={k}
                     type="button"
@@ -1195,6 +1202,7 @@ export function StructuralAssistantPage() {
                 onMoveGrid={moveGrid}
                 tool={tool}
                 onToggleBeam={toggleBeam}
+                onCycleSystem={cycleSystem}
                 onAddAxis={(axis, pos) => {
                   placeAxis(axis, pos);
                   setTool("select");
