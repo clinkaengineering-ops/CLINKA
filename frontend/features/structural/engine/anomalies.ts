@@ -64,7 +64,16 @@ export function findAnomalies(layout: Layout, design: DesignResult, inputs: Desi
     out.push({ kind: "few-columns", ids: [], value: Math.round(area / design.columns.length) });
   const bigTrib = design.columns.filter((c) => c.tribArea > ANOMALY.maxTribArea);
   if (bigTrib.length) out.push({ kind: "column-trib", ids: bigTrib.map((c) => c.id).slice(0, 12), value: Math.round(Math.max(...bigTrib.map((c) => c.tribArea))) });
-  const huge = design.columns.filter((c) => (c.b * c.t) / 1e6 / floors > ANOMALY.maxColumnAreaPerFloor || Math.max(c.b, c.t) > ANOMALY.maxColumnSide);
+  // a column the architect drew that big (a wall-column, 50 × 200) is the architect's
+  // choice, not a misreading: only a column grown well past its drawing counts
+  const drawn = new Map(layout.columns.filter((c) => c.arch).map((c) => [c.id, c.arch!]));
+  const ownSize = (c: (typeof design.columns)[number]) => {
+    const a = drawn.get(c.id);
+    if (!a) return false;
+    // its length is the architect's; the design may widen it (25 → 50 cm is ordinary)
+    return Math.max(c.b, c.t) <= Math.max(a.w, a.h) + 100 && Math.min(c.b, c.t) <= Math.max(400, Math.min(a.w, a.h) + 300);
+  };
+  const huge = design.columns.filter((c) => !ownSize(c) && ((c.b * c.t) / 1e6 / floors > ANOMALY.maxColumnAreaPerFloor || Math.max(c.b, c.t) > ANOMALY.maxColumnSide));
   if (huge.length) {
     const worst = huge.reduce((a, c) => (c.b * c.t > a.b * a.t ? c : a));
     out.push({ kind: "column-huge", ids: huge.map((c) => c.id).slice(0, 12), value: Math.round(worst.b / 10) * 1000 + Math.round(worst.t / 10) });

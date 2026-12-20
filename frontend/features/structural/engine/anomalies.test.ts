@@ -36,3 +36,15 @@ describe("anomalies: the platform stops on results no engineer would believe", (
     expect(findAnomalies(layout, two, TEST_INPUTS).some((x) => x.kind === "few-columns")).toBe(true);
   });
 });
+
+describe("a column the architect drew big is not an anomaly", () => {
+  it("a 50 × 200 wall-column drawn by the architect passes; grown to 110 × 250 it stops", async () => {
+    const { findAnomalies } = await import("./anomalies");
+    const c0 = layout.columns[0];
+    const drawnLayout = { ...layout, columns: layout.columns.map((c, i) => (i === 0 ? { ...c, arch: { w: 500, h: 2000 } } : c)) };
+    const wallCol = { ...design, columns: design.columns.map((c) => (c.id === c0.id ? { ...c, b: 500, t: 2000 } : c)) };
+    expect(findAnomalies(drawnLayout, wallCol, TEST_INPUTS).some((a) => a.kind === "column-huge")).toBe(false);
+    const grown = { ...design, columns: design.columns.map((c) => (c.id === c0.id ? { ...c, b: 1100, t: 2500 } : c)) };
+    expect(findAnomalies(drawnLayout, grown, TEST_INPUTS).some((a) => a.kind === "column-huge")).toBe(true);
+  });
+});
