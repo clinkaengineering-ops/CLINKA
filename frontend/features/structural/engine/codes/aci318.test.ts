@@ -189,10 +189,35 @@ describe("hourdi depth under ACI 318 / SBC 304 (Table 9.3.1.1)", () => {
     const one = { ...layout, slabs: [{ ...layout.slabs[0], min: { x: 0, y: 0 }, max: { x: 6000, y: 9000 }, cont: { left: false, right: false, top: false, bottom: false } }] };
     const eg = designStructure(one, { ...TEST_INPUTS, system: "hourdi" });
     const sa = designStructure(one, { ...TEST_INPUTS, system: "hourdi", profile: "SA", fcu: 28, fy: 420, ss: 0.2, s1: 0.08, siteClass: "D", windSpeed: 45 });
-    expect(eg.slabThickness).toBe(300); // 6000 / 20 = 300
+    // 6000 / 20 = 300 by span/depth, deepened when the long-term deflection asks for it
+    expect(eg.slabThickness).toBeGreaterThanOrEqual(300);
     // 6000 / 16 = 375 > 30 cm block + 5 cm topping: the deepest hourdi, flagged
     expect(sa.slabThickness).toBe(350);
     expect(sa.warnings).toContain("thick-slab");
     expect(eg.warnings).not.toContain("thick-slab");
+  });
+});
+describe("deflection of a hourdi rib (T-section)", () => {
+  it("gross inertia of the T about its centroid, by hand", async () => {
+    const { beamDeflection } = await import("../deflection");
+    // rib 100 wide, 300 deep, flange 500 × 50: centroid from the top
+    // Af = 400·50 = 20 000 at 25, Aw = 100·300 = 30 000 at 150 → ȳ = (500 000 + 4 500 000) / 50 000 = 100
+    // Ig = 400·50³/12 + 20 000·75² + 100·300³/12 + 30 000·50² = 4.17e6 + 112.5e6 + 225e6 + 75e6 = 416.7e6 mm⁴
+    // a load far below cracking: Ie = Ig, δ = 5wL⁴/384EI
+    const r = beamDeflection({ b: 100, h: 300, d: 270, as: 226, L: 4000, wd: 0.5, wl: 0, m1: 0, m2: 0, fcu: 25, flange: { bf: 500, hf: 50 } });
+    expect(r.ieRatio).toBeCloseTo(1, 6);
+    const { concreteE } = await import("./active");
+    const EI = (concreteE(25) * 416.67e6) / 1e9; // kN·m²
+    const immediate = ((5 * 0.5 * 4 ** 4) / (384 * EI)) * 1000; // mm
+    expect(r.total).toBeCloseTo(immediate * (1 + 2), 1); // all dead: immediate + 2 × creep
+  });
+  it("brick walls inside a panel make its ribs deeper", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), { ...TEST_INPUTS, system: "hourdi" });
+    const one = { ...layout, slabs: [{ ...layout.slabs[0], min: { x: 0, y: 0 }, max: { x: 5200, y: 9000 }, cont: { left: true, right: true, top: false, bottom: false }, wallLoad: 0 }] };
+    const bare = designStructure(one, { ...TEST_INPUTS, system: "hourdi" });
+    const walled = designStructure({ ...one, slabs: [{ ...one.slabs[0], wallLoad: 60 }] }, { ...TEST_INPUTS, system: "hourdi" });
+    expect(walled.slabThickness).toBeGreaterThanOrEqual(bare.slabThickness);
+    expect(walled.slabs[0].wu).toBeGreaterThan(bare.slabs[0].wu);
   });
 });

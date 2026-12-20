@@ -19,7 +19,7 @@ import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
 import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type GravityAnalysis } from "./frameAnalysis";
 import { FrameError } from "./frame2d";
-import { beamDeflection } from "./deflection";
+import { afterWallsLimit, beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
 import { cantileverBeamLoads, designCantilever } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
@@ -142,7 +142,9 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
   const oneWay = r > 2;
   const [cs1, cs2] = shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
   const [cl1, cl2] = shortIsX ? [p.cont.bottom, p.cont.top] : [p.cont.left, p.cont.right];
-  const wu = DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad; // kN/m²
+  // brick walls standing inside the panel (not on its beams): their weight spread over it
+  const partition = p.wallLoad ? p.wallLoad / ((wx / 1000) * (wy / 1000)) : 0;
+  const wu = DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partition) + LIVE_FACTOR * inputs.liveLoad; // kN/m²
   const d = t - inputs.cover - 6;
   const asMin = slabMinSteel(inputs.fy, 1000, d, t);
   const notes: string[] = [];
@@ -221,6 +223,17 @@ export interface BeamOptions {
   wallHeight?: number;
 }
 
+/** Weight of the brick walls inside a panel (not on its beams) spread over it, kN/m² (service). */
+export function partitionLoad(p: SlabPanel): number {
+  return p.wallLoad ? p.wallLoad / (((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000)) : 0;
+}
+
+/** The floor's average wall load inside the panels, kN/m² (service) — for the columns. */
+export function averagePartitionLoad(layout: Layout): number {
+  const area = layout.slabs.reduce((s, p) => s + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
+  return area > 0 ? layout.slabs.reduce((s, p) => s + (p.wallLoad ?? 0), 0) / area : 0;
+}
+
 export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opts: BeamOptions = {}): BeamDesign[] {
   const wuSlab = opts.wuSlab ?? DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
   // the live part of the slab load (for live-load patterns in the frame analysis)
@@ -247,7 +260,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
           ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)]
           : [panelAt.get(`${bm.line - 1},${k}`), panelAt.get(`${bm.line},${k}`)];
       let w = 0;
-      for (const p of new Set(sides)) if (p) w += edgeLoad(p, bm.axis, wuSlab);
+      for (const p of new Set(sides)) if (p) w += edgeLoad(p, bm.axis, wuSlab + DEAD_FACTOR * partitionLoad(p));
       slabLoad += w * (seg / bm.length);
     }
     const L = bm.length / 1000;
@@ -856,7 +869,26 @@ function designGravity(layout: Layout, inputs: DesignInputs, floors: FloorOption
   if (inputs.system === "flat") return designFlatSlab(layout, inputs, floors);
   const warnings: string[] = [];
   const thick = layout.slabs.map(slabThicknessFor);
-  const t = thick.length ? Math.max(...thick.map((s) => s.t)) : 120;
+  let t = thick.length ? Math.max(...thick.map((s) => s.t)) : 120;
+  // The span/depth ratios hold only where no brittle partition rests on the slab.
+  // Each panel's long-term deflection is computed (a 1 m strip of the short span,
+  // its share of the load in a two-way panel), and under brick walls the part
+  // after the walls are built kept within L/480; a panel that fails thickens the floor.
+  const slabFails = (tt: number) =>
+    layout.slabs.filter((p) => {
+      if (p.wet) return false;
+      const sd = designSlab(p, tt, inputs);
+      const r = sd.lb / sd.la, alpha = sd.type === "one-way" ? 1 : r ** 4 / (1 + r ** 4);
+      const shortIsX = p.max.x - p.min.x <= p.max.y - p.min.y;
+      const [c1, c2] = shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
+      const wd = alpha * ((tt / 1000) * CONCRETE_UNIT + inputs.floorCover + partitionLoad(p)), wl = alpha * inputs.liveLoad;
+      const L = sd.la / 1000, mEnd = ((wd + wl) * L * L) / 10;
+      const df = beamDeflection({ b: 1000, h: tt, d: tt - inputs.cover - 6, as: sd.bottomShort.area, L: sd.la, wd, wl, m1: c1 ? mEnd : 0, m2: c2 ? mEnd : 0, fcu: inputs.fcu });
+      return !df.ok || (partitionLoad(p) > 0 && df.afterWalls > sd.la / afterWallsLimit());
+    });
+  while (slabFails(t).length && t < 250) t += 10;
+  const stillFail = slabFails(t);
+  if (stillFail.length) warnings.push(`slab-deflection:${stillFail.map((p) => p.id).join(",")}`);
   if (t > 200) warnings.push("thick-slab");
 
   // bathrooms and kitchens: lowered 10 cm, the drop filled under the tiles (about
@@ -866,7 +898,9 @@ function designGravity(layout: Layout, inputs: DesignInputs, floors: FloorOption
     const sd = designSlab(p, t, { ...inputs, floorCover: inputs.floorCover + 1 });
     return { ...sd, notes: [...sd.notes, "wet-lowered"] };
   });
-  const framed = designByFrames(layout, t, inputs, {}, undefined, floors);
+  // the columns carry the walls inside the panels too (the beams take each panel's own)
+  const colLoad = DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover + averagePartitionLoad(layout)) + LIVE_FACTOR * inputs.liveLoad;
+  const framed = designByFrames(layout, t, inputs, {}, colLoad, floors);
   const { beams, columns } = framed;
   warnings.push(...framed.warnings);
 

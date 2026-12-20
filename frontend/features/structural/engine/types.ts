@@ -179,6 +179,8 @@ export interface SlabPanel {
   cont: { left: boolean; right: boolean; bottom: boolean; top: boolean };
   /** a wet room (bathroom, kitchen) from the architect's room names: solid slab, lowered */
   wet?: boolean;
+  /** weight of the brick walls standing inside the panel (not on its beams), kN */
+  wallLoad?: number;
 }
 
 export interface Layout {

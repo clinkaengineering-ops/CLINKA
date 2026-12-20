@@ -9,6 +9,7 @@
 import type { Beam, BarSet, BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
 import { analyzeGravityFrames } from "./frameAnalysis";
 import { FrameError } from "./frame2d";
+import { afterWallsLimit, beamDeflection } from "./deflection";
 import {
   type FloorOptions,
   designBeams,
@@ -96,14 +97,49 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       return L / (c1 || c2 ? 25 : 20);
     }),
   );
-  const blockH = inputs.blockHeight ?? [150, 200, 250, 300].find((b) => b + TOPPING >= need) ?? 300;
+  let blockH = inputs.blockHeight ?? [150, 200, 250, 300].find((b) => b + TOPPING >= need) ?? 300;
   if (blockH + TOPPING < need) warnings.push("thick-slab");
+
+  // brick walls standing inside a panel (not on its beams): their weight over the panel
+  const partitionOf = (p: SlabPanel) => (p.wallLoad ? p.wallLoad / (((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000)) : 0);
+  const selfOf = (bh: number) => CONCRETE_UNIT * (TOPPING / 1000 + (RIB_W / RIB_SPACING) * (bh / 1000)) + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (bh / 1000);
+
+  // Deflection of the ribs (T-sections, cracked, long term): the span/depth
+  // ratios above hold only where no brittle partition rests on the slab
+  // (ACI 318 9.3.1.1). Under brick walls the part after the walls are built
+  // must stay within L/480 (ACI 318 Table 24.2.2) — the reason the Saudi
+  // office builds 30–35 cm hourdi. A rib that fails takes the next block.
+  const ribFails = (bh: number) =>
+    layout.slabs.filter((p) => {
+      if (p.wet) return false;
+      const s = spans(p);
+      const tt = bh + TOPPING, dd = tt - 30;
+      const r = s.lb / s.la, twoWay = r <= 1.5, alpha = twoWay ? r ** 4 / (1 + r ** 4) : 1;
+      const [a1, a2] = s.shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
+      const sp = RIB_SPACING / 1000;
+      const wd = alpha * (selfOf(bh) + inputs.floorCover + partitionOf(p)) * sp, wl = alpha * inputs.liveLoad * sp;
+      const L = s.la / 1000;
+      const mu = (gravityUltimate(selfOf(bh) + inputs.floorCover + partitionOf(p), inputs.liveLoad) * alpha * sp * L * L) / div(a1, a2);
+      const as = flexureSteel(mu, RIB_SPACING, dd, inputs.fcu, inputs.fy);
+      if (as === null) return true;
+      const mEnd = ((wd + wl) * L * L) / 10;
+      const df = beamDeflection({ b: RIB_W, h: tt, d: dd, as: Math.max(as, slabMinSteel(inputs.fy, RIB_W, dd)), L: s.la, wd, wl, m1: a1 ? mEnd : 0, m2: a2 ? mEnd : 0, fcu: inputs.fcu, flange: { bf: RIB_SPACING, hf: TOPPING } });
+      return !df.ok || (partitionOf(p) > 0 && df.afterWalls > s.la / afterWallsLimit());
+    });
+  if (!inputs.blockHeight) {
+    while (ribFails(blockH).length && blockH < 300) blockH += 50;
+    const still = ribFails(blockH);
+    if (still.length) warnings.push(`rib-deflection:${still.map((p) => p.id).join(",")}`);
+  }
   const t = blockH + TOPPING;
 
   // weight per m²: topping + ribs in concrete, blocks in between
   const concretePerM2 = TOPPING / 1000 + (RIB_W / RIB_SPACING) * (blockH / 1000);
-  const self = CONCRETE_UNIT * concretePerM2 + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (blockH / 1000);
-  const wu = gravityUltimate(self + inputs.floorCover, inputs.liveLoad);
+  const self = selfOf(blockH);
+  // the frames carry the floor's average wall load too
+  const floorArea = layout.slabs.reduce((s2, p) => s2 + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
+  const avgPartition = floorArea > 0 ? layout.slabs.reduce((s2, p) => s2 + (p.wallLoad ?? 0), 0) / floorArea : 0;
+  const wu = gravityUltimate(self + inputs.floorCover + avgPartition, inputs.liveLoad);
   const d = t - 30;
   const qcu = ribShearQcu(inputs.fcu, d); // ribs: 10 % more than beams
 
@@ -117,7 +153,8 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     }
     const r = s.lb / s.la;
     const twoWay = r <= 1.5;
-    const wRib = (wu * RIB_SPACING) / 1000; // kN/m per rib
+    const wuP = gravityUltimate(self + inputs.floorCover + partitionOf(p), inputs.liveLoad);
+    const wRib = (wuP * RIB_SPACING) / 1000; // kN/m per rib
     const [c1, c2] = s.shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
     const alpha = twoWay ? r ** 4 / (1 + r ** 4) : 1;
     const La = s.la / 1000, Lb = s.lb / 1000;
@@ -166,7 +203,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       lb: s.lb,
       type: twoWay ? "two-way" : "one-way",
       thickness: t,
-      wu,
+      wu: wuP,
       bottomShort: short,
       bottomLong: long,
       top: slabBars(slabMinSteel(inputs.fy, 1000, TOPPING - 15, TOPPING)), // top mesh in the topping
@@ -179,7 +216,8 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
 
   // beams: dropped on the façades, hidden (slab depth) inside
   const hidden = (bm: Beam) => !isPerimeterBeam(layout, bm);
-  const framed = designByFrames(layout, t, inputs, { wuSlab: wu, hidden }, wu, floors);
+  // beams: each panel adds its own walls (designBeams); columns: the floor average
+  const framed = designByFrames(layout, t, inputs, { wuSlab: gravityUltimate(self + inputs.floorCover, inputs.liveLoad), hidden }, wu, floors);
   const { beams, columns } = framed;
   warnings.push(...framed.warnings);
   standardizeColumns(columns);

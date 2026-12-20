@@ -9,9 +9,18 @@
 //   immediate deflection  δ = 5 w L⁴ / (384 Ec Ie) − (M1 + M2) L² / (16 Ec Ie)
 //   long term             sustained part (D + 0.25 L) × 2 more for creep and shrinkage
 //   limit                 total ≤ L / 250
-import { DEFLECTION, RUPTURE_FACTOR, concreteE } from "./codes/active";
+import { DEFLECTION, RUPTURE_FACTOR, concreteE, family } from "./codes/active";
 
 export { DEFLECTION };
+
+/**
+ * Span over the deflection allowed after brittle partitions are built:
+ * ACI 318 Table 24.2.2 L/480; EN 1992-1-1 7.4.1(5) L/500; for ECP 203 the
+ * same L/480 is used until checked on the printed code (DRAFT).
+ */
+export function afterWallsLimit(): number {
+  return family === "EC" ? 500 : 480;
+}
 const ES = 200_000;
 
 export interface DeflectionInput {
@@ -27,6 +36,8 @@ export interface DeflectionInput {
   m1: number;
   m2: number;
   fcu: number;
+  /** a T-section (a hourdi rib with its topping): flange width and thickness, mm */
+  flange?: { bf: number; hf: number };
 }
 
 export interface DeflectionResult {
@@ -40,6 +51,8 @@ export interface DeflectionResult {
   ok: boolean;
   /** effective / gross inertia at mid-span (how cracked the beam is) */
   ieRatio: number;
+  /** what happens after the walls are built (creep of the sustained part + live), mm — ACI 318 Table 24.2.2: ≤ L/480 under brittle partitions */
+  afterWalls: number;
 }
 
 /** Cracked transformed inertia of a rectangle with tension steel only, mm⁴. */
@@ -53,10 +66,19 @@ export function crackedInertia(b: number, d: number, as: number, n: number): num
 export function beamDeflection(p: DeflectionInput): DeflectionResult {
   const Ec = concreteE(p.fcu); // N/mm²
   const n = ES / Ec;
-  const Ig = (p.b * p.h ** 3) / 12;
-  const Icr = Math.min(Ig, crackedInertia(p.b, p.d, Math.max(p.as, 1), n));
+  // gross section: a rectangle, or a T (web b, flange bf × hf) about its centroid
+  const fl = p.flange && p.flange.bf > p.b ? p.flange : null;
+  let Ig = (p.b * p.h ** 3) / 12, yt = p.h / 2;
+  if (fl) {
+    const Af = (fl.bf - p.b) * fl.hf, Aw = p.b * p.h;
+    const yTop = (Af * fl.hf / 2 + Aw * p.h / 2) / (Af + Aw); // centroid from the top
+    Ig = ((fl.bf - p.b) * fl.hf ** 3) / 12 + Af * (yTop - fl.hf / 2) ** 2 + (p.b * p.h ** 3) / 12 + Aw * (p.h / 2 - yTop) ** 2;
+    yt = p.h - yTop;
+  }
+  // cracked: the compression zone of a rib under sagging stays in its flange
+  const Icr = Math.min(Ig, crackedInertia(fl ? fl.bf : p.b, p.d, Math.max(p.as, 1), n));
   const fctr = RUPTURE_FACTOR * Math.sqrt(p.fcu);
-  const Mcr = (fctr * Ig) / (p.h / 2) / 1e6; // kN·m
+  const Mcr = (fctr * Ig) / yt / 1e6; // kN·m
   const L = p.L / 1000; // m
   const deflect = (w: number, m1: number, m2: number) => {
     // mid-span service moment decides how cracked the beam is
@@ -78,5 +100,6 @@ export function beamDeflection(p: DeflectionInput): DeflectionResult {
   const live = Math.max(0, all.delta - deflect(p.wd, p.m1 * kd, p.m2 * kd).delta);
   const liveAllowed = p.L / DEFLECTION.liveLimit;
   const ok = total <= allowed + 1e-9 && live <= liveAllowed + 1e-9;
-  return { total, allowed, live, liveAllowed, ok, ieRatio: all.ie };
+  const afterWalls = DEFLECTION.creep * sustained.delta + live;
+  return { total, allowed, live, liveAllowed, ok, ieRatio: all.ie, afterWalls };
 }

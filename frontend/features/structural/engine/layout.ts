@@ -655,6 +655,28 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     });
   }
   if (slabs.length === 0) warnings.push("no-slabs");
+  // Brick walls standing inside a panel, away from its beams, load the slab itself:
+  // their length clipped to the panel less 20 cm from its edges, at a storey's height
+  const inset = 200;
+  const wallH = Math.max(0, inputs.floorHeight - 150) / 1000;
+  for (const p of slabs) {
+    const x0 = p.min.x + inset, x1 = p.max.x - inset, y0 = p.min.y + inset, y1 = p.max.y - inset;
+    if (x1 <= x0 || y1 <= y0) continue;
+    let kN = 0;
+    for (const w of walls) {
+      const horizontal = w.orientation === "H";
+      const at = horizontal ? w.a.y : w.a.x;
+      if (horizontal ? at <= y0 || at >= y1 : at <= x0 || at >= x1) continue;
+      const lo = Math.max(horizontal ? x0 : y0, Math.min(horizontal ? w.a.x : w.a.y, horizontal ? w.b.x : w.b.y));
+      const hi = Math.min(horizontal ? x1 : y1, Math.max(horizontal ? w.a.x : w.a.y, horizontal ? w.b.x : w.b.y));
+      if (hi - lo < 300) continue;
+      // a wall on an inner beam line is carried by the beam
+      const onBeam = beams.some((bm) => bm.axis === (horizontal ? "X" : "Y") && Math.abs((horizontal ? bm.a.y : bm.a.x) - at) < 200);
+      if (onBeam) continue;
+      kN += ((hi - lo) / 1000) * (w.thickness / 1000) * wallH * inputs.wallUnitWeight;
+    }
+    if (kN > 0) p.wallLoad = Math.round(kN * 10) / 10;
+  }
 
   return { grid, inside, columns, beams, slabs, warnings };
 }
