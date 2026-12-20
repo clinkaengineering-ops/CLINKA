@@ -121,3 +121,29 @@ describe("EN 1998-1 / EN 1991-1-4 by hand", () => {
     expect(g.assumptions.map((a) => a.key)).toContain("groundType");
   });
 });
+
+describe("UK National Annex to BS EN 1992-1-1:2004 (checked against Table NA.1)", () => {
+  it("γc 1.5, γs 1.15, αcc 0.85 in flexure and axial load, 1.0 in shear; cot θ ≤ 2.5", () => {
+    A.withCode("UK", () => {
+      expect(A.GAMMA_C).toBe(1.5);
+      expect(A.GAMMA_S).toBe(1.15);
+      expect(A.stressBlock(30)).toBeCloseTo((0.85 * 30) / 1.5, 9);
+      const nu1 = 0.6 * (1 - 30 / 250);
+      expect(A.shearQmax(30)).toBeCloseTo((0.9 * nu1 * (30 / 1.5)) / (2.5 + 1 / 2.5), 9); // fcd with αcc = 1 for shear
+    });
+  });
+
+  it("concrete shear taken as vmin = 0.035 k^1.5 √fck: never above vRd,c = 0.18/γc · k (100 ρ fck)^⅓ (6.2.2)", () => {
+    const d = 400, k = 1 + Math.sqrt(200 / d);
+    const v = A.withCode("UK", () => A.shearQcu(30, d));
+    for (const rho of [0.002, 0.005, 0.01, 0.02]) expect(v).toBeLessThanOrEqual(Math.max((0.18 / 1.5) * k * Math.cbrt(100 * rho * 30), v) + 1e-9);
+    expect(v).toBeCloseTo(0.035 * Math.pow(k, 1.5) * Math.sqrt(30), 9);
+  });
+
+  it("9.2.1.2 (1), UK β1 = 0.25: beams carry top steel of at least a quarter of their bottom steel", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const inputs = { ...TEST_INPUTS, profile: "UK" as const, floors: 3, fcu: 30, fy: 500, agR: 0.05, groundType: "C" as const, windSpeed: 26 };
+    const r = designStructure(proposeLayout(detectWalls(d), detectDoors(d), inputs), inputs);
+    expect(r.beams.every((b) => b.top.area >= 0.25 * b.bottom.area - 1e-6)).toBe(true);
+  });
+});

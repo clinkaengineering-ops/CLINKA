@@ -70,6 +70,12 @@ export let beamMinSteel: (fc: number, fy: number, b: number, d: number) => numbe
 export let slabMinSteel: (fy: number, b: number, d: number, h?: number, fc?: number) => number = ECP.slabMinSteel;
 /** least beam steel that the 1.3 × required relaxation never goes below, mm² (ECP 203-2025: 0.15–0.25 % of b·h; 0 for ACI / EC) */
 export let beamFloorSteel: (fc: number, fy: number, b: number, h: number) => number = ECP.beamFloorSteel;
+/**
+ * The least top steel of a beam as a share of its bottom steel: ECP 203-2025
+ * §4-2-1-2-د 10 % (compression steel); UK NA to EN 1992-1-1 9.2.1.2 (1): top steel
+ * at end supports for β1 = 0.25 of the span moment; ACI: none beyond 2 bars.
+ */
+export let BEAM_TOP_SHARE = 0.1;
 /** development / lap length in bar diameters */
 export let lapDiameters: (fc: number, fy: number) => number = (fc, fy) => Math.ceil(((fy / 1.15) / (4 * 0.3 * Math.sqrt(fc / 1.5))) / 5) * 5;
 
@@ -77,7 +83,7 @@ const ECP_SET = {
   family: "ECP" as CodeFamily, GAMMA_C, GAMMA_S, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, WIND_FACTOR, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT,
   PATTERN_UNLOADED_DEAD, RUPTURE_FACTOR, gravityUltimate, stressBlock, blockDepthRatio, cMaxRatio, fyd, stirrupFyd, shearQcu, shearQcuCracked,
   ribShearQcu, shearQmax, punchingQcup, punchingQcupFooting, columnAxial, columnAxialSteel, columnAreaFor, columnStressBlock, columnFyd,
-  concreteE, beamMinSteel, slabMinSteel, beamFloorSteel, lapDiameters,
+  concreteE, beamMinSteel, slabMinSteel, beamFloorSteel, lapDiameters, BEAM_TOP_SHARE: 0.1,
 };
 type CodeSet = typeof ECP_SET;
 const ACI_SET: CodeSet = {
@@ -89,7 +95,7 @@ const ACI_SET: CodeSet = {
   punchingQcup: ACI.punchingQcup, punchingQcupFooting: ACI.punchingQcupFooting, columnAxial: ACI.columnAxial,
   columnAxialSteel: ACI.columnAxialSteel, columnAreaFor: ACI.columnAreaFor, columnStressBlock: ACI.columnStressBlock,
   columnFyd: ACI.columnFyd, concreteE: ACI.concreteE, beamMinSteel: ACI.beamMinSteel, slabMinSteel: ACI.slabMinSteel,
-  beamFloorSteel: () => 0, lapDiameters: ACI.lapDiameters,
+  beamFloorSteel: () => 0, lapDiameters: ACI.lapDiameters, BEAM_TOP_SHARE: 0,
 };
 const EC_SET: CodeSet = {
   family: "EC", GAMMA_C: EC.GAMMA_C, GAMMA_S: EC.GAMMA_S, CONCRETE_UNIT: EC.CONCRETE_UNIT, DEAD_FACTOR: EC.DEAD_FACTOR,
@@ -100,7 +106,7 @@ const EC_SET: CodeSet = {
   punchingQcup: EC.punchingQcup, punchingQcupFooting: EC.punchingQcupFooting, columnAxial: EC.columnAxial,
   columnAxialSteel: EC.columnAxialSteel, columnAreaFor: EC.columnAreaFor, columnStressBlock: EC.columnStressBlock,
   columnFyd: EC.columnFyd, concreteE: EC.concreteE, beamMinSteel: EC.beamMinSteel, slabMinSteel: EC.slabMinSteel,
-  beamFloorSteel: () => 0, lapDiameters: EC.lapDiameters,
+  beamFloorSteel: () => 0, lapDiameters: EC.lapDiameters, BEAM_TOP_SHARE: 0.25,
 };
 
 function apply(s: CodeSet) {
@@ -111,7 +117,7 @@ function apply(s: CodeSet) {
   shearQcu = s.shearQcu; shearQcuCracked = s.shearQcuCracked; ribShearQcu = s.ribShearQcu; shearQmax = s.shearQmax;
   punchingQcup = s.punchingQcup; punchingQcupFooting = s.punchingQcupFooting; columnAxial = s.columnAxial;
   columnAxialSteel = s.columnAxialSteel; columnAreaFor = s.columnAreaFor; columnStressBlock = s.columnStressBlock; columnFyd = s.columnFyd;
-  concreteE = s.concreteE; beamMinSteel = s.beamMinSteel; slabMinSteel = s.slabMinSteel; beamFloorSteel = s.beamFloorSteel; lapDiameters = s.lapDiameters;
+  concreteE = s.concreteE; beamMinSteel = s.beamMinSteel; slabMinSteel = s.slabMinSteel; beamFloorSteel = s.beamFloorSteel; lapDiameters = s.lapDiameters; BEAM_TOP_SHARE = s.BEAM_TOP_SHARE;
 }
 
 /** Switch every engine file to a code family. */
