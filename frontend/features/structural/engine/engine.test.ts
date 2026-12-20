@@ -303,3 +303,23 @@ describe("design helpers", () => {
     expect(b.count).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("walls as the engineer sees them", () => {
+  it("stair treads are not walls", async () => {
+    const { dropLadders } = await import("./walls");
+    const treads = Array.from({ length: 10 }, (_, k) => ({ c: 1000 + k * 280, lo: 0, hi: 1200 }));
+    const wall = [{ c: 0, lo: -500, hi: 4000 }, { c: 200, lo: -500, hi: 4000 }];
+    expect(dropLadders([...treads, ...wall])).toEqual(wall);
+    // three equal lines (a wall and a skirting, say) stay
+    expect(dropLadders(treads.slice(0, 3))).toHaveLength(3);
+  });
+  it("a façade with a door and a window is one run", async () => {
+    const { wallRuns } = await import("./walls");
+    const H = (x0: number, x1: number, y = 0, t = 250) => ({ a: { x: x0, y }, b: { x: x1, y }, thickness: t, orientation: "H" as const });
+    const runs = wallRuns([H(0, 2000), H(2900, 5000), H(6500, 9000), H(0, 3000, 4000, 120)]);
+    expect(runs).toHaveLength(2);
+    expect(runs.find((r) => r.a.y === 0)).toMatchObject({ a: { x: 0 }, b: { x: 9000 }, pieces: 3 });
+    // a 4 m gap is two rooms apart, not an opening
+    expect(wallRuns([H(0, 2000), H(6000, 8000)])).toHaveLength(2);
+  });
+});

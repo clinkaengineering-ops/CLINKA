@@ -124,14 +124,45 @@ function merge(ws: { c: number; lo: number; hi: number; t: number }[]) {
   return out;
 }
 
+/**
+ * Stair treads (and tile grids): five or more parallel lines of the same extent,
+ * 0.22–0.35 m apart one after the other. Two of them side by side look exactly
+ * like a wall, so they are taken out before the lines are paired.
+ */
+export function dropLadders(segs: AxSeg[]): AxSeg[] {
+  const sorted = [...segs].sort((p, q) => p.c - q.c);
+  const drop = new Set<AxSeg>();
+  const used = new Set<AxSeg>();
+  for (const s of sorted) {
+    if (used.has(s)) continue;
+    const len = s.hi - s.lo;
+    if (len < 600 || len > 2500) continue;
+    const run = [s];
+    for (let cur = s; ; ) {
+      const next = sorted.find((o) => o !== cur && !used.has(o) && o.c - cur.c >= 220 && o.c - cur.c <= 350 && Math.abs(o.lo - s.lo) < 60 && Math.abs(o.hi - s.hi) < 60);
+      if (!next) break;
+      run.push(next);
+      cur = next;
+    }
+    if (run.length >= 5)
+      for (const r of run) {
+        drop.add(r);
+        used.add(r);
+      }
+  }
+  return drop.size ? segs.filter((s) => !drop.has(s)) : segs;
+}
+
 export function detectWalls(d: ParsedDrawing): Wall[] {
-  const h: AxSeg[] = [];
-  const v: AxSeg[] = [];
+  let h: AxSeg[] = [];
+  let v: AxSeg[] = [];
   for (const s of wallCandidateSegments(d)) {
     const k = classify(s);
     if (!k) continue;
     (k.axis === "H" ? h : v).push(k.seg);
   }
+  h = dropLadders(h);
+  v = dropLadders(v);
   const walls: Wall[] = [];
   for (const w of merge(pairUp(h))) {
     walls.push({ a: { x: w.lo, y: w.c }, b: { x: w.hi, y: w.c }, thickness: Math.round(w.t), orientation: "H" });
@@ -140,6 +171,36 @@ export function detectWalls(d: ParsedDrawing): Wall[] {
     walls.push({ a: { x: w.c, y: w.lo }, b: { x: w.c, y: w.hi }, thickness: Math.round(w.t), orientation: "V" });
   }
   return walls;
+}
+
+/**
+ * Walls as the engineer sees them: one line along a façade or a partition,
+ * running across its doors and windows. Collinear pieces of about the same
+ * thickness with a gap up to `maxGap` (a door or a window) become one run.
+ * `pieces` counts the drawn pieces it joined.
+ */
+export function wallRuns(walls: Wall[], maxGap = 1800): (Wall & { pieces: number })[] {
+  const key = (w: Wall) => (w.orientation === "H" ? w.a.y : w.a.x);
+  const lo = (w: Wall) => (w.orientation === "H" ? Math.min(w.a.x, w.b.x) : Math.min(w.a.y, w.b.y));
+  const hi = (w: Wall) => (w.orientation === "H" ? Math.max(w.a.x, w.b.x) : Math.max(w.a.y, w.b.y));
+  const out: (Wall & { pieces: number })[] = [];
+  for (const o of ["H", "V"] as const) {
+    const ws = walls.filter((w) => w.orientation === o).sort((p, q) => key(p) - key(q) || lo(p) - lo(q));
+    const runs: { c: number; lo: number; hi: number; t: number; n: number }[] = [];
+    for (const w of ws) {
+      const r = runs.find((q) => Math.abs(q.c - key(w)) <= Math.max(40, Math.min(q.t, w.thickness) / 3) && lo(w) - q.hi <= maxGap && hi(w) >= q.lo - maxGap && Math.abs(q.t - w.thickness) <= Math.max(60, 0.35 * q.t));
+      if (r) {
+        r.lo = Math.min(r.lo, lo(w));
+        r.hi = Math.max(r.hi, hi(w));
+        r.n++;
+      } else runs.push({ c: key(w), lo: lo(w), hi: hi(w), t: w.thickness, n: 1 });
+    }
+    for (const r of runs)
+      out.push(o === "H"
+        ? { a: { x: r.lo, y: r.c }, b: { x: r.hi, y: r.c }, thickness: r.t, orientation: o, pieces: r.n }
+        : { a: { x: r.c, y: r.lo }, b: { x: r.c, y: r.hi }, thickness: r.t, orientation: o, pieces: r.n });
+  }
+  return out;
 }
 
 /** Door swings: quarter arcs of a typical door leaf radius. */

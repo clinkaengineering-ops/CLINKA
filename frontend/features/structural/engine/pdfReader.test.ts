@@ -91,3 +91,21 @@ describe("PDF plans", () => {
     expect(d.texts.some((t) => t.text === "صالة")).toBe(true);
   });
 });
+
+describe("scale from the doors (a PDF whose numbers are drawn as lines)", () => {
+  const page = (arcs: PdfPage["arcs"]): PdfPage => ({ lines: [], arcs, texts: [], width: 420, height: 297, images: 0 });
+  const quarter = (r: number, at = 0) => ({ c: { x: 50 + at * 30, y: 50 }, r, start: 0, end: 90 });
+  it("eight door swings of 9 mm on paper are 0.9 m doors at 1:100", async () => {
+    const { scaleFromDoors } = await import("./pdfReader");
+    const doors = Array.from({ length: 8 }, (_, k) => quarter(9, k));
+    // lettering: many small curves, and a few big one-off ones
+    const letters = Array.from({ length: 40 }, (_, k) => quarter(0.3 + (k % 7) * 0.1, k));
+    const flourish = [quarter(6.3), quarter(7.1, 1), quarter(5.9, 2)];
+    expect(scaleFromDoors([page([...doors, ...letters, ...flourish])])).toEqual({ scale: 100, votes: 8 });
+    expect(detectPdfScale([page([...doors, ...letters])]).source).toBe("doors");
+  });
+  it("no repeated door-sized swing: no answer", async () => {
+    const { scaleFromDoors } = await import("./pdfReader");
+    expect(scaleFromDoors([page([quarter(9), quarter(6.2, 1), quarter(12, 2)])])).toBeNull();
+  });
+});

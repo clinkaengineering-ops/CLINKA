@@ -317,10 +317,36 @@ export function scaleFromStairs(pages: PdfPage[]): number | null {
   return hits.length === 1 ? hits[0] : null;
 }
 
+/**
+ * Scale from the doors: a door leaf is 0.7–1.05 m wide almost everywhere, and
+ * its swing is a quarter circle of that radius. The scale that puts most of the
+ * quarter arcs in that range — clearly more than any other scale — is the one.
+ */
+export function scaleFromDoors(pages: PdfPage[]): { scale: number; votes: number } | null {
+  const norm = (a: number) => ((a % 360) + 360) % 360;
+  // a door swing: a quarter circle, and (on paper) bigger than the curves of drawn
+  // lettering — 2.5 mm is a 0.5 m door at 1:200, far above a letter's curve
+  const arcs = pages.flatMap((p) => mergeArcs(p.arcs)).filter((a) => {
+    const sweep = norm(a.end - a.start);
+    return sweep > 70 && sweep < 110 && a.r >= 2.5;
+  });
+  if (arcs.length < 3) return null;
+  // doors are copies of one block: the same radius again and again. Radii seen at least
+  // twice vote with their count (lettering and furniture curves seldom repeat exactly)
+  const byR = new Map<number, number>();
+  for (const a of arcs) byR.set(Math.round(a.r * 20) / 20, (byR.get(Math.round(a.r * 20) / 20) ?? 0) + 1);
+  const repeated = [...byR].filter(([, n]) => n >= 2);
+  const votes = SCALES.map((s) => ({ scale: s, n: repeated.filter(([r]) => r * s >= 750 && r * s <= 1050).reduce((t, [, n]) => t + n, 0) }))
+    .sort((a, b) => b.n - a.n || Math.abs(a.scale - 100) - Math.abs(b.scale - 100));
+  const [best, next] = votes;
+  if (best.n < 3 || best.n < 1.5 * (next?.n ?? 0)) return null;
+  return { scale: best.scale, votes: best.n };
+}
+
 export interface PdfScale {
   scale: number;
   /** where it came from: the dimensions, the title block, the stairs, the wall thickness; none: 1:100 assumed */
-  source: "title" | "dims" | "stairs" | "walls" | "none";
+  source: "title" | "dims" | "doors" | "stairs" | "walls" | "none";
   /** two independent clues agree, or the sheet says it: no need to ask */
   sure: boolean;
 }
@@ -337,6 +363,9 @@ export function detectPdfScale(pages: PdfPage[]): PdfScale & { title: number | n
   const walls = guessPdfScale(pages);
   if (dims) return { scale: dims.scale, source: "dims", sure: dims.votes >= 5 || dims.scale === title || dims.scale === walls, title };
   if (title) return { scale: title, source: "title", sure: true, title };
+  // the doors: their swings have a known size (sure when the wall thickness agrees, or many doors)
+  const doors = scaleFromDoors(pages);
+  if (doors) return { scale: doors.scale, source: "doors", sure: doors.votes >= 6 || doors.scale === walls, title };
   // the stairs only when nothing written says it (they need the plan read at every scale)
   const stairs = scaleFromStairs(pages);
   if (stairs) return { scale: stairs, source: "stairs", sure: true, title };
