@@ -8,7 +8,7 @@
 //  • the engine never invents a code value — if a rule is missing, it stops.
 
 /** A code family + edition the platform can design with. */
-export type CodeId = "ECP 203" | "ECP 201" | "ACI 318" | "ASCE 7" | "EN 1992-1-1" | "EN 1991" | "EN 1998-1";
+export type CodeId = "ECP 203" | "ECP 201" | "SBC 304" | "SBC 301" | "ACI 318" | "ASCE 7" | "EN 1992-1-1" | "EN 1991" | "EN 1998-1";
 
 /**
  * How far a rule has been checked:

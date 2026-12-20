@@ -14,13 +14,20 @@ export * from "./types";
  * the engineer records an explicit, reasoned override.
  */
 export interface CodeProfile {
-  id: "EG" | "US" | "SA" | "UK";
+  id: "EG" | "SA" | "US" | "UK";
   name: { en: string; ar: string };
   codes: { role: "loads" | "seismic" | "wind" | "concrete"; code: CodeId; edition: string }[];
   /** concrete strength as the code defines it */
   concreteStrength: "cube" | "cylinder";
   /** available in the engine today */
   available: boolean;
+  /**
+   * where the profile is used — a guide for the engineer, not a legal ruling:
+   * the municipality / authority of the project decides the code
+   */
+  countries: { en: string; ar: string };
+  /** the code family it is built on, when it is a national adaptation */
+  basedOn?: { en: string; ar: string };
 }
 
 export const PROFILES: CodeProfile[] = [
@@ -35,6 +42,21 @@ export const PROFILES: CodeProfile[] = [
     ],
     concreteStrength: "cube",
     available: true,
+    countries: { en: "Egypt", ar: "مصر" },
+  },
+  {
+    id: "SA",
+    name: { en: "Saudi Building Code (SBC)", ar: "الكود السعودي (SBC)" },
+    codes: [
+      { role: "loads", code: "SBC 301", edition: "2018 (unconfirmed)" },
+      { role: "seismic", code: "SBC 301", edition: "2018 (unconfirmed)" },
+      { role: "wind", code: "SBC 301", edition: "2018 (unconfirmed)" },
+      { role: "concrete", code: "SBC 304", edition: "2018 (unconfirmed)" },
+    ],
+    concreteStrength: "cylinder",
+    available: false,
+    countries: { en: "Saudi Arabia (mandatory there)", ar: "السعودية (إلزامي فيها)" },
+    basedOn: { en: "the American ACI 318 / ASCE 7, adapted to Saudi conditions", ar: "الكود الأمريكي ACI 318 / ASCE 7 بعد تعديله لظروف السعودية" },
   },
   {
     id: "US",
@@ -47,6 +69,10 @@ export const PROFILES: CodeProfile[] = [
     ],
     concreteStrength: "cylinder",
     available: false,
+    countries: {
+      en: "USA; widely accepted in the Gulf (UAE, Kuwait, Qatar, Bahrain, Oman) and in Jordan",
+      ar: "أمريكا، ومقبول على نطاق واسع في الخليج (الإمارات، الكويت، قطر، البحرين، عُمان) وفي الأردن",
+    },
   },
   {
     id: "UK",
@@ -59,6 +85,10 @@ export const PROFILES: CodeProfile[] = [
     ],
     concreteStrength: "cylinder",
     available: false,
+    countries: {
+      en: "UK and Europe; used in Qatar (QCS), the UAE, Oman and Bahrain, mostly on government and consultant-led projects",
+      ar: "بريطانيا وأوروبا، ومستخدم في قطر (QCS) والإمارات وعُمان والبحرين، خصوصاً في المشاريع الحكومية ومشاريع الاستشاريين",
+    },
   },
 ];
 

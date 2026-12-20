@@ -181,14 +181,25 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
   return (
     <div className="mt-5 space-y-4">
       <Question id="q-profile" n={1} title={t("st.q.code")} hint={t("st.q.codeHint")} need={!inputs.profile}>
-        <div className="flex flex-wrap gap-2" id="q-profile-unavailable">
+        <div className="grid gap-2 sm:grid-cols-2" id="q-profile-unavailable">
           {PROFILES.map((p) => (
             <Choice key={p.id} on={inputs.profile === p.id} disabled={!p.available} onClick={() => set("profile", p.id)}>
-              {lang === "ar" ? p.name.ar : p.name.en}
-              {!p.available && <span className="ms-2 text-[11px] text-slate-500">{t("st.q.soon")}</span>}
+              <span className="block text-start">
+                <span className="font-medium">{lang === "ar" ? p.name.ar : p.name.en}</span>
+                {!p.available && <span className="ms-2 text-[11px] text-slate-500">{t("st.q.soon")}</span>}
+                <span className="mt-1 block text-[11px] font-normal leading-snug text-slate-500">
+                  {t("st.q.codeWhere")} {lang === "ar" ? p.countries.ar : p.countries.en}
+                </span>
+                {p.basedOn && (
+                  <span className="block text-[11px] font-normal leading-snug text-slate-500">
+                    {t("st.q.codeBasedOn")} {lang === "ar" ? p.basedOn.ar : p.basedOn.en}
+                  </span>
+                )}
+              </span>
             </Choice>
           ))}
         </div>
+        <p className="mt-2 text-[11px] text-slate-500">{t("st.q.codeAuthority")}</p>
         {inputs.profile && (
           <p className="mt-3 text-xs text-slate-500">
             {PROFILES.find((p) => p.id === inputs.profile)!.codes.filter((c, i, all) => all.findIndex((x) => x.code === c.code) === i).map((c) => `${c.code} (${c.edition})`).join(" + ")}

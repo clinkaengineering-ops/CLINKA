@@ -2211,5 +2211,8 @@
   "st.fill.on": "{n} columns added in the empty areas beside the architect's {a}.",
   "st.fill.do": "Add the missing columns",
   "st.fill.undo": "Back to the architect's columns only",
-  "st.warn.footings-combined": "Footings that would overlap were made combined footings ({id}) — check them on the foundation plan"
+  "st.warn.footings-combined": "Footings that would overlap were made combined footings ({id}) — check them on the foundation plan",
+  "st.q.codeWhere": "Used in:",
+  "st.q.codeBasedOn": "Based on:",
+  "st.q.codeAuthority": "The authority that permits the project (municipality) decides the code — check with it before designing."
 }
