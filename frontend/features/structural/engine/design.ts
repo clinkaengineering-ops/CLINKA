@@ -13,7 +13,7 @@ import type {
   SlabDesign,
   SlabPanel,
 } from "./types";
-import { designFlatSlab, designHourdi, isPerimeterBeam } from "./systems";
+import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor } from "./lateral";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
@@ -65,6 +65,8 @@ export const PRESETS: Record<DesignInputs["buildingType"], Partial<DesignInputs>
   office: { floors: 6, liveLoad: 3, maxSpan: 6500, minSpan: 3000 },
   hospital: { floors: 5, liveLoad: 4, maxSpan: 7000, minSpan: 3000 },
   factory: { floors: 1, liveLoad: 5, maxSpan: 8000, minSpan: 4000, floorHeight: 6000, fcu: 30 },
+  // mosques and halls: assembly without fixed seats, 5 kN/m²; a tall prayer / meeting hall
+  assembly: { floors: 1, liveLoad: 5, maxSpan: 6000, minSpan: 3000, floorHeight: 5000, system: "auto" },
 };
 
 /**
@@ -217,6 +219,8 @@ export interface BeamOptions {
   wuSlab?: number;
   /** beams kept inside the slab depth (hourdi hidden beams): depth = t, the width grows instead */
   hidden?: (bm: Beam) => boolean;
+  /** each panel's own ultimate load, kN/m² (a floor mixing systems), instead of wuSlab + its walls */
+  panelWu?: (p: SlabPanel) => number;
   /** moments and shears from the frame analysis (else the code coefficients are used) */
   forces?: Map<string, BeamForces>;
   /** height of the walls on the beams, mm (the roof parapet) — else the storey height */
@@ -253,14 +257,32 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
   return layout.beams.map((bm: Beam) => {
     // Slab load: length-weighted over the grid intervals the beam crosses.
     let slabLoad = kLoads.get(bm.id) ?? 0;
-    for (let k = bm.from; k < bm.to; k++) {
+    // A hall grid beam: the hall's load shared between the two directions as a
+    // grillage of equal beams shares it (Rankine–Grashof: the stiffer, shorter
+    // direction takes L_other⁴ / (L_own⁴ + L_other⁴)), over half the distance to
+    // the next parallel grid beam (or the hall's edge) on each side.
+    const hall = bm.grid ? layout.halls?.rects.find((h) => { const mx = (bm.a.x + bm.b.x) / 2, my = (bm.a.y + bm.b.y) / 2; return mx > h.min.x && mx < h.max.x && my > h.min.y && my < h.max.y; }) : undefined;
+    if (hall) {
+      const own = (bm.axis === "X" ? hall.max.x - hall.min.x : hall.max.y - hall.min.y) / 1000;
+      const other = (bm.axis === "X" ? hall.max.y - hall.min.y : hall.max.x - hall.min.x) / 1000;
+      const share = other ** 4 / (own ** 4 + other ** 4);
+      const at = bm.axis === "X" ? bm.a.y : bm.a.x;
+      const lines = [bm.axis === "X" ? hall.min.y : hall.min.x, bm.axis === "X" ? hall.max.y : hall.max.x, ...layout.beams.filter((g) => g.grid && g.axis === bm.axis && g !== bm).map((g) => (g.axis === "X" ? g.a.y : g.a.x))];
+      const below = Math.max(...lines.filter((v) => v < at - 1)), above = Math.min(...lines.filter((v) => v > at + 1));
+      const trib = Number.isFinite(below) && Number.isFinite(above) ? (above - below) / 2000 : 0;
+      const k0 = bm.from;
+      const side = (bm.axis === "X" ? [panelAt.get(`${k0},${bm.line - 1}`), panelAt.get(`${k0},${bm.line}`)] : [panelAt.get(`${bm.line - 1},${k0}`), panelAt.get(`${bm.line},${k0}`)]).find(Boolean);
+      const wHall = side ? (opts.panelWu ? opts.panelWu(side) : wuSlab + DEAD_FACTOR * partitionLoad(side)) : wuSlab;
+      slabLoad += share * wHall * trib;
+    }
+    if (!hall) for (let k = bm.from; k < bm.to; k++) {
       const seg = bm.axis === "X" ? xs[k + 1] - xs[k] : ys[k + 1] - ys[k];
       const sides =
         bm.axis === "X"
           ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)]
           : [panelAt.get(`${bm.line - 1},${k}`), panelAt.get(`${bm.line},${k}`)];
       let w = 0;
-      for (const p of new Set(sides)) if (p) w += edgeLoad(p, bm.axis, wuSlab + DEAD_FACTOR * partitionLoad(p));
+      for (const p of new Set(sides)) if (p) w += edgeLoad(p, bm.axis, opts.panelWu ? opts.panelWu(p) : wuSlab + DEAD_FACTOR * partitionLoad(p));
       slabLoad += w * (seg / bm.length);
     }
     const L = bm.length / 1000;
@@ -269,7 +291,9 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     const div = bm.contStart && bm.contEnd ? 12 : bm.contStart || bm.contEnd ? 10 : 8;
     // the span/depth rule, but never shallower than offices build a dropped beam
     // (compared with nine designed projects: 25×50 to 25×70, never 25×40)
-    const h0 = Math.max(PRACTICE_MIN_BEAM_DEPTH, up(bm.length / (div + 2), 50));
+    // a hall grid beam shares the load with the crossing ones: it starts at L/18
+    // and deepens while strength or deflection asks for it
+    const h0 = Math.max(PRACTICE_MIN_BEAM_DEPTH, up(bm.length / (bm.grid ? 18 : div + 2), 50));
     const notes: string[] = [];
     let result: BeamDesign | null = null;
     // dropped beams get deeper; hidden beams keep the slab depth and get wider
@@ -277,7 +301,12 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     // a hidden beam that cannot carry its load in the slab depth (a girder with
     // beams resting on it) is dropped, as engineers do
     if (hidden) for (let bw = 400; bw <= 2000; bw += 50) sizes.push({ b: bw, h: t });
-    for (let hh = h0; hh <= 1200; hh += 50) sizes.push({ b: b0, h: hh });
+    if (bm.grid) {
+      // a hall grid beam widens as well as deepens (30, 40, 50 cm), the smaller section first
+      const g: { b: number; h: number }[] = [];
+      for (let hh = h0; hh <= 1500; hh += 50) for (const bw of [300, 400, 500]) g.push({ b: bw, h: hh });
+      sizes.push(...g.sort((p, q) => p.b * p.h - q.b * q.h));
+    } else for (let hh = h0; hh <= 1200; hh += 50) sizes.push({ b: b0, h: hh });
 
     for (const { b, h } of sizes) {
       const self = DEAD_FACTOR * (b / 1000) * (Math.max(0, h - t) / 1000) * CONCRETE_UNIT;
@@ -864,7 +893,8 @@ export function roofLayoutOf(layout: Layout): Layout {
   };
 }
 
-function designGravity(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
+export function designGravity(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
+  if (inputs.system === "auto" || inputs.system === "hidden") return designMixed(layout, inputs, floors);
   if (inputs.system === "hourdi") return designHourdi(layout, inputs, floors);
   if (inputs.system === "flat") return designFlatSlab(layout, inputs, floors);
   const warnings: string[] = [];

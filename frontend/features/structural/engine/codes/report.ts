@@ -43,11 +43,14 @@ const USE: Record<DesignInputs["buildingType"], T> = {
   office: { en: "Office building", ar: "مبنى إداري" },
   hospital: { en: "Hospital", ar: "مستشفى" },
   factory: { en: "Factory", ar: "مصنع" },
+  assembly: { en: "Mosque / assembly hall", ar: "مسجد / قاعة" },
 };
 const SYSTEM: Record<NonNullable<DesignInputs["system"]>, T> = {
   solid: { en: "Solid slabs on dropped beams", ar: "بلاطات مصمتة وكمرات ساقطة" },
   hourdi: { en: "Hollow-block ribbed slabs (hourdi) with hidden beams", ar: "هوردي (أعصاب) وكمرات مخفية" },
   flat: { en: "Flat slab", ar: "فلات سلاب" },
+  hidden: { en: "Solid slabs with hidden beams", ar: "بلاطات مصمتة بكمرات مدفونة" },
+  auto: { en: "Mixed, per panel: solid on dropped beams, hourdi, beam grids over halls", ar: "مختلط حسب كل جزء: مصمت بكمرات ساقطة، وهوردي، وكمرات متقاطعة في الصالات" },
 };
 
 function kv(o: Record<string, number | string>) {

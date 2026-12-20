@@ -38,6 +38,7 @@ import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
 import { buildLearningRecord, learningRecordProblem } from "../engine/learning";
 import { columnSizeOf, findAnomalies } from "../engine/anomalies";
+import { proposeWithSystems } from "../engine/systemChoice";
 import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine/pdfReader";
 import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
@@ -443,20 +444,26 @@ export function StructuralAssistantPage() {
     [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed],
   );
   const auto = useMemo<Layout | null>(
-    () => (loaded && stage === "result" ? finishLayout(proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts), loaded) : null),
+    () => (loaded && stage === "result" ? finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, baseOpts), loaded) : null),
     [loaded, inputs, stage, baseOpts],
   );
   const layout = useMemo<Layout | null>(() => {
     if (!loaded || !auto) return null;
     if (!isEdited(edits)) return auto;
     return finishLayout(
-      proposeLayout(loaded.walls, loaded.doors, inputs, {
-        ...baseOpts,
-        gridX: edits.gridX ?? auto.grid.x.map((g) => g.pos),
-        gridY: edits.gridY ?? auto.grid.y.map((g) => g.pos),
-        columnOverrides: edits.columns,
-        beamOverrides: edits.beams,
-      }),
+      proposeWithSystems(
+        loaded.walls,
+        loaded.doors,
+        inputs,
+        {
+          ...baseOpts,
+          gridX: edits.gridX ?? auto.grid.x.map((g) => g.pos),
+          gridY: edits.gridY ?? auto.grid.y.map((g) => g.pos),
+          columnOverrides: edits.columns,
+          beamOverrides: edits.beams,
+        },
+        auto,
+      ),
       loaded,
     );
   }, [loaded, auto, edits, inputs, baseOpts]);

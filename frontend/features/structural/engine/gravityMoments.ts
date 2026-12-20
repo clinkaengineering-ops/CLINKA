@@ -158,7 +158,7 @@ export const slenderness = (height: number, side: number, flexible = false) => (
 /** Additional moment of a long braced column, kN·m. */
 export const additionalMoment = (pu: number, height: number, side: number, flexible = false) => slenderMoment(pu, slenderness(height, side, flexible), side);
 /** Floors framed by flexible beams: the columns' effective height is the full height. */
-export const flexibleFraming = (inputs: DesignInputs) => inputs.system === "flat" || inputs.system === "hourdi";
+export const flexibleFraming = (inputs: DesignInputs) => inputs.system === "flat" || inputs.system === "hourdi" || inputs.system === "hidden" || inputs.system === "auto";
 
 /**
  * Steel (mm², total, bars on all four faces) for a column of sides dx (along X)

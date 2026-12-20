@@ -69,12 +69,13 @@ export const ECP201 = {
     // Table 8-3 (b): type 2, the Mediterranean coast
     2: { A: [1.0, 0.15, 0.4, 2.0], B: [1.2, 0.15, 0.5, 2.0], C: [1.15, 0.2, 0.6, 2.0], D: [1.35, 0.2, 0.8, 2.0] },
   } as Record<1 | 2, Record<SoilClass, [number, number, number, number]>>,
-  importance: { hospital: 1.4, office: 1.0, residential: 1.0, villa: 1.0, factory: 1.0 } as Record<DesignInputs["buildingType"], number>,
+  // assembly (mosques, halls, schools): 1.2 — DRAFT, to check on the printed ECP 201 table
+  importance: { hospital: 1.4, office: 1.0, residential: 1.0, villa: 1.0, factory: 1.0, assembly: 1.2 } as Record<DesignInputs["buildingType"], number>,
   R: 5,
   Ct: { frame: 0.075, walls: 0.05 },
   sdMinFactor: 0.2,
   /** share of the live load in the seismic weight, ECP 201-2012 Table 8-7: 0.25 housing, 0.5 public buildings (hospitals, offices, shops), 1.0 storage */
-  liveMass: { residential: 0.25, villa: 0.25, office: 0.5, hospital: 0.5, factory: 0.5 } as Record<DesignInputs["buildingType"], number>,
+  liveMass: { residential: 0.25, villa: 0.25, office: 0.5, hospital: 0.5, factory: 0.5, assembly: 0.5 } as Record<DesignInputs["buildingType"], number>,
   drift: { limit: 0.005, nu: 0.5 },
   wind: { rho: 1.25, Ce: 1.3 },
 } as const;

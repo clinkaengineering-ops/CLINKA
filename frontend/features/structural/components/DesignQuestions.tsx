@@ -15,15 +15,15 @@ const PRESETS_ONLY_LOADS = (ty: DesignInputs["buildingType"]): Partial<DesignInp
   return Object.fromEntries(Object.entries({ liveLoad, maxSpan, minSpan, floors, floorHeight }).filter(([, v]) => v !== undefined));
 };
 
-const TYPES: DesignInputs["buildingType"][] = ["villa", "residential", "office", "hospital", "factory"];
-const SYSTEMS: SlabSystem[] = ["solid", "hourdi", "flat"];
+const TYPES: DesignInputs["buildingType"][] = ["villa", "residential", "office", "hospital", "factory", "assembly"];
+const SYSTEMS: SlabSystem[] = ["auto", "solid", "hourdi", "hidden", "flat"];
 type Soil = NonNullable<DesignInputs["soilSource"]>;
 /** typical allowable pressures when there is no soil report (kN/m²) */
 const SOIL_DEFAULT: Record<Exclude<Soil, "report">, number> = { sand: 200, clay: 100, fill: 50, rock: 400 };
 
 /** The system an engineer would usually pick for each building type. */
 export const suggestedSystem = (type: DesignInputs["buildingType"]): SlabSystem =>
-  type === "villa" ? "solid" : type === "residential" ? "hourdi" : type === "office" || type === "hospital" ? "flat" : "solid";
+  type === "villa" ? "solid" : type === "residential" ? "hourdi" : type === "office" || type === "hospital" ? "flat" : type === "assembly" ? "auto" : "solid";
 
 /** Small drawings of each system: section through the slab. */
 function SystemSketch({ system }: { system: SlabSystem }) {
@@ -52,6 +52,31 @@ function SystemSketch({ system }: { system: SlabSystem }) {
           <rect x="146" y="19" width="10" height="14" fill="currentColor" opacity=".45" />
           <rect x="6" y="33" width="8" height="25" fill="currentColor" stroke={stroke} />
           <rect x="146" y="33" width="8" height="25" fill="currentColor" stroke={stroke} />
+        </>
+      )}
+      {system === "hidden" && (
+        <>
+          <rect x="4" y="14" width="152" height="16" fill="currentColor" opacity=".25" stroke={stroke} />
+          <rect x="66" y="14" width="28" height="16" fill="currentColor" opacity=".5" stroke={stroke} />
+          <rect x="74" y="30" width="12" height="28" fill="currentColor" stroke={stroke} />
+          <rect x="6" y="30" width="10" height="28" fill="currentColor" stroke={stroke} />
+          <rect x="144" y="30" width="10" height="28" fill="currentColor" stroke={stroke} />
+        </>
+      )}
+      {system === "auto" && (
+        <>
+          <rect x="4" y="14" width="50" height="8" fill="currentColor" opacity=".25" stroke={stroke} />
+          <rect x="44" y="22" width="10" height="14" fill="currentColor" opacity=".45" stroke={stroke} />
+          <rect x="54" y="14" width="50" height="14" fill="none" stroke={stroke} />
+          {[0, 1, 2].map((i) => (
+            <rect key={i} x={58 + i * 15} y="17" width="11" height="11" fill="none" stroke={stroke} opacity=".6" />
+          ))}
+          <rect x="104" y="14" width="52" height="8" fill="currentColor" opacity=".25" stroke={stroke} />
+          {[110, 126, 142].map((x) => (
+            <rect key={x} x={x} y="22" width="6" height="12" fill="currentColor" opacity=".55" stroke={stroke} />
+          ))}
+          <rect x="6" y="22" width="8" height="36" fill="currentColor" stroke={stroke} />
+          <rect x="146" y="34" width="8" height="24" fill="currentColor" stroke={stroke} />
         </>
       )}
       {system === "flat" && (
@@ -244,7 +269,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
       </Question>
 
       <Question n={3} title={t("st.q.system")} hint={t("st.q.systemHint")}>
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
           {SYSTEMS.map((sy) => (
             <Choice key={sy} on={system === sy} onClick={() => set("system", sy)} className="p-4">
               <SystemSketch system={sy} />

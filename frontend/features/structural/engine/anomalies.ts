@@ -33,6 +33,9 @@ export const ANOMALY = {
   maxSlabSpan: 8,
   /** beam span beyond which the floor is a hall, m */
   maxBeamSpan: 10,
+  /** a hall grid beam (the platform's long-span system): longest span, m, and depth, mm */
+  maxGridSpan: 20,
+  maxGridDepth: 1400,
   /** floor area per column above this: columns missing, m² */
   maxAreaPerColumn: 45,
   /** one column's floor area, m² per floor */
@@ -53,7 +56,7 @@ export function findAnomalies(layout: Layout, design: DesignResult, inputs: Desi
   const floors = Math.max(3, inputs.floors);
   // spans: the slab panels' short sides and the beams' lengths
   const longSlabs = layout.slabs.filter((p) => Math.min(p.max.x - p.min.x, p.max.y - p.min.y) / 1000 > ANOMALY.maxSlabSpan);
-  const longBeams = layout.beams.filter((b) => b.length / 1000 > ANOMALY.maxBeamSpan);
+  const longBeams = layout.beams.filter((b) => b.length / 1000 > (b.grid ? ANOMALY.maxGridSpan : ANOMALY.maxBeamSpan));
   if (longSlabs.length || longBeams.length) {
     const span = Math.max(0, ...longSlabs.map((p) => Math.min(p.max.x - p.min.x, p.max.y - p.min.y) / 1000), ...longBeams.map((b) => b.length / 1000));
     out.push({ kind: "long-span", ids: [...longSlabs.map((p) => p.id), ...longBeams.map((b) => b.id)].slice(0, 12), value: Math.round(span * 10) / 10 });
@@ -78,7 +81,8 @@ export function findAnomalies(layout: Layout, design: DesignResult, inputs: Desi
     const worst = huge.reduce((a, c) => (c.b * c.t > a.b * a.t ? c : a));
     out.push({ kind: "column-huge", ids: huge.map((c) => c.id).slice(0, 12), value: Math.round(worst.b / 10) * 1000 + Math.round(worst.t / 10) });
   }
-  const bigBeams = design.beams.filter((b) => (!b.hidden && b.h > ANOMALY.maxBeamDepth) || (!b.hidden && b.b > ANOMALY.maxBeamWidth));
+  const gridIds = new Set(layout.beams.filter((b) => b.grid).map((b) => b.id));
+  const bigBeams = design.beams.filter((b) => !b.hidden && (b.h > (gridIds.has(b.id) ? ANOMALY.maxGridDepth : ANOMALY.maxBeamDepth) || b.b > ANOMALY.maxBeamWidth));
   if (bigBeams.length) out.push({ kind: "beam-huge", ids: bigBeams.map((b) => b.id).slice(0, 12), value: Math.max(...bigBeams.map((b) => b.h / 10)) });
   return out;
 }

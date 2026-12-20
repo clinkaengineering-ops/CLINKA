@@ -80,7 +80,8 @@ export function systemFactors(sdc: Sdc, walls: boolean, saudi = false) {
 }
 
 /** Ie by risk category, SBC 301-CR-18 Table 1-3: II 1.00, III 1.25, IV (hospitals) 1.50. */
-export const importanceOf = (type: string) => (type === "hospital" ? 1.5 : 1.0);
+// Risk Category III (assembly of many people: mosques, halls) Ie = 1.25; IV (hospitals) 1.5
+export const importanceOf = (type: string) => (type === "hospital" ? 1.5 : type === "assembly" ? 1.25 : 1.0);
 export const periodOf = (H: number, walls: boolean) => (walls ? 0.0488 * Math.pow(H, 0.75) : 0.0466 * Math.pow(H, 0.9));
 
 export function responseCoefficient(sds: number, sd1: number, s1: number, T: number, R: number, Ie: number) {
@@ -93,7 +94,7 @@ export function responseCoefficient(sds: number, sd1: number, s1: number, T: num
 /** exponent of the vertical distribution */
 export const distributionK = (T: number) => (T <= 0.5 ? 1 : T >= 2.5 ? 2 : 1 + (T - 0.5) / 2);
 /** allowable storey drift / hsx, SBC 301-CR-18 Table 12-8 "all other structures": II 0.020, IV (hospitals) 0.010 */
-export const driftLimit = (type: string) => (type === "hospital" ? 0.01 : 0.02);
+export const driftLimit = (type: string) => (type === "hospital" ? 0.01 : type === "assembly" ? 0.015 : 0.02);
 
 /** wind pressure on the walls, windward + leeward, kN/m², at height z (m), basic speed V (m/s, 3-s gust) */
 export function windPressure(z: number, V: number) {

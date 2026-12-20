@@ -43,7 +43,8 @@ export const SPECTRUM: Record<GroundType, [number, number, number, number]> = {
 };
 const BETA = 0.2;
 
-export const importanceOf = (type: string) => (type === "hospital" ? 1.4 : type === "school" ? 1.2 : 1.0);
+// importance class III (schools, assembly halls, mosques): γI = 1.2, ν = 0.4
+export const importanceOf = (type: string) => (type === "hospital" ? 1.4 : type === "school" || type === "assembly" ? 1.2 : 1.0);
 export const periodOf = (H: number, walls: boolean) => (walls ? 0.05 : 0.075) * Math.pow(H, 0.75);
 
 /** ductility class and behaviour factor */
@@ -62,7 +63,7 @@ export function designSpectrum(T: number, ag: number, ground: GroundType, q: num
 }
 
 export const LIVE_MASS = 0.3;
-export const driftNu = (type: string) => (type === "hospital" || type === "school" ? 0.4 : 0.5);
+export const driftNu = (type: string) => (type === "hospital" || type === "school" || type === "assembly" ? 0.4 : 0.5);
 export const DRIFT_LIMIT = 0.005;
 
 /** peak velocity pressure qp(z), kN/m², terrain category II, basic wind speed vb (m/s, 10-min mean at 10 m) */

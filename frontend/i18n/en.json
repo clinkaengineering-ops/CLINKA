@@ -2333,5 +2333,12 @@
   "st.anom.column-huge": "A {v} cm column (at {ids}) — far bigger than this building needs. Columns are probably missing around it.",
   "st.anom.beam-huge": "A beam {v} cm deep (at {ids}) — the span is too long, add a column at mid-span.",
   "st.anom.ack": "I have reviewed these notes, the plan was read correctly and this design is intended",
-  "st.anom.blocked": "Sheet download is held until you review the notes above."
+  "st.anom.blocked": "Sheet download is held until you review the notes above.",
+  "st.sys.auto": "Automatic — the best for each part",
+  "st.sys.auto.hint": "The platform picks per slab: solid on dropped beams for small rooms (up to 4.5 m), hourdi with hidden beams for medium spans (up to 7.5 m), and a beam grid with no column inside for large halls (mosques, halls up to 20 m).",
+  "st.sys.hidden": "Solid slab with hidden beams",
+  "st.sys.hidden.hint": "A flat soffit with no dropped beams and no blocks: a 20–30 cm solid slab with wide beams inside it. Heavier than hourdi, simpler to build.",
+  "st.warn.hall-grid": "Found {id} large hall(s) (span over 7.5 m): divided by a beam grid both ways about every 3.5 m, with no column inside.",
+  "st.warn.hall-grid-beams": "Hall grid beams: {id}. The load is shared between the two directions by stiffness (Rankine–Grashof), each beam designed alone on the safe side, and the 3-D model checks them together.",
+  "st.type.assembly": "Mosque / hall"
 }

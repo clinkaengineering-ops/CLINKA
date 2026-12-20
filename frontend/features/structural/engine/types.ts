@@ -58,7 +58,7 @@ export interface Wall {
 }
 
 export interface DesignInputs {
-  buildingType: "villa" | "residential" | "office" | "hospital" | "factory";
+  buildingType: "villa" | "residential" | "office" | "hospital" | "factory" | "assembly";
   floors: number;
   floorHeight: number; // mm
   fcu: number; // MPa
@@ -126,7 +126,15 @@ export interface DesignInputs {
   soilBearingFromReport?: boolean;
 }
 
-export type SlabSystem = "solid" | "hourdi" | "flat";
+/**
+ * The floor system the engineer picks: one for the whole floor, or "auto" —
+ * the platform picks per panel (solid for small spans, hourdi for medium,
+ * beam grids for halls). "hidden": a solid slab as deep as a hourdi with its
+ * beams hidden in it.
+ */
+export type SlabSystem = "solid" | "hourdi" | "flat" | "hidden" | "auto";
+/** The system of one slab panel (what "auto" chooses between). */
+export type PanelSystem = "solid" | "hourdi" | "hidden";
 
 export interface GridLine {
   id: string; // "A", "B", … for X lines and "1", "2", … for Y lines
@@ -163,6 +171,8 @@ export interface Beam {
   wallThickness: number;
   contStart: boolean;
   contEnd: boolean;
+  /** a beam of the grid dividing a hall (no column under its crossings) */
+  grid?: boolean;
 }
 
 export interface SlabPanel {
@@ -181,6 +191,10 @@ export interface SlabPanel {
   wet?: boolean;
   /** weight of the brick walls standing inside the panel (not on its beams), kN */
   wallLoad?: number;
+  /** its own system when the floor mixes systems */
+  system?: PanelSystem;
+  /** a bay of a beam grid dividing a hall */
+  inGrid?: boolean;
 }
 
 export interface Layout {
@@ -197,6 +211,8 @@ export interface Layout {
   stairs?: Stair[];
   /** cantilever slabs (balconies) beyond the outer beams */
   cantilevers?: Cantilever[];
+  /** halls divided by a beam grid ("auto" system): their rectangles and the grid's column / beam settings */
+  halls?: { rects: { min: Pt; max: Pt }[]; columns: Record<string, boolean>; beams: Record<string, boolean> };
 }
 
 export interface BarSet {
@@ -299,7 +315,9 @@ export interface ColumnDesign {
 }
 
 export interface DesignResult {
-  slabThickness: number; // uniform thickness used for the floor
+  slabThickness: number; // uniform thickness used for the floor (a mixed floor: its deep zone)
+  /** a mixed floor: the thin (solid, dropped-beam) zone's thickness */
+  thinSlabThickness?: number;
   slabs: SlabDesign[];
   beams: BeamDesign[];
   columns: ColumnDesign[];

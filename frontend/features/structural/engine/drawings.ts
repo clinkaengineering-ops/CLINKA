@@ -900,7 +900,14 @@ function slabSheet(
   const t10 = design.slabThickness / 10;
   const rib = design.slabs.find((s) => s.rib)?.rib;
   const sysNote =
-    sys === "hourdi" && rib
+    sys === "auto"
+      ? {
+          en: `MIXED: solid ${(design.thinSlabThickness ?? design.slabThickness) / 10} cm on dropped beams${rib ? `, hourdi ${t10} cm` : ""}${layout.halls ? ", beam grid over the hall" : ""}`,
+          ar: `مختلط: مصمت ${(design.thinSlabThickness ?? design.slabThickness) / 10} سم بكمرات ساقطة${rib ? `، وهوردي ${t10} سم بكمرات مدفونة` : ""}${layout.halls ? "، وكمرات متقاطعة في الصالة" : ""}`,
+        }
+      : sys === "hidden"
+        ? { en: `SOLID SLAB t = ${t10} cm WITH HIDDEN BEAMS`, ar: `بلاطات مصمتة سمك ${t10} سم بكمرات مدفونة` }
+        : sys === "hourdi" && rib
       ? { en: `HOLLOW-BLOCK RIBBED SLAB t = ${t10} cm (${rib.blockH / 10}+5)`, ar: `بلاطات هوردي سمك ${t10} سم (${rib.blockH / 10}+5)` }
       : sys === "flat"
         ? { en: `FLAT SLAB t = ${t10} cm`, ar: `فلات سلاب سمك ${t10} سم` }
@@ -1565,7 +1572,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     return top - 52;
   };
   y = diagram(y - 6, true);
-  if (design.system === "hourdi") {
+  if (design.system === "hourdi" || design.slabs.some((s) => s.kind === "ribbed")) {
     y = ribDetail(pen, design, x, y - 4, w);
   } else if (design.system === "flat") {
     y = punchingTable(pen, design, x, y - 4, w);
@@ -1616,7 +1623,9 @@ function slabNotes(inputs: DesignInputs, design: DesignResult): Note[] {
   const t = design.slabThickness / 10;
   const out: Note[] = [
     { en: "Check axes and dimensions against the architectural drawings before work starts.", ar: "تُراجع المحاور والأبعاد مع الرسومات المعمارية قبل البدء في التنفيذ." },
-    design.system === "flat"
+    design.system === "auto"
+      ? { en: `Mixed floor: solid slabs ${(design.thinSlabThickness ?? design.slabThickness) / 10} cm on dropped beams; hourdi / deep slabs ${t} cm with hidden beams; each panel's thickness in its diamond.`, ar: `سقف مختلط: البلاطات المصمتة ${(design.thinSlabThickness ?? design.slabThickness) / 10} سم بكمرات ساقطة، والهوردي والمصمت المدفون ${t} سم بكمرات مدفونة، وسمك كل بلاطة مكتوب في المعيّن بتاعها.` }
+      : design.system === "flat"
       ? { en: `Flat slab ${t} cm thick unless noted otherwise.`, ar: `سمك الفلات سلاب ${t} سم ما لم يُذكر خلاف ذلك.` }
       : design.system === "hourdi"
         ? { en: `Hollow-block slab ${t} cm thick unless noted otherwise.`, ar: `سمك بلاطات الهوردي ${t} سم ما لم يُذكر خلاف ذلك.` }
@@ -1910,7 +1919,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     { en: "Cure concrete with water for at least 7 days after casting.", ar: "تُعالج الخرسانة بالرش بالماء لمدة لا تقل عن 7 أيام بعد الصب." },
   ];
   // the chosen system, soil and seismic zone
-  if (design.system === "hourdi") {
+  if (design.system === "hourdi" || design.slabs.some((s) => s.kind === "ribbed")) {
     const rib = design.slabs.find((s) => s.rib)?.rib;
     notes.push(
       { en: `Hollow-block ribbed slabs ${design.slabThickness / 10} cm (${(rib?.blockH ?? 200) / 10} cm blocks 40 cm wide + 5 cm topping); ribs 10 cm @ 50 cm.`, ar: `بلاطات هوردي سمك ${design.slabThickness / 10} سم (بلوك ${(rib?.blockH ?? 200) / 10} سم بعرض 40 سم + بلاطة علوية 5 سم)، وأعصاب 10 سم كل 50 سم.` },

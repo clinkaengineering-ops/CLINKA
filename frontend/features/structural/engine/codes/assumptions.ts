@@ -35,6 +35,7 @@ export const PRACTICE_MIN_RIB_BAR = 12;
 
 /** Stiffness modifiers and restraints (values used by the engine). */
 export const CRACKED = { wall: 0.5, column: 0.7 } as const;
-export const FRAME_RESTRAINT = { solid: 0.5, hourdi: 0.25, flat: 0.2 } as const;
+// hidden beams restrain the columns like the hourdi's; a mixed floor is taken at the weaker (hidden) value
+export const FRAME_RESTRAINT = { solid: 0.5, hourdi: 0.25, flat: 0.2, hidden: 0.25, auto: 0.25 } as const;
 export const FRAME_MIN_SHARE = 0.25;
 export const DRIFT_SHAPE = 1.5;

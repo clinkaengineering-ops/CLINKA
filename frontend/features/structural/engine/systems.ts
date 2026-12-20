@@ -15,8 +15,10 @@ import {
   designBeams,
   designByFrames,
   designColumns,
+  designGravity,
   designSlab,
   flexureSteel,
+  partitionLoad,
   floorQuantities,
   slabBars,
   standardizeBeams,
@@ -462,3 +464,92 @@ export function markWetPanels(layout: Layout, rooms: { at: { x: number; y: numbe
 }
 
 const ROOM = /نوم|صالة|صاله|ريسبشن|استقبال|معيشة|موزع|طرقة|بلكونة|bed|living|hall|corridor|balcony|room/i;
+
+// ---------------------------------------------------------------- mixed floors
+
+/**
+ * A floor whose panels have their own systems (see systemChoice): the solid
+ * panels at the thin floor's thickness on dropped beams, the hourdi and the
+ * "hidden" (deep solid) panels at one deeper thickness with their beams hidden
+ * in it. Each panel loads its beams with its own weight; a beam between two
+ * deep panels is hidden, every other one dropped. A hall's grid bays are solid
+ * panels on the grid beams.
+ */
+export function designMixed(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
+  const warnings: string[] = [];
+  const sysOf = (p: SlabPanel) => p.system ?? (inputs.system === "hidden" ? "hidden" : "solid");
+  const only = (s: string) => ({ ...layout, slabs: layout.slabs.filter((p) => sysOf(p) === s) });
+  const solidPart = only("solid"), hourdiPart = only("hourdi"), hiddenPart = only("hidden");
+
+  // each part designed alone first, for its own thickness and panel designs
+  const solidD = solidPart.slabs.length ? designGravity(solidPart, { ...inputs, system: "solid" }, floors) : null;
+  const hourdiD = hourdiPart.slabs.length ? designHourdi(hourdiPart, { ...inputs, system: "hourdi" }, floors) : null;
+  const hiddenD = hiddenPart.slabs.length ? designGravity(hiddenPart, { ...inputs, system: "solid" }, floors) : null;
+  // the deep zone: the hourdi's depth, or a deep solid slab (≥ 20 cm); hidden solid
+  // panels share the hourdi's depth so the beams hidden between them are one depth
+  const tDeep = Math.max(hourdiD?.slabThickness ?? 0, hiddenD ? Math.max(200, hiddenD.slabThickness) : 0);
+  const tThin = solidD?.slabThickness ?? tDeep;
+  for (const d of [solidD, hourdiD, hiddenD]) if (d) warnings.push(...d.warnings.filter((w) => /deflection|thick-slab|rib-|slab-failed/.test(w)));
+
+  const byId = new Map<string, SlabDesign>();
+  for (const s of solidD?.slabs ?? []) byId.set(s.id, s);
+  for (const s of hourdiD?.slabs ?? []) byId.set(s.id, s);
+  for (const p of hiddenPart.slabs) {
+    const sd = designSlab(p, tDeep, p.wet ? { ...inputs, floorCover: inputs.floorCover + 1 } : inputs);
+    byId.set(p.id, { ...sd, kind: "solid", notes: [...sd.notes, "hidden-beams", ...(p.wet ? ["wet-lowered"] : [])] });
+  }
+  const slabs = layout.slabs.map((p) => byId.get(p.id)!).filter(Boolean);
+
+  // each panel's ultimate load (its own slab, finishes, walls, live)
+  const slabSelf = (p: SlabPanel, sd: SlabDesign) => {
+    if (sd.kind === "ribbed" && sd.rib) {
+      const bh = sd.rib.blockH;
+      return CONCRETE_UNIT * (TOPPING / 1000 + (RIB_W / RIB_SPACING) * (bh / 1000)) + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (bh / 1000);
+    }
+    return (sd.thickness / 1000) * CONCRETE_UNIT + (p.wet ? 1 : 0);
+  };
+  const wuOf = new Map(layout.slabs.map((p) => {
+    const sd = byId.get(p.id)!;
+    return [p.id, gravityUltimate(slabSelf(p, sd) + inputs.floorCover + partitionLoad(p), inputs.liveLoad)];
+  }));
+  const area = (p: SlabPanel) => ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000);
+  const total = layout.slabs.reduce((s, p) => s + area(p), 0);
+  const wuAvg = total > 0 ? layout.slabs.reduce((s, p) => s + (wuOf.get(p.id) ?? 0) * area(p), 0) / total : 0;
+
+  // a beam is hidden when every panel beside it is a deep one, and it is not on the outline
+  const panelAt = new Map<string, SlabPanel>();
+  for (const s of layout.slabs) for (let i = s.xi; i < s.xi2; i++) for (let j = s.yi; j < s.yi2; j++) if (layout.inside[i]?.[j]) panelAt.set(`${i},${j}`, s);
+  const deep = (p: SlabPanel | undefined) => !!p && sysOf(p) !== "solid";
+  const hidden = (bm: Beam) => {
+    if (bm.grid || isPerimeterBeam(layout, bm)) return false;
+    for (let k = bm.from; k < bm.to; k++) {
+      const sides = bm.axis === "X" ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)] : [panelAt.get(`${bm.line - 1},${k}`), panelAt.get(`${bm.line},${k}`)];
+      if (!sides.every(deep)) return false;
+    }
+    return true;
+  };
+  const framed = designByFrames(layout, tDeep || tThin, inputs, { hidden, panelWu: (p) => wuOf.get(p.id) ?? wuAvg }, wuAvg, floors);
+  const { beams, columns } = framed;
+  warnings.push(...framed.warnings);
+  standardizeColumns(columns);
+  const dropped = beams.filter((b) => !b.hidden), inside = beams.filter((b) => b.hidden);
+  standardizeBeams(dropped, 8, 1);
+  if (inside.length) standardizeBeams(inside, 8, new Set(dropped.map((b) => b.type)).size + 1);
+  if (slabs.some((s) => !s.ok) && !warnings.includes("slab-failed")) warnings.push("slab-failed");
+  if (beams.some((b) => !b.ok)) warnings.push("beam-failed");
+  const grid = layout.beams.filter((b) => b.grid).length;
+  if (grid) warnings.push(`hall-grid-beams:${grid}`);
+
+  const thick = (s: SlabDesign) => (s.kind === "ribbed" && s.rib ? TOPPING / 1000 + (RIB_W / RIB_SPACING) * (s.rib.blockH / 1000) : s.thickness / 1000);
+  return {
+    slabThickness: tDeep || tThin,
+    slabs,
+    beams,
+    columns,
+    quantities: floorQuantities(slabs, beams, columns, inputs, thick),
+    warnings: [...new Set(warnings)],
+    system: inputs.system === "hidden" ? "hidden" : "auto",
+    analysis: framed.analysis,
+    thinSlabThickness: tThin,
+  };
+}
