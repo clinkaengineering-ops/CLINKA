@@ -158,3 +158,25 @@ describe("SBC 301-CR-18 against the printed tables", () => {
     expect(systemFactors("C", true, true).R).toBe(4);
   });
 });
+
+describe("ASCE 7-22 against the printed text", () => {
+  it("11.4.3: the American profile takes SDS, SD1 from the USGS geodatabase — Ss, S1 alone are not enough", async () => {
+    const { checkDesignInputs } = await import("./basis");
+    const base = { ...TEST_INPUTS, windSpeed: 50, floorsConfirmed: true, materialsConfirmed: true, soilSource: "sand" as const };
+    const onlyMaps = checkDesignInputs({ ...base, profile: "US", ss: 1.0, s1: 0.4 });
+    expect(onlyMaps.missing.some((m) => m.key === "seismicSite")).toBe(true);
+    const direct = checkDesignInputs({ ...base, profile: "US", sds: 0.8, sd1: 0.4 });
+    expect(direct.missing.some((m) => m.key === "seismicSite")).toBe(false);
+    // the Saudi profile keeps its Fa / Fv tables
+    const sa = checkDesignInputs({ ...base, profile: "SA", ss: 0.3, s1: 0.1 });
+    expect(sa.missing.some((m) => m.key === "seismicSite")).toBe(false);
+  });
+
+  it("Table 12.2-1: special 8, intermediate 5, ordinary 3; walls 6 / 5", () => {
+    expect(systemFactors("D", false).R).toBe(8);
+    expect(systemFactors("C", false).R).toBe(5);
+    expect(systemFactors("B", false).R).toBe(3);
+    expect(systemFactors("D", true).R).toBe(6);
+    expect(systemFactors("C", true).R).toBe(5);
+  });
+});

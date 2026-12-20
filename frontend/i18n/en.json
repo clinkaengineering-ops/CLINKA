@@ -2235,7 +2235,7 @@
   "st.assume.siteClass": "Seismic site class: {v}",
   "st.warn.sbc-special-detailing": "Seismic design category D: special frame detailing is required by the code — not drawn by the platform yet; the engineer reviews it",
   "st.q.asceSeismic": "Site earthquake and wind data (ASCE 7)",
-  "st.q.asceSeismicHint": "Best: type SDS and SD1 from the official hazard tool (ASCE Hazard Tool / USGS) or the site study, so any edition works (7-16, 7-22). With SS and S1 only, the platform uses the ASCE 7-10 tables.",
+  "st.q.asceSeismicHint": "Type SDS and SD1 from the official hazard tool (ASCE Hazard Tool / USGS) for your site class. Where the soil is not known, the code takes the most critical of Site Classes C, CD and D (11.4.2.1).",
   "st.q.sdsOr": "Or type the design accelerations directly (they replace the tables):",
   "st.q.windAsce": "Basic wind speed (3-s gust, ASCE 7 strength-design map)",
   "st.q.fck": "Concrete fck (cylinder, C25/30 …)",
@@ -2316,5 +2316,6 @@
   "st.windTerrain.B": "Suburbs, villages, small towns",
   "st.windTerrain.C": "Centre of a large city (tall, close buildings)",
   "st.q.windTerrainAssumed": "If you do not choose, suburbs (B) are assumed. In open country the wind on tall buildings is much larger.",
-  "st.assume.windTerrain": "Wind exposure zone {v} (suburbs, small towns), ECP 201 Table 7-3"
+  "st.assume.windTerrain": "Wind exposure zone {v} (suburbs, small towns), ECP 201 Table 7-3",
+  "st.q.asceSds": "ASCE 7-22 (11.4.3) takes the values straight from the USGS Seismic Design Geodatabase for your site class; it has no Fa / Fv tables. Read SDS and SD1 from the ASCE Hazard Tool or the site report and type them here."
 }

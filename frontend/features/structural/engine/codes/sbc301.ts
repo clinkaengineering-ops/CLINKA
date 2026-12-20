@@ -25,7 +25,7 @@ const RULE_ROWS = {
 /** the same rules under SBC 301 (Saudi) and ASCE 7 (American) */
 function rulesOf(code: "SBC 301" | "ASCE 7") {
   const prefix = code === "SBC 301" ? "SBC301" : "ASCE7";
-  const edition = code === "SBC 301" ? "SBC 301-CR-18" : "7-10 tables (unconfirmed)";
+  const edition = code === "SBC 301" ? "SBC 301-CR-18" : "ASCE/SEI 7-22 (SDS, SD1 from the USGS geodatabase)";
   const out = {} as Record<keyof typeof RULE_ROWS, RuleInfo>;
   for (const [k, [id, en, ar, equation]] of Object.entries(RULE_ROWS) as [keyof typeof RULE_ROWS, Row][])
     out[k] = { id: `${prefix}.${id}`, title: { en, ar }, equation, ref: { code, edition, clause: null }, status: "draft" };

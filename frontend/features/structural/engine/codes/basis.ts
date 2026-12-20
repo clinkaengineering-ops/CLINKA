@@ -56,7 +56,10 @@ export function checkDesignInputs(inputs: DesignInputs): { missing: MissingItem[
   // and the basic wind speed of the site map (it varies too much across the Gulf to assume)
   const tables = inputs.ss !== undefined && inputs.ss >= 0 && inputs.s1 !== undefined && inputs.s1 >= 0;
   const direct = inputs.sds !== undefined && inputs.sds >= 0 && inputs.sd1 !== undefined && inputs.sd1 >= 0;
-  if (aci && !tables && !direct) missing.push({ key: "seismicSite" });
+  // ASCE 7-22 §11.4.3: SMS, SM1 come from the USGS Seismic Design Geodatabase (no Fa / Fv tables):
+  // the American profile takes SDS, SD1 as given; SBC 301-CR-18 keeps Ss, S1 with Tables 11-1, 11-2
+  const us = inputs.profile === "US";
+  if (aci && (us ? !direct : !tables && !direct)) missing.push({ key: "seismicSite" });
   if (aci && inputs.windSpeed === undefined) missing.push({ key: "windSpeed" });
   if (!inputs.soilSource) missing.push({ key: "soil" });
   else if (inputs.soilSource === "report" && !(inputs.soilBearing > 0 && inputs.soilBearingFromReport)) missing.push({ key: "soilBearing" });
@@ -65,7 +68,7 @@ export function checkDesignInputs(inputs: DesignInputs): { missing: MissingItem[
   if (fam === "ECP" && inputs.windSpeed === undefined) assumptions.push({ key: "windSpeed", value: "33 m/s" });
   if (fam === "ECP" && inputs.windTerrain === undefined) assumptions.push({ key: "windTerrain", value: "B" });
   if (ec && inputs.groundType === undefined) assumptions.push({ key: "groundType", value: "C" });
-  if (aci && !direct && inputs.siteClass === undefined) assumptions.push({ key: "siteClass", value: "D" });
+  if (aci && !us && !direct && inputs.siteClass === undefined) assumptions.push({ key: "siteClass", value: "D" });
   if (fam === "ECP" && inputs.soilSource && inputs.soilClass === undefined) assumptions.push({ key: "soilClass", value: inputs.soilSource === "rock" ? "A" : inputs.soilSource === "fill" ? "D" : "C" });
   if (inputs.soilSource && inputs.soilSource !== "report") assumptions.push({ key: "soilBearingTypical", value: `${(inputs.soilBearing / 100).toFixed(1)} kg/cm²` });
   assumptions.push({ key: "floorCover", value: `${inputs.floorCover} kN/m²` });

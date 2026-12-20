@@ -451,8 +451,10 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
           n={7}
           title={t(inputs.profile === "US" ? "st.q.asceSeismic" : "st.q.sbcSeismic")}
           hint={t(inputs.profile === "US" ? "st.q.asceSeismicHint" : "st.q.sbcSeismicHint")}
-          need={((inputs.ss === undefined || inputs.s1 === undefined) && (inputs.sds === undefined || inputs.sd1 === undefined)) || inputs.windSpeed === undefined}
+          need={(inputs.profile === "US" ? inputs.sds === undefined || inputs.sd1 === undefined : (inputs.ss === undefined || inputs.s1 === undefined) && (inputs.sds === undefined || inputs.sd1 === undefined)) || inputs.windSpeed === undefined}
         >
+          {inputs.profile !== "US" && (
+          <>
           <div className="grid max-w-xl gap-3 sm:grid-cols-2">
             <Num label={t("st.q.ss")} value={inputs.ss} step={0.01} min={0} max={3} onChange={(v) => set("ss", v)} suffix="g" />
             <Num label={t("st.q.s1")} value={inputs.s1} step={0.01} min={0} max={1.5} onChange={(v) => set("s1", v)} suffix="g" />
@@ -467,6 +469,9 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
           </div>
           {inputs.siteClass === undefined && inputs.sds === undefined && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{t("st.q.siteClassAssumed")}</p>}
           <p className="mt-4 text-xs text-slate-500">{t("st.q.sdsOr")}</p>
+          </>
+          )}
+          {inputs.profile === "US" && <p className="text-xs text-slate-500">{t("st.q.asceSds")}</p>}
           <div className="mt-2 grid max-w-xl gap-3 sm:grid-cols-2">
             <Num label="SDS" value={inputs.sds} step={0.01} min={0} max={3} onChange={(v) => set("sds", v)} suffix="g" />
             <Num label="SD1" value={inputs.sd1} step={0.01} min={0} max={2} onChange={(v) => set("sd1", v)} suffix="g" />
