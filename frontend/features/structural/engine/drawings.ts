@@ -1578,8 +1578,8 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     });
   } else if (L) {
     notes.push({
-      en: `Earthquake: ECP 201 zone ${L.zone} (ag = ${L.ag}g), soil class ${L.soil}, equivalent static method, R = ${L.R}; wind ${inputs.windSpeed ?? 33} m/s. Lateral loads carried by the core shear walls — see the lateral loads sheet.`,
-      ar: `الزلازل: الكود المصري ECP 201 منطقة ${ZONE_AR(L.zone)} (ag = ${L.ag}g)، تربة ${L.soil}، طريقة القوى الاستاتيكية المكافئة، R = ${L.R}؛ الرياح ${inputs.windSpeed ?? 33} م/ث. الحوائط الخرسانية تتحمل الأحمال الأفقية — راجع لوحة الأحمال الأفقية.`,
+      en: `Earthquake: ECP 201 zone ${L.zone} (ag = ${L.ag}g), soil class ${L.soil}, equivalent static method, R = ${L.R}; wind ${inputs.windSpeed ?? 33} m/s, exposure zone ${inputs.windTerrain ?? "B"}. Lateral loads carried by the core shear walls — see the lateral loads sheet.`,
+      ar: `الزلازل: الكود المصري ECP 201 منطقة ${ZONE_AR(L.zone)} (ag = ${L.ag}g)، تربة ${L.soil}، طريقة القوى الاستاتيكية المكافئة، R = ${L.R}؛ الرياح ${inputs.windSpeed ?? 33} م/ث، منطقة تعرض ${inputs.windTerrain ?? "B"}. الحوائط الخرسانية تتحمل الأحمال الأفقية — راجع لوحة الأحمال الأفقية.`,
     });
     notes.push({
       en: "Column moments from frame action and full 3-D lateral analysis are the structural engineer's responsibility.",
@@ -1594,8 +1594,8 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   });
   const assumed = checkDesignInputs(inputs).assumptions;
   if (assumed.length) {
-    const en: Record<string, string> = { windSpeed: "wind speed", soilClass: "soil class", soilBearingTypical: "soil pressure (no report)", floorCover: "finishes", wallUnitWeight: "masonry", liveLoad: "live load" };
-    const ar: Record<string, string> = { windSpeed: "سرعة الرياح", soilClass: "تصنيف التربة", soilBearingTypical: "جهد التربة (من غير تقرير)", floorCover: "التشطيبات", wallUnitWeight: "الطوب", liveLoad: "الحمل الحي" };
+    const en: Record<string, string> = { windSpeed: "wind speed", windTerrain: "wind exposure zone", soilClass: "soil class", soilBearingTypical: "soil pressure (no report)", floorCover: "finishes", wallUnitWeight: "masonry", liveLoad: "live load" };
+    const ar: Record<string, string> = { windSpeed: "سرعة الرياح", windTerrain: "منطقة التعرض للرياح", soilClass: "تصنيف التربة", soilBearingTypical: "جهد التربة (من غير تقرير)", floorCover: "التشطيبات", wallUnitWeight: "الطوب", liveLoad: "الحمل الحي" };
     notes.push({
       en: `Assumptions to confirm: ${assumed.map((a) => `${en[a.key]} ${a.value}`).join("; ")}.`,
       ar: `افتراضات لازم تتأكد: ${assumed.map((a) => `${ar[a.key]} ${a.value}`).join("؛ ")}.`,

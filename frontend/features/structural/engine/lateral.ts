@@ -17,7 +17,7 @@ import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 import { CONCRETE_UNIT, WIND_FACTOR, fyd, shearQcuCracked, shearQmax, stressBlock, concreteE, family } from "./codes/active";
 import * as SBC from "./codes/sbc301";
 import * as EC8 from "./codes/en1998";
-import { ECP201, designSpectrum, windExposure, type SeismicZone, type SoilClass } from "./codes/ecp201";
+import { ECP201, designSpectrum, windExposure, type SeismicZone, type SoilClass, type WindTerrain } from "./codes/ecp201";
 import { CRACKED, DRIFT_SHAPE, FRAME_MIN_SHARE, FRAME_RESTRAINT } from "./codes/assumptions";
 
 export { ECP201, designSpectrum };
@@ -28,6 +28,8 @@ export interface LateralOptions {
   soil: SoilClass;
   /** basic wind speed, m/s (33 for most of Egypt; 3-s gust under SBC 301 / ASCE 7) */
   windSpeed: number;
+  /** ECP 201 exposure zone (Table 7-3) */
+  windTerrain?: WindTerrain;
   /** SBC 301 / ASCE 7: mapped SS, S1 (g) and site class */
   ss?: number;
   s1?: number;
@@ -277,7 +279,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const storeys: StoreyForce[] = Array.from({ length: n }, (_, i) => {
     const z = (i + 1) * h;
     const trib = i === n - 1 ? h / 2 : h;
-    const p = aci ? SBC.windPressure(z, opts.windSpeed) : ECP201.wind.Ce * windExposure(z) * q;
+    const p = aci ? SBC.windPressure(z, opts.windSpeed) : ECP201.wind.Ce * windExposure(z, opts.windTerrain ?? "B") * q;
     // EN 1991-1-4: the reference height and the lack of correlation depend on the face the wind meets
     const px = ec ? EC8.windPressure(z, H, plan.ly, plan.lx, opts.windSpeed) : p;
     const py = ec ? EC8.windPressure(z, H, plan.lx, plan.ly, opts.windSpeed) : p;

@@ -58,14 +58,16 @@ describe("ETABS / SAP2000 export", () => {
         return { x: Number(r.XorR), y: Number(r.Y), z: Number(r.Z) };
       });
       for (const r of T.get("JOINT RESTRAINT ASSIGNMENTS")!) nodes[idx.get(r.Joint)!].fix = ["U1", "U2", "U3", "R1", "R2", "R3"].map((k) => r[k] === "Yes") as Node3["fix"];
-      const sec = new Map(T.get("FRAME SECTION PROPERTIES 01 - GENERAL")!.map((r) => [r.SectionName, { t3: Number(r.t3), t2: Number(r.t2) }]));
+      const sec = new Map(T.get("FRAME SECTION PROPERTIES 01 - GENERAL")!.map((r) => [r.SectionName, { t3: Number(r.t3), t2: Number(r.t2), i2: Number(r.I2Mod ?? 1), i3: Number(r.I3Mod ?? 1) }]));
       const secOf = new Map(T.get("FRAME SECTION ASSIGNMENTS")!.map((r) => [r.Frame, r.AnalSect]));
       const fidx = new Map<string, number>();
       const members: Member3[] = T.get("CONNECTIVITY - FRAME")!.map((r, k) => {
         fidx.set(r.Frame, k);
         const s = sec.get(secOf.get(r.Frame)!)!;
         // t3 along local 2 (= local y here), t2 along local 3 (= local z)
-        return { i: idx.get(r.JointI)!, j: idx.get(r.JointJ)!, E, G, ...rectSection(s.t2, s.t3) };
+        const g = rectSection(s.t2, s.t3);
+        // I2Mod scales I about local 2 (= our Iy), I3Mod about local 3 (= our Iz)
+        return { i: idx.get(r.JointI)!, j: idx.get(r.JointJ)!, E, G, ...g, Iy: g.Iy * s.i2, Iz: g.Iz * s.i3 };
       });
       const groups = new Map<string, number[]>();
       for (const r of T.get("JOINT CONSTRAINT ASSIGNMENTS")!) groups.set(r.Constraint, [...(groups.get(r.Constraint) ?? []), idx.get(r.Joint)!]);

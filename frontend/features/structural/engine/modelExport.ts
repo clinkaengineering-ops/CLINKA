@@ -32,11 +32,11 @@ function liveParts(model: BuildingModel) {
 }
 
 const sections = (model: BuildingModel) => {
-  const s = new Map<string, { kind: "column" | "beam"; d: number; b: number }>();
+  const s = new Map<string, { kind: "column" | "beam"; d: number; b: number; mod: number }>();
   for (const m of model.members) {
     // columns: depth along local 2 = global X (dx = m.b), width along Y (m.h); beams: depth h, width b
-    if (m.kind === "column") s.set(m.section, { kind: "column", d: m.b / 1000, b: m.h / 1000 });
-    else s.set(m.section, { kind: "beam", d: m.h / 1000, b: m.b / 1000 });
+    if (m.kind === "column") s.set(m.section, { kind: "column", d: m.b / 1000, b: m.h / 1000, mod: m.iMod });
+    else s.set(m.section, { kind: "beam", d: m.h / 1000, b: m.b / 1000, mod: m.iMod });
   }
   return s;
 };
@@ -62,7 +62,8 @@ export function toS2k(model: BuildingModel, title: string): string {
   table("MATERIAL PROPERTIES 03b - CONCRETE DATA", [`Material=${mat.name}   Fc=${f(mat.fc * 1000, 0)}   LtWtConc=No   SSType=Parametric-Simple   SSHysType=Takeda`]);
   table(
     "FRAME SECTION PROPERTIES 01 - GENERAL",
-    [...sections(model)].map(([n, s]) => `SectionName=${n}   Material=${mat.name}   Shape=Rectangular   t3=${f(s.d)}   t2=${f(s.b)}`),
+    // cracked sections (ECP 201 §8-7-1 / ACI 318 6.6.3 / EN 1998 4.3.1): the same I factors as the platform's analysis
+    [...sections(model)].map(([n, s]) => `SectionName=${n}   Material=${mat.name}   Shape=Rectangular   t3=${f(s.d)}   t2=${f(s.b)}   I2Mod=${s.mod}   I3Mod=${s.mod}`),
   );
   table(
     "JOINT COORDINATES",
@@ -130,7 +131,10 @@ export function toE2k(model: BuildingModel, title: string): string {
   out.push(`  MATERIAL  "${mat.name}"  SYMTYPE "Isotropic"  E ${f(mat.E, 0)}  U 0.2  A 9.9E-06`);
   out.push(`  MATERIAL  "${mat.name}"  FC ${f(mat.fc * 1000, 0)}`, "");
   out.push("$ FRAME SECTIONS");
-  for (const [n, s] of sections(model)) out.push(`  FRAMESECTION  "${n}"  MATERIAL "${mat.name}"  SHAPE "Concrete Rectangular"  D ${f(s.d)}  B ${f(s.b)}`);
+  for (const [n, s] of sections(model)) {
+    out.push(`  FRAMESECTION  "${n}"  MATERIAL "${mat.name}"  SHAPE "Concrete Rectangular"  D ${f(s.d)}  B ${f(s.b)}`);
+    out.push(`  FRAMESECTION  "${n}"  I2MOD ${s.mod}  I3MOD ${s.mod}`); // cracked sections, as the platform analyses them
+  }
   out.push("");
   // plan points: the same label on every storey
   const planXY = new Map<string, { x: number; y: number }>();

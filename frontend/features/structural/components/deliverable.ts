@@ -78,6 +78,7 @@ function readme(p: PackageInput, folder: string, files: string[]): string {
     "النموذج: إطار فراغي (أعمدة وكمرات كل الأدوار بقطاعاتها)، قواعد مثبتة، ديافرام صلب لكل دور، أحمال DEAD وSDL وLIVE وEQX وEQY وWX وWY،",
     "وأحمال البلاطات على الكمرات شبه منحرف ومثلث (أو في اتجاه الأعصاب للهوردي). الوزن الذاتي مكتوب كأحمال (Self weight multiplier = 0)،",
     "عشان البرنامج يحلل نفس الأحمال بالظبط، والنتائج لازم تطابق نتايج المنصة.",
+    "الجساءة بقطاعات متشرخة زي ما الكود بيطلب (الكود المصري 201 بند 8-7-1: أعمدة 0.70، كمرات 0.50، فلات سلاب 0.25)، ومكتوبة في الملفات كـ I2Mod / I3Mod.",
     m
       ? `التحقق ثلاثي الأبعاد: ${m.dof} درجة حرية، ردود الأفعال/الأحمال = ${m.equilibrium}. اتعلّى تسليح: ${[...m.upgraded.columns, ...m.upgraded.beams].join("، ") || "ولا عنصر"}.`
       : "",
@@ -98,6 +99,7 @@ function readme(p: PackageInput, folder: string, files: string[]): string {
     "3-analysis-model: ETABS .e2k (File > Import > ETABS .e2k Text File), SAP2000 .s2k (File > Import > SAP2000 .s2k Text File),",
     "   SAFE through ETABS (Export > Story as SAFE .f2k), CSV tables, and 3d-check.csv (design vs 3-D forces).",
     "Self weight is given as explicit loads (multiplier 0) so the programs analyse exactly the platform's loads.",
+    "Cracked-section stiffness as the code requires (ECP 201 8-7-1: columns 0.70, beams 0.50, flat slabs 0.25; ACI 318 6.6.3; EN 1998 4.3.1), written as I2Mod / I3Mod.",
     "The .e2k / .s2k files follow the published text formats and were not opened in ETABS / SAP2000 by us: report any import message.",
     "",
     "Files:",

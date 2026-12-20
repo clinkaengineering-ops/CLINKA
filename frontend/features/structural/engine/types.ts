@@ -89,6 +89,8 @@ export interface DesignInputs {
   soilClass?: "A" | "B" | "C" | "D";
   /** basic wind speed, m/s (ECP 201 map; 33 m/s for most of Egypt) */
   windSpeed?: number;
+  /** ECP 201 exposure zone: A open, B suburbs / small towns, C centres of large cities (assumed B when not given) */
+  windTerrain?: "A" | "B" | "C";
   /**
    * Saudi / American profiles (SBC 301 / ASCE 7): mapped spectral accelerations
    * of the site, g (from the code maps — never guessed), and the site class

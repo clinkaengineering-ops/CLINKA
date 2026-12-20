@@ -13,7 +13,7 @@ import type { CodeRef, RuleInfo } from "./types";
 export type SeismicZone = 1 | 2 | 3 | 4 | "5A" | "5B";
 export type SoilClass = "A" | "B" | "C" | "D";
 
-const REF: CodeRef = { code: "ECP 201", edition: "2012 (unconfirmed)", clause: null };
+const REF: CodeRef = { code: "ECP 201", edition: "2012", clause: null };
 const rule = (id: string, en: string, ar: string, equation: string, note?: RuleInfo["note"]): RuleInfo => ({
   id: `ECP201.${id}`,
   ref: REF,
@@ -55,24 +55,26 @@ export const ECP201_RULES = {
     "wind.exposure",
     "Exposure factor with height",
     "معامل التعرض مع الارتفاع",
-    "k(z) = 1.0 up to 10 m, then (z/10)^0.28",
-    { en: "Power-law approximation pending the code table.", ar: "تقريب بقانون أُسّي لحد مراجعة جدول الكود." },
+    "k(z) from Table 7-3 by exposure zone A (open) / B (suburbs) / C (city centres): 1.0 to 10 m, …, A 1.4 / B 1.0 / C 1.0 at 20–30 m",
   ),
 } as const;
 
 /** ECP 201 values (the only place they are written). */
 export const ECP201 = {
   ag: { 1: 0.1, 2: 0.125, 3: 0.15, 4: 0.2, "5A": 0.25, "5B": 0.3 } as Record<string, number>,
-  /** S, TB, TC, TD per soil class for the two spectrum types (to verify) */
+  /** S, TB, TC, TD per soil class for the two spectrum types (ECP 201-2012 Table 8-3; class E: 1.6/0.05/0.25/1.2 and 1.4/0.15/0.5/2.0) */
   spectrum: {
-    1: { A: [1.0, 0.1, 0.2, 2.0], B: [1.35, 0.1, 0.25, 2.0], C: [1.5, 0.1, 0.25, 2.0], D: [1.8, 0.1, 0.3, 2.0] },
+    // ECP 201-2012 Table 8-3 (a): type 1, all of Egypt
+    1: { A: [1.0, 0.05, 0.25, 1.2], B: [1.35, 0.05, 0.25, 1.2], C: [1.5, 0.1, 0.25, 1.2], D: [1.8, 0.1, 0.3, 1.2] },
+    // Table 8-3 (b): type 2, the Mediterranean coast
     2: { A: [1.0, 0.15, 0.4, 2.0], B: [1.2, 0.15, 0.5, 2.0], C: [1.15, 0.2, 0.6, 2.0], D: [1.35, 0.2, 0.8, 2.0] },
   } as Record<1 | 2, Record<SoilClass, [number, number, number, number]>>,
   importance: { hospital: 1.4, office: 1.0, residential: 1.0, villa: 1.0, factory: 1.0 } as Record<DesignInputs["buildingType"], number>,
   R: 5,
   Ct: { frame: 0.075, walls: 0.05 },
   sdMinFactor: 0.2,
-  liveMass: { residential: 0.25, villa: 0.25, office: 0.25, hospital: 0.25, factory: 0.5 } as Record<DesignInputs["buildingType"], number>,
+  /** share of the live load in the seismic weight, ECP 201-2012 Table 8-7: 0.25 housing, 0.5 public buildings (hospitals, offices, shops), 1.0 storage */
+  liveMass: { residential: 0.25, villa: 0.25, office: 0.5, hospital: 0.5, factory: 0.5 } as Record<DesignInputs["buildingType"], number>,
   drift: { limit: 0.005, nu: 0.5 },
   wind: { rho: 1.25, Ce: 1.3 },
 } as const;
@@ -89,5 +91,21 @@ export function designSpectrum(T: number, ag: number, gI: number, R: number, p: 
   return T > TB ? Math.max(sd, ECP201.sdMinFactor * ag * gI) : sd;
 }
 
-/** Wind exposure factor k(z). */
-export const windExposure = (z: number) => (z <= 10 ? 1.0 : Math.pow(z / 10, 0.28));
+/** Exposure zones of ECP 201-2012 §7-5-2: A open country, B suburbs / villages / small towns, C centres of large cities. */
+export type WindTerrain = "A" | "B" | "C";
+/** ECP 201-2012 Table 7-3: k per height band (top of band, m) for zones A, B, C. */
+const EXPOSURE: [number, number, number, number][] = [
+  [10, 1.0, 1.0, 1.0],
+  [20, 1.15, 1.0, 1.0],
+  [30, 1.4, 1.0, 1.0],
+  [50, 1.6, 1.05, 1.0],
+  [80, 1.85, 1.3, 1.0],
+  [120, 2.1, 1.5, 1.15],
+  [160, 2.3, 1.7, 1.35],
+  [240, 2.5, 1.85, 1.55],
+];
+/** Wind exposure factor k at height z (m), ECP 201-2012 Table 7-3 (the band z falls in; above 240 m the last row). */
+export const windExposure = (z: number, terrain: WindTerrain = "B") => {
+  const row = EXPOSURE.find((r) => z <= r[0]) ?? EXPOSURE[EXPOSURE.length - 1];
+  return row[terrain === "A" ? 1 : terrain === "B" ? 2 : 3];
+};

@@ -49,6 +49,8 @@ export interface ModelMember extends Member3 {
   b: number;
   h: number;
   section: string;
+  /** the cracked-section factor on its second moments (Iy, Iz already include it), written to ETABS / SAP2000 as I2Mod / I3Mod */
+  iMod: number;
 }
 
 export interface BuildingModel {
@@ -78,11 +80,21 @@ function slabDead(sd: SlabDesign | undefined, live: number, fallback: number) {
   return Math.max(lin, fallback);
 }
 
+/**
+ * Cracked-section factors on the second moments of the analysis model (A and J
+ * as gross): ECP 201-2012 §8-7-1 (3) columns 0.70, beams 0.50, flat slabs 0.25;
+ * ACI 318-19 Table 6.6.3.1.1(a) 0.70 / 0.35 / 0.25; EN 1998-1 4.3.1 (7) one half.
+ */
+const crackFactors = () =>
+  family === "ACI" ? { column: 0.7, beam: 0.35, flat: 0.25 } : family === "EC" ? { column: 0.5, beam: 0.5, flat: 0.5 } : { column: 0.7, beam: 0.5, flat: 0.25 };
+const cracked = <T extends { Iy: number; Iz: number }>(s: T, k: number): T => ({ ...s, Iy: s.Iy * k, Iz: s.Iz * k });
+
 export function buildModel(layout: Layout, design: DesignResult, inputs: DesignInputs): BuildingModel {
   return withCode(inputs.profile, () => buildModelImpl(layout, design, inputs));
 }
 
 function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInputs): BuildingModel {
+  const CRACK = crackFactors();
   const notes: string[] = [];
   const n = Math.max(1, inputs.floors);
   const bm = inputs.basement;
@@ -167,9 +179,9 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       const l = lv?.levels.find((v) => v.fromFloor <= floor && floor <= v.toFloor) ?? { b: d.b, t: d.t };
       const lo = Math.min(l.b, l.t), hi = Math.max(l.b, l.t);
       const dx = xIsLong ? hi : lo, dy = xIsLong ? lo : hi;
-      const s = rectSection(dy / 1000, dx / 1000); // vertical member: local y = X (h = dx), local z = Y (b = dy)
+      const s = cracked(rectSection(dy / 1000, dx / 1000), CRACK.column); // vertical member: local y = X (h = dx), local z = Y (b = dy)
       const i = nodeAt.get(`${si - 1}|${key(c.at.x, c.at.y)}`)!, j = nodeAt.get(`${si}|${key(c.at.x, c.at.y)}`)!;
-      members.push({ id: `${c.id}-${st.name}`, kind: "column", ref: c.id, storey: si, b: dx, h: dy, section: `C${dx}X${dy}`, i, j, E, G, ...s, wz: CONCRETE_UNIT * (dx / 1000) * (dy / 1000) });
+      members.push({ id: `${c.id}-${st.name}`, kind: "column", ref: c.id, storey: si, b: dx, h: dy, section: `C${dx}X${dy}`, iMod: CRACK.column, i, j, E, G, ...s, wz: CONCRETE_UNIT * (dx / 1000) * (dy / 1000) });
     });
   }
 
@@ -191,13 +203,14 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       const bw = d ? d.b : tributary(b);
       const bh = d ? d.h : st.slabThickness;
       if (!d && !notes.includes("flat-strips")) notes.push("flat-strips");
-      const s = rectSection(bw / 1000, bh / 1000);
+      const mod = d ? CRACK.beam : CRACK.flat;
+      const s = cracked(rectSection(bw / 1000, bh / 1000), mod);
       const seq = along(b);
       for (let q = 0; q + 1 < seq.length; q++) {
         const i = nodeAt.get(`${si}|${seq[q].k}`)!, j = nodeAt.get(`${si}|${seq[q + 1].k}`)!;
         const m = members.push({
           id: seq.length > 2 ? `${b.id}-${st.name}-${q + 1}` : `${b.id}-${st.name}`,
-          kind: "beam", ref: b.id, storey: si, b: bw, h: bh, section: `B${bw}X${bh}`, i, j, E, G, ...s,
+          kind: "beam", ref: b.id, storey: si, b: bw, h: bh, section: d ? `B${bw}X${bh}` : `S${bw}X${bh}`, iMod: mod, i, j, E, G, ...s,
           // only the web below the slab: the slab's own weight already covers the top (no double count)
           wz: CONCRETE_UNIT * (bw / 1000) * (Math.max(0, bh - st.slabThickness) / 1000),
         }) - 1;

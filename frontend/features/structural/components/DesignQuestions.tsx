@@ -498,6 +498,15 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
         <div className="mt-4 max-w-xs">
           <Num label={t("st.q.wind")} value={inputs.windSpeed} placeholder="33" step={1} min={20} max={50} onChange={(v) => set("windSpeed", v)} suffix={t("st.unit.ms")} />
         </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-slate-600 dark:text-slate-300">{t("st.q.windTerrain")}</span>
+          {(["A", "B", "C"] as const).map((k) => (
+            <Choice key={k} on={inputs.windTerrain === k} onClick={() => set("windTerrain", k)}>
+              {t(`st.windTerrain.${k}`)}
+            </Choice>
+          ))}
+        </div>
+        {inputs.windTerrain === undefined && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{t("st.q.windTerrainAssumed")}</p>}
       </Question>
       )}
 

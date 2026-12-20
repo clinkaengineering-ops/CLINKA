@@ -747,6 +747,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult
       zone: inputs.seismicZone ?? 1,
       soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
       windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given (ECP)
+      windTerrain: inputs.windTerrain ?? "B", // listed as an assumption when not given (ECP)
       ss: inputs.ss,
       s1: inputs.s1,
       sds: inputs.sds,

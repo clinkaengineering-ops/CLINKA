@@ -14,7 +14,7 @@ export interface MissingItem {
 }
 
 export interface AssumptionItem {
-  key: "windSpeed" | "soilClass" | "siteClass" | "groundType" | "soilBearingTypical" | "floorCover" | "wallUnitWeight" | "liveLoad";
+  key: "windSpeed" | "windTerrain" | "soilClass" | "siteClass" | "groundType" | "soilBearingTypical" | "floorCover" | "wallUnitWeight" | "liveLoad";
   value: string;
 }
 
@@ -63,6 +63,7 @@ export function checkDesignInputs(inputs: DesignInputs): { missing: MissingItem[
   if (!inputs.materialsConfirmed) missing.push({ key: "materials" });
 
   if (fam === "ECP" && inputs.windSpeed === undefined) assumptions.push({ key: "windSpeed", value: "33 m/s" });
+  if (fam === "ECP" && inputs.windTerrain === undefined) assumptions.push({ key: "windTerrain", value: "B" });
   if (ec && inputs.groundType === undefined) assumptions.push({ key: "groundType", value: "C" });
   if (aci && !direct && inputs.siteClass === undefined) assumptions.push({ key: "siteClass", value: "D" });
   if (fam === "ECP" && inputs.soilSource && inputs.soilClass === undefined) assumptions.push({ key: "soilClass", value: inputs.soilSource === "rock" ? "A" : inputs.soilSource === "fill" ? "D" : "C" });
