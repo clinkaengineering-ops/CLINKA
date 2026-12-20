@@ -442,6 +442,7 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
   pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
   pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });
+  notesBlock(pen, x, y - 12, W, { en: "COLUMN NOTES", ar: "ملاحظات الأعمدة" }, columnNotes(inputs));
   return { no: "S-01", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
@@ -593,13 +594,13 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       notes.push({ en: "CF = combined footing under neighbouring columns whose footings would overlap: bottom mesh both ways and a top mesh between the columns.", ar: "ق م = قاعدة مشتركة تحت أعمدة متجاورة كانت قواعدها هتتداخل: شبكة سفلية في الاتجاهين وشبكة علوية بين الأعمدة." });
   }
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
-  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + W }));
+  notesBlock(pen, x, y - 2, W, { en: "FOUNDATION NOTES", ar: "ملاحظات الأساسات" }, [...notes, ...foundationNotes()]);
   return { no: "S-02", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
 function slabSheet(
   meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[],
-  o: { no?: string; title?: { en: string; ar: string }; extraNote?: { en: string; ar: string } } = {},
+  o: { no?: string; title?: { en: string; ar: string }; extraNote?: { en: string; ar: string }; inputs?: DesignInputs } = {},
 ): DrawingSheet {
   const pen = new Pen();
   // beam reinforcement panel on the left (sheet reads right to left), plan beside the title block
@@ -609,7 +610,10 @@ function slabSheet(
   const no = o.no ?? "S-03";
   const title = o.title ?? { en: "TYPICAL FLOOR SLAB REINFORCEMENT", ar: "تسليح بلاطة الدور المتكرر" };
   frame(pen, meta, no, title, `1:${m.scale}`);
-  beamPanel(pen, design, AREA.x0, AREA.y1 - 2, panelW);
+  // under the beams: the slab notes and how the bars are laid, as on the engineers' sheets
+  const yNotes = beamPanel(pen, design, AREA.x0, AREA.y1 - 2, panelW);
+  const ySteps = o.inputs ? notesBlock(pen, AREA.x0, yNotes, panelW, { en: "SLAB NOTES", ar: "ملاحظات البلاطات" }, slabNotes(o.inputs, design)) : yNotes;
+  notesBlock(pen, AREA.x0, ySteps, panelW, { en: "HOW THE SLAB BARS ARE LAID", ar: "طريقة رص حديد تسليح البلاطات" }, slabLayingSteps(design));
   pen.line({ x: AREA.x0 + panelW + 3, y: AREA.y0 }, { x: AREA.x0 + panelW + 3, y: AREA.y1 }, "TABLE");
   drawGrid(pen, layout, m);
   drawBeams(pen, layout, design, m, true);
@@ -900,6 +904,7 @@ function roofSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
   const rr = design.roofRoom;
   const cols = rr ? Object.keys(rr.perColumn).join(", ") : "";
   return slabSheet(meta, roofLayoutOf(layout), roofDesign, walls, {
+    inputs,
     no,
     title: { en: "ROOF SLAB REINFORCEMENT", ar: "تسليح بلاطة السطح" },
     extraNote: {
@@ -1553,6 +1558,114 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     y = diagram(y - 2, false);
   }
   pen.text({ x: x + 2, y: y - 4 }, 2.4, "Beams deeper than 70 cm: 2Φ10 side bars every 30 cm.", "الكمرات التي يزيد عمقها عن 70 سم: حديد جانبي 2Φ10 كل 30 سم.", "TEXT", { align: "l", arRight: x + w - 2 });
+  return y - 8;
+}
+
+type Note = { en: string; ar: string };
+
+/**
+ * A titled list of numbered notes, wrapped to the width, as the engineers write
+ * them on every sheet. Returns the y under the last line.
+ */
+function notesBlock(pen: Pen, x: number, yTop: number, w: number, title: Note, notes: Note[], size = 2.2): number {
+  pen.text({ x: x + w / 2, y: yTop - 4 }, 3.2, title.en, title.ar, "TEXT", { bold: true });
+  let y = yTop - 9;
+  const perLine = Math.max(30, Math.floor(w / (size * 0.52)));
+  const wrap = (s: string) => {
+    const out: string[] = [];
+    let cur = "";
+    for (const word of s.split(" ")) {
+      if ((cur + " " + word).trim().length > perLine && cur) {
+        out.push(cur);
+        cur = word;
+      } else cur = (cur + " " + word).trim();
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+  notes.forEach((n, i) => {
+    const en = wrap(`${i + 1}. ${n.en}`), ar = wrap(`${i + 1}- ${n.ar}`);
+    const lines = Math.max(en.length, ar.length);
+    for (let k = 0; k < lines; k++)
+      pen.text({ x: x + 1, y: y - k * size * 1.45 }, size, en[k] ?? "", ar[k] ?? "", "TEXT", { align: "l", arRight: x + w - 1 });
+    y -= lines * size * 1.45 + 0.8;
+  });
+  return y - 2;
+}
+
+const gradeOf = (inputs: DesignInputs) => (inputs.fy >= 400 ? "40/60" : inputs.fy >= 360 ? "36/52" : "24/35");
+
+/** The notes the engineers put on the slab sheets. */
+function slabNotes(inputs: DesignInputs, design: DesignResult): Note[] {
+  const lap = lapDiameters(inputs);
+  const t = design.slabThickness / 10;
+  const out: Note[] = [
+    { en: "Check axes and dimensions against the architectural drawings before work starts.", ar: "تُراجع المحاور والأبعاد مع الرسومات المعمارية قبل البدء في التنفيذ." },
+    design.system === "flat"
+      ? { en: `Flat slab ${t} cm thick unless noted otherwise.`, ar: `سمك الفلات سلاب ${t} سم ما لم يُذكر خلاف ذلك.` }
+      : design.system === "hourdi"
+        ? { en: `Hollow-block slab ${t} cm thick unless noted otherwise.`, ar: `سمك بلاطات الهوردي ${t} سم ما لم يُذكر خلاف ذلك.` }
+        : { en: `Solid slabs ${t} cm thick unless noted otherwise.`, ar: `سمك البلاطات المصمتة ${t} سم ما لم يُذكر خلاف ذلك.` },
+    { en: "Bathrooms and kitchens (hatched): solid slab lowered 10 cm.", ar: "الحمامات والمطابخ (المهشّرة): بلاطة مصمتة هابطة 10 سم." },
+    ...materialNotes(inputs, gradeOf(inputs)),
+    { en: "Clear cover to slab bars 20 mm.", ar: "الغطاء الخرساني لحديد البلاطات 20 مم." },
+    { en: "Bottom bars run into the supporting beams at least to the beam axis.", ar: "يدخل الحديد السفلي في الكمرات الحاملة حتى محور الكمرة على الأقل." },
+    { en: "Extra top bars over the beams run the lengths shown (a quarter of the larger span each side) and end in 90° hooks.", ar: "الحديد العلوي الإضافي فوق الكمرات بالأطوال المبينة (ربع البحر الأكبر من كل جانب) وينتهي بجنش 90°." },
+    { en: `Laps not less than ${lap}Φ, staggered; no bottom lap at mid-span and no top lap over a support.`, ar: `الوصلات لا تقل عن ${lap} مرة قطر السيخ وبالتبادل؛ ولا توصل الشبكة السفلية في منتصف البحر ولا العلوية فوق الركائز.` },
+    { en: "Trimmer bars around every opening as shown, top and bottom, 50 cm past the corners.", ar: "فواتير حول جميع الفتحات كما هو مبين، سفلي وعلوي، وتمتد 50 سم بعد الأركان." },
+    { en: "Chairs under the top bars about every 1 m both ways, so the top steel keeps its level during casting.", ar: "تُعمل كراسي تحت الحديد العلوي كل حوالي 1 م في الاتجاهين بحيث يحافظ على منسوبه أثناء الصب." },
+    { en: "Formwork stays at least 14 days under slabs and 21 days under cantilevers.", ar: "لا تُفك الشدة قبل 14 يوماً للبلاطات و21 يوماً للكوابيل." },
+    { en: "Cure the concrete with water for at least 7 days.", ar: "تُعالج الخرسانة بالرش بالماء لمدة لا تقل عن 7 أيام." },
+  ];
+  return out;
+}
+
+/** "How the slab bars are laid", step by step, as on Egyptian slab sheets. */
+function slabLayingSteps(design: DesignResult): Note[] {
+  const steps: Note[] = [
+    { en: "Lay the bottom bars of the short direction first, on spacers the cover thick, starting half a spacing from the beam face.", ar: "يتم رص حديد الفرش السفلي (الاتجاه القصير) أولاً على بسكوت بسمك الغطاء، ويبدأ أول سيخ على نص مسافة من وش الكمرة." },
+    { en: "Lay the bottom bars of the long direction over them.", ar: "يتم رص حديد الغطاء السفلي (الاتجاه الطويل) فوقه." },
+    { en: "Lay the trimmer bars around the openings.", ar: "يتم رص الفواتير حول الفتحات." },
+    { en: "Fix the chairs that carry the top steel.", ar: "يتم تركيب الكراسي اللي هتشيل الحديد العلوي." },
+  ];
+  if (design.system === "flat")
+    steps.push(
+      { en: "Lay the top mesh: the short direction first, then the long direction.", ar: "يتم رص الشبكة العلوية: الفرش ثم الغطاء." },
+      { en: "Add the extra top bars of the column strips over the columns with the lengths shown.", ar: "يتم رص الحديد العلوي الإضافي لشرائح الأعمدة فوق الأعمدة بالأطوال المبينة." },
+    );
+  else steps.push({ en: "Lay the extra top bars over the beams with the lengths shown, hooks down.", ar: "يتم رص الحديد العلوي الإضافي فوق الكمرات بالأطوال المبينة والجنشات لتحت." });
+  steps.push(
+    { en: "Tie every crossing with binding wire.", ar: "يتم ربط كل التقاطعات بسلك رباط." },
+    { en: "Check the cover, the spacings and the top steel level before casting.", ar: "يتم مراجعة الغطاء والمسافات ومنسوب الحديد العلوي قبل الصب." },
+  );
+  return steps;
+}
+
+/** The notes on the axes and columns sheet. */
+function columnNotes(inputs: DesignInputs): Note[] {
+  const lap = lapDiameters(inputs);
+  return [
+    { en: "Check axes and dimensions against the architectural drawings before work starts.", ar: "تُراجع المحاور والأبعاد مع الرسومات المعمارية قبل البدء في التنفيذ." },
+    ...materialNotes(inputs, gradeOf(inputs)),
+    { en: "Clear cover to column bars 25 mm.", ar: "الغطاء الخرساني لحديد الأعمدة 25 مم." },
+    { en: `Starter bars and laps not less than ${lap}Φ, staggered.`, ar: `أشاير الأعمدة والوصلات لا تقل عن ${lap} مرة قطر السيخ، وبالتبادل.` },
+    { en: "Tie spacing not more than 15Φ of the main bars nor 20 cm; ties continue through beams and slabs.", ar: "المسافة بين الكانات لا تزيد عن 15 مرة قطر السيخ الرئيسي ولا عن 20 سم، وتستمر الكانات داخل الكمرات والبلاطات." },
+    { en: "Every main bar is held by a tie corner or a cross tie.", ar: "يُربط كل سيخ رئيسي بركن كانة أو برباط عرضي." },
+    { en: "Columns are set out from the axes with the dimensions shown.", ar: "يتم توقيع الأعمدة من المحاور بالأبعاد المبينة." },
+    { en: `Masonry not heavier than ${inputs.wallUnitWeight} kN/m³.`, ar: `يجب ألا يزيد وزن الطوب المستخدم عن ${inputs.wallUnitWeight} كن/م³.` },
+  ];
+}
+
+/** The extra notes on the foundation sheet. */
+function foundationNotes(): Note[] {
+  return [
+    { en: "Excavate to the founding level of the soil report and compact the bottom well.", ar: "يتم الحفر حتى منسوب التأسيس المحدد في تقرير التربة، ودمك القاع جيداً." },
+    { en: "Clear cover to footing bars 50 mm.", ar: "الغطاء الخرساني لحديد القواعد 50 مم." },
+    { en: "Plain concrete with at least 250 kg of cement per m³.", ar: "الخرسانة العادية بمحتوى أسمنت لا يقل عن 250 كجم/م³." },
+    { en: "Sulphate-resisting cement where the soil report asks for it.", ar: "يُستخدم أسمنت مقاوم للكبريتات إذا أوصى تقرير التربة بذلك." },
+    { en: "Footings, tie beams and column necks are insulated with two coats of bitumen up to the ground floor level.", ar: "تُعزل القواعد والميدات ورقاب الأعمدة بوجهين بيتومين حتى منسوب الدور الأرضي." },
+    { en: "Backfill in layers not over 25 cm, watered and compacted.", ar: "الردم حول الأساسات على طبقات لا تزيد عن 25 سم مع الرش بالماء والدمك." },
+  ];
 }
 
 /** Typical rib section of the hourdi slab: blocks, ribs with their bars, topping and top mesh. */
@@ -1979,7 +2092,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   // column details, six types a sheet
   const colPages = Math.ceil(levels.length / 6);
   for (let p = 0; p < colPages; p++) sheets.push(columnDetailSheet(meta, levels.slice(p * 6, p * 6 + 6), inputs, next(), p + 1, colPages));
-  sheets.push(slabSheet(meta, layout, design, walls, { no: next() }));
+  sheets.push(slabSheet(meta, layout, design, walls, { no: next(), inputs }));
   if (design.roof) sheets.push(roofSheet(meta, layout, design, walls, inputs, next()));
   for (let i = 0; i * 4 < Math.max(1, types.length); i++) {
     sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 4, i * 4 + 4)));
