@@ -572,6 +572,8 @@ export interface Model3dCheck {
 const HIDDEN_MAX_WIDTH = 2000;
 /** the longest column side the check will make, mm */
 const COLUMN_MAX_LONG = 1200;
+/** and the widest short side, mm */
+const COLUMN_MAX_SHORT = 600;
 
 export function check3d(layout: Layout, design: DesignResult, inputs: DesignInputs, helpers: Check3dHelpers): { design: DesignResult; check: Model3dCheck } | null {
   return withCode(inputs.profile, () => {
@@ -675,14 +677,19 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       // a column type the 3-D load needs more than 4 % steel for gets a longer section
       // (the short side stays: it is the wall thickness), as an engineer would size it
       const steelFor = (need: number, b: number, t: number) => Math.max(0, helpers.columnAxialSteel(need, inputs.fcu, inputs.fy, b * t));
-      const longer = new Map<string, number>();
+      const longer = new Map<string, { t: number; b: number }>();
       for (const [type, need] of colNeed) {
         const k = cur.columns.find((q) => q.type === type)!;
         let t = Math.max(k.b, k.t);
-        const b = Math.min(k.b, k.t);
-        // to 3 % (the usual practice): the bar count rounds up without passing the 4 % limit
-        while (t < COLUMN_MAX_LONG && steelFor(need, b, t) > 0.03 * b * t) t += 50;
-        if (t !== Math.max(k.b, k.t)) longer.set(type, t);
+        let b = Math.min(k.b, k.t);
+        // to 3 % (the usual practice): the bar count rounds up without passing the 4 % limit;
+        // the long side first (the short side is the wall), then wider (a heavy column of a tall building)
+        while (steelFor(need, b, t) > 0.03 * b * t) {
+          if (t < COLUMN_MAX_LONG) t += 50;
+          else if (b < COLUMN_MAX_SHORT) b += 50;
+          else break;
+        }
+        if (t !== Math.max(k.b, k.t) || b !== Math.min(k.b, k.t)) longer.set(type, { t, b });
       }
       const columns = cur.columns.map((k) => {
         const need = colNeed.get(k.type);
@@ -692,7 +699,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
         if (!upCols.includes(k.type)) upCols.push(k.type);
         // the long side is whichever of b, t was longer
         const tl = longer.get(k.type);
-        const [cb, ct] = tl === undefined ? [k.b, k.t] : k.t >= k.b ? [k.b, tl] : [tl, k.t];
+        const [cb, ct] = tl === undefined ? [k.b, k.t] : k.t >= k.b ? [tl.b, tl.t] : [tl.t, tl.b];
         if (tl !== undefined) {
           resized = true;
           if (!notes.includes("3d-resized")) notes.push("3d-resized");
