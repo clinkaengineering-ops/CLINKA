@@ -172,4 +172,27 @@ describe("space frame solver vs closed-form solutions", () => {
     expect(Math.abs(sum[0] + 30)).toBeLessThan(1e-6);
     expect(Math.abs(sum[1] - 12)).toBeLessThan(1e-6);
   });
-});
+  it("a stiff short member beside slender ones, on a diaphragm, is not taken for a mechanism (flat-slab strips)", () => {
+    // OpenSees solved this kind of model; the old pivot test, measured against the penalty terms, rejected it
+    const thin = rectSection(0.2, 0.2), wide = rectSection(3, 0.5);
+    const nodes: Node3[] = [
+      { x: 0, y: 0, z: 0, fix: FIX }, { x: 0, y: 0, z: 4 },
+      { x: 10, y: 0, z: 0, fix: FIX }, { x: 10, y: 0, z: 4 },
+      { x: 10.2, y: 0, z: 4 },
+      { x: 5, y: 0, z: 4, fix: [false, false, true, true, true, false] },
+    ];
+    const ms: Member3[] = [
+      { i: 0, j: 1, E, G, ...thin }, { i: 2, j: 3, E, G, ...thin },
+      { i: 1, j: 3, E, G, ...thin, wz: 5 }, { i: 3, j: 4, E, G, ...wide, wz: 10 },
+    ];
+    const r = analyzeSpaceFrame(nodes, ms, { nodal: new Map([[5, [10, 0, 0, 0, 0, 0]]]) }, [{ master: 5, slaves: [1, 3, 4] }]);
+    const sum = [0, 2].map((d) => r.reactions.reduce((s, v) => s + v[d], 0));
+    // a penalty diaphragm on a stiffness ratio this extreme (10⁷) keeps equilibrium to 0.1 %
+    expect(Math.abs(sum[0] + 10)).toBeLessThan(1e-3 * 10);
+    expect(Math.abs(sum[1] - (5 * 10 + 10 * 0.2))).toBeLessThan(1e-3 * 52);
+  });
+
+  it("a real mechanism is still caught", () => {
+    const PIN: Node3["fix"] = [true, true, true, false, false, false];
+    expect(() => analyzeSpaceFrame([{ x: 0, y: 0, z: 0, fix: PIN }, { x: 4, y: 0, z: 0 }], [mem(0, 1, { wz: 10 })])).toThrow(/mechanism/);
+  });});

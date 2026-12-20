@@ -25,6 +25,7 @@ import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine
 import { buildCalcReport } from "../engine/codes/report";
 import { buildDrawingSet } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
+import { ModelViewer3D } from "./ModelViewer3D";
 import { buildPackage } from "./deliverable";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
@@ -1197,6 +1198,8 @@ export function StructuralAssistantPage() {
               {t("st.report.open")}
             </Button>
           </Card>
+
+          {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
 
           {drawingSet && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} />}
 

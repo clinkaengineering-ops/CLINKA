@@ -1,0 +1,378 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, Card } from "@/components/UI";
+import { useI18n } from "@/i18n";
+import { cn } from "@/utils/cn";
+import { analyzeModel, buildModel, type BuildingModel, type Pattern } from "../engine/buildingModel";
+import type { DesignInputs, DesignResult, Layout } from "../engine/types";
+
+interface Props {
+  layout: Layout;
+  design: DesignResult;
+  inputs: DesignInputs;
+}
+
+type Show = "structure" | "deformed";
+type LoadKey = "EQX" | "EQY" | "WX" | "WY" | "GRAV";
+const LOADS: LoadKey[] = ["EQX", "EQY", "WX", "WY", "GRAV"];
+const VIEWS = { iso: [-0.75, 0.55], top: [0, Math.PI / 2], front: [0, 0], side: [-Math.PI / 2, 0] } as const;
+
+const PALETTE = {
+  light: { column: "#0f3d50", beam: "#196481", strip: "#c97a51", slab: "rgba(25,100,129,0.09)", slabKey: "rgba(25,100,129,.35)", ghost: "rgba(148,163,184,0.45)", support: "#334155", moved: "#dc2626" },
+  dark: { column: "#7dd3fc", beam: "#38bdf8", strip: "#fdba74", slab: "rgba(125,211,252,0.10)", slabKey: "rgba(125,211,252,.4)", ghost: "rgba(148,163,184,0.35)", support: "#cbd5e1", moved: "#f87171" },
+};
+
+/** a member drawn wider than this is a flat-slab strip of the equivalent frame */
+const STRIP_WIDTH = 1000;
+
+/**
+ * The building's analysis model in 3-D, as ETABS shows it: columns, beams,
+ * slabs, supports, and the deformed shape under each lateral load. Drag to
+ * rotate, wheel to zoom, Shift + drag to pan.
+ */
+export function ModelViewer3D({ layout, design, inputs }: Props) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <Card className="p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-semibold">{t("st.m3d.title")}</h3>
+          <p className="text-sm text-slate-500">{t("st.m3d.hint")}</p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => setOpen((o) => !o)}>
+          {open ? t("st.m3d.close") : t("st.m3d.open")}
+        </Button>
+      </div>
+      {open && <Viewer layout={layout} design={design} inputs={inputs} />}
+    </Card>
+  );
+}
+
+function Viewer({ layout, design, inputs }: Props) {
+  const { t } = useI18n();
+  const model = useMemo<BuildingModel | null>(() => {
+    try {
+      return buildModel(layout, design, inputs);
+    } catch {
+      return null;
+    }
+  }, [layout, design, inputs]);
+  const results = useMemo(() => {
+    if (!model) return null;
+    try {
+      return analyzeModel(model);
+    } catch {
+      return null;
+    }
+  }, [model]);
+
+  const [show, setShow] = useState<Show>("structure");
+  const [load, setLoad] = useState<LoadKey>("EQX");
+  const [upTo, setUpTo] = useState(Infinity);
+  const [cam, setCam] = useState<{ yaw: number; pitch: number; zoom: number; px: number; py: number }>({ yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], zoom: 1, px: 0, py: 0 });
+  const [hover, setHover] = useState<{ k: number; x: number; y: number } | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 800, h: 520 });
+  const projected = useRef<{ a: [number, number]; b: [number, number] }[]>([]);
+  // follow the site's light / dark theme
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    const el = document.documentElement;
+    const read = () => setDark(el.classList.contains("dark"));
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(el, { attributes: true, attributeFilter: ["class"] });
+    return () => mo.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: Math.max(380, Math.min(640, el.clientWidth * 0.62)) }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // displacements of the chosen load, scaled so the largest is 6 % of the building
+  const deformed = useMemo(() => {
+    if (!model || !results || show !== "deformed") return null;
+    const r =
+      load === "GRAV"
+        ? results.combine({ DEAD: 1, SDL: 1, LIVE: 1 })
+        : results.combine({ [load]: 1 } as Partial<Record<Pattern, number>>);
+    const disp = r.disp;
+    let max = 0, maxLat = 0;
+    model.nodes.forEach((nd, i) => {
+      if (nd.master) return;
+      max = Math.max(max, Math.hypot(disp[i][0], disp[i][1], disp[i][2]));
+      maxLat = Math.max(maxLat, Math.hypot(disp[i][0], disp[i][1]));
+    });
+    const xs = model.nodes.map((n) => n.x), ys = model.nodes.map((n) => n.y), zs = model.nodes.map((n) => n.z);
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), Math.max(...zs));
+    return { disp, scale: max > 0 ? (0.06 * span) / max : 0, max, maxLat };
+  }, [model, results, show, load]);
+
+  const storeys = model?.storeys.length ?? 0;
+  const top = Math.min(upTo, storeys - 1);
+
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c || !model) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = size.w * dpr;
+    c.height = size.h * dpr;
+    const g = c.getContext("2d")!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, size.w, size.h);
+    const C = PALETTE[dark ? "dark" : "light"];
+
+    const xs = model.nodes.map((n) => n.x), ys = model.nodes.map((n) => n.y), zs = model.nodes.map((n) => n.z);
+    const cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2, cz = Math.max(...zs) / 2;
+    const cs = Math.cos(cam.yaw), sn = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const view = (x: number, y: number, z: number) => {
+      const X = x - cx, Y = y - cy, Z = z - cz;
+      const x1 = X * cs - Y * sn, y1 = X * sn + Y * cs;
+      return { x1, up: Z * cp + y1 * sp, depth: y1 * cp - Z * sp };
+    };
+    // fit the whole building in the frame for this view (8 % margin), then zoom / pan
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    model.nodes.forEach((n) => {
+      const q = view(n.x, n.y, n.z);
+      u0 = Math.min(u0, q.x1); u1 = Math.max(u1, q.x1); v0 = Math.min(v0, q.up); v1 = Math.max(v1, q.up);
+    });
+    const s = Math.min((size.w * 0.84) / Math.max(u1 - u0, 1e-3), (size.h * 0.84) / Math.max(v1 - v0, 1e-3)) * cam.zoom;
+    const um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
+    const proj = (x: number, y: number, z: number): [number, number, number] => {
+      const q = view(x, y, z);
+      return [size.w / 2 + cam.px + s * (q.x1 - um), size.h / 2 + cam.py - s * (q.up - vm), q.depth];
+    };
+    const at = (i: number): [number, number, number] => {
+      const n = model.nodes[i];
+      if (!deformed) return proj(n.x, n.y, n.z);
+      const d = deformed.disp[i];
+      return proj(n.x + d[0] * deformed.scale, n.y + d[1] * deformed.scale, n.z + d[2] * deformed.scale);
+    };
+    const visible = (storey: number) => storey <= top;
+
+    // slabs (structure view): translucent panels, far ones first
+    if (!deformed) {
+      const quads = model.panels
+        .filter((p) => visible(p.storey))
+        .map((p) => {
+          const z = model.storeys[p.storey].z;
+          const pts = [
+            [p.panel.min.x, p.panel.min.y],
+            [p.panel.max.x, p.panel.min.y],
+            [p.panel.max.x, p.panel.max.y],
+            [p.panel.min.x, p.panel.max.y],
+          ].map(([x, y]) => proj(x / 1000, y / 1000, z));
+          return { pts, depth: pts.reduce((a, q) => a + q[2], 0) / 4 };
+        })
+        .sort((a, b) => b.depth - a.depth);
+      for (const q of quads) {
+        g.beginPath();
+        q.pts.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y)));
+        g.closePath();
+        g.fillStyle = C.slab;
+        g.fill();
+      }
+    }
+
+    // undeformed ghost under the deformed shape
+    if (deformed) {
+      g.strokeStyle = C.ghost;
+      g.lineWidth = 1;
+      for (const m of model.members) {
+        if (!visible(m.storey)) continue;
+        const a = proj(model.nodes[m.i].x, model.nodes[m.i].y, model.nodes[m.i].z), b = proj(model.nodes[m.j].x, model.nodes[m.j].y, model.nodes[m.j].z);
+        g.beginPath();
+        g.moveTo(a[0], a[1]);
+        g.lineTo(b[0], b[1]);
+        g.stroke();
+      }
+    }
+
+    // members, far ones first
+    const order = model.members.map((m, k) => ({ k, m, a: at(m.i), b: at(m.j) })).filter((e) => visible(e.m.storey));
+    order.sort((p, q) => q.a[2] + q.b[2] - (p.a[2] + p.b[2]));
+    projected.current = model.members.map(() => ({ a: [NaN, NaN], b: [NaN, NaN] }));
+    for (const { k, m, a, b } of order) {
+      projected.current[k] = { a: [a[0], a[1]], b: [b[0], b[1]] };
+      const strip = m.kind === "beam" && m.b >= STRIP_WIDTH;
+      g.strokeStyle = hover?.k === k ? "#f59e0b" : deformed ? C.moved : m.kind === "column" ? C.column : strip ? C.strip : C.beam;
+      g.lineWidth = hover?.k === k ? 4 : m.kind === "column" ? 3 : strip ? 3.5 : 2;
+      g.setLineDash(strip && !deformed ? [6, 4] : []);
+      g.beginPath();
+      g.moveTo(a[0], a[1]);
+      g.lineTo(b[0], b[1]);
+      g.stroke();
+    }
+    g.setLineDash([]);
+
+    // fixed supports
+    g.fillStyle = C.support;
+    model.nodes.forEach((n, i) => {
+      if (n.storey !== -1) return;
+      const [x, y] = proj(n.x, n.y, n.z);
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x - 5, y + 8);
+      g.lineTo(x + 5, y + 8);
+      g.closePath();
+      g.fill();
+      void i;
+    });
+
+    // axes triad
+    const o = [36, size.h - 30];
+    const ax = (dx: number, dy: number, dz: number, label: string, color: string) => {
+      const x1 = dx * cs - dy * sn, y1 = dx * sn + dy * cs;
+      const up = dz * cp + y1 * sp;
+      const ex = o[0] + 22 * x1, ey = o[1] - 22 * up;
+      g.strokeStyle = color;
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(o[0], o[1]);
+      g.lineTo(ex, ey);
+      g.stroke();
+      g.fillStyle = color;
+      g.font = "11px sans-serif";
+      g.fillText(label, ex + 2, ey - 2);
+    };
+    ax(1, 0, 0, "X", "#dc2626");
+    ax(0, 1, 0, "Y", "#16a34a");
+    ax(0, 0, 1, "Z", "#2563eb");
+  }, [model, size, cam, deformed, top, hover, dark]);
+
+  // mouse: drag rotates, Shift + drag pans, wheel zooms; hover finds the nearest member
+  const drag = useRef<{ x: number; y: number; pan: boolean } | null>(null);
+  const onDown = (e: React.PointerEvent) => {
+    drag.current = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 1 };
+    (e.target as Element).setPointerCapture(e.pointerId);
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (d) {
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      d.x = e.clientX;
+      d.y = e.clientY;
+      setCam((c) =>
+        d.pan
+          ? { ...c, px: c.px + dx, py: c.py + dy }
+          : { ...c, yaw: c.yaw + dx * 0.01, pitch: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, c.pitch + dy * 0.01)) },
+      );
+      return;
+    }
+    const r = canvas.current!.getBoundingClientRect();
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    let best = -1, bd = 7;
+    projected.current.forEach(({ a, b }, k) => {
+      if (Number.isNaN(a[0])) return;
+      const vx = b[0] - a[0], vy = b[1] - a[1];
+      const L2 = vx * vx + vy * vy || 1;
+      const u = Math.max(0, Math.min(1, ((px - a[0]) * vx + (py - a[1]) * vy) / L2));
+      const dd = Math.hypot(a[0] + u * vx - px, a[1] + u * vy - py);
+      if (dd < bd) {
+        bd = dd;
+        best = k;
+      }
+    });
+    setHover(best >= 0 ? { k: best, x: px, y: py } : null);
+  };
+  const onUp = () => (drag.current = null);
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setCam((cm) => ({ ...cm, zoom: Math.max(0.3, Math.min(8, cm.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12))) }));
+    };
+    c.addEventListener("wheel", wheel, { passive: false });
+    return () => c.removeEventListener("wheel", wheel);
+  }, [model]);
+
+  if (!model) return <p className="mt-3 text-sm text-amber-600">{t("st.m3d.none")}</p>;
+  const hm = hover ? model.members[hover.k] : null;
+  const P = PALETTE[dark ? "dark" : "light"];
+  const cols = new Set(model.members.filter((m) => m.kind === "column").map((m) => m.ref)).size;
+  const setView = (v: keyof typeof VIEWS) => setCam({ yaw: VIEWS[v][0], pitch: VIEWS[v][1], zoom: 1, px: 0, py: 0 });
+  const H = model.storeys[model.storeys.length - 1]?.z ?? 0;
+
+  return (
+    <div className="mt-4 space-y-3 select-none">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        {(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((v) => (
+          <button key={v} onClick={() => setView(v)} className="rounded-md border border-slate-300 px-2.5 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+            {t(`st.m3d.view.${v}`)}
+          </button>
+        ))}
+        <span className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />
+        {(["structure", "deformed"] as Show[]).map((v) => (
+          <button
+            key={v}
+            onClick={() => setShow(v)}
+            className={cn("rounded-md border px-2.5 py-1", show === v ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800")}
+          >
+            {t(`st.m3d.show.${v}`)}
+          </button>
+        ))}
+        {show === "deformed" && (
+          <select value={load} onChange={(e) => setLoad(e.target.value as LoadKey)} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
+            {LOADS.map((l) => (
+              <option key={l} value={l}>
+                {t(`st.m3d.load.${l}`)}
+              </option>
+            ))}
+          </select>
+        )}
+        <label className="flex items-center gap-2">
+          {t("st.m3d.upTo")}
+          <input type="range" min={0} max={storeys - 1} value={top} onChange={(e) => setUpTo(Number(e.target.value))} />
+          <span className="w-14 text-xs text-slate-500">{model.storeys[top]?.name}</span>
+        </label>
+      </div>
+
+      <div ref={box} className="relative overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
+        <canvas
+          ref={canvas}
+          style={{ width: size.w, height: size.h, touchAction: "none", cursor: drag.current ? "grabbing" : "grab" }}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerLeave={() => setHover(null)}
+        />
+        {hm && hover && (
+          <div className="pointer-events-none absolute rounded-md bg-slate-900/90 px-2 py-1 text-xs text-white" style={{ left: hover.x + 12, top: hover.y + 12 }} dir="ltr">
+            {hm.id} · {hm.kind === "column" ? `${hm.b}×${hm.h}` : `${hm.b}×${hm.h}`} mm
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+        <span>
+          {t("st.m3d.stats", { n: model.nodes.length, m: model.members.length, c: cols, f: model.storeys.length, h: H.toFixed(1) })}
+          {deformed && " · " + t("st.m3d.maxDisp", { d: (deformed.max * 1000).toFixed(1), l: (deformed.maxLat * 1000).toFixed(1) })}
+        </span>
+        <span className="flex flex-wrap gap-3">
+          <Swatch color={P.column} label={t("st.m3d.legend.columns")} />
+          <Swatch color={P.beam} label={t("st.m3d.legend.beams")} />
+          {model.notes.includes("flat-strips") && <Swatch color={P.strip} label={t("st.m3d.legend.strips")} dashed />}
+          {deformed ? <Swatch color={P.moved} label={t("st.m3d.legend.deformed")} /> : <Swatch color={P.slabKey} label={t("st.m3d.legend.slabs")} />}
+        </span>
+      </div>
+      <p className="text-xs text-slate-500">{t("st.m3d.mouse")}</p>
+    </div>
+  );
+}
+
+function Swatch({ color, label, dashed }: { color: string; label: string; dashed?: boolean }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="inline-block h-0.5 w-5" style={{ background: dashed ? `repeating-linear-gradient(90deg, ${color} 0 5px, transparent 5px 8px)` : color, height: 3 }} />
+      {label}
+    </span>
+  );
+}

@@ -213,9 +213,15 @@ class Skyline {
     if (i > j) [i, j] = [j, i];
     return i < this.first[j] ? 0 : this.a[this.ptr[j] + (i - this.first[j])];
   }
-  factor() {
+  /**
+   * @param scale the stiffness scale of the structure itself (its largest
+   * diagonal term before any penalty terms): a pivot below 1e-10 of it is a
+   * mechanism. Measured against the penalised matrix instead, the diaphragm's
+   * stiff terms would make a sound but flexible joint look like a mechanism.
+   */
+  factor(scale?: number) {
     const { n, first, ptr, a } = this;
-    const scale = Math.max(...Array.from({ length: n }, (_, j) => Math.abs(a[ptr[j] + (j - first[j])])));
+    const tol = 1e-10 * (scale ?? Array.from({ length: n }, (_, j) => Math.abs(a[ptr[j] + (j - first[j])])).reduce((m, v) => Math.max(m, v), 0));
     for (let j = 0; j < n; j++) {
       const fj = first[j], pj = ptr[j];
       // off-diagonal terms of column j: g_ij = K_ij − Σ L_ki g_kj
@@ -234,7 +240,7 @@ class Skyline {
         d -= l * g;
         a[pj + (i - fj)] = l;
       }
-      if (!(Math.abs(d) > 1e-12 * scale)) throw new Frame3Error("unstable structure (mechanism) at degree of freedom " + j);
+      if (!(d > tol)) throw new Frame3Error("unstable structure (mechanism) at degree of freedom " + j);
       a[pj + (j - fj)] = d;
     }
   }
@@ -316,9 +322,10 @@ export class SpaceFrame {
       }
       return { L, R, k };
     });
+    // the structure's own stiffness scale, before the diaphragm's penalty terms
+    let big = 0;
+    for (let j = 0; j < eq; j++) big = Math.max(big, Math.abs(this.sky.get(j, j)));
     if (diaphragms.length) {
-      let big = 0;
-      for (let j = 0; j < eq; j++) big = Math.max(big, Math.abs(this.sky.get(j, j)));
       const alpha = 1e5 * big;
       for (const d of diaphragms) {
         const m = nodes[d.master];
@@ -337,7 +344,7 @@ export class SpaceFrame {
         }
       }
     }
-    this.sky.factor();
+    this.sky.factor(big);
   }
 
   /** a member's gravity strips (global −Z) as fixed-end forces in local axes */
