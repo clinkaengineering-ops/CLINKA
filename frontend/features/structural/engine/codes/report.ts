@@ -3,6 +3,7 @@
 // records and the rules they come from with their verification status.
 // Nothing is written into the report that the engine did not compute.
 import type { DesignInputs, DesignResult } from "../types";
+import { withCode } from "./active";
 import { ALL_ASSUMPTIONS, PROFILES, ruleById, verificationSummary } from "./index";
 import type { CalcRecord, RuleInfo, RuleStatus } from "./types";
 
@@ -71,7 +72,11 @@ function recordRow(rec: CalcRecord, lang: Lang, n: number) {
   </tr>`;
 }
 
-export function buildCalcReport(design: DesignResult, inputs: DesignInputs, meta: ReportMeta, notes: ReportNotes, lang: Lang): string {
+export function buildCalcReport(design: DesignResult, inputs: DesignInputs, meta: ReportMeta, notes: ReportNotes, lang: Lang) : string {
+  return withCode(inputs.profile, () => buildCalcReportImpl(design, inputs, meta, notes, lang));
+}
+
+function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: ReportMeta, notes: ReportNotes, lang: Lang): string {
   const records = design.records ?? [];
   const profile = PROFILES.find((p) => p.id === inputs.profile);
   const status = verificationSummary(inputs.profile ?? "EG");

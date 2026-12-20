@@ -4,6 +4,8 @@
 import { ECP201_RULES } from "./ecp201";
 import { ECP203_RULES } from "./ecp203";
 import { ASSUMPTIONS } from "./assumptions";
+import { ACI318_RULES } from "./aci318";
+import { SBC301_RULES } from "./sbc301";
 import type { CodeId, RuleInfo, RuleStatus } from "./types";
 
 export * from "./types";
@@ -54,7 +56,7 @@ export const PROFILES: CodeProfile[] = [
       { role: "concrete", code: "SBC 304", edition: "2018 (unconfirmed)" },
     ],
     concreteStrength: "cylinder",
-    available: false,
+    available: true,
     countries: { en: "Saudi Arabia (mandatory there)", ar: "السعودية (إلزامي فيها)" },
     basedOn: { en: "the American ACI 318 / ASCE 7, adapted to Saudi conditions", ar: "الكود الأمريكي ACI 318 / ASCE 7 بعد تعديله لظروف السعودية" },
   },
@@ -95,7 +97,12 @@ export const PROFILES: CodeProfile[] = [
 export type ProfileId = CodeProfile["id"];
 
 /** Every code rule known to the engine. */
-export const ALL_RULES: RuleInfo[] = [...Object.values(ECP203_RULES), ...Object.values(ECP201_RULES)];
+export const ALL_RULES: RuleInfo[] = [
+  ...Object.values(ECP203_RULES),
+  ...Object.values(ECP201_RULES),
+  ...Object.values(ACI318_RULES),
+  ...Object.values(SBC301_RULES),
+];
 export const ALL_ASSUMPTIONS = Object.values(ASSUMPTIONS);
 
 export function ruleById(id: string): RuleInfo | undefined {

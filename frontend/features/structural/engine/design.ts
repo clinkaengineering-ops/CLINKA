@@ -29,16 +29,14 @@ import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
 
-import {
-  BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, GAMMA_S, LIVE_FACTOR, ROOF, SEISMIC_AXIAL,
-  cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcuCracked, shearQmax, stressBlock,
-} from "./codes/ecp203";
+import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
 const MAX_DRIFT_ENLARGE = 300;
 
 const STEEL_DENSITY = 7.85; // t/m³
-const STIRRUP_FY = 240; // mild steel stirrups
+// mild steel stirrups (240) under ECP; deformed 420 under ACI / SBC
+const stirrupGrade = () => (family === "ACI" ? 420 : 240);
 
 const area = (d: number) => (Math.PI * d * d) / 4;
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
@@ -79,7 +77,7 @@ export function flexureSteel(mu: number, b: number, d: number, fcu: number, fy: 
   const disc = d * d - (2 * m) / (k * b);
   if (disc <= 0) return null;
   const a = d - Math.sqrt(disc);
-  const c = a / 0.8;
+  const c = a / blockDepthRatio(fcu);
   const cMax = cMaxRatio(fy) * d;
   if (c > cMax) return null;
   return m / (fyd(fy) * (d - a / 2));
@@ -145,7 +143,7 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
   const [cl1, cl2] = shortIsX ? [p.cont.bottom, p.cont.top] : [p.cont.left, p.cont.right];
   const wu = DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad; // kN/m²
   const d = t - inputs.cover - 6;
-  const asMin = (0.6 / inputs.fy) * 1000 * d;
+  const asMin = slabMinSteel(inputs.fy, 1000, d, t);
   const notes: string[] = [];
 
   const laM = la / 1000;
@@ -288,7 +286,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const quMax = shearQmax(inputs.fcu);
       if (asPos === null || asNeg === null || qu > quMax) continue; // deepen
 
-      const asMin = Math.max((0.225 * Math.sqrt(inputs.fcu)) / inputs.fy, 1.1 / inputs.fy) * b * d;
+      const asMin = beamMinSteel(inputs.fcu, inputs.fy, b, d);
       const pick = (as: number) => Math.max(as, Math.min(asMin, 1.3 * as), area(12) * 2);
       const bottom = beamBars(pick(asPos), b);
       const top = beamBars(mNeg > 0 ? pick(asNeg) : area(12) * 2, b);
@@ -298,7 +296,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       let stirrups = "5Φ8/m'";
       if (qsu > 0) {
         for (const dia of [8, 10, 12]) {
-          const s = (2 * area(dia) * (STIRRUP_FY / GAMMA_S)) / (qsu * b);
+          const s = (2 * area(dia) * stirrupFyd(stirrupGrade())) / (qsu * b);
           const spacing = Math.min(200, Math.floor(s / 25) * 25);
           if (spacing >= 100) {
             stirrups = `${Math.ceil(1000 / spacing)}Φ${dia}/m'`;
@@ -675,7 +673,11 @@ export function withGravity(
 }
 
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
-export function designStructure(layout: Layout, inputs: DesignInputs): DesignResult {
+export function designStructure(layout: Layout, inputs: DesignInputs) : DesignResult {
+  return withCode(inputs.profile, () => designStructureImpl(layout, inputs));
+}
+
+function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult {
   // Essential data is never assumed: no design without it.
   const { missing } = checkDesignInputs(inputs);
   if (missing.length) throw new MissingDataError(missing);
@@ -737,9 +739,12 @@ export function designStructure(layout: Layout, inputs: DesignInputs): DesignRes
   if (!layout.slabs.length) return r;
   const lateralOf = (d: DesignResult) =>
     designLateral(layout, d, inputs, {
-      zone: inputs.seismicZone!,
+      zone: inputs.seismicZone ?? 1,
       soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
-      windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given
+      windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given (ECP)
+      ss: inputs.ss,
+      s1: inputs.s1,
+      siteClass: inputs.siteClass ?? "D", // listed as an assumption when not given (SBC / ASCE)
     });
   let lateral = lateralOf(r);
   // Too much drift: stiffen the frames the way an engineer would — widen the

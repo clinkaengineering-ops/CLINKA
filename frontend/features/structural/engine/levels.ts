@@ -5,7 +5,7 @@ import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { columnBars, designColumns, mergeLoads, withGravity } from "./design";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel } from "./gravityMoments";
-import { columnAxialSteel } from "./codes/ecp203";
+import { columnAxialSteel, withCode } from "./codes/active";
 
 export interface ColumnLevel {
   fromFloor: number; // 1 = lowest floor
@@ -24,7 +24,11 @@ export interface ColumnTypeLevels {
 
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
 
-export function columnLevels(layout: Layout, design: DesignResult, inputs: DesignInputs): ColumnTypeLevels[] {
+export function columnLevels(layout: Layout, design: DesignResult, inputs: DesignInputs) : ColumnTypeLevels[] {
+  return withCode(inputs.profile, () => columnLevelsImpl(layout, design, inputs));
+}
+
+function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignInputs): ColumnTypeLevels[] {
   const n = Math.max(1, inputs.floors);
   const g = Math.max(1, Math.min(n, Math.round(inputs.floorsPerGroup || n)));
   const typeOf = new Map(design.columns.map((c) => [c.id, c]));

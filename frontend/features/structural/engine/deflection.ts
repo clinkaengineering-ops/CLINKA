@@ -9,7 +9,7 @@
 //   immediate deflection  δ = 5 w L⁴ / (384 Ec Ie) − (M1 + M2) L² / (16 Ec Ie)
 //   long term             sustained part (D + 0.25 L) × 2 more for creep and shrinkage
 //   limit                 total ≤ L / 250
-import { DEFLECTION, concreteE } from "./codes/ecp203";
+import { DEFLECTION, RUPTURE_FACTOR, concreteE } from "./codes/active";
 
 export { DEFLECTION };
 const ES = 200_000;
@@ -55,7 +55,7 @@ export function beamDeflection(p: DeflectionInput): DeflectionResult {
   const n = ES / Ec;
   const Ig = (p.b * p.h ** 3) / 12;
   const Icr = Math.min(Ig, crackedInertia(p.b, p.d, Math.max(p.as, 1), n));
-  const fctr = DEFLECTION.ruptureFactor * Math.sqrt(p.fcu);
+  const fctr = RUPTURE_FACTOR * Math.sqrt(p.fcu);
   const Mcr = (fctr * Ig) / (p.h / 2) / 1e6; // kN·m
   const L = p.L / 1000; // m
   const deflect = (w: number, m1: number, m2: number) => {

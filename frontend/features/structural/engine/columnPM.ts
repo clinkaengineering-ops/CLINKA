@@ -2,16 +2,16 @@
 // compatibility with the rectangular stress block, steel equal on the two
 // faces. Used for the moments the frames take from earthquakes and wind.
 
-import { COLUMN_MIN_STEEL, SEISMIC_AXIAL, columnAxial, fyd as designYield, stressBlock } from "./codes/ecp203";
+import { COLUMN_MIN_STEEL, SEISMIC_AXIAL, blockDepthRatio, columnAxial, columnFyd, columnStressBlock } from "./codes/active";
 const ES = 200_000; // N/mm²
 const EPS_CU = 0.003;
 const EDGE = 50; // mm, centre of the bars from the face
 
 /** Axial capacity (kN) and moment capacity (kN·m) for a neutral-axis depth c (mm). */
 function section(c: number, b: number, t: number, as: number, fcu: number, fy: number) {
-  const a = Math.min(0.8 * c, t);
-  const cc = stressBlock(fcu) * a * b; // N
-  const fyd = designYield(fy);
+  const a = Math.min(blockDepthRatio(fcu) * c, t);
+  const cc = columnStressBlock(fcu) * a * b; // N
+  const fyd = columnFyd(fy);
   const d = t - EDGE;
   const stress = (eps: number) => Math.max(-fyd, Math.min(fyd, ES * eps));
   const fsc = stress((EPS_CU * (c - EDGE)) / c); // compression face bars (+ = compression)

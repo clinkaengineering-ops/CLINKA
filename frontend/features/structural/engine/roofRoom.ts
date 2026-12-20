@@ -3,7 +3,7 @@
 // water tanks, usually set on that room's slab. All of it reaches the columns
 // around the stair core, which carry it down with the roof load.
 import type { DesignInputs, Layout, Pt } from "./types";
-import { ROOF_ROOM } from "./codes/ecp203";
+import { ROOF_ROOM } from "./codes/active";
 
 export interface RoofRoomInputs {
   /** a stair / lift room built over the core */

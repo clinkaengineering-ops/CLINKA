@@ -8,7 +8,7 @@
 // continuous), plus an axial force of 10 % of the larger column load, taken
 // half by each face; stirrups Φ8 at 200.
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
-import { CONCRETE_UNIT, DEAD_FACTOR, TIE_BEAM, fyd } from "./codes/ecp203";
+import { CONCRETE_UNIT, DEAD_FACTOR, TIE_BEAM, fyd, beamMinSteel } from "./codes/active";
 import { beamBars, flexureSteel } from "./design";
 
 export interface TieBeamDesign {
@@ -57,7 +57,7 @@ export function designTieBeams(layout: Layout, design: DesignResult, inputs: Des
       const as = flexureSteel(mu, b, d, inputs.fcu, inputs.fy);
       if (as === null) continue;
       const asTie = (tie * 1000) / fyd(inputs.fy) / 2; // each face
-      const asMin = Math.max((0.225 * Math.sqrt(inputs.fcu) / inputs.fy) * b * d, (1.1 / inputs.fy) * b * d);
+      const asMin = beamMinSteel(inputs.fcu, inputs.fy, b, d);
       bottom = beamBars(Math.max(as + asTie, asMin), b);
       top = beamBars(Math.max(as + asTie, asMin), b); // moments change sign along a continuous tie
       ok = true;

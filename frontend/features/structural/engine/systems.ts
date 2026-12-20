@@ -21,10 +21,9 @@ import {
   standardizeBeams,
   standardizeColumns,
 } from "./design";
-import { CONCRETE_UNIT, LIVE_FACTOR, gravityUltimate, punchingQcup, ribShearQcu } from "./codes/ecp203";
+import { CONCRETE_UNIT, LIVE_FACTOR, gravityUltimate, punchingQcup, ribShearQcu, slabMinSteel } from "./codes/active";
 import { PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
 
-const CONCRETE = CONCRETE_UNIT; // kN/m³
 const BLOCK_UNIT = 8; // kN/m³, hollow cement/clay blocks
 const RIB_W = 100; // mm
 const RIB_SPACING = 500; // mm centre to centre (40 cm block + 10 cm rib)
@@ -96,7 +95,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
 
   // weight per m²: topping + ribs in concrete, blocks in between
   const concretePerM2 = TOPPING / 1000 + (RIB_W / RIB_SPACING) * (blockH / 1000);
-  const self = CONCRETE * concretePerM2 + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (blockH / 1000);
+  const self = CONCRETE_UNIT * concretePerM2 + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (blockH / 1000);
   const wu = gravityUltimate(self + inputs.floorCover, inputs.liveLoad);
   const d = t - 30;
   const qcu = ribShearQcu(inputs.fcu); // ribs: 10 % more than beams
@@ -121,7 +120,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     let ok = true;
     const steel = (m: number) => {
       const as = flexureSteel(m, RIB_SPACING, d, inputs.fcu, inputs.fy); // T-section: 50 cm flange
-      const bars = as === null ? null : ribBars(Math.max(as, (0.6 / inputs.fy) * RIB_W * d));
+      const bars = as === null ? null : ribBars(Math.max(as, slabMinSteel(inputs.fy, RIB_W, d)));
       if (!bars) {
         ok = false;
         notes.push("rib-too-weak");
@@ -158,7 +157,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       wu,
       bottomShort: short,
       bottomLong: long,
-      top: slabBars((0.6 / inputs.fy) * 1000 * (TOPPING - 15)), // top mesh in the topping
+      top: slabBars(slabMinSteel(inputs.fy, 1000, TOPPING - 15, TOPPING)), // top mesh in the topping
       ok,
       notes,
       kind: "ribbed",
@@ -218,10 +217,10 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
     .filter((bm) => bm.carriesWall && !isPerimeterBeam(layout, bm))
     .reduce((s, bm) => s + (bm.wallThickness / 1000) * Math.max(0, inputs.floorHeight / 1000 - t / 1000) * (bm.length / 1000) * inputs.wallUnitWeight, 0);
   const partitions = area > 0 ? wallsOnSlab / area : 0; // kN/m²
-  const wu = gravityUltimate((t / 1000) * CONCRETE + inputs.floorCover + partitions, inputs.liveLoad);
+  const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions, inputs.liveLoad);
   const d = t - 30;
 
-  const strip = (m: number) => slabBars(Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? (0.6 / inputs.fy) * 1000 * d * 3, (0.6 / inputs.fy) * 1000 * d));
+  const strip = (m: number) => slabBars(Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? slabMinSteel(inputs.fy, 1000, d) * 3, slabMinSteel(inputs.fy, 1000, d)));
 
   // Equivalent frames: the slab strip on every column line (half the panels
   // either side wide) with the columns above and below, solved like the beam

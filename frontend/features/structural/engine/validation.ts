@@ -7,7 +7,7 @@
 //   review  unusual — an engineer should look at it
 //   fail    inconsistent or unsafe as reported
 import type { DesignInputs, DesignResult, Layout } from "./types";
-import { CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, fyd, shearQmax, stressBlock } from "./codes/ecp203";
+import { CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
 import { roofRoomLoads } from "./roofRoom";
 
 export type ValidationStatus = "pass" | "review" | "fail";
@@ -28,7 +28,11 @@ export interface ValidationResult {
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const COVER_TO_STEEL = 43; // mm, beam cover + stirrup + half bar (same as the bar layout drawn)
 
-export function validateDesign(layout: Layout, design: DesignResult, inputs: DesignInputs): ValidationResult {
+export function validateDesign(layout: Layout, design: DesignResult, inputs: DesignInputs) : ValidationResult {
+  return withCode(inputs.profile, () => validateDesignImpl(layout, design, inputs));
+}
+
+function validateDesignImpl(layout: Layout, design: DesignResult, inputs: DesignInputs): ValidationResult {
   const items: ValidationItem[] = [];
   const add = (id: string, en: string, ar: string, status: ValidationStatus, detail: string) =>
     items.push({ id, title: { en, ar }, status, detail });

@@ -4,7 +4,13 @@
 // only, so nothing appears in a report that the engine did not compute.
 import type { DesignInputs, DesignResult } from "../types";
 import type { CalcRecord } from "./types";
-import { CANTILEVER, ECP203_RULES, STAIR, columnAxial, concreteE, shearQmax } from "./ecp203";
+import { ECP203_RULES } from "./ecp203";
+import { CANTILEVER, STAIR, columnAxial, concreteE, family, shearQmax, withCode } from "./active";
+import { ACI318_RULES } from "./aci318";
+import { SBC301_RULES } from "./sbc301";
+
+/** the rule of the code in force: SBC 304 / ACI 318 where it has its own, else the platform's method rule */
+const pick = (ecp: { id: string }, aci?: { id: string }) => (family === "ACI" && aci ? aci.id : ecp.id);
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 
@@ -17,12 +23,16 @@ function worstOfType<T extends { type: string }>(items: T[], key: (t: T) => numb
   return [...m.values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
 }
 
-export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRecord[] {
+export function traceDesign(design: DesignResult, inputs: DesignInputs) : CalcRecord[] {
+  return withCode(inputs.profile, () => traceDesignImpl(design, inputs));
+}
+
+function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord[] {
   const out: CalcRecord[] = [];
 
   // Loads
   out.push({
-    rule: ECP203_RULES.gravityCombo.id,
+    rule: pick(ECP203_RULES.gravityCombo, ACI318_RULES.loads),
     subject: { en: "typical floor slab", ar: "بلاطة الدور المتكرر" },
     inputs: { finishes: inputs.floorCover, live: inputs.liveLoad, slab: design.slabThickness },
     output: { wu: r2(design.slabs[0]?.wu ?? 0) },
@@ -48,7 +58,7 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
   for (const c of worstOfType(design.columns, (k) => k.pu)) {
     const cap = columnAxial(inputs.fcu, inputs.fy, c.b * c.t, c.bars.area);
     out.push({
-      rule: ECP203_RULES.columnAxial.id,
+      rule: pick(ECP203_RULES.columnAxial, ACI318_RULES.column),
       subject: { en: `column ${c.type} (${c.id}), lowest floor`, ar: `العمود ${c.type} (${c.id})، أسفل دور` },
       inputs: { b: c.b, t: c.t, fcu: inputs.fcu, fy: inputs.fy, As: Math.round(c.bars.area), bars: c.bars.label },
       output: { Pu: Math.round(c.pu), capacity: Math.round(cap) },
@@ -83,7 +93,7 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
     const d = b.h - 50;
     const qu = (b.vu * 1000) / (b.b * d);
     out.push({
-      rule: ECP203_RULES.shearQmax.id,
+      rule: pick(ECP203_RULES.shearQmax, ACI318_RULES.shear),
       subject: { en: `beam ${b.type} (${b.id})`, ar: `الكمرة ${b.type} (${b.id})` },
       inputs: { b: b.b, h: b.h, Vu: Math.round(b.vu), fcu: inputs.fcu },
       output: { qu: r2(qu), qmax: r2(qmax), stirrups: b.stirrups, bottom: b.bottom.label, top: b.top.label },
@@ -161,7 +171,20 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
 
   // Lateral loads
   const L = design.lateral;
-  if (L) {
+  if (L?.sbc) {
+    const s = L.sbc;
+    out.push({ rule: SBC301_RULES.site.id, subject: { en: "site", ar: "الموقع" }, inputs: { SS: inputs.ss ?? 0, S1: inputs.s1 ?? 0, site: inputs.siteClass ?? "D" }, output: { SDS: s.sds, SD1: s.sd1 } });
+    out.push({ rule: SBC301_RULES.sdc.id, subject: { en: "building", ar: "المبنى" }, inputs: { SDS: s.sds, SD1: s.sd1 }, output: { category: s.sdc, system: s.system, R: L.R, Cd: s.Cd } });
+    out.push({ rule: SBC301_RULES.period.id, subject: { en: "building", ar: "المبنى" }, inputs: { H: L.height, walls: L.walls.length ? "yes" : "no" }, output: { Ta: L.period } });
+    out.push({ rule: SBC301_RULES.cs.id, subject: { en: "building", ar: "المبنى" }, inputs: { SDS: s.sds, SD1: s.sd1, T: L.period, R: L.R, Ie: L.importance, W: L.weight }, output: { Cs: s.cs, V: L.baseShearSeismic, windX: L.baseShearWind.x, windY: L.baseShearWind.y } });
+    out.push({
+      rule: SBC301_RULES.drift.id,
+      subject: { en: "building", ar: "المبنى" },
+      inputs: { Cd: s.Cd, Ie: L.importance },
+      output: { driftX: L.drift.x, driftY: L.drift.y },
+      check: { demand: Math.max(L.drift.x, L.drift.y), capacity: L.drift.limit, unit: "h", ok: L.drift.ok },
+    });
+  } else if (L) {
     out.push({
       rule: ECP201_RULES.ag.id,
       subject: { en: "site", ar: "الموقع" },
@@ -200,10 +223,12 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs): CalcRec
       output: { allowed: L.needsDynamic ? "no" : "yes", reasons: L.reasons.join(", ") || "—" },
       check: { demand: L.needsDynamic ? 1 : 0, capacity: 0, unit: "", ok: !L.needsDynamic },
     });
+  }
+  if (L) {
     for (const w of L.walls) {
       const qu = (w.vu * 1000) / (0.8 * w.length * w.thickness);
       out.push({
-        rule: ECP203_RULES.shearQmax.id,
+        rule: pick(ECP203_RULES.shearQmax, ACI318_RULES.shear),
         subject: { en: `shear wall ${w.id}`, ar: `الحائط الخرساني ${w.id}` },
         inputs: { t: w.thickness, L: w.length, Vu: w.vu, Mu: w.mu },
         output: { qu: r2(qu), web: w.web, ends: w.ends, flexure: w.notes.includes("flexure") ? "not enough" : "ok" },

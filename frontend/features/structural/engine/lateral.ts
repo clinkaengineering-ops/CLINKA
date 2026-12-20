@@ -13,7 +13,8 @@
 // line by line against the printed code.
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 
-import { CONCRETE_UNIT, WIND_FACTOR, fyd, shearQcuCracked, shearQmax, stressBlock } from "./codes/ecp203";
+import { CONCRETE_UNIT, WIND_FACTOR, fyd, shearQcuCracked, shearQmax, stressBlock, concreteE, family } from "./codes/active";
+import * as SBC from "./codes/sbc301";
 import { ECP201, designSpectrum, windExposure, type SeismicZone, type SoilClass } from "./codes/ecp201";
 import { CRACKED, DRIFT_SHAPE, FRAME_MIN_SHARE, FRAME_RESTRAINT } from "./codes/assumptions";
 
@@ -23,8 +24,12 @@ export type { SeismicZone, SoilClass };
 export interface LateralOptions {
   zone: SeismicZone;
   soil: SoilClass;
-  /** basic wind speed, m/s (33 for most of Egypt) */
+  /** basic wind speed, m/s (33 for most of Egypt; 3-s gust under SBC 301 / ASCE 7) */
   windSpeed: number;
+  /** SBC 301 / ASCE 7: mapped SS, S1 (g) and site class */
+  ss?: number;
+  s1?: number;
+  siteClass?: SBC.SiteClass;
 }
 
 export interface StoreyForce {
@@ -70,6 +75,8 @@ export interface LateralResult {
   baseShearWind: { x: number; y: number };
   governs: { x: "seismic" | "wind"; y: "seismic" | "wind" };
   storeys: StoreyForce[];
+  /** SBC 301 / ASCE 7 only: design accelerations, category, system */
+  sbc?: { sds: number; sd1: number; sdc: SBC.Sdc; system: string; Cd: number; cs: number };
   walls: WallDesign[];
   drift: { x: number; y: number; limit: number; ok: boolean };
   /** part of the lateral stiffness (and so of the force) taken by the column–beam frames */
@@ -167,6 +174,7 @@ function wallEnds(mu: number, nu: number, L: number, t: number, fcu: number, fy:
 export function designLateral(layout: Layout, design: DesignResult, inputs: DesignInputs, opts: LateralOptions): LateralResult {
   const warnings: string[] = [];
   const reasons: string[] = [];
+  const aci = family === "ACI";
   const plan = planExtent(layout);
   const n = Math.max(1, inputs.floors);
   const h = inputs.floorHeight / 1000;
@@ -180,36 +188,63 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     design.quantities.concrete * CONCRETE_UNIT +
     plan.area * inputs.floorCover +
     wallLoad +
-    ECP201.liveMass[inputs.buildingType] * inputs.liveLoad * plan.area;
+    (aci ? 0 : ECP201.liveMass[inputs.buildingType]) * inputs.liveLoad * plan.area;
   const W = wFloor * n;
 
   // Period and design spectrum.
   const walls0 = coreWalls(layout, 250);
   const hasCore = walls0.length > 0;
-  const T = (hasCore ? ECP201.Ct.walls : ECP201.Ct.frame) * Math.pow(H, 0.75);
-  const ag = ECP201.ag[String(opts.zone)];
-  const gI = ECP201.importance[inputs.buildingType];
-  const R = ECP201.R;
-  const sd = Math.max(
-    designSpectrum(T, ag, gI, R, ECP201.spectrum[1][opts.soil]),
-    designSpectrum(T, ag, gI, R, ECP201.spectrum[2][opts.soil]),
-  );
-  const TC = Math.max(ECP201.spectrum[1][opts.soil][2], ECP201.spectrum[2][opts.soil][2]);
-  const lambda = T <= 2 * TC && n > 2 ? 0.85 : 1.0;
-  const Fb = sd * W * lambda;
-
-  // Static method limits (regular buildings, T1 ≤ 4·TC and ≤ 2 s).
-  if (T > Math.min(4 * TC, 2)) reasons.push("period");
-  if (n > 10) reasons.push("height");
+  let T: number, ag: number, gI: number, R: number, sd: number, Fb: number;
+  /** elastic drift → design drift, and the drift limit */
+  let driftAmp = 1, driftLim = 0.02, kDist = 1;
+  let sbc: LateralResult["sbc"];
+  if (aci) {
+    // SBC 301 / ASCE 7 equivalent lateral force
+    const acc = SBC.designAccelerations(opts.ss ?? 0, opts.s1 ?? 0, opts.siteClass ?? "D");
+    const sdc = SBC.designCategory(acc.sds, acc.sd1);
+    const sys = SBC.systemFactors(sdc, hasCore);
+    T = SBC.periodOf(H, hasCore);
+    gI = SBC.importanceOf(inputs.buildingType);
+    R = sys.R;
+    const cs = SBC.responseCoefficient(acc.sds, acc.sd1, opts.s1 ?? 0, T, R, gI);
+    ag = acc.sds;
+    sd = cs;
+    Fb = cs * W;
+    driftAmp = sys.Cd / gI;
+    driftLim = SBC.driftLimit(inputs.buildingType);
+    kDist = SBC.distributionK(T);
+    sbc = { sds: Math.round(acc.sds * 1000) / 1000, sd1: Math.round(acc.sd1 * 1000) / 1000, sdc, system: sys.name, Cd: sys.Cd, cs: Math.round(cs * 10000) / 10000 };
+    if (sdc === "D") warnings.push("sbc-special-detailing");
+    // the equivalent lateral force procedure: regular buildings, T < 3.5 Ts
+    if (acc.sds > 0 && T > 3.5 * (acc.sd1 / acc.sds)) reasons.push("period");
+    if (n > 12) reasons.push("height");
+  } else {
+    T = (hasCore ? ECP201.Ct.walls : ECP201.Ct.frame) * Math.pow(H, 0.75);
+    ag = ECP201.ag[String(opts.zone)];
+    gI = ECP201.importance[inputs.buildingType];
+    R = ECP201.R;
+    sd = Math.max(
+      designSpectrum(T, ag, gI, R, ECP201.spectrum[1][opts.soil]),
+      designSpectrum(T, ag, gI, R, ECP201.spectrum[2][opts.soil]),
+    );
+    const TC = Math.max(ECP201.spectrum[1][opts.soil][2], ECP201.spectrum[2][opts.soil][2]);
+    const lambda = T <= 2 * TC && n > 2 ? 0.85 : 1.0;
+    Fb = sd * W * lambda;
+    driftAmp = driftAmp;
+    driftLim = driftLim;
+    // Static method limits (regular buildings, T1 ≤ 4·TC and ≤ 2 s).
+    if (T > Math.min(4 * TC, 2)) reasons.push("period");
+    if (n > 10) reasons.push("height");
+  }
 
   // Storey forces: Fi = Fb·zi·Wi / Σ zj·Wj ; wind per storey on the facade.
   const q = (0.5 * ECP201.wind.rho * opts.windSpeed * opts.windSpeed) / 1000; // kN/m²
-  const sumZW = Array.from({ length: n }, (_, i) => (i + 1) * h * wFloor).reduce((a, b) => a + b, 0);
+  const sumZW = Array.from({ length: n }, (_, i) => Math.pow((i + 1) * h, kDist) * wFloor).reduce((a, b) => a + b, 0);
   const storeys: StoreyForce[] = Array.from({ length: n }, (_, i) => {
     const z = (i + 1) * h;
     const trib = i === n - 1 ? h / 2 : h;
-    const p = ECP201.wind.Ce * windExposure(z) * q;
-    return { level: i + 1, z, w: wFloor, fx: (Fb * z * wFloor) / sumZW, wx: p * plan.ly * trib, wy: p * plan.lx * trib };
+    const p = aci ? SBC.windPressure(z, opts.windSpeed) : ECP201.wind.Ce * windExposure(z) * q;
+    return { level: i + 1, z, w: wFloor, fx: (Fb * Math.pow(z, kDist) * wFloor) / sumZW, wx: p * plan.ly * trib, wy: p * plan.lx * trib };
   });
   const windX = storeys.reduce((s, f) => s + f.wx, 0);
   const windY = storeys.reduce((s, f) => s + f.wy, 0);
@@ -219,7 +254,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const mY = Math.max(storeys.reduce((s, f) => s + f.fx * f.z, 0), WIND_FACTOR * storeys.reduce((s, f) => s + f.wy * f.z, 0));
 
   // Frames: columns between floors restrained by the beams (shear-type storeys).
-  const E = 4400 * Math.sqrt(inputs.fcu) * 1000; // kN/m²
+  const E = concreteE(inputs.fcu) * 1000; // kN/m²
   const beta = FRAME_RESTRAINT[inputs.system ?? "solid"];
   // Column stiffness in each direction. The architect's columns tell us which
   // way the long side runs; for the others we take the average of the two.
@@ -257,16 +292,16 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
         v += storeys[i].fx;
         worst = Math.max(worst, v / k);
       }
-      return { dr: (worst * R * ECP201.drift.nu) / h, frame: 1 };
+      return { dr: (worst * driftAmp) / h, frame: 1 };
     }
     const kw = 1 / wallTop(sumI), kf = 1 / frameTop(dir);
     const top = 1 / (kw + kf);
-    return { dr: (DRIFT_SHAPE * top * R * ECP201.drift.nu) / H, frame: kf / (kw + kf) };
+    return { dr: (DRIFT_SHAPE * top * driftAmp) / H, frame: kf / (kw + kf) };
   };
 
   // Walls: start at 200 mm and thicken until shear, flexure and drift work.
   let walls: WallDesign[] = [];
-  let drift = { x: 0, y: 0, limit: ECP201.drift.limit, ok: true };
+  let drift = { x: 0, y: 0, limit: driftLim, ok: true };
   let frameShare = { x: 1, y: 1 };
   let ecc = { x: 0, y: 0, ok: true };
   if (!hasCore) {
@@ -274,7 +309,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     // moments) — the engineer is only told that no core walls were found
     if (n > 4) warnings.push("no-core");
     const dx = driftOf("X", 0), dy = driftOf("Y", 0);
-    drift = { x: dx.dr, y: dy.dr, limit: ECP201.drift.limit, ok: dx.dr <= ECP201.drift.limit && dy.dr <= ECP201.drift.limit };
+    drift = { x: dx.dr, y: dy.dr, limit: driftLim, ok: dx.dr <= driftLim && dy.dr <= driftLim };
     if (!drift.ok) warnings.push("drift");
   } else {
     for (const t of [200, 250, 300, 350, 400]) {
@@ -301,7 +336,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
         return { ...w, share, vu: Math.round(vu), mu: Math.round(mu), web: web.label, ends: ends.label, endLength: ends.endLength, ok: web.ok && ends.ok, notes };
       });
       // Drift of walls + frames together; inelastic = elastic·R, reduced by ν.
-      drift ={ x: dx.dr, y: dy.dr, limit: ECP201.drift.limit, ok: dx.dr <= ECP201.drift.limit && dy.dr <= ECP201.drift.limit };
+      drift ={ x: dx.dr, y: dy.dr, limit: driftLim, ok: dx.dr <= driftLim && dy.dr <= driftLim };
       frameShare = { x: dx.frame, y: dy.frame };
       if (walls.every((w) => w.ok) && drift.ok) break;
     }
@@ -361,6 +396,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     baseShearWind: { x: Math.round(windX), y: Math.round(windY) },
     governs: { x: Fb >= WIND_FACTOR * windX ? "seismic" : "wind", y: Fb >= WIND_FACTOR * windY ? "seismic" : "wind" },
     storeys: storeys.map((s) => ({ ...s, w: Math.round(s.w), fx: Math.round(s.fx), wx: Math.round(s.wx), wy: Math.round(s.wy) })),
+    ...(sbc ? { sbc } : {}),
     walls,
     drift: { ...drift, x: Math.round(drift.x * 1e5) / 1e5, y: Math.round(drift.y * 1e5) / 1e5 },
     frameShare: { x: Math.round(frameShare.x * 100) / 100, y: Math.round(frameShare.y * 100) / 100 },

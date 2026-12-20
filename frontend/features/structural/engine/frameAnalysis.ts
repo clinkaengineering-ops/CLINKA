@@ -11,7 +11,7 @@
 // ways and the worse result kept.
 import type { BeamDesign, Column, ColumnDesign, DesignInputs, Layout } from "./types";
 import { analyzeFrame, endHogging, maxSagging, nodeReaction, type FrameMember, type FrameNode } from "./frame2d";
-import { PATTERN_UNLOADED_DEAD, concreteE } from "./codes/ecp203";
+import { PATTERN_UNLOADED_DEAD, concreteE } from "./codes/active";
 
 export interface BeamForces {
   /** largest hogging moment at the start / end support, kN·m */

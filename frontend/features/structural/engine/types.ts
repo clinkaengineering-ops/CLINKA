@@ -89,6 +89,13 @@ export interface DesignInputs {
   soilClass?: "A" | "B" | "C" | "D";
   /** basic wind speed, m/s (ECP 201 map; 33 m/s for most of Egypt) */
   windSpeed?: number;
+  /**
+   * Saudi / American profiles (SBC 301 / ASCE 7): mapped spectral accelerations
+   * of the site, g (from the code maps — never guessed), and the site class
+   */
+  ss?: number;
+  s1?: number;
+  siteClass?: "A" | "B" | "C" | "D" | "E";
   /** hollow block height for hourdi slabs (mm): 150, 200, 250, 300 — auto when missing */
   blockHeight?: number;
   /** design code profile of the project (one consistent set of codes) — essential */

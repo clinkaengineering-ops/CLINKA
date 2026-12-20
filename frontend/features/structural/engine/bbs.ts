@@ -12,6 +12,7 @@
 // The cut lengths are for ordering and checking quantities; the engineer
 // adjusts them on the final shop drawings.
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
+import { withCode } from "./codes/active";
 import type { ColumnTypeLevels } from "./levels";
 import type { FootingDesign } from "./footings";
 import type { TieBeamDesign } from "./tieBeams";
@@ -64,6 +65,13 @@ const tieOf = (label: string) => {
 };
 
 export function barSchedule(
+  layout: Layout, design: DesignResult, inputs: DesignInputs, levels: ColumnTypeLevels[],
+  foundation?: { footings: FootingDesign[]; ties: TieBeamDesign[] },
+) : BarSchedule {
+  return withCode(inputs.profile, () => barScheduleImpl(layout, design, inputs, levels, foundation));
+}
+
+function barScheduleImpl(
   layout: Layout, design: DesignResult, inputs: DesignInputs, levels: ColumnTypeLevels[],
   foundation?: { footings: FootingDesign[]; ties: TieBeamDesign[] },
 ): BarSchedule {

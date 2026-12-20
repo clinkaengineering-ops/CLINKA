@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import * as A from "./active";
+import { designAccelerations, designCategory, periodOf, responseCoefficient, systemFactors } from "./sbc301";
+import { flexureSteel } from "../design";
+import { designStructure } from "../design";
+import { parseDxf } from "../dxfParser";
+import { detectDoors, detectWalls } from "../walls";
+import { proposeLayout } from "../layout";
+import { sampleVillaDxf } from "../sampleVilla";
+import { TEST_INPUTS } from "../testInputs";
+import { traceDesign } from "./trace";
+
+describe("SBC 304 / ACI 318 by hand (fc' 28 MPa, fy 420 MPa)", () => {
+  const aci = <T,>(fn: () => T) => A.withCode("SA", fn);
+
+  it("flexure: 250 × 500 (d), Mu 150 kN·m → As 844 mm² (ρ formula)", () => {
+    // Rn = Mu / (φ b d²) = 2.667 MPa; ρ = 0.85 fc'/fy (1 − √(1 − 2Rn / 0.85 fc')) = 0.00675
+    const rho = ((0.85 * 28) / 420) * (1 - Math.sqrt(1 - (2 * (150e6 / (0.9 * 250 * 500 * 500))) / (0.85 * 28)));
+    const as = aci(() => flexureSteel(150, 250, 500, 28, 420))!;
+    expect(as).toBeCloseTo(rho * 250 * 500, 0);
+    expect(as).toBeCloseTo(844, 0);
+  });
+
+  it("shear: φVc = 0.75 × 0.17 √fc' b d = 84.3 kN on 250 × 500", () => {
+    expect(aci(() => (A.shearQcu(28) * 250 * 500) / 1000)).toBeCloseTo(0.75 * 0.17 * Math.sqrt(28) * 250 * 500 / 1000, 6);
+    expect(aci(() => (A.shearQcu(28) * 250 * 500) / 1000)).toBeCloseTo(84.3, 1);
+  });
+
+  it("column 300 × 600 with 8Φ16: φPn,max = 0.65 × 0.8 [0.85 fc' (Ag − Ast) + fy Ast] = 2559 kN", () => {
+    const ast = 8 * (Math.PI * 16 * 16) / 4;
+    expect(aci(() => A.columnAxial(28, 420, 300 * 600, ast))).toBeCloseTo((0.52 * (0.85 * 28 * (180000 - ast) + 420 * ast)) / 1000, 6);
+    expect(aci(() => A.columnAxial(28, 420, 300 * 600, ast))).toBeCloseTo(2559, 0);
+  });
+
+  it("punching, interior 400 × 400 column, d 200: φ 0.33 √fc' = 1.31 MPa governs", () => {
+    expect(aci(() => A.punchingQcup(28, 400, 400, 4, 200, 4 * 600))).toBeCloseTo(0.75 * 0.33 * Math.sqrt(28), 6);
+  });
+
+  it("load combinations: 1.2 D + 1.6 L, never below 1.4 D", () => {
+    expect(aci(() => A.gravityUltimate(5, 2))).toBeCloseTo(9.2, 9);
+    expect(aci(() => A.gravityUltimate(5, 0))).toBeCloseTo(7, 9);
+  });
+
+  it("minimum steel: beams max(0.25 √fc', 1.4)/fy b d, slabs 0.0018 b h", () => {
+    expect(aci(() => A.beamMinSteel(28, 420, 250, 500))).toBeCloseTo((1.4 / 420) * 250 * 500, 6);
+    expect(aci(() => A.slabMinSteel(420, 1000, 120, 150))).toBeCloseTo(270, 6);
+  });
+
+  it("switching back: the Egyptian code is in force again after", () => {
+    aci(() => 0);
+    expect(A.family).toBe("ECP");
+    expect(A.gravityUltimate(5, 2)).toBeCloseTo(1.4 * 5 + 1.6 * 2, 9);
+  });
+});
+
+describe("SBC 301 / ASCE 7 earthquake by hand", () => {
+  it("SS 0.5, S1 0.2, site D: Fa 1.4, Fv 2.0 → SDS 0.467, SD1 0.267, category D", () => {
+    const a = designAccelerations(0.5, 0.2, "D");
+    expect(a.fa).toBeCloseTo(1.4, 9);
+    expect(a.fv).toBeCloseTo(2.0, 9);
+    expect(a.sds).toBeCloseTo(0.4667, 3);
+    expect(a.sd1).toBeCloseTo(0.2667, 3);
+    expect(designCategory(a.sds, a.sd1)).toBe("D");
+  });
+
+  it("12 m moment frame: Ta = 0.0466 × 12^0.9 = 0.436 s, special frame R 8 → Cs = SDS / 8 = 0.058", () => {
+    const T = periodOf(12, false);
+    expect(T).toBeCloseTo(0.0466 * Math.pow(12, 0.9), 9);
+    const { R } = systemFactors("D", false);
+    expect(R).toBe(8);
+    expect(responseCoefficient(0.4667, 0.2667, 0.2, T, R, 1)).toBeCloseTo(0.4667 / 8, 4);
+  });
+
+  it("a Saudi villa designs end to end with SBC, and every independent check passes", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const inputs = { ...TEST_INPUTS, profile: "SA" as const, floors: 2, fcu: 28, fy: 420, ss: 0.15, s1: 0.06, siteClass: "D" as const, windSpeed: 45, system: "hourdi" as const };
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), inputs);
+    const r = designStructure(layout, inputs);
+    expect(r.lateral?.sbc?.sdc).toBe("B");
+    expect(r.validation!.items.filter((i) => i.status === "fail")).toEqual([]);
+    expect(A.family).toBe("ECP"); // put back after the design
+    // the calculation records cite the Saudi rules, not the Egyptian ones
+    const rules = traceDesign(r, inputs).map((x) => x.rule);
+    expect(rules).toContain("SBC301.seismic.cs");
+    expect(rules).toContain("SBC304.loads.gravity");
+    expect(rules.some((x) => x.startsWith("ECP201."))).toBe(false);
+  });
+});

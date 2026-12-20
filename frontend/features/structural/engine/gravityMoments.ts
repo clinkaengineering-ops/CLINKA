@@ -18,7 +18,7 @@ import type { BeamDesign, Column, DesignInputs, Layout } from "./types";
 import {
   CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, EFFECTIVE_HEIGHT_BRACED, GRAVITY_MOMENT, LIVE_FACTOR, SHORT_COLUMN_LIMIT,
   columnAxial, minEccentricity, slenderMoment,
-} from "./codes/ecp203";
+} from "./codes/active";
 import { pmCapacity } from "./columnPM";
 
 export type ColumnPosition = "interior" | "edge" | "corner";

@@ -40,7 +40,14 @@ describe("input gate: essential data is never assumed", () => {
   });
 
   it("codes not built yet cannot be chosen", () => {
-    expect(checkDesignInputs({ ...TEST_INPUTS, profile: "US" }).missing.map((m) => m.key)).toEqual(["profile-unavailable"]);
+    expect(checkDesignInputs({ ...TEST_INPUTS, profile: "US", ss: 0.3, s1: 0.1, windSpeed: 45 }).missing.map((m) => m.key)).toEqual(["profile-unavailable"]);
+  });
+
+  it("the Saudi profile asks for the site's SS, S1 and wind speed instead of an Egyptian zone", () => {
+    const sa = { ...TEST_INPUTS, profile: "SA" as const, seismicZone: undefined, windSpeed: undefined };
+    expect(checkDesignInputs(sa).missing.map((m) => m.key)).toEqual(["seismicSite", "windSpeed"]);
+    expect(checkDesignInputs({ ...sa, ss: 0.3, s1: 0.1, windSpeed: 45 }).missing).toEqual([]);
+    expect(checkDesignInputs({ ...sa, ss: 0.3, s1: 0.1, windSpeed: 45 }).assumptions.map((a) => a.key)).toContain("siteClass");
   });
 
   it("using a code from outside the profile needs a written reason", () => {

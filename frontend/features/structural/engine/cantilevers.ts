@@ -6,7 +6,7 @@
 // the U shape of a balcony on the plan. The slab cantilevers from the outer
 // beam, which carries it (and its moment goes into the floor slab behind).
 import type { BarSet, DesignInputs, Layout, ParsedDrawing, Pt } from "./types";
-import { CANTILEVER, CONCRETE_UNIT, DEAD_FACTOR, gravityUltimate } from "./codes/ecp203";
+import { CANTILEVER, CONCRETE_UNIT, DEAD_FACTOR, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 
 export interface Cantilever {
@@ -132,7 +132,7 @@ export function designCantilever(c: Cantilever, floorT: number, inputs: DesignIn
   const parapet = DEAD_FACTOR * CANTILEVER.parapetThickness * CANTILEVER.parapetHeight * inputs.wallUnitWeight; // kN/m
   const mu = (wu * L * L) / 2 + parapet * L;
   const d = t - inputs.cover - 6;
-  const asMin = (0.6 / inputs.fy) * 1000 * d;
+  const asMin = slabMinSteel(inputs.fy, 1000, d);
   const as = flexureSteel(mu, 1000, d, inputs.fcu, inputs.fy);
   const top = slabBars(Math.max(as ?? asMin * 3, asMin));
   const bottom = slabBars(asMin);

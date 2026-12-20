@@ -6,6 +6,7 @@ import { cn } from "@/utils/cn";
 import { PRESETS } from "../engine/design";
 import type { DesignInputs, SlabSystem } from "../engine/types";
 import { soilClassFor } from "../engine/lateral";
+import { familyOf } from "../engine/codes/active";
 import { PROFILES } from "../engine/codes";
 
 /** Loads and spans of a building type — never the essential data the engineer already chose. */
@@ -177,13 +178,25 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
     setInputs((s) => ({ ...s, [k]: v, materialsConfirmed: next.fcu && next.fy }));
   };
   const suggested = suggestedSystem(inputs.buildingType);
+  // Saudi / American profiles: cylinder strength fc', ASTM / SASO steel grades, SBC 301 seismic data
+  const aci = familyOf(inputs.profile) === "ACI";
 
   return (
     <div className="mt-5 space-y-4">
       <Question id="q-profile" n={1} title={t("st.q.code")} hint={t("st.q.codeHint")} need={!inputs.profile}>
         <div className="grid gap-2 sm:grid-cols-2" id="q-profile-unavailable">
           {PROFILES.map((p) => (
-            <Choice key={p.id} on={inputs.profile === p.id} disabled={!p.available} onClick={() => set("profile", p.id)}>
+            <Choice
+              key={p.id}
+              on={inputs.profile === p.id}
+              disabled={!p.available}
+              onClick={() => {
+                // cube fcu and cylinder fc' are different numbers: a change of code family asks for the materials again
+                const changes = familyOf(inputs.profile) !== familyOf(p.id);
+                if (changes) setPicked({ fcu: false, fy: false });
+                setInputs((s) => ({ ...s, profile: p.id, ...(changes ? { materialsConfirmed: false } : {}) }));
+              }}
+            >
               <span className="block text-start">
                 <span className="font-medium">{lang === "ar" ? p.name.ar : p.name.en}</span>
                 {!p.available && <span className="ms-2 text-[11px] text-slate-500">{t("st.q.soon")}</span>}
@@ -363,8 +376,8 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
 
       <Question id="q-materials" n={5} title={t("st.q.materials")} hint={t("st.q.materialsHint")} need={!inputs.materialsConfirmed}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="w-28 text-slate-600 dark:text-slate-300">{t("st.q.fcu")}</span>
-          {[20, 25, 30, 35, 40].map((v) => (
+          <span className="w-28 text-slate-600 dark:text-slate-300">{t(aci ? "st.q.fc" : "st.q.fcu")}</span>
+          {(aci ? [21, 25, 28, 30, 35, 40] : [20, 25, 30, 35, 40]).map((v) => (
             <Choice key={v} on={picked.fcu && inputs.fcu === v} onClick={() => pick("fcu", v)}>
               {v} {t("st.unit.mpa")}
             </Choice>
@@ -372,7 +385,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
           <span className="w-28 text-slate-600 dark:text-slate-300">{t("st.q.fy")}</span>
-          {[240, 360, 400].map((v) => (
+          {(aci ? [280, 420] : [240, 360, 400]).map((v) => (
             <Choice key={v} on={picked.fy && inputs.fy === v} onClick={() => pick("fy", v)}>
               {t(`st.steel.${v}`)}
             </Choice>
@@ -406,6 +419,26 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
         {soil === "fill" && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{t("st.soil.fillWarn")}</p>}
       </Question>
 
+      {aci ? (
+        <Question id="q-seismicSite" n={7} title={t("st.q.sbcSeismic")} hint={t("st.q.sbcSeismicHint")} need={inputs.ss === undefined || inputs.s1 === undefined || inputs.windSpeed === undefined}>
+          <div className="grid max-w-xl gap-3 sm:grid-cols-2">
+            <Num label={t("st.q.ss")} value={inputs.ss} step={0.01} min={0} max={3} onChange={(v) => set("ss", v)} suffix="g" />
+            <Num label={t("st.q.s1")} value={inputs.s1} step={0.01} min={0} max={1.5} onChange={(v) => set("s1", v)} suffix="g" />
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-slate-600 dark:text-slate-300">{t("st.q.siteClass")}</span>
+            {(["A", "B", "C", "D", "E"] as const).map((k) => (
+              <Choice key={k} on={inputs.siteClass === k} onClick={() => set("siteClass", k)}>
+                {t(`st.siteClass.${k}`)}
+              </Choice>
+            ))}
+          </div>
+          {inputs.siteClass === undefined && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{t("st.q.siteClassAssumed")}</p>}
+          <div className="mt-4 max-w-xs" id="q-windSpeed">
+            <Num label={t("st.q.windSbc")} value={inputs.windSpeed} step={1} min={25} max={70} onChange={(v) => set("windSpeed", v)} suffix={t("st.unit.ms")} />
+          </div>
+        </Question>
+      ) : (
       <Question id="q-seismicZone" n={7} title={t("st.q.seismic")} hint={t("st.q.seismicHint")} need={inputs.seismicZone === undefined}>
         <div className="flex flex-wrap gap-2">
           {([1, 2, 3, 4, "5A", "5B"] as const).map((z) => (
@@ -429,6 +462,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
           <Num label={t("st.q.wind")} value={inputs.windSpeed} placeholder="33" step={1} min={20} max={50} onChange={(v) => set("windSpeed", v)} suffix={t("st.unit.ms")} />
         </div>
       </Question>
+      )}
 
       {extra && <Question n={8} title={t("st.q.names")}>{extra}</Question>}
 

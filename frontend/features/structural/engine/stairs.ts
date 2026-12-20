@@ -6,7 +6,7 @@
 // step, 0.22–0.35 m). Two flights side by side with a landing make the usual
 // dog-leg stair of Egyptian buildings.
 import type { BarSet, DesignInputs, ParsedDrawing, Pt } from "./types";
-import { CONCRETE_UNIT, STAIR, gravityUltimate } from "./codes/ecp203";
+import { CONCRETE_UNIT, STAIR, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 
 export interface StairDesign {
@@ -54,7 +54,7 @@ export function designStair(s: Stair, inputs: DesignInputs): StairDesign {
   const L = span / 1000;
   const mu = (wu * L * L) / 8;
   const d = t - inputs.cover - 6;
-  const asMin = (0.6 / inputs.fy) * 1000 * d;
+  const asMin = slabMinSteel(inputs.fy, 1000, d);
   const as = flexureSteel(mu, 1000, d, inputs.fcu, inputs.fy);
   if (as === null) notes.push("stair-thicken");
   const main = slabBars(Math.max(as ?? asMin * 3, asMin));

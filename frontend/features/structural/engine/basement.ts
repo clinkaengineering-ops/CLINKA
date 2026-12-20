@@ -9,7 +9,7 @@
 //   triangle p (at the base):  M_base = pH²/15,  M_span = 0.0298 pH²,  V_base = 0.4 pH
 //   uniform q:                 M_base = qH²/8,   M_span = 9qH²/128,   V_base = 5qH/8
 import type { BarSet, DesignInputs, Layout } from "./types";
-import { BASEMENT, UPLIFT, shearQcu } from "./codes/ecp203";
+import { BASEMENT, UPLIFT, shearQcu, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 import { isPerimeterBeam } from "./systems";
 
@@ -60,7 +60,7 @@ export function designRetainingWall(b: BasementInputs, inputs: DesignInputs, per
     const asSpan = flexureSteel(mSpan, 1000, d, inputs.fcu, inputs.fy);
     const q = (vBase * 1000) / (1000 * d);
     if (asBase === null || asSpan === null || q > qcu) continue;
-    const asMin = (0.6 / inputs.fy) * 1000 * d;
+    const asMin = slabMinSteel(inputs.fy, 1000, d);
     return {
       H: b.height, t, pBase: round(pBase), qSur: round(qSur), mBase: round(mBase), mSpan: round(mSpan), vBase: round(vBase),
       outside: slabBars(Math.max(asBase, asMin)),
@@ -73,7 +73,7 @@ export function designRetainingWall(b: BasementInputs, inputs: DesignInputs, per
   const t = 600, d = t - 58;
   return {
     H: b.height, t, pBase: round(pBase), qSur: round(qSur), mBase: round(mBase), mSpan: round(mSpan), vBase: round(vBase),
-    outside: slabBars((0.6 / inputs.fy) * 1000 * d * 3), inside: slabBars((0.6 / inputs.fy) * 1000 * d), horizontal: slabBars(0.001 * 1000 * t),
+    outside: slabBars(slabMinSteel(inputs.fy, 1000, d) * 3), inside: slabBars(slabMinSteel(inputs.fy, 1000, d)), horizontal: slabBars(0.001 * 1000 * t),
     perimeter: round(perimeter), ok: false,
   };
 }
@@ -142,7 +142,7 @@ export function checkUplift(
     const as = flexureSteel(M, 1000, d, inputs.fcu, inputs.fy);
     const q = (wNet * span * 0.5 * 1000) / (1000 * d);
     if ((as === null || q > qcu) && t < 3000) continue;
-    const asMin = (0.6 / inputs.fy) * 1000 * d;
+    const asMin = slabMinSteel(inputs.fy, 1000, d);
     const steel = slabBars(Math.max(as ?? asMin, asMin));
     const weight = w0 + gc * A * (t / 1000);
     const uplift = gw * head * A;

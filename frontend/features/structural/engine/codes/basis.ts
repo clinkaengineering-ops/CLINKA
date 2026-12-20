@@ -6,14 +6,15 @@
 // listed as an assumption to confirm (in the review screen and the report).
 import type { DesignInputs } from "../types";
 import { PROFILES, type ProfileId } from "./index";
+import { familyOf } from "./active";
 
 export interface MissingItem {
   /** key used for the message and to jump to the question */
-  key: "profile" | "profile-unavailable" | "code-mixing" | "floors" | "floorHeight" | "seismicZone" | "soil" | "soilBearing" | "materials";
+  key: "profile" | "profile-unavailable" | "code-mixing" | "floors" | "floorHeight" | "seismicZone" | "seismicSite" | "windSpeed" | "soil" | "soilBearing" | "materials";
 }
 
 export interface AssumptionItem {
-  key: "windSpeed" | "soilClass" | "soilBearingTypical" | "floorCover" | "wallUnitWeight" | "liveLoad";
+  key: "windSpeed" | "soilClass" | "siteClass" | "soilBearingTypical" | "floorCover" | "wallUnitWeight" | "liveLoad";
   value: string;
 }
 
@@ -45,13 +46,19 @@ export function checkDesignInputs(inputs: DesignInputs): { missing: MissingItem[
   if ((inputs.codeOverrides ?? []).some((o) => !o.reason || o.reason.trim().length < 10)) missing.push({ key: "code-mixing" });
   if (!(inputs.floors >= 1) || !inputs.floorsConfirmed) missing.push({ key: "floors" });
   if (!(inputs.floorHeight >= 2000)) missing.push({ key: "floorHeight" });
-  if (inputs.seismicZone === undefined) missing.push({ key: "seismicZone" });
+  const aci = familyOf(inputs.profile) === "ACI";
+  if (!aci && inputs.seismicZone === undefined) missing.push({ key: "seismicZone" });
+  // SBC 301 / ASCE 7: the site's mapped accelerations, typed from the code maps (never guessed),
+  // and the basic wind speed of the site map (it varies too much across the Gulf to assume)
+  if (aci && !(inputs.ss !== undefined && inputs.ss >= 0 && inputs.s1 !== undefined && inputs.s1 >= 0)) missing.push({ key: "seismicSite" });
+  if (aci && inputs.windSpeed === undefined) missing.push({ key: "windSpeed" });
   if (!inputs.soilSource) missing.push({ key: "soil" });
   else if (inputs.soilSource === "report" && !(inputs.soilBearing > 0 && inputs.soilBearingFromReport)) missing.push({ key: "soilBearing" });
   if (!inputs.materialsConfirmed) missing.push({ key: "materials" });
 
-  if (inputs.windSpeed === undefined) assumptions.push({ key: "windSpeed", value: "33 m/s" });
-  if (inputs.soilSource && inputs.soilClass === undefined) assumptions.push({ key: "soilClass", value: inputs.soilSource === "rock" ? "A" : inputs.soilSource === "fill" ? "D" : "C" });
+  if (!aci && inputs.windSpeed === undefined) assumptions.push({ key: "windSpeed", value: "33 m/s" });
+  if (aci && inputs.siteClass === undefined) assumptions.push({ key: "siteClass", value: "D" });
+  if (!aci && inputs.soilSource && inputs.soilClass === undefined) assumptions.push({ key: "soilClass", value: inputs.soilSource === "rock" ? "A" : inputs.soilSource === "fill" ? "D" : "C" });
   if (inputs.soilSource && inputs.soilSource !== "report") assumptions.push({ key: "soilBearingTypical", value: `${(inputs.soilBearing / 100).toFixed(1)} kg/cm²` });
   assumptions.push({ key: "floorCover", value: `${inputs.floorCover} kN/m²` });
   assumptions.push({ key: "wallUnitWeight", value: `${inputs.wallUnitWeight} kN/m³` });
