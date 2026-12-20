@@ -330,7 +330,17 @@ function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
     pen.text({ x: dx2 - 1, y: (py[0] + py[py.length - 1]) / 2 }, DH + 0.6, ((m.maxY - m.minY) / 1000).toFixed(2), undefined, "DIM", { rot: 90, bold: true });
   }
 }
-function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall[], m: ReturnType<typeof planMapping>, tags = true) {
+/** A rectangle outlined and hatched with 45° lines, as columns are drawn on Egyptian sheets. */
+function hatchRect(pen: Pen, x: number, y: number, w: number, h: number, layer: Layer, gap = 0.9) {
+  pen.rect(x, y, w, h, layer);
+  for (let k = gap; k < w + h; k += gap) {
+    // the line x - y = const across the rectangle, clipped to it
+    const x0 = Math.max(0, k - h), y0 = Math.min(h, k), x1 = Math.min(w, k), y1 = Math.max(0, k - w);
+    if (x1 - x0 > 0.05) pen.line({ x: x + x0, y: y + y0 }, { x: x + x1, y: y + y1 }, layer);
+  }
+}
+
+function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall[], m: ReturnType<typeof planMapping>, tags = true, detail = false) {
   const d = new Map(design.columns.map((c) => [c.id, c]));
   for (const c of layout.columns) {
     const cd = d.get(c.id);
@@ -338,8 +348,13 @@ function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall
     const r = columnRect(c, cd.b, cd.t, columnOrientation(c, walls));
     const a = m.P({ x: r.minX, y: r.minY }), b = m.P({ x: r.maxX, y: r.maxY });
     if (c.arch?.round) pen.circle(m.P(c.at), Math.max(0.5, cd.b / 2 / m.scale), "COLUMN", true);
-    else pen.rect(a.x, a.y, Math.max(b.x - a.x, 0.6), Math.max(b.y - a.y, 0.6), "COLUMN", { fill: true });
+    else hatchRect(pen, a.x, a.y, Math.max(b.x - a.x, 0.6), Math.max(b.y - a.y, 0.6), "COLUMN");
     if (tags) pen.label({ x: b.x + 1.2, y: b.y + 0.8 }, 3, cd.type, "COLUMN", { align: "l", bold: true });
+    // on the setting-out sheet the engineers write each column's size and bars under it
+    if (tags && detail) {
+      pen.label({ x: b.x + 1.2, y: a.y - 2.2 }, 2, `${cd.b / 10}×${cd.t / 10}`, "COLUMN", { align: "l" });
+      pen.label({ x: b.x + 1.2, y: a.y - 4.6 }, 2, cd.bars.label, "COLUMN", { align: "l" });
+    }
   }
   drawShearWalls(pen, design, m, tags);
 }
@@ -413,7 +428,7 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   const title = { en: "SETTING-OUT OF AXES & COLUMNS", ar: "لوحة المحاور وتوقيع الأعمدة" };
   frame(pen, meta, "S-01", title, `1:${m.scale}`);
   drawGrid(pen, layout, m);
-  drawColumns(pen, layout, design, walls, m);
+  drawColumns(pen, layout, design, walls, m, true, true);
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
 
   // column schedule by floors
