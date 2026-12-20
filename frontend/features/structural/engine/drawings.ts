@@ -237,10 +237,10 @@ function planMapping(layout: Layout, area: { x0: number; y0: number; x1: number;
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
   const minX = xs[0], maxX = xs[xs.length - 1], minY = ys[0], maxY = ys[ys.length - 1];
   const W = maxX - minX, H = maxY - minY;
-  const aw = area.x1 - area.x0 - 70, ah = area.y1 - area.y0 - 70; // room for bubbles & dims
+  const aw = area.x1 - area.x0 - 90, ah = area.y1 - area.y0 - 90; // room for bubbles & dims on all four sides
   const scale = SCALES.find((s) => W / s <= aw && H / s <= ah) ?? SCALES[SCALES.length - 1];
-  const ox = area.x0 + 40 + (aw - W / scale) / 2;
-  const oy = area.y0 + 32 + (ah - H / scale) / 2;
+  const ox = area.x0 + 45 + (aw - W / scale) / 2;
+  const oy = area.y0 + 45 + (ah - H / scale) / 2;
   const P = (p: Pt): Pt => ({ x: ox + (p.x - minX) / scale, y: oy + (p.y - minY) / scale });
   return { P, scale, minX, maxX, minY, maxY };
 }
@@ -263,61 +263,72 @@ function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
   const px = xs.map((g) => m.P({ x: g.pos, y: m.minY }).x);
   const py = ys.map((g) => m.P({ x: m.minX, y: g.pos }).y);
   const rx = rowsOf(px), ry = rowsOf(py);
+  // the axes run past the plan on both sides with a bubble at each end, as the
+  // engineers' sheets show them, so a column is read from any side of the sheet
   xs.forEach((g, i) => {
-    const x = px[i], by = top + ext + r + rx[i] * 2.4 * r;
-    pen.line({ x, y: bottom - 4 }, { x, y: by - r }, "GRID", true);
-    pen.circle({ x, y: by }, r, "GRID");
-    pen.text({ x, y: by - 1.5 }, 4, g.id, arAxis(g.id), "GRID", { bold: true });
+    const x = px[i], t = top + ext + r + rx[i] * 2.4 * r, b = bottom - ext - r - rx[i] * 2.4 * r;
+    pen.line({ x, y: b + r }, { x, y: t - r }, "GRID", true);
+    for (const by of [t, b]) {
+      pen.circle({ x, y: by }, r, "GRID");
+      pen.text({ x, y: by - 1.5 }, 4, g.id, arAxis(g.id), "GRID", { bold: true });
+    }
   });
   ys.forEach((g, j) => {
-    const y = py[j], bx = left - ext - r - ry[j] * 2.4 * r;
-    pen.line({ x: right + 4, y }, { x: bx + r, y }, "GRID", true);
-    pen.circle({ x: bx, y }, r, "GRID");
-    pen.text({ x: bx, y: y - 1.5 }, 4, g.id, g.id, "GRID", { bold: true });
+    const y = py[j], l = left - ext - r - ry[j] * 2.4 * r, rt = right + ext + r + ry[j] * 2.4 * r;
+    pen.line({ x: rt - r, y }, { x: l + r, y }, "GRID", true);
+    for (const bx of [l, rt]) {
+      pen.circle({ x: bx, y }, r, "GRID");
+      pen.text({ x: bx, y: y - 1.5 }, 4, g.id, g.id, "GRID", { bold: true });
+    }
   });
-  // Chain dimensions between axes (m) under the plan and on its right, then
-  // the overall dimension. Labels that do not fit between two axes alternate
-  // to the other side of the dimension line.
+  // Chain dimensions between axes (m) on all four sides, then the overall
+  // dimension. Labels that do not fit between two axes alternate to the other
+  // side of the dimension line.
   const DH = 3.2; // dimension text size (mm on paper)
   const fits = (gap: number, s: string) => gap > s.length * DH * 0.58 + 1;
   const tick = (c: Pt) => pen.line({ x: c.x - 1, y: c.y - 1 }, { x: c.x + 1, y: c.y + 1 }, "DIM");
-  const dy = bottom - 9;
-  pen.line({ x: px[0] - 2, y: dy }, { x: px[px.length - 1] + 2, y: dy }, "DIM");
-  let flip = false;
-  px.forEach((x, i) => {
-    pen.line({ x, y: dy - 1.5 }, { x, y: bottom - 2 }, "DIM");
-    tick({ x, y: dy });
-    if (i === 0) return;
-    const s = ((xs[i].pos - xs[i - 1].pos) / 1000).toFixed(2);
-    const room = fits(x - px[i - 1], s);
-    flip = room ? false : !flip;
-    pen.text({ x: (px[i - 1] + x) / 2, y: flip ? dy - DH - 1.2 : dy + 1 }, DH, s, undefined, "DIM");
-  });
-  const dy2 = dy - 2 * DH - 6;
-  pen.line({ x: px[0], y: dy2 }, { x: px[px.length - 1], y: dy2 }, "DIM");
-  tick({ x: px[0], y: dy2 });
-  tick({ x: px[px.length - 1], y: dy2 });
-  pen.text({ x: (px[0] + px[px.length - 1]) / 2, y: dy2 + 1 }, DH + 0.6, ((m.maxX - m.minX) / 1000).toFixed(2), undefined, "DIM", { bold: true });
-
-  const dx = right + 9;
-  pen.line({ x: dx, y: py[0] - 2 }, { x: dx, y: py[py.length - 1] + 2 }, "DIM");
-  flip = false;
-  py.forEach((y, j) => {
-    pen.line({ x: right + 2, y }, { x: dx + 1.5, y }, "DIM");
-    tick({ x: dx, y });
-    if (j === 0) return;
-    const s = ((ys[j].pos - ys[j - 1].pos) / 1000).toFixed(2);
-    const room = fits(y - py[j - 1], s);
-    flip = room ? false : !flip;
-    pen.text({ x: flip ? dx + DH + 1.2 : dx - 1, y: (py[j - 1] + y) / 2 }, DH, s, undefined, "DIM", { rot: 90 });
-  });
-  const dx2 = dx + 2 * DH + 6;
-  pen.line({ x: dx2, y: py[0] }, { x: dx2, y: py[py.length - 1] }, "DIM");
-  tick({ x: dx2, y: py[0] });
-  tick({ x: dx2, y: py[py.length - 1] });
-  pen.text({ x: dx2 - 1, y: (py[0] + py[py.length - 1]) / 2 }, DH + 0.6, ((m.maxY - m.minY) / 1000).toFixed(2), undefined, "DIM", { rot: 90, bold: true });
+  // along X, below (out = -1) and above (out = +1) the plan
+  for (const out of [-1, 1]) {
+    const edge = out < 0 ? bottom : top;
+    const dy = edge + out * 9;
+    pen.line({ x: px[0] - 2, y: dy }, { x: px[px.length - 1] + 2, y: dy }, "DIM");
+    let flip = false;
+    px.forEach((x, i) => {
+      pen.line({ x, y: dy + out * 1.5 }, { x, y: edge + out * 2 }, "DIM");
+      tick({ x, y: dy });
+      if (i === 0) return;
+      const s = ((xs[i].pos - xs[i - 1].pos) / 1000).toFixed(2);
+      flip = fits(x - px[i - 1], s) ? false : !flip;
+      const above = out > 0 ? !flip : flip;
+      pen.text({ x: (px[i - 1] + x) / 2, y: above ? dy + 1 : dy - DH - 1.2 }, DH, s, undefined, "DIM");
+    });
+    const dy2 = dy + out * (2 * DH + 6);
+    pen.line({ x: px[0], y: dy2 }, { x: px[px.length - 1], y: dy2 }, "DIM");
+    tick({ x: px[0], y: dy2 });
+    tick({ x: px[px.length - 1], y: dy2 });
+    pen.text({ x: (px[0] + px[px.length - 1]) / 2, y: dy2 + 1 }, DH + 0.6, ((m.maxX - m.minX) / 1000).toFixed(2), undefined, "DIM", { bold: true });
+  }
+  // along Y, right (out = +1) and left (out = -1) of the plan
+  for (const out of [1, -1]) {
+    const edge = out > 0 ? right : left;
+    const dx = edge + out * 9;
+    pen.line({ x: dx, y: py[0] - 2 }, { x: dx, y: py[py.length - 1] + 2 }, "DIM");
+    let flip = false;
+    py.forEach((y, j) => {
+      pen.line({ x: edge + out * 2, y }, { x: dx + out * 1.5, y }, "DIM");
+      tick({ x: dx, y });
+      if (j === 0) return;
+      const s = ((ys[j].pos - ys[j - 1].pos) / 1000).toFixed(2);
+      flip = fits(y - py[j - 1], s) ? false : !flip;
+      pen.text({ x: flip ? dx + DH + 1.2 : dx - 1, y: (py[j - 1] + y) / 2 }, DH, s, undefined, "DIM", { rot: 90 });
+    });
+    const dx2 = dx + out * (2 * DH + 6);
+    pen.line({ x: dx2, y: py[0] }, { x: dx2, y: py[py.length - 1] }, "DIM");
+    tick({ x: dx2, y: py[0] });
+    tick({ x: dx2, y: py[py.length - 1] });
+    pen.text({ x: dx2 - 1, y: (py[0] + py[py.length - 1]) / 2 }, DH + 0.6, ((m.maxY - m.minY) / 1000).toFixed(2), undefined, "DIM", { rot: 90, bold: true });
+  }
 }
-
 function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall[], m: ReturnType<typeof planMapping>, tags = true) {
   const d = new Map(design.columns.map((c) => [c.id, c]));
   for (const c of layout.columns) {
@@ -563,6 +574,7 @@ function slabSheet(
     const q0 = m.P({ x: o.at.x - o.w / 2, y: o.at.y - o.h / 2 }), q1 = m.P({ x: o.at.x + o.w / 2, y: o.at.y + o.h / 2 });
     return { x0: Math.min(q0.x, q1.x), x1: Math.max(q0.x, q1.x), y0: Math.min(q0.y, q1.y), y1: Math.max(q0.y, q1.y) };
   });
+  const meshShown = new Set<string>();
   for (const p of layout.slabs) {
     const s = sd.get(p.id);
     if (!s) continue;
@@ -583,10 +595,33 @@ function slabSheet(
       pen.text({ x: cx, y: b.y - Math.min(5, wy * 0.25) }, Math.min(2.4, wy / 6), "solid, lowered 10 cm", "مصمتة منخفضة 10 سم", "TEXT", { bold: true });
     }
     if (s.kind === "flat" && s.strips) {
-      const fs = Math.min(2.4, wy / 7);
-      pen.label({ x: cx, y: cy + fs * 1.6 }, fs, `CS top ${s.strips.csTop.label}  bot ${s.strips.csBot.label}`, "SLAB-TOP");
-      pen.label({ x: cx, y: cy - fs * 0.6 }, fs, `MS top ${s.strips.msTop.label}  bot ${s.strips.msBot.label}`, "SLAB-BOT");
-      pen.label({ x: a.x + wx * 0.22, y: b.y - Math.min(4, wy * 0.2) }, Math.min(2.4, wy / 7), `${p.id} t=${s.thickness / 10}`, "TEXT");
+      // the mesh symbol of the Egyptian sheets: a circle hatched both ways, the top
+      // mesh written above it and the bottom mesh below, the thickness in a small
+      // circle beside; the extra column-strip steel written under it
+      const fs0 = Math.min(2, wy / 9);
+      const ex = { x: cx, y: a.y + wy * 0.22 };
+      pen.text({ x: ex.x, y: ex.y + fs0 * 0.8 }, fs0, `COLUMN STRIP extra top ${s.strips.csTop.label}`, `شريحة الأعمدة: علوي ${arLabel(s.strips.csTop.label)}`, "SLAB-TOP");
+      pen.text({ x: ex.x, y: ex.y - fs0 * 1.2 }, fs0, `bottom ${s.strips.csBot.label}`, `سفلي ${arLabel(s.strips.csBot.label)}`, "SLAB-BOT");
+      pen.label({ x: a.x + wx * 0.15, y: b.y - Math.min(4, wy * 0.2) }, Math.min(2.4, wy / 7), p.id, "TEXT");
+      // one symbol per mesh, as the engineers draw it, in a panel clear of openings
+      const meshKey = `${s.strips.msTop.label}|${s.strips.msBot.label}|${s.thickness}`;
+      const clearPanel = !openingRects.some((r) => r.x1 > a.x && r.x0 < b.x && r.y1 > a.y && r.y0 < b.y);
+      if (meshShown.has(meshKey) || !clearPanel) continue;
+      meshShown.add(meshKey);
+      const R = Math.min(5, wx / 6, wy / 6);
+      const mc = { x: cx - R * 0.6, y: cy + wy * 0.08 };
+      pen.circle(mc, R, "TEXT");
+      for (let k = -R + R / 3; k < R; k += R / 3) {
+        const h = Math.sqrt(R * R - k * k);
+        pen.line({ x: mc.x + k, y: mc.y - h }, { x: mc.x + k, y: mc.y + h }, "SLAB-BOT");
+        pen.line({ x: mc.x - h, y: mc.y + k }, { x: mc.x + h, y: mc.y + k }, "SLAB-TOP");
+      }
+      const fs = Math.min(2.2, R * 0.45);
+      pen.text({ x: mc.x, y: mc.y + R + 1 }, fs, `TOP MESH ${s.strips.msTop.label}`, `الشبكة العلوية ${arLabel(s.strips.msTop.label)}`, "SLAB-TOP", { bold: true });
+      pen.text({ x: mc.x, y: mc.y - R - fs - 1 }, fs, `BOTTOM MESH ${s.strips.msBot.label}`, `الشبكة السفلية ${arLabel(s.strips.msBot.label)}`, "SLAB-BOT", { bold: true });
+      const tc = { x: mc.x + R + R * 0.7, y: mc.y - R * 0.5 };
+      pen.circle(tc, R * 0.45, "TEXT");
+      pen.label({ x: tc.x, y: tc.y - R * 0.18 }, R * 0.45, `${s.thickness / 10}`, "TEXT", { bold: true });
       continue;
     }
     const shortIsX = p.max.x - p.min.x <= p.max.y - p.min.y;
@@ -643,10 +678,21 @@ function slabSheet(
       : { x: bm.a.x, y: (ys[k] + ys[k + 1]) / 2 + (ys[k + 1] - ys[k]) * 0.18 };
     const p1 = m.P(bm.axis === "X" ? { x: mid.x, y: mid.y - reach } : { x: mid.x - reach, y: mid.y });
     const p2 = m.P(bm.axis === "X" ? { x: mid.x, y: mid.y + reach } : { x: mid.x + reach, y: mid.y });
+    // the bar as the engineers draw it: a line across the beam with its ends bent
+    // down (the 90° hooks of a top bar), its spacing and its length
     pen.line(p1, p2, "SLAB-TOP");
-    const lab = `${top.label} L=${((2 * reach) / 1000).toFixed(2)}`;
-    if (bm.axis === "X") pen.label({ x: p2.x - 1, y: (p1.y + p2.y) / 2 }, 2.2, lab, "SLAB-TOP", { rot: 90 });
-    else pen.label({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 2.2, lab, "SLAB-TOP");
+    const hk = 1.3;
+    if (bm.axis === "X") {
+      pen.line(p1, { x: p1.x - hk, y: p1.y }, "SLAB-TOP");
+      pen.line(p2, { x: p2.x - hk, y: p2.y }, "SLAB-TOP");
+    } else {
+      pen.line(p1, { x: p1.x, y: p1.y - hk }, "SLAB-TOP");
+      pen.line(p2, { x: p2.x, y: p2.y - hk }, "SLAB-TOP");
+    }
+    const L = ((2 * reach) / 1000).toFixed(2);
+    const en = `${top.label} TOP EXTRA L=${L}`, ar = `${arLabel(top.label)} إضافي علوي ل=${L} م`;
+    if (bm.axis === "X") pen.text({ x: p2.x + 1, y: (p1.y + p2.y) / 2 }, 2, en, ar, "SLAB-TOP", { rot: 90 });
+    else pen.text({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 2, en, ar, "SLAB-TOP");
   }
   // light wells / shafts: an opening with an X, and trimmer bars ("فواتير") on every
   // side no beam runs along — they carry the slab bars the opening cuts: half the cut
