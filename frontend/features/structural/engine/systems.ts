@@ -21,7 +21,7 @@ import {
   standardizeBeams,
   standardizeColumns,
 } from "./design";
-import { CONCRETE_UNIT, LIVE_FACTOR, gravityUltimate, punchingQcup, ribShearQcu, slabMinSteel } from "./codes/active";
+import { CONCRETE_UNIT, LIVE_FACTOR, SPAN_DEPTH, family, gravityUltimate, punchingQcup, ribShearQcu, slabMinSteel } from "./codes/active";
 import { PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
 
 const BLOCK_UNIT = 8; // kN/m³, hollow cement/clay blocks
@@ -85,8 +85,15 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       const s = spans(p);
       const oneWay = s.lb / s.la > 1.5;
       const L = oneWay ? s.la : s.la; // ribs carry the short span
-      const cont = s.shortIsX ? p.cont.left || p.cont.right : p.cont.bottom || p.cont.top;
-      return L / (cont ? 25 : 20);
+      const [c1, c2] = s.shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
+      // ACI 318 / SBC 304 Table 9.3.1.1: one-way joists are beams — L/16 simple,
+      // L/18.5 one end continuous, L/21 both, times (0.4 + fy/700) for fy ≠ 420
+      // (the Saudi office's 30–35 cm hourdi). Egyptian practice: L/20, L/25.
+      if (family === "ACI") {
+        const k = c1 && c2 ? SPAN_DEPTH.bothEnds : c1 || c2 ? SPAN_DEPTH.oneEnd : SPAN_DEPTH.simple;
+        return (L / k) * (0.4 + inputs.fy / 700);
+      }
+      return L / (c1 || c2 ? 25 : 20);
     }),
   );
   const blockH = inputs.blockHeight ?? [150, 200, 250, 300].find((b) => b + TOPPING >= need) ?? 300;

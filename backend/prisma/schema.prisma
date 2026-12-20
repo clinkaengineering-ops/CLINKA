@@ -922,3 +922,16 @@ model Dispute {
 
   @@index([projectId, status])
 }
+
+/// One design on the structural assistant, as numbers only (no drawing, no
+/// coordinates, no user): what the platform proposed and what the engineer
+/// kept. Sent only when the engineer ticks "help the platform learn".
+model StructuralLearningRecord {
+  id           Int      @id @default(autoincrement())
+  createdAt    DateTime @default(now())
+  profile      String
+  buildingType String
+  data         Json
+
+  @@index([createdAt])
+}

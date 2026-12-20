@@ -2320,5 +2320,7 @@
   "st.q.asceSds": "ASCE 7-22 (11.4.3) takes the values straight from the USGS Seismic Design Geodatabase for your site class; it has no Fa / Fv tables. Read SDS and SD1 from the ASCE Hazard Tool or the site report and type them here.",
   "st.colmode.engineer": "Axes on the walls (engineer-like)",
   "st.colmode.engineer.hint": "Straight axes through the long walls, with columns only where they cross inside a wall — as the engineers did on the projects studied. Fewer columns and continuous beams. Review it before adopting.",
-  "st.warn.wet-guessed": "The room names in the file cannot be read (drawn as lines), so {id} small panels beside the light wells were taken as bathrooms or kitchens: solid and lowered 10 cm, as usual. Check them against the architecture."
+  "st.warn.wet-guessed": "The room names in the file cannot be read (drawn as lines), so {id} small panels beside the light wells were taken as bathrooms or kitchens: solid and lowered 10 cm, as usual. Check them against the architecture.",
+  "st.learn.label": "Help the platform learn from your edits",
+  "st.learn.hint": "When you download the ZIP, the platform sends numbers only: how many columns you added or removed and where (corner, junction, wall end), the thickness and sizes. No drawing, no dimensions, no name, no project name. A structural engineer reviews what is learned before any rule changes."
 }

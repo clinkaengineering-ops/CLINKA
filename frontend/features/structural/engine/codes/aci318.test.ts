@@ -180,3 +180,19 @@ describe("ASCE 7-22 against the printed text", () => {
     expect(systemFactors("C", true).R).toBe(5);
   });
 });
+
+describe("hourdi depth under ACI 318 / SBC 304 (Table 9.3.1.1)", () => {
+  it("ribs follow the beam limits L/16 – L/21: a 6 m simple rib needs 37.5 cm, more than the deepest block", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), { ...TEST_INPUTS, system: "hourdi" });
+    // one panel 6 × 9 m, simply supported on all sides
+    const one = { ...layout, slabs: [{ ...layout.slabs[0], min: { x: 0, y: 0 }, max: { x: 6000, y: 9000 }, cont: { left: false, right: false, top: false, bottom: false } }] };
+    const eg = designStructure(one, { ...TEST_INPUTS, system: "hourdi" });
+    const sa = designStructure(one, { ...TEST_INPUTS, system: "hourdi", profile: "SA", fcu: 28, fy: 420, ss: 0.2, s1: 0.08, siteClass: "D", windSpeed: 45 });
+    expect(eg.slabThickness).toBe(300); // 6000 / 20 = 300
+    // 6000 / 16 = 375 > 30 cm block + 5 cm topping: the deepest hourdi, flagged
+    expect(sa.slabThickness).toBe(350);
+    expect(sa.warnings).toContain("thick-slab");
+    expect(eg.warnings).not.toContain("thick-slab");
+  });
+});

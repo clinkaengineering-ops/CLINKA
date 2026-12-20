@@ -36,6 +36,7 @@ import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, ParsedDrawing, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
+import { buildLearningRecord, learningRecordProblem } from "../engine/learning";
 import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine/pdfReader";
 import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
@@ -128,6 +129,23 @@ export function StructuralAssistantPage() {
   const stillMissing = missing.length ? checkDesignInputs(inputs).missing : missing;
   const assumptions = useMemo(() => checkDesignInputs(inputs).assumptions, [inputs]);
   const [edits, setEditsRaw] = useState<Edits>(NO_EDITS);
+  // "help the platform learn": off unless the engineer ticks it (remembered on this device)
+  const [learn, setLearnRaw] = useState(false);
+  useEffect(() => {
+    try {
+      setLearnRaw(localStorage.getItem("clinka.st.learn") === "1");
+    } catch {
+      /* storage blocked: stays off */
+    }
+  }, []);
+  const setLearn = (v: boolean) => {
+    setLearnRaw(v);
+    try {
+      localStorage.setItem("clinka.st.learn", v ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  };
   /** earlier edit states, newest last (undo) */
   const [history, setHistory] = useState<Edits[]>([]);
   // every edit is one click, so the current state is the one on screen: no updater side effects
@@ -610,6 +628,12 @@ export function StructuralAssistantPage() {
         inputs,
         onProgress: (d, n) => setPacking(Math.round((d / n) * 100)),
       });
+      // the engineer took the drawings: if they agreed, what they changed goes, as numbers only
+      if (learn && auto) {
+        const record = buildLearningRecord({ proposed: auto, final: layout, design, inputs, walls: loaded.walls, colMode: architectCols ? "architect" : colMode });
+        if (!learningRecordProblem(record))
+          void fetch(`${resolveApiBaseUrl()}/cad/learning`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(record), keepalive: true }).catch(() => undefined);
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -1222,7 +1246,16 @@ export function StructuralAssistantPage() {
 
           {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
 
-          {drawingSet && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} />}
+          {drawingSet && (
+          <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
+            <input type="checkbox" className="mt-1" checked={learn} onChange={(e) => setLearn(e.target.checked)} />
+            <span>
+              <span className="font-medium">{t("st.learn.label")}</span>
+              <span className="block text-xs text-slate-500">{t("st.learn.hint")}</span>
+            </span>
+          </label>
+        )}
+        {drawingSet && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} />}
 
           {assumptions.length > 0 && (
             <Card className="border-amber-300 p-5 dark:border-amber-900">
