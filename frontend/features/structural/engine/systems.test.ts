@@ -136,3 +136,22 @@ describe("what the architect's drawing tells us", () => {
     expect(arLabel("B7 (80×25) hidden")).toBe("ك7 (80×25) مخفية");
   });
 });
+
+describe("wet rooms when the room names cannot be read", () => {
+  it("a small panel beside a light well is lowered, flagged as a guess", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), DEFAULT_INPUTS);
+    const small = [...layout.slabs].sort((a, b) => (a.max.x - a.min.x) * (a.max.y - a.min.y) - (b.max.x - b.min.x) * (b.max.y - b.min.y))[0];
+    // a 1 × 1 m light well just outside the panel's edge
+    const well = { at: { x: small.max.x + 300, y: (small.min.y + small.max.y) / 2 }, w: 1000, h: 1000, kind: "well" as const };
+    const marked = markWetPanels({ ...layout, openings: [well] }, []);
+    expect(marked.slabs.find((p) => p.id === small.id)?.wet).toBe(true);
+    expect(marked.warnings.some((w) => w.startsWith("wet-guessed"))).toBe(true);
+    // with readable room names the guess is not made
+    const named = markWetPanels({ ...layout, openings: [well] }, [{ at: { x: 0, y: 0 }, text: "نوم" }]);
+    expect(named.slabs.some((p) => p.wet)).toBe(false);
+    // and a solid slab design lowers it
+    const r = designStructure(marked, { ...DEFAULT_INPUTS, system: "solid" });
+    expect(r.slabs.find((s) => s.id === small.id)?.notes).toContain("wet-lowered");
+  });
+});

@@ -859,7 +859,13 @@ function designGravity(layout: Layout, inputs: DesignInputs, floors: FloorOption
   const t = thick.length ? Math.max(...thick.map((s) => s.t)) : 120;
   if (t > 200) warnings.push("thick-slab");
 
-  const slabs = layout.slabs.map((p) => designSlab(p, t, inputs));
+  // bathrooms and kitchens: lowered 10 cm, the drop filled under the tiles (about
+  // 1 kN/m² more cover), as in the engineers' sheets
+  const slabs = layout.slabs.map((p) => {
+    if (!p.wet) return designSlab(p, t, inputs);
+    const sd = designSlab(p, t, { ...inputs, floorCover: inputs.floorCover + 1 });
+    return { ...sd, notes: [...sd.notes, "wet-lowered"] };
+  });
   const framed = designByFrames(layout, t, inputs, {}, undefined, floors);
   const { beams, columns } = framed;
   warnings.push(...framed.warnings);

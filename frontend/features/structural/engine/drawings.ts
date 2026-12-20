@@ -581,6 +581,12 @@ function slabSheet(
     const a = m.P(p.min), b = m.P(p.max);
     const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
     const wx = b.x - a.x, wy = b.y - a.y;
+    // a panel the stair takes up is drawn as the stair (below), not as a slab
+    const stairCover = Math.max(0, ...(layout.stairs ?? []).map((st) => {
+      const w = Math.min(st.max.x, p.max.x) - Math.max(st.min.x, p.min.x), h = Math.min(st.max.y, p.max.y) - Math.max(st.min.y, p.min.y);
+      return w > 0 && h > 0 ? (w * h) / ((p.max.x - p.min.x) * (p.max.y - p.min.y)) : 0;
+    }));
+    if (stairCover > 0.5) continue;
     if (s.kind === "ribbed") {
       drawRibbedPanel(pen, m, p, s, layout.openings ?? []);
       continue;
@@ -704,7 +710,9 @@ function slabSheet(
     pen.line(a, b, "TEXT", true);
     pen.line({ x: a.x, y: b.y }, { x: b.x, y: a.y }, "TEXT", true);
     const well = o.kind === "well";
-    pen.text({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 1.8 }, 2.2, well ? "LIGHT WELL" : "LIFT SHAFT", well ? "منور" : "بير أسانسير", "TEXT", { bold: true });
+    const eye = (layout.stairs ?? []).some((st) => o.at.x > st.min.x && o.at.x < st.max.x && o.at.y > st.min.y && o.at.y < st.max.y);
+    pen.text({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 1.8 }, 2.2, eye ? "STAIR WELL" : well ? "LIGHT WELL" : "LIFT SHAFT", eye ? "فتحة السلم" : well ? "منور" : "بير أسانسير", "TEXT", { bold: true });
+    if (eye) continue; // the flights frame the stair eye: no slab is cut there
     // the slab around: its bottom steel per metre, cut over the opening width
     const host = layout.slabs.find((p) => o.at.x > p.min.x - o.w && o.at.x < p.max.x + o.w && o.at.y > p.min.y - o.h && o.at.y < p.max.y + o.h);
     const hs = host && sd.get(host.id);
@@ -739,6 +747,60 @@ function slabSheet(
       const at = s.horizontal ? { x: (p.x + q.x) / 2, y: p.y + s.out * -1.4 } : { x: p.x + s.out * 1.4, y: (p.y + q.y) / 2 };
       pen.text(at, 1.9, `${bars} TRIMMER`, `${bars} فواتير`, "SLAB-BOT", s.horizontal ? {} : { rot: 90 });
     }
+  }
+  // the stair on the plan, as the engineers draw it: its outline, the treads, the
+  // walking arrow, the main bottom bars along each flight and the top bars over
+  // the supports, with a pointer to the stair detail sheet
+  for (const st of layout.stairs ?? []) {
+    const sdz = (design.stairs ?? []).find((x) => x.id === st.id);
+    const a = m.P(st.min), b = m.P(st.max);
+    pen.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y), "TEXT");
+    for (const fl of st.flights) {
+      const p = m.P(fl.min), q = m.P(fl.max);
+      const x0 = Math.min(p.x, q.x), x1 = Math.max(p.x, q.x), y0 = Math.min(p.y, q.y), y1 = Math.max(p.y, q.y);
+      pen.rect(x0, y0, x1 - x0, y1 - y0, "TEXT");
+      const g = fl.going / m.scale;
+      if (fl.dir === "X") for (let x = x0 + g; x < x1 - 0.2; x += g) pen.line({ x, y: y0 }, { x, y: y1 }, "TEXT");
+      else for (let y = y0 + g; y < y1 - 0.2; y += g) pen.line({ x: x0, y }, { x: x1, y }, "TEXT");
+      // walking arrow along the middle of the flight
+      const mid = fl.dir === "X" ? { a: { x: x0 + 0.5, y: (y0 + y1) / 2 }, b: { x: x1 - 0.5, y: (y0 + y1) / 2 } } : { a: { x: (x0 + x1) / 2, y: y0 + 0.5 }, b: { x: (x0 + x1) / 2, y: y1 - 0.5 } };
+      pen.line(mid.a, mid.b, "TEXT");
+      if (fl.dir === "X") {
+        pen.line(mid.b, { x: mid.b.x - 1.5, y: mid.b.y + 0.8 }, "TEXT");
+        pen.line(mid.b, { x: mid.b.x - 1.5, y: mid.b.y - 0.8 }, "TEXT");
+      } else {
+        pen.line(mid.b, { x: mid.b.x + 0.8, y: mid.b.y - 1.5 }, "TEXT");
+        pen.line(mid.b, { x: mid.b.x - 0.8, y: mid.b.y - 1.5 }, "TEXT");
+      }
+      if (!sdz) continue;
+      // main bottom bars: along the flight, past it into the landing, hooked at both ends
+      const off = fl.dir === "X" ? y0 + (y1 - y0) * 0.25 : x0 + (x1 - x0) * 0.25;
+      const land = fl.width / m.scale;
+      const s0 = fl.dir === "X" ? { x: x0 - land * 0.8, y: off } : { x: off, y: y0 - land * 0.8 };
+      const s1 = fl.dir === "X" ? { x: x1 + land * 0.8, y: off } : { x: off, y: y1 + land * 0.8 };
+      pen.line(s0, s1, "SLAB-BOT");
+      const hk = 1.2;
+      if (fl.dir === "X") {
+        pen.line(s0, { x: s0.x, y: s0.y + hk }, "SLAB-BOT");
+        pen.line(s1, { x: s1.x, y: s1.y + hk }, "SLAB-BOT");
+        pen.text({ x: (x0 + x1) / 2, y: off - 2.6 }, 1.9, `${sdz.main.label} MAIN BOTTOM`, `${arLabel(sdz.main.label)} سفلي رئيسي`, "SLAB-BOT");
+      } else {
+        pen.line(s0, { x: s0.x + hk, y: s0.y }, "SLAB-BOT");
+        pen.line(s1, { x: s1.x + hk, y: s1.y }, "SLAB-BOT");
+        pen.text({ x: off - 1.2, y: (y0 + y1) / 2 }, 1.9, `${sdz.main.label} MAIN BOTTOM`, `${arLabel(sdz.main.label)} سفلي رئيسي`, "SLAB-BOT", { rot: 90 });
+      }
+      // top bars over the floor-beam end of the flight
+      const tl = (fl.width * 0.6) / m.scale;
+      const t0 = fl.dir === "X" ? { x: x0 - tl / 2, y: y0 + (y1 - y0) * 0.7 } : { x: x0 + (x1 - x0) * 0.7, y: y0 - tl / 2 };
+      const t1 = fl.dir === "X" ? { x: x0 + tl / 2, y: t0.y } : { x: t0.x, y: y0 + tl / 2 };
+      pen.line(t0, t1, "SLAB-TOP");
+      if (fl.dir === "X") pen.text({ x: x0, y: t0.y + 0.8 }, 1.7, `${sdz.top.label} TOP`, `${arLabel(sdz.top.label)} علوي`, "SLAB-TOP");
+      else pen.text({ x: t0.x + 0.8, y: y0 }, 1.7, `${sdz.top.label} TOP`, `${arLabel(sdz.top.label)} علوي`, "SLAB-TOP", { rot: 90 });
+    }
+    const lab = sdz
+      ? { en: `STAIR ${st.id} t=${sdz.t / 10} cm — distribution ${sdz.distribution.label} — see stair sheet`, ar: `سلم ${st.id} سمك ${sdz.t / 10} سم — توزيع ${arLabel(sdz.distribution.label)} — انظر لوحة السلم` }
+      : { en: `STAIR ${st.id}`, ar: `سلم ${st.id}` };
+    pen.text({ x: (a.x + b.x) / 2, y: Math.max(a.y, b.y) + 1.2 }, 2, lab.en, lab.ar, "TEXT", { bold: true });
   }
   const sys = design.system ?? "solid";
   const t10 = design.slabThickness / 10;

@@ -388,11 +388,32 @@ const WET = /حمام|مطبخ|تواليت|توليت|دورة مياه|مطب�
 /** Marks panels that contain a bathroom or kitchen label from the architect's plan. */
 export function markWetPanels(layout: Layout, rooms: { at: { x: number; y: number }; text: string }[]): Layout {
   const wetAt = rooms.filter((r) => WET.test(r.text));
-  return {
-    ...layout,
-    slabs: layout.slabs.map((p) => ({
-      ...p,
-      wet: wetAt.some((r) => r.at.x > p.min.x && r.at.x < p.max.x && r.at.y > p.min.y && r.at.y < p.max.y),
-    })),
+  // No room name could be read (a PDF whose lettering is drawn as lines): the
+  // bathrooms and kitchens of an Egyptian block open on its light wells, so a
+  // small panel (≤ 15 m²) beside a light well is taken as wet — flagged as a
+  // guess for the engineer to confirm.
+  const readable = rooms.some((r) => WET.test(r.text) || ROOM.test(r.text));
+  // (the eye between two flights is not a light well)
+  const inStair = (o: { at: { x: number; y: number } }) => (layout.stairs ?? []).some((s) => o.at.x > s.min.x && o.at.x < s.max.x && o.at.y > s.min.y && o.at.y < s.max.y);
+  const wells = readable ? [] : (layout.openings ?? []).filter((o) => o.kind === "well" && !inStair(o));
+  const besideWell = (p: Layout["slabs"][number]) => {
+    const area = ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000);
+    if (area > 15) return false;
+    return wells.some((o) => {
+      const x0 = o.at.x - o.w / 2, x1 = o.at.x + o.w / 2, y0 = o.at.y - o.h / 2, y1 = o.at.y + o.h / 2;
+      const inside = o.at.x > p.min.x && o.at.x < p.max.x && o.at.y > p.min.y && o.at.y < p.max.y;
+      const near = x1 > p.min.x - 400 && x0 < p.max.x + 400 && y1 > p.min.y - 400 && y0 < p.max.y + 400;
+      return near && !inside;
+    });
   };
+  let guessed = 0;
+  const slabs = layout.slabs.map((p) => {
+    const named = wetAt.some((r) => r.at.x > p.min.x && r.at.x < p.max.x && r.at.y > p.min.y && r.at.y < p.max.y);
+    const guess = !named && besideWell(p);
+    if (guess) guessed++;
+    return { ...p, wet: named || guess };
+  });
+  return { ...layout, slabs, warnings: guessed ? [...(layout.warnings ?? []).filter((w) => !w.startsWith("wet-guessed")), `wet-guessed:${guessed}`] : layout.warnings };
 }
+
+const ROOM = /نوم|صالة|صاله|ريسبشن|استقبال|معيشة|موزع|طرقة|بلكونة|bed|living|hall|corridor|balcony|room/i;

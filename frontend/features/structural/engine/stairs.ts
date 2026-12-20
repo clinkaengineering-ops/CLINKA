@@ -178,10 +178,11 @@ export function findStairs(d: ParsedDrawing): Stair[] {
     for (let j = i + 1; j < flights.length; j++) {
       if (used.has(j) || flights[j].dir !== flights[i].dir) continue;
       const a = flights[i], b = flights[j];
-      // side by side (dog-leg): same run along the walking direction, next to each other across
+      // side by side (dog-leg): same run along the walking direction, next to each other
+      // across — with a stairwell between them up to 2 m (an eye, or a small lift)
       const gapAcross = a.dir === "X" ? Math.max(b.min.y - a.max.y, a.min.y - b.max.y) : Math.max(b.min.x - a.max.x, a.min.x - b.max.x);
       const alongOverlap = a.dir === "X" ? Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) : Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y);
-      if (gapAcross < 900 && alongOverlap > 0.5 * Math.min(a.treads * a.going, b.treads * b.going)) {
+      if (gapAcross < 2000 && alongOverlap > 0.5 * Math.min(a.treads * a.going, b.treads * b.going)) {
         group.push(b);
         used.add(j);
       }
