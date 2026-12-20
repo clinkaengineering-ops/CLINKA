@@ -566,6 +566,28 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         tt.map((t) => [t.type, String(ties.filter((u) => u.type === t.type).length), `${t.b / 10}×${t.h / 10}`, t.top.label, t.bottom.label, t.stirrups]),
         v2("TIE BEAMS SCHEDULE", "جدول الميدات"),
       );
+      // a section of every tie beam type beside the schedule, 1:20, as the engineers
+      // draw them on the foundation sheet: concrete, stirrup, top and bottom bars
+      const shown = tt.slice(0, 4), ks = 1 / 20, slot = W / shown.length;
+      const tallest = Math.max(...shown.map((t) => t.h * ks));
+      const top0 = y - 12;
+      shown.forEach((t, i) => {
+        const bw = t.b * ks, bh = t.h * ks;
+        const sx = x + slot * i + slot / 2 - bw / 2, sy = top0 - bh;
+        pen.rect(sx, sy, bw, bh, "BEAM");
+        pen.solidRect(sx, sy, bw, bh);
+        pen.rect(sx + 1.2, sy + 1.2, bw - 2.4, bh - 2.4, "STEEL");
+        const dots = (n: number, yy: number) => {
+          for (let k = 0; k < n; k++) pen.circle({ x: sx + 2 + (k * (bw - 4)) / Math.max(1, n - 1), y: yy }, 0.55, "STEEL", true);
+        };
+        dots(Math.min(t.bottom.count, 6), sy + 2);
+        dots(Math.min(t.top.count, 6), sy + bh - 2);
+        pen.label({ x: sx + bw / 2, y: sy + bh + 1.2 }, 1.9, t.top.label, "STEEL");
+        pen.label({ x: sx + bw / 2, y: sy - 2.8 }, 1.9, t.bottom.label, "STEEL");
+        pen.label({ x: sx + bw + 1, y: sy + bh / 2 }, 1.8, t.stirrups, "STEEL", { align: "l" });
+        pen.text({ x: sx + bw / 2, y: top0 - tallest - 7 }, 2.2, `SECTION ${t.type} ${t.b / 10}×${t.h / 10}`, `قطاع في الميدة ${arLabel(t.type)} ${t.b / 10}×${t.h / 10}`, "TEXT", { bold: true });
+      });
+      y = top0 - tallest - 10;
     }
     if (footings.some((f) => f.parts))
       notes.push({ en: "CF = combined footing under neighbouring columns whose footings would overlap: bottom mesh both ways and a top mesh between the columns.", ar: "ق م = قاعدة مشتركة تحت أعمدة متجاورة كانت قواعدها هتتداخل: شبكة سفلية في الاتجاهين وشبكة علوية بين الأعمدة." });
@@ -734,8 +756,36 @@ function slabSheet(
     pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "TEXT");
     pen.line(a, b, "TEXT", true);
     pen.line({ x: a.x, y: b.y }, { x: b.x, y: a.y }, "TEXT", true);
+    // internal dimensions, as the engineers give them for every opening: its size
+    // and its edge from the nearest axis on each side (m)
+    {
+      const DH = 1.8;
+      const nearAxis = (v: number, axes: number[]) => axes.reduce((p, q) => (Math.abs(q - v) < Math.abs(p - v) ? q : p), axes[0]);
+      const ax = nearAxis(x0, xs), ay = nearAxis(y0, ys);
+      // inside the opening: the only place on the plan nothing else is drawn
+      const dyL = Math.min(a.y, b.y) + 3;
+      const dxL = Math.min(a.x, b.x) + 3;
+      const dimH = (u0: number, u1: number, yy: number) => {
+        const p0 = m.P({ x: u0, y: y0 }).x, p1 = m.P({ x: u1, y: y0 }).x;
+        if (Math.abs(p1 - p0) < 0.5) return;
+        pen.line({ x: p0, y: yy }, { x: p1, y: yy }, "DIM");
+        for (const px of [p0, p1]) pen.line({ x: px - 0.6, y: yy - 0.6 }, { x: px + 0.6, y: yy + 0.6 }, "DIM");
+        pen.text({ x: (p0 + p1) / 2, y: yy + 0.5 }, DH, (Math.abs(u1 - u0) / 1000).toFixed(2), undefined, "DIM");
+      };
+      const dimV = (u0: number, u1: number, xx: number) => {
+        const p0 = m.P({ x: x0, y: u0 }).y, p1 = m.P({ x: x0, y: u1 }).y;
+        if (Math.abs(p1 - p0) < 0.5) return;
+        pen.line({ x: xx, y: p0 }, { x: xx, y: p1 }, "DIM");
+        for (const py of [p0, p1]) pen.line({ x: xx - 0.6, y: py - 0.6 }, { x: xx + 0.6, y: py + 0.6 }, "DIM");
+        pen.text({ x: xx - 0.5, y: (p0 + p1) / 2 }, DH, (Math.abs(u1 - u0) / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
+      };
+      dimH(x0, x1, dyL);
+      if (Math.abs(ax - x0) > 300) dimH(Math.min(ax, x0), Math.max(ax, x0), dyL);
+      dimV(y0, y1, dxL);
+      if (Math.abs(ay - y0) > 300) dimV(Math.min(ay, y0), Math.max(ay, y0), dxL);
+    }
     const well = o.kind === "well";
-    const eye = (layout.stairs ?? []).some((st) => o.at.x > st.min.x && o.at.x < st.max.x && o.at.y > st.min.y && o.at.y < st.max.y);
+    const eye =(layout.stairs ?? []).some((st) => o.at.x > st.min.x && o.at.x < st.max.x && o.at.y > st.min.y && o.at.y < st.max.y);
     pen.text({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 1.8 }, 2.2, eye ? "STAIR WELL" : well ? "LIGHT WELL" : "LIFT SHAFT", eye ? "فتحة السلم" : well ? "منور" : "بير أسانسير", "TEXT", { bold: true });
     if (eye) continue; // the flights frame the stair eye: no slab is cut there
     // the slab around: its bottom steel per metre, cut over the opening width
