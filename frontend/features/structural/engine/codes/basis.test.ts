@@ -39,8 +39,8 @@ describe("input gate: essential data is never assumed", () => {
     expect(checkDesignInputs({ ...TEST_INPUTS, soilSource: "report", soilBearing: 180, soilBearingFromReport: true }).missing).toEqual([]);
   });
 
-  it("codes not built yet cannot be chosen", () => {
-    expect(checkDesignInputs({ ...TEST_INPUTS, profile: "UK" }).missing.map((m) => m.key)).toEqual(["profile-unavailable"]);
+  it("a profile that is not available cannot be chosen", () => {
+    expect(checkDesignInputs({ ...TEST_INPUTS, profile: "XX" as never }).missing.map((m) => m.key)).toEqual(["profile-unavailable"]);
   });
 
   it("the Saudi profile asks for the site's SS, S1 and wind speed instead of an Egyptian zone", () => {

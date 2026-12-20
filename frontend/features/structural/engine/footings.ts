@@ -151,11 +151,11 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
       const punch = design.columns.every((c) => {
         const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
         const qp = ((c.pu - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d);
-        return qp <= punchingQcupFooting(inputs.fcu, c.b, c.t);
+        return qp <= punchingQcupFooting(inputs.fcu, c.b, c.t, d);
       });
       // wide beam: a 1 m strip, at d from the face of the column, half the span loaded
       const v = qu * Math.max(0, span / 2 - minSide / 2 - d) / 1000; // kN per m
-      const oneWay = (v * 1000) / (1000 * d) <= shearQcu(inputs.fcu);
+      const oneWay = (v * 1000) / (1000 * d) <= shearQcu(inputs.fcu, d);
       if (punch && oneWay) break;
     }
     return h;
@@ -221,10 +221,10 @@ export function designFootings(
       const pa = (cd.t + d) / 1000, pb = (cd.b + d) / 1000;
       const Qp = cd.pu - qu * pa * pb;
       const qp = (Qp * 1000) / (2 * (pa + pb) * 1000 * d);
-      const lim = punchingQcupFooting(inputs.fcu, cd.b, cd.t);
+      const lim = punchingQcupFooting(inputs.fcu, cd.b, cd.t, d);
       const reachL = Math.max(0, (L - cd.t) / 2 - d) / 1000, reachB = Math.max(0, (B - cd.b) / 2 - d) / 1000; // m
       const qL = (qu * reachL * (B / 1000) * 1000) / (B * d), qB = (qu * reachB * (L / 1000) * 1000) / (L * d); // N/mm²
-      const oneWay = shearQcu(inputs.fcu);
+      const oneWay = shearQcu(inputs.fcu, d);
       if (qp <= lim && qL <= oneWay && qB <= oneWay) break;
     }
     const d = h - 70;

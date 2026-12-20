@@ -8,11 +8,12 @@
 // switch to the project's profile on entry and back on exit (`withCode`).
 import * as ECP from "./ecp203";
 import * as ACI from "./aci318";
+import * as EC from "./en1992";
 import type { ProfileId } from "./index";
 
-export type CodeFamily = "ECP" | "ACI";
+export type CodeFamily = "ECP" | "ACI" | "EC";
 /** which family of equations a profile designs with */
-export const familyOf = (profile?: ProfileId): CodeFamily => (profile === "SA" || profile === "US" ? "ACI" : "ECP");
+export const familyOf = (profile?: ProfileId): CodeFamily => (profile === "SA" || profile === "US" ? "ACI" : profile === "UK" ? "EC" : "ECP");
 
 // ---- values that do not depend on the code family (platform data, practice) ----
 export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, SPAN_DEPTH, SEISMIC_AXIAL, DEFLECTION, GRAVITY_MOMENT, EFFECTIVE_HEIGHT_BRACED, minEccentricity, slenderMoment } = ECP;
@@ -27,7 +28,9 @@ export const codeNames = (p: ProfileId = profileId) =>
     ? { concrete: "SBC 304", loads: "SBC 301", basis: { en: "built on ACI 318 / ASCE 7", ar: "مبنيين على ACI 318 / ASCE 7" } }
     : p === "US"
       ? { concrete: "ACI 318", loads: "ASCE 7", basis: { en: "American codes", ar: "الأكواد الأمريكية" } }
-      : { concrete: "ECP 203", loads: "ECP 201", basis: { en: "Egyptian codes", ar: "الأكواد المصرية" } };
+      : p === "UK"
+        ? { concrete: "EN 1992-1-1", loads: "EN 1998-1", basis: { en: "Eurocodes with the UK National Annex", ar: "اليوروكود مع الملحق البريطاني" } }
+        : { concrete: "ECP 203", loads: "ECP 201", basis: { en: "Egyptian codes", ar: "الأكواد المصرية" } };
 export let GAMMA_C: number = ECP.GAMMA_C;
 export let GAMMA_S: number = ECP.GAMMA_S;
 export let CONCRETE_UNIT: number = ECP.CONCRETE_UNIT;
@@ -42,18 +45,18 @@ export let PATTERN_UNLOADED_DEAD: number = ECP.PATTERN_UNLOADED_DEAD;
 export let RUPTURE_FACTOR: number = ECP.DEFLECTION.ruptureFactor;
 export let gravityUltimate: (dead: number, live: number) => number = ECP.gravityUltimate;
 export let stressBlock: (fc: number) => number = ECP.stressBlock;
-/** depth of the stress block over the neutral-axis depth (ECP 0.8, ACI β1) */
+/** depth of the stress block over the neutral-axis depth (ECP 0.8, ACI β1, EC2 λ = 0.8) */
 export let blockDepthRatio: (fc: number) => number = () => 0.8;
 export let cMaxRatio: (fy: number) => number = ECP.cMaxRatio;
 export let fyd: (fy: number) => number = ECP.fyd;
 /** design yield of the stirrups in shear */
 export let stirrupFyd: (fyt: number) => number = (fyt) => fyt / ECP.GAMMA_S;
-export let shearQcu: (fc: number) => number = ECP.shearQcu;
+export let shearQcu: (fc: number, d?: number) => number = ECP.shearQcu;
 export let shearQcuCracked: (fc: number) => number = ECP.shearQcuCracked;
-export let ribShearQcu: (fc: number) => number = ECP.ribShearQcu;
+export let ribShearQcu: (fc: number, d?: number) => number = ECP.ribShearQcu;
 export let shearQmax: (fc: number) => number = ECP.shearQmax;
 export let punchingQcup: (fc: number, a: number, b: number, alpha: number, d: number, b0: number) => number = ECP.punchingQcup;
-export let punchingQcupFooting: (fc: number, a: number, b: number) => number = ECP.punchingQcupFooting;
+export let punchingQcupFooting: (fc: number, a: number, b: number, d?: number) => number = ECP.punchingQcupFooting;
 export let columnAxial: (fc: number, fy: number, ac: number, as: number) => number = ECP.columnAxial;
 export let columnAxialSteel: (pu: number, fc: number, fy: number, ac: number) => number = ECP.columnAxialSteel;
 export let columnAreaFor: (pu: number, fc: number, fy: number) => number = ECP.columnAreaFor;
@@ -86,6 +89,17 @@ const ACI_SET: CodeSet = {
   columnFyd: ACI.columnFyd, concreteE: ACI.concreteE, beamMinSteel: ACI.beamMinSteel, slabMinSteel: ACI.slabMinSteel,
   lapDiameters: ACI.lapDiameters,
 };
+const EC_SET: CodeSet = {
+  family: "EC", GAMMA_C: EC.GAMMA_C, GAMMA_S: EC.GAMMA_S, CONCRETE_UNIT: EC.CONCRETE_UNIT, DEAD_FACTOR: EC.DEAD_FACTOR,
+  LIVE_FACTOR: EC.LIVE_FACTOR, WIND_FACTOR: EC.WIND_FACTOR, COLUMN_MIN_STEEL: EC.COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT: EC.SHORT_COLUMN_LIMIT,
+  PATTERN_UNLOADED_DEAD: EC.PATTERN_UNLOADED_DEAD, RUPTURE_FACTOR: EC.RUPTURE_FACTOR, gravityUltimate: EC.gravityUltimate,
+  stressBlock: EC.stressBlock, blockDepthRatio: () => EC.LAMBDA, cMaxRatio: EC.cMaxRatio, fyd: EC.fyd, stirrupFyd: EC.stirrupFyd,
+  shearQcu: EC.shearQcu, shearQcuCracked: EC.shearQcuCracked, ribShearQcu: EC.ribShearQcu, shearQmax: EC.shearQmax,
+  punchingQcup: EC.punchingQcup, punchingQcupFooting: EC.punchingQcupFooting, columnAxial: EC.columnAxial,
+  columnAxialSteel: EC.columnAxialSteel, columnAreaFor: EC.columnAreaFor, columnStressBlock: EC.columnStressBlock,
+  columnFyd: EC.columnFyd, concreteE: EC.concreteE, beamMinSteel: EC.beamMinSteel, slabMinSteel: EC.slabMinSteel,
+  lapDiameters: EC.lapDiameters,
+};
 
 function apply(s: CodeSet) {
   family = s.family; GAMMA_C = s.GAMMA_C; GAMMA_S = s.GAMMA_S; CONCRETE_UNIT = s.CONCRETE_UNIT; DEAD_FACTOR = s.DEAD_FACTOR;
@@ -100,7 +114,7 @@ function apply(s: CodeSet) {
 
 /** Switch every engine file to a code family. */
 export function setCodeFamily(f: CodeFamily) {
-  apply(f === "ACI" ? ACI_SET : ECP_SET);
+  apply(f === "ACI" ? ACI_SET : f === "EC" ? EC_SET : ECP_SET);
 }
 
 /** Run `fn` with the project's code, and put the previous one back after. */

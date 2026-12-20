@@ -8,12 +8,14 @@ import { ECP203_RULES } from "./ecp203";
 import { CANTILEVER, STAIR, columnAxial, concreteE, family, profileId, shearQmax, withCode } from "./active";
 import { ACI318_RULES, SBC304_RULES } from "./aci318";
 import { ASCE7_RULES, SBC301_RULES } from "./sbc301";
+import { EN1992_RULES } from "./en1992";
+import { EN1998_RULES } from "./en1998";
 
-const concreteRules = () => (profileId === "US" ? ACI318_RULES : SBC304_RULES);
+const concreteRules = () => (profileId === "US" ? ACI318_RULES : profileId === "UK" ? EN1992_RULES : SBC304_RULES);
 const loadRules = () => (profileId === "US" ? ASCE7_RULES : SBC301_RULES);
 type AciKey = keyof typeof ACI318_RULES;
-/** the rule of the code in force: SBC 304 or ACI 318 where it has its own, else the platform's method rule */
-const pick = (ecp: { id: string }, aci?: AciKey) => (family === "ACI" && aci ? concreteRules()[aci].id : ecp.id);
+/** the rule of the code in force: SBC 304, ACI 318 or EN 1992 where it has its own, else the platform's method rule */
+const pick = (ecp: { id: string }, aci?: AciKey) => (family !== "ECP" && aci ? concreteRules()[aci].id : ecp.id);
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 
@@ -174,7 +176,27 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
 
   // Lateral loads
   const L = design.lateral;
-  if (L?.sbc) {
+  if (L?.ec8) {
+    const e = L.ec8, R = EN1998_RULES;
+    out.push({ rule: R.ground.id, subject: { en: "site", ar: "الموقع" }, inputs: { agR: e.agR, ground: e.ground }, output: { S: e.S, TC: e.TC } });
+    out.push({ rule: R.importance.id, subject: { en: "building", ar: "المبنى" }, inputs: { agR: e.agR, gammaI: L.importance }, output: { ag: Math.round(L.ag * 1000) / 1000, "ag S": Math.round(L.ag * e.S * 1000) / 1000 } });
+    if (e.veryLow) {
+      out.push({ rule: R.veryLow.id, subject: { en: "building", ar: "المبنى" }, inputs: { "ag S": Math.round(L.ag * e.S * 1000) / 1000 }, output: { seismic: "not required", windX: L.baseShearWind.x, windY: L.baseShearWind.y } });
+    } else {
+      out.push({ rule: R.behaviour.id, subject: { en: "building", ar: "المبنى" }, inputs: { "ag S": Math.round(L.ag * e.S * 1000) / 1000, walls: L.walls.length ? "yes" : "no" }, output: { class: e.ductility, q: e.q } });
+      out.push({ rule: R.period.id, subject: { en: "building", ar: "المبنى" }, inputs: { H: L.height, walls: L.walls.length ? "yes" : "no" }, output: { T1: L.period } });
+      out.push({ rule: R.spectrum.id, subject: { en: "building", ar: "المبنى" }, inputs: { T1: L.period, ag: Math.round(L.ag * 1000) / 1000, ground: e.ground, q: e.q }, output: { Sd: L.sd } });
+      out.push({ rule: R.baseShear.id, subject: { en: "building", ar: "المبنى" }, inputs: { Sd: L.sd, W: L.weight, lambda: e.lambda }, output: { Fb: L.baseShearSeismic, windX: L.baseShearWind.x, windY: L.baseShearWind.y } });
+      out.push({
+        rule: R.drift.id,
+        subject: { en: "building", ar: "المبنى" },
+        inputs: { q: e.q },
+        output: { driftX: L.drift.x, driftY: L.drift.y },
+        check: { demand: Math.max(L.drift.x, L.drift.y), capacity: L.drift.limit, unit: "h", ok: L.drift.ok },
+      });
+    }
+    out.push({ rule: R.wind.id, subject: { en: "building", ar: "المبنى" }, inputs: { "vb,0": inputs.windSpeed ?? 0, H: L.height }, output: { windX: L.baseShearWind.x, windY: L.baseShearWind.y } });
+  } else if (L?.sbc) {
     const s = L.sbc;
     out.push({ rule: (s.given ? loadRules().given : loadRules().site).id, subject: { en: "site", ar: "الموقع" }, inputs: { SS: inputs.ss ?? 0, S1: inputs.s1 ?? 0, site: inputs.siteClass ?? "D" }, output: { SDS: s.sds, SD1: s.sd1 } });
     out.push({ rule: loadRules().sdc.id, subject: { en: "building", ar: "المبنى" }, inputs: { SDS: s.sds, SD1: s.sd1 }, output: { category: s.sdc, system: s.system, R: L.R, Cd: s.Cd } });

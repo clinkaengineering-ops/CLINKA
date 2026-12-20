@@ -1,4 +1,5 @@
-// Lateral loads (earthquake + wind) to the Egyptian code ECP 201, and a
+// Lateral loads (earthquake + wind) to the code of the project (ECP 201,
+// SBC 301 / ASCE 7, or EN 1998-1 / EN 1991-1-4), and a
 // preliminary design of reinforced-concrete shear walls (ECP 203).
 //
 // Scope — what a preliminary tool can honestly do:
@@ -15,6 +16,7 @@ import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 
 import { CONCRETE_UNIT, WIND_FACTOR, fyd, shearQcuCracked, shearQmax, stressBlock, concreteE, family } from "./codes/active";
 import * as SBC from "./codes/sbc301";
+import * as EC8 from "./codes/en1998";
 import { ECP201, designSpectrum, windExposure, type SeismicZone, type SoilClass } from "./codes/ecp201";
 import { CRACKED, DRIFT_SHAPE, FRAME_MIN_SHARE, FRAME_RESTRAINT } from "./codes/assumptions";
 
@@ -33,6 +35,9 @@ export interface LateralOptions {
   /** SDS, SD1 typed by the engineer: used instead of the tables */
   sds?: number;
   sd1?: number;
+  /** EN 1998-1: reference ground acceleration agR (g) and ground type */
+  agR?: number;
+  groundType?: EC8.GroundType;
 }
 
 export interface StoreyForce {
@@ -80,6 +85,8 @@ export interface LateralResult {
   storeys: StoreyForce[];
   /** SBC 301 / ASCE 7 only: design accelerations, category, system */
   sbc?: { sds: number; sd1: number; sdc: SBC.Sdc; system: string; Cd: number; cs: number; given: boolean };
+  /** EN 1998-1 only: ground, spectrum, ductility class */
+  ec8?: { agR: number; ground: EC8.GroundType; S: number; TC: number; q: number; ductility: "DCL" | "DCM"; lambda: number; veryLow: boolean };
   walls: WallDesign[];
   drift: { x: number; y: number; limit: number; ok: boolean };
   /** part of the lateral stiffness (and so of the force) taken by the column–beam frames */
@@ -178,6 +185,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const warnings: string[] = [];
   const reasons: string[] = [];
   const aci = family === "ACI";
+  const ec = family === "EC";
   const plan = planExtent(layout);
   const n = Math.max(1, inputs.floors);
   const h = inputs.floorHeight / 1000;
@@ -191,7 +199,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     design.quantities.concrete * CONCRETE_UNIT +
     plan.area * inputs.floorCover +
     wallLoad +
-    (aci ? 0 : ECP201.liveMass[inputs.buildingType]) * inputs.liveLoad * plan.area;
+    (aci ? 0 : ec ? EC8.LIVE_MASS : ECP201.liveMass[inputs.buildingType]) * inputs.liveLoad * plan.area;
   const W = wFloor * n;
 
   // Period and design spectrum.
@@ -201,7 +209,29 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   /** elastic drift → design drift, and the drift limit */
   let driftAmp = 1, driftLim = 0.02, kDist = 1;
   let sbc: LateralResult["sbc"];
-  if (aci) {
+  let ec8: LateralResult["ec8"];
+  if (ec) {
+    // EN 1998-1 lateral force method (4.3.3.2)
+    const ground = opts.groundType ?? "C";
+    const [S, , TC] = EC8.SPECTRUM[ground];
+    gI = EC8.importanceOf(inputs.buildingType);
+    const agR = opts.agR ?? 0;
+    ag = gI * agR;
+    const veryLow = ag * S <= 0.05;
+    const beh = EC8.behaviour(ag * S, hasCore);
+    R = beh.q;
+    T = EC8.periodOf(H, hasCore);
+    sd = veryLow ? 0 : EC8.designSpectrum(T, ag, ground, beh.q);
+    const lambda = T <= 2 * TC && n > 2 ? 0.85 : 1.0;
+    Fb = sd * W * lambda;
+    driftAmp = beh.q * EC8.driftNu(inputs.buildingType);
+    driftLim = EC8.DRIFT_LIMIT;
+    ec8 = { agR, ground, S, TC, q: beh.q, ductility: beh.ductility, lambda, veryLow };
+    if (veryLow) warnings.push("ec8-very-low");
+    else if (beh.ductility === "DCM") warnings.push("ec8-dcm-detailing");
+    if (!veryLow && T > Math.min(4 * TC, 2)) reasons.push("period");
+    if (n > 10) reasons.push("height");
+  } else if (aci) {
     // SBC 301 / ASCE 7 equivalent lateral force
     const given = opts.sds !== undefined && opts.sd1 !== undefined;
     const acc = given ? { sds: opts.sds!, sd1: opts.sd1! } : SBC.designAccelerations(opts.ss ?? 0, opts.s1 ?? 0, opts.siteClass ?? "D");
@@ -248,7 +278,10 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     const z = (i + 1) * h;
     const trib = i === n - 1 ? h / 2 : h;
     const p = aci ? SBC.windPressure(z, opts.windSpeed) : ECP201.wind.Ce * windExposure(z) * q;
-    return { level: i + 1, z, w: wFloor, fx: (Fb * Math.pow(z, kDist) * wFloor) / sumZW, wx: p * plan.ly * trib, wy: p * plan.lx * trib };
+    // EN 1991-1-4: the reference height and the lack of correlation depend on the face the wind meets
+    const px = ec ? EC8.windPressure(z, H, plan.ly, plan.lx, opts.windSpeed) : p;
+    const py = ec ? EC8.windPressure(z, H, plan.lx, plan.ly, opts.windSpeed) : p;
+    return { level: i + 1, z, w: wFloor, fx: Fb > 0 ? (Fb * Math.pow(z, kDist) * wFloor) / sumZW : 0, wx: px * plan.ly * trib, wy: py * plan.lx * trib };
   });
   const windX = storeys.reduce((s, f) => s + f.wx, 0);
   const windY = storeys.reduce((s, f) => s + f.wy, 0);
@@ -401,6 +434,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     governs: { x: Fb >= WIND_FACTOR * windX ? "seismic" : "wind", y: Fb >= WIND_FACTOR * windY ? "seismic" : "wind" },
     storeys: storeys.map((s) => ({ ...s, w: Math.round(s.w), fx: Math.round(s.fx), wx: Math.round(s.wx), wy: Math.round(s.wy) })),
     ...(sbc ? { sbc } : {}),
+    ...(ec8 ? { ec8 } : {}),
     walls,
     drift: { ...drift, x: Math.round(drift.x * 1e5) / 1e5, y: Math.round(drift.y * 1e5) / 1e5 },
     frameShare: { x: Math.round(frameShare.x * 100) / 100, y: Math.round(frameShare.y * 100) / 100 },

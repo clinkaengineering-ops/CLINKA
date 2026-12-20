@@ -7,7 +7,7 @@
 //   review  unusual — an engineer should look at it
 //   fail    inconsistent or unsafe as reported
 import type { DesignInputs, DesignResult, Layout } from "./types";
-import { CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
+import { COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
 import { roofRoomLoads } from "./roofRoom";
 
 export type ValidationStatus = "pass" | "review" | "fail";
@@ -158,13 +158,15 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   for (const c of design.columns) {
     const ac = c.b * c.t, rho = c.bars.area / ac;
     const cap = columnAxial(inputs.fcu, inputs.fy, ac, c.bars.area); // code value from the library, not the designer
-    if (!c.ok || c.pu > cap * 1.02 || rho > 0.04) colFail++;
-    else if (rho < 0.008 - 1e-6 || rho > 0.03) colReview++;
+    // the least steel of the code in force (ECP 0.8 %, ACI 1 %, EC2 0.2 % and 0.10 NEd / fyd)
+    const least = Math.max(COLUMN_MIN_STEEL * ac, family === "EC" ? (0.1 * c.pu * 1000) / fyd(inputs.fy) : 0);
+    if (!c.ok || c.pu > cap * 1.02 || rho > 0.04 || c.bars.area < least * 0.98) colFail++;
+    else if (rho < COLUMN_MIN_STEEL - 1e-6 || rho > 0.03) colReview++;
   }
   add(
     "columns-capacity",
-    "Columns: axial capacity and steel ratio 0.8–4 %",
-    "الأعمدة: الحمل المحوري ونسبة التسليح 0.8–4%",
+    `Columns: axial capacity and steel ratio ${COLUMN_MIN_STEEL * 100}–4 %`,
+    `الأعمدة: الحمل المحوري ونسبة التسليح ${COLUMN_MIN_STEEL * 100}–4%`,
     colFail ? "fail" : colReview ? "review" : "pass",
     `${design.columns.length} columns, failing ${colFail}, unusual steel ratio ${colReview}`,
   );

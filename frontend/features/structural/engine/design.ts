@@ -36,7 +36,7 @@ const MAX_DRIFT_ENLARGE = 300;
 
 const STEEL_DENSITY = 7.85; // t/m³
 // mild steel stirrups (240) under ECP; deformed 420 under ACI / SBC
-const stirrupGrade = () => (family === "ACI" ? 420 : 240);
+const stirrupGrade = () => (family === "ACI" ? 420 : family === "EC" ? 500 : 240);
 
 const area = (d: number) => (Math.PI * d * d) / 4;
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
@@ -747,6 +747,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult
       sds: inputs.sds,
       sd1: inputs.sd1,
       siteClass: inputs.siteClass ?? "D", // listed as an assumption when not given (SBC / ASCE)
+      agR: inputs.agR,
+      groundType: inputs.groundType ?? "C", // listed as an assumption when not given (EN 1998)
     });
   let lateral = lateralOf(r);
   // Too much drift: stiffen the frames the way an engineer would — widen the

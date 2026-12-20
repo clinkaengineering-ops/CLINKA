@@ -98,7 +98,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
   const self = CONCRETE_UNIT * concretePerM2 + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (blockH / 1000);
   const wu = gravityUltimate(self + inputs.floorCover, inputs.liveLoad);
   const d = t - 30;
-  const qcu = ribShearQcu(inputs.fcu); // ribs: 10 % more than beams
+  const qcu = ribShearQcu(inputs.fcu, d); // ribs: 10 % more than beams
 
   const slabs: SlabDesign[] = layout.slabs.map((p) => {
     const s = spans(p);

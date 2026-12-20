@@ -6,6 +6,8 @@ import { ECP203_RULES } from "./ecp203";
 import { ASSUMPTIONS } from "./assumptions";
 import { ACI318_RULES, SBC304_RULES } from "./aci318";
 import { ASCE7_RULES, SBC301_RULES } from "./sbc301";
+import { EN1992_RULES } from "./en1992";
+import { EN1998_RULES } from "./en1998";
 import type { CodeId, RuleInfo, RuleStatus } from "./types";
 
 export * from "./types";
@@ -80,13 +82,13 @@ export const PROFILES: CodeProfile[] = [
     id: "UK",
     name: { en: "British (Eurocodes with UK National Annex)", ar: "البريطاني (يوروكود مع الملحق البريطاني)" },
     codes: [
-      { role: "loads", code: "EN 1991", edition: "to choose" },
-      { role: "wind", code: "EN 1991", edition: "to choose" },
-      { role: "seismic", code: "EN 1998-1", edition: "to choose" },
-      { role: "concrete", code: "EN 1992-1-1", edition: "to choose" },
+      { role: "loads", code: "EN 1991", edition: "EN 1990 / EN 1991-1-1, UK NA (unconfirmed)" },
+      { role: "wind", code: "EN 1991", edition: "EN 1991-1-4, recommended values (unconfirmed)" },
+      { role: "seismic", code: "EN 1998-1", edition: "2004, recommended values; agR from the authority map (unconfirmed)" },
+      { role: "concrete", code: "EN 1992-1-1", edition: "2004 + UK NA (unconfirmed)" },
     ],
     concreteStrength: "cylinder",
-    available: false,
+    available: true,
     countries: {
       en: "UK and Europe; used in Qatar (QCS), the UAE, Oman and Bahrain, mostly on government and consultant-led projects",
       ar: "بريطانيا وأوروبا، ومستخدم في قطر (QCS) والإمارات وعُمان والبحرين، خصوصاً في المشاريع الحكومية ومشاريع الاستشاريين",
@@ -104,6 +106,8 @@ export const ALL_RULES: RuleInfo[] = [
   ...Object.values(SBC301_RULES),
   ...Object.values(ACI318_RULES),
   ...Object.values(ASCE7_RULES),
+  ...Object.values(EN1992_RULES),
+  ...Object.values(EN1998_RULES),
 ];
 export const ALL_ASSUMPTIONS = Object.values(ASSUMPTIONS);
 

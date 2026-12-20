@@ -103,6 +103,13 @@ export interface DesignInputs {
   sds?: number;
   sd1?: number;
   siteClass?: "A" | "B" | "C" | "D" | "E";
+  /**
+   * British profile (EN 1998-1): reference peak ground acceleration agR of the
+   * site, g (from the authority's map — never guessed), and the ground type
+   * A … E of Table 3.1. The wind speed is then vb,0 (10-min mean at 10 m).
+   */
+  agR?: number;
+  groundType?: "A" | "B" | "C" | "D" | "E";
   /** hollow block height for hourdi slabs (mm): 150, 200, 250, 300 — auto when missing */
   blockHeight?: number;
   /** design code profile of the project (one consistent set of codes) — essential */
