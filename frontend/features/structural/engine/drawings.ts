@@ -109,6 +109,7 @@ export function arLabel(s: string): string {
   const code: Record<string, string> = { C: "ع", B: "ك", F: "ق", S: "ب", W: "ح" };
   return s
     .replace(/\bCF(\d+)/g, "ق م$1")
+    .replace(/\bTB(\d+)/g, "م$1") // tie beam (ميدة)
     .replace(/ \+ top /g, " + علوي ")
     .replace(/\b([CBFSW])(\d+)/g, (_m, k: string, n: string) => code[k] + n)
     .replace(/\/m''?/g, "/م")
@@ -532,16 +533,40 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     }
     drawColumns(pen, layout, design, walls, m, false);
     const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
+    // the schedule the way Egyptian sheets give it: the plain concrete base and the
+    // reinforced footing each with length, width and depth, then the bottom mesh
+    // along the long and the short side (m, 2 decimals, as on site)
+    const mm = (v: number) => (v / 1000).toFixed(2);
+    const v2 = (en: string, ar: string) => ({ en, ar });
     y -= pen.table(
       x, y,
-      [W * 0.12, W * 0.1, W * 0.22, W * 0.12, W * 0.22, W * 0.22],
+      [W * 0.08, W * 0.07, W * 0.085, W * 0.085, W * 0.08, W * 0.085, W * 0.085, W * 0.08, W * 0.175, W * 0.175],
       [
-        { en: "TYPE", ar: "النوع" }, { en: "No.", ar: "العدد" }, { en: "L×B (cm)", ar: "الأبعاد (سم)" },
-        { en: "t (cm)", ar: "السمك (سم)" }, { en: "BOTTOM ∥ L", ar: "سفلي في اتجاه L" }, { en: "BOTTOM ∥ B", ar: "سفلي في اتجاه B" },
+        v2("TYPE", "نموذج"), v2("No.", "العدد"),
+        v2("PC L", "عادية طول"), v2("PC B", "عادية عرض"), v2("PC t", "عادية ارتفاع"),
+        v2("RC L", "مسلحة طول"), v2("RC B", "مسلحة عرض"), v2("RC t", "مسلحة ارتفاع"),
+        v2("BOTTOM LONG", "سفلي الطويل"), v2("BOTTOM SHORT", "سفلي القصير"),
       ],
-      types.map((f) => [f.type, String(footings.filter((g) => g.type === f.type).length), `${f.L / 10}×${f.B / 10}`, String(f.h / 10), f.top ? `${f.meshL.label} + top ${f.top.label}` : f.meshL.label, f.meshB.label]),
-      { en: "FOOTINGS SCHEDULE", ar: "جدول القواعد المسلحة" },
+      types.map((f) => [
+        f.type, String(footings.filter((g) => g.type === f.type).length),
+        mm(f.L + 2 * PC_PROJECTION), mm(f.B + 2 * PC_PROJECTION), mm(PC_THICKNESS),
+        mm(f.L), mm(f.B), mm(f.h),
+        f.top ? `${f.meshL.label} + top ${f.top.label}` : f.meshL.label, f.meshB.label,
+      ]),
+      v2("PLAIN & REINFORCED FOOTINGS SCHEDULE (m)", "جدول القواعد العادية والمسلحة (م)"),
     );
+    // the tie beams on the same sheet, as the engineers put them under the footings
+    if (ties.length) {
+      const tt = [...new Map(ties.map((t) => [t.type, t])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
+      y -= 4;
+      y -= pen.table(
+        x, y,
+        [W * 0.12, W * 0.1, W * 0.18, W * 0.2, W * 0.2, W * 0.2],
+        [v2("TYPE", "نموذج"), v2("No.", "العدد"), v2("b×h cm", "القطاع سم"), v2("TOP", "علوي"), v2("BOTTOM", "سفلي"), v2("STIRRUPS", "كانات")],
+        tt.map((t) => [t.type, String(ties.filter((u) => u.type === t.type).length), `${t.b / 10}×${t.h / 10}`, t.top.label, t.bottom.label, t.stirrups]),
+        v2("TIE BEAMS SCHEDULE", "جدول الميدات"),
+      );
+    }
     if (footings.some((f) => f.parts))
       notes.push({ en: "CF = combined footing under neighbouring columns whose footings would overlap: bottom mesh both ways and a top mesh between the columns.", ar: "ق م = قاعدة مشتركة تحت أعمدة متجاورة كانت قواعدها هتتداخل: شبكة سفلية في الاتجاهين وشبكة علوية بين الأعمدة." });
   }
