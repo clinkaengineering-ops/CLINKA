@@ -30,7 +30,7 @@ import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
 
 import { check3d } from "./buildingModel";
-import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode } from "./codes/active";
+import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
 const MAX_DRIFT_ENLARGE = 300;
@@ -288,9 +288,12 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       if (asPos === null || asNeg === null || qu > quMax) continue; // deepen
 
       const asMin = beamMinSteel(inputs.fcu, inputs.fy, b, d);
-      const pick = (as: number) => Math.max(as, Math.min(asMin, 1.3 * as), area(12) * 2);
+      // the code minimum, or 1.3 × the need — never below the absolute least steel (ECP 203-2025 §4-2-1-2-ح)
+      const floor = beamFloorSteel(inputs.fcu, inputs.fy, b, h);
+      const pick = (as: number) => Math.max(as, Math.min(asMin, 1.3 * as), floor, area(12) * 2);
       const bottom = beamBars(pick(asPos), b);
-      const top = beamBars(mNeg > 0 ? pick(asNeg) : area(12) * 2, b);
+      // top steel at least 10 % of the bottom (ECP 203-2025 §4-2-1-2-د, condition 5: long-term deflection)
+      const top = beamBars(Math.max(mNeg > 0 ? pick(asNeg) : area(12) * 2, 0.1 * bottom.area), b);
 
       // Stirrups: 2 legs; the concrete takes 0.12 √(fcu/γc), the stirrups the rest.
       const qsu = Math.max(0, qu - qcuShare);

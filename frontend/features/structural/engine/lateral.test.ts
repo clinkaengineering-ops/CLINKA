@@ -26,8 +26,8 @@ describe("columns under axial load + moment (ECP 203)", () => {
     expect(pmOk(300, 600, 1800, 25, 360, 0, 130)).toBe(true);
     expect(pmOk(300, 600, 1800, 25, 360, 0, 200)).toBe(false);
   });
-  it("respects the ECP axial limit 0.35·fcu·Ac + 0.67·fy·As", () => {
-    const pMax = (0.35 * 25 * 300 * 600 + 0.67 * 360 * 1800) / 1000;
+  it("respects the ECP axial limit 0.35·fcu·(Ac − As) + 0.67·fy·As (ECP 203-2025 Eq. 4-12-a)", () => {
+    const pMax = (0.35 * 25 * (300 * 600 - 1800) + 0.67 * 360 * 1800) / 1000;
     expect(pmOk(300, 600, 1800, 25, 360, pMax - 1, 0)).toBe(true);
     expect(pmOk(300, 600, 1800, 25, 360, pMax + 1, 0)).toBe(false);
   });

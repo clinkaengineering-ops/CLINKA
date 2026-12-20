@@ -1180,21 +1180,40 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
   };
   let count = 0;
   const MAX = 900; // keep big panels light
+  // cross ribs (one-way only): solid strips across the span, the blocks stop at them
+  const nCross = rib.dir === "both" ? 0 : rib.cross ?? 0;
+  const [s0, s1] = rib.dir === "X" ? [p.min.x, p.max.x] : [p.min.y, p.max.y];
+  const cuts = Array.from({ length: nCross }, (_, k) => s0 + ((k + 1) * (s1 - s0)) / (nCross + 1));
+  /** the parts of [a, b] along the rib that are not inside a cross rib */
+  const along = (a: number, b: number): [number, number][] => {
+    let parts: [number, number][] = [[a, b]];
+    for (const c of cuts) {
+      const lo = c - rib.width / 2 - 50, hi = c + rib.width / 2 + 50;
+      parts = parts.flatMap(([u, v]): [number, number][] => (hi <= u || lo >= v ? [[u, v]] : [...(lo > u ? [[u, lo] as [number, number]] : []), ...(hi < v ? [[hi, v] as [number, number]] : [])]));
+    }
+    return parts.filter(([u, v]) => v - u > 40);
+  };
   if (rib.dir === "X" || rib.dir === "both") {
     // ribs run along X: rows of blocks stacked in Y
     for (let y = y0; y + blockW <= y1 && count < MAX; y += pitch) {
       for (let x = x0; x < x1 && count < MAX; x += rib.dir === "both" ? pitch : blockLen) {
-        rect(x, y, Math.min(x1, x + blockLen), y + blockW);
+        for (const [u, v] of along(x, Math.min(x1, x + blockLen))) rect(u, y, v, y + blockW);
         count++;
       }
     }
   } else {
     for (let x = x0; x + blockW <= x1 && count < MAX; x += pitch) {
       for (let y = y0; y < y1 && count < MAX; y += blockLen) {
-        rect(x, y, x + blockW, Math.min(y1, y + blockLen));
+        for (const [u, v] of along(y, Math.min(y1, y + blockLen))) rect(x, u, x + blockW, v);
         count++;
       }
     }
+  }
+  // the cross ribs' name on the first one
+  if (cuts.length) {
+    const c = cuts[Math.floor(cuts.length / 2)];
+    const at = rib.dir === "X" ? m.P({ x: c, y: (p.min.y + p.max.y) / 2 + (p.max.y - p.min.y) / 4 }) : m.P({ x: (p.min.x + p.max.x) / 2 + (p.max.x - p.min.x) / 4, y: c });
+    pen.text({ x: at.x, y: at.y }, 1.8, `CROSS RIB ×${cuts.length}`, `عصب عرضي ×${cuts.length}`, "TEXT");
   }
   const a = m.P(p.min), b = m.P(p.max);
   const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
@@ -1526,6 +1545,12 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
       { en: "Rib bars: one straight + one bent bar per rib, extra top bars over the beams where shown, and a top mesh in the topping. Hidden beams have the slab depth.", ar: "تسليح الأعصاب: سيخ عدل + سيخ مكسح لكل عصب، وحديد علوي إضافي فوق الكمرات حيث مبيّن، مع شبكة علوية في البلاطة، والكمرات المخفية بنفس سمك البلاطة." },
       { en: "Bathrooms and kitchens: solid slabs lowered 10 cm below the floor slab.", ar: "الحمامات والمطابخ بلاطات مصمتة منخفضة 10 سم عن منسوب البلاطة." },
     );
+    const crossed = design.slabs.filter((s) => s.rib?.cross).map((s) => s.id);
+    if (crossed.length)
+      notes.push({
+        en: `Cross ribs (ECP 203 §6-2-2-2) in ${crossed.join(", ")}: one at mid-span (three where the span exceeds 7 m), the same section and bottom steel as the main rib, top steel half of it.`,
+        ar: `أعصاب عرضية (الكود المصري بند 6-2-2-2) في ${crossed.join("، ")}: عصب في منتصف البحر (وتلاتة لو البحر أكبر من 7 م)، بنفس قطاع وتسليح سفلي العصب الرئيسي، وتسليحه العلوي نص السفلي.`,
+      });
   } else if (design.system === "flat") {
     notes.push({ en: `Flat slab ${design.slabThickness / 10} cm; drop panels where marked; punching shear checked at every column.`, ar: `فلات سلاب سمك ${design.slabThickness / 10} سم، مع سقوط حول الأعمدة المحددة، وتم التحقق من القص الثاقب عند كل عمود.` });
   }

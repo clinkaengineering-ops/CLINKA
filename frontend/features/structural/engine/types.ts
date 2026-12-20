@@ -227,6 +227,8 @@ export interface SlabDesign {
     /** extra top bars over the continuous supports (the bent bar is already there) */
     top?: string;
     topBar?: BarSet;
+    /** cross ribs across a one-way span (ECP 203-2025 §6-2-2-2): 0, 1 at mid-span or 3 */
+    cross?: number;
   };
   /** flat slab: column strip / middle strip steel per metre */
   strips?: { csTop: BarSet; csBot: BarSet; msTop: BarSet; msBot: BarSet };

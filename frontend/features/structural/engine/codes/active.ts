@@ -16,7 +16,7 @@ export type CodeFamily = "ECP" | "ACI" | "EC";
 export const familyOf = (profile?: ProfileId): CodeFamily => (profile === "SA" || profile === "US" ? "ACI" : profile === "UK" ? "EC" : "ECP");
 
 // ---- values that do not depend on the code family (platform data, practice) ----
-export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, SPAN_DEPTH, SEISMIC_AXIAL, DEFLECTION, GRAVITY_MOMENT, EFFECTIVE_HEIGHT_BRACED, minEccentricity, slenderMoment } = ECP;
+export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, SPAN_DEPTH, SEISMIC_AXIAL, DEFLECTION, GRAVITY_MOMENT, EFFECTIVE_HEIGHT_BRACED, EFFECTIVE_HEIGHT_FLEXIBLE, minEccentricity, slenderMoment } = ECP;
 
 // ---- the code family's values (live bindings) ----
 export let family: CodeFamily = "ECP";
@@ -67,7 +67,9 @@ export let concreteE: (fc: number) => number = ECP.concreteE;
 /** least tension steel of a beam, mm² */
 export let beamMinSteel: (fc: number, fy: number, b: number, d: number) => number = (fc, fy, b, d) => Math.max((0.225 * Math.sqrt(fc)) / fy, 1.1 / fy) * b * d;
 /** least steel of a slab / footing / wall over width b, mm² */
-export let slabMinSteel: (fy: number, b: number, d: number, h?: number) => number = (fy, b, d) => (0.6 / fy) * b * d;
+export let slabMinSteel: (fy: number, b: number, d: number, h?: number, fc?: number) => number = ECP.slabMinSteel;
+/** least beam steel that the 1.3 × required relaxation never goes below, mm² (ECP 203-2025: 0.15–0.25 % of b·h; 0 for ACI / EC) */
+export let beamFloorSteel: (fc: number, fy: number, b: number, h: number) => number = ECP.beamFloorSteel;
 /** development / lap length in bar diameters */
 export let lapDiameters: (fc: number, fy: number) => number = (fc, fy) => Math.ceil(((fy / 1.15) / (4 * 0.3 * Math.sqrt(fc / 1.5))) / 5) * 5;
 
@@ -75,7 +77,7 @@ const ECP_SET = {
   family: "ECP" as CodeFamily, GAMMA_C, GAMMA_S, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, WIND_FACTOR, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT,
   PATTERN_UNLOADED_DEAD, RUPTURE_FACTOR, gravityUltimate, stressBlock, blockDepthRatio, cMaxRatio, fyd, stirrupFyd, shearQcu, shearQcuCracked,
   ribShearQcu, shearQmax, punchingQcup, punchingQcupFooting, columnAxial, columnAxialSteel, columnAreaFor, columnStressBlock, columnFyd,
-  concreteE, beamMinSteel, slabMinSteel, lapDiameters,
+  concreteE, beamMinSteel, slabMinSteel, beamFloorSteel, lapDiameters,
 };
 type CodeSet = typeof ECP_SET;
 const ACI_SET: CodeSet = {
@@ -87,7 +89,7 @@ const ACI_SET: CodeSet = {
   punchingQcup: ACI.punchingQcup, punchingQcupFooting: ACI.punchingQcupFooting, columnAxial: ACI.columnAxial,
   columnAxialSteel: ACI.columnAxialSteel, columnAreaFor: ACI.columnAreaFor, columnStressBlock: ACI.columnStressBlock,
   columnFyd: ACI.columnFyd, concreteE: ACI.concreteE, beamMinSteel: ACI.beamMinSteel, slabMinSteel: ACI.slabMinSteel,
-  lapDiameters: ACI.lapDiameters,
+  beamFloorSteel: () => 0, lapDiameters: ACI.lapDiameters,
 };
 const EC_SET: CodeSet = {
   family: "EC", GAMMA_C: EC.GAMMA_C, GAMMA_S: EC.GAMMA_S, CONCRETE_UNIT: EC.CONCRETE_UNIT, DEAD_FACTOR: EC.DEAD_FACTOR,
@@ -98,7 +100,7 @@ const EC_SET: CodeSet = {
   punchingQcup: EC.punchingQcup, punchingQcupFooting: EC.punchingQcupFooting, columnAxial: EC.columnAxial,
   columnAxialSteel: EC.columnAxialSteel, columnAreaFor: EC.columnAreaFor, columnStressBlock: EC.columnStressBlock,
   columnFyd: EC.columnFyd, concreteE: EC.concreteE, beamMinSteel: EC.beamMinSteel, slabMinSteel: EC.slabMinSteel,
-  lapDiameters: EC.lapDiameters,
+  beamFloorSteel: () => 0, lapDiameters: EC.lapDiameters,
 };
 
 function apply(s: CodeSet) {
@@ -109,7 +111,7 @@ function apply(s: CodeSet) {
   shearQcu = s.shearQcu; shearQcuCracked = s.shearQcuCracked; ribShearQcu = s.ribShearQcu; shearQmax = s.shearQmax;
   punchingQcup = s.punchingQcup; punchingQcupFooting = s.punchingQcupFooting; columnAxial = s.columnAxial;
   columnAxialSteel = s.columnAxialSteel; columnAreaFor = s.columnAreaFor; columnStressBlock = s.columnStressBlock; columnFyd = s.columnFyd;
-  concreteE = s.concreteE; beamMinSteel = s.beamMinSteel; slabMinSteel = s.slabMinSteel; lapDiameters = s.lapDiameters;
+  concreteE = s.concreteE; beamMinSteel = s.beamMinSteel; slabMinSteel = s.slabMinSteel; beamFloorSteel = s.beamFloorSteel; lapDiameters = s.lapDiameters;
 }
 
 /** Switch every engine file to a code family. */

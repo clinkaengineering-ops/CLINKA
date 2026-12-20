@@ -148,6 +148,11 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       }
       top = ribTopBars(asTop, short.dia);
     }
+    // cross ribs of a one-way hourdi (ECP 203-2025 §6-2-2-2): one at mid-span for a span
+    // over 5 m (live ≤ 3 kN/m²) or from 4 to 7 m (heavier live load), three beyond 7 m;
+    // same section and bottom steel as the main rib, top steel half of it
+    const cross = twoWay ? 0 : s.la > 7000 ? 3 : inputs.liveLoad <= 3 ? (s.la > 5000 ? 1 : 0) : s.la >= 4000 ? 1 : 0;
+    if (cross) notes.push(`cross-ribs-${cross}`);
     return {
       id: p.id,
       la: s.la,
@@ -161,7 +166,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       ok,
       notes,
       kind: "ribbed",
-      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}) },
+      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}), ...(cross ? { cross } : {}) },
     };
   });
 

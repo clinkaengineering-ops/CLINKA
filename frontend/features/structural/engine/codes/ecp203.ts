@@ -57,9 +57,9 @@ export const ECP203_RULES = {
     "punching.qcup",
     "Punching shear strength",
     "مقاومة القص الثاقب",
-    "qcup = min(0.316(0.5 + a/b)√(fcu/γc), 0.8(αd/b0 + 0.2)√(fcu/γc), 0.316√(fcu/γc))",
+    "qcup = λs · min(0.316(0.5 + a/b), 0.8(αd/b0 + 0.2), 0.316) · √(fcu/γc) ≤ 1.70, λs = (1000/d)^0.25 ≤ 1 (ECP 203-2025 Eq. 4-46)",
   ),
-  columnAxial: rule("columns.axial", "Axially loaded short column capacity", "حمل العمود القصير المحوري", "Pu = 0.35 fcu Ac + 0.67 fy As"),
+  columnAxial: rule("columns.axial", "Axially loaded short column capacity", "حمل العمود القصير المحوري", "Pu = 0.35 fcu (Ac − As) + 0.67 fy As (ECP 203-2025 Eq. 4-12-a)"),
   columnPM: rule(
     "columns.pm",
     "Column under axial load and bending (strain compatibility)",
@@ -222,27 +222,53 @@ export const ribShearQcu = (fcu: number) => 1.1 * shearQcu(fcu);
 export const shearQmax = (fcu: number) => Math.min(0.7 * Math.sqrt(fcu / GAMMA_C), 4);
 /** Basic punching strength factor √(fcu/γc). */
 export const punchingRoot = (fcu: number) => Math.sqrt(fcu / GAMMA_C);
-/** Punching strength, N/mm² (a, b column sides; alpha 4/3/2; d depth; b0 critical perimeter). */
+/** Size factor of punching, ECP 203-2025 Eq. 4-46: λs = (1000/d)^0.25 ≤ 1 (reduces only past d = 1 m). */
+export const punchingSize = (d: number) => (d > 0 ? Math.min(1, Math.pow(1000 / d, 0.25)) : 1);
+/** Upper bound of the concrete punching strength, ECP 203-2025 Eq. 4-46-c, N/mm². */
+export const PUNCHING_MAX = 1.7;
+/** Punching strength, N/mm² (a, b column sides; alpha 4/3/2; d depth; b0 critical perimeter), ECP 203-2025 Eq. 4-46. */
 export const punchingQcup = (fcu: number, a: number, b: number, alpha: number, d: number, b0: number) => {
-  const k = punchingRoot(fcu);
-  return Math.min(0.316 * (0.5 + a / b) * k, 0.8 * ((alpha * d) / b0 + 0.2) * k, 0.316 * k);
+  const k = punchingSize(d) * punchingRoot(fcu);
+  return Math.min(0.316 * (0.5 + a / b) * k, 0.8 * ((alpha * d) / b0 + 0.2) * k, 0.316 * k, PUNCHING_MAX);
 };
-/** Punching strength for footings and rafts (column shape term only), N/mm². */
-export const punchingQcupFooting = (fcu: number, a: number, b: number) => {
-  const k = punchingRoot(fcu);
-  return Math.min(0.316 * k, 0.316 * (0.5 + a / b) * k);
+/** Punching strength for footings and rafts (column shape term only), N/mm²; d gives the size factor. */
+export const punchingQcupFooting = (fcu: number, a: number, b: number, d?: number) => {
+  const k = punchingSize(d ?? 0) * punchingRoot(fcu);
+  return Math.min(0.316 * k, 0.316 * (0.5 + a / b) * k, PUNCHING_MAX);
 };
-/** Axial capacity of a short column, kN (Ac, As in mm²). */
-export const columnAxial = (fcu: number, fy: number, ac: number, as: number) => (0.35 * fcu * ac + 0.67 * fy * as) / 1000;
-/** Steel needed for an axial load Pu (kN) on Ac (mm²), mm² (may be ≤ 0). */
-export const columnAxialSteel = (pu: number, fcu: number, fy: number, ac: number) => (pu * 1000 - 0.35 * fcu * ac) / (0.67 * fy);
+/** Axial capacity of a short column, kN (Ac, As in mm²), ECP 203-2025 Eq. 4-12-a: 0.35 fcu (Ac − As) + 0.67 fy As. */
+export const columnAxial = (fcu: number, fy: number, ac: number, as: number) => (0.35 * fcu * (ac - as) + 0.67 * fy * as) / 1000;
+/** Steel needed for an axial load Pu (kN) on Ac (mm²), mm² (may be ≤ 0), from Eq. 4-12-a. */
+export const columnAxialSteel = (pu: number, fcu: number, fy: number, ac: number) => (pu * 1000 - 0.35 * fcu * ac) / (0.67 * fy - 0.35 * fcu);
 /** Concrete area for Pu (kN) with 1 % steel, mm². */
-export const columnAreaFor = (pu: number, fcu: number, fy: number) => (pu * 1000) / (0.35 * fcu + 0.67 * fy * 0.01);
+export const columnAreaFor = (pu: number, fcu: number, fy: number) => (pu * 1000) / (0.35 * fcu * 0.99 + 0.67 * fy * 0.01);
+/**
+ * The least steel of any section in bending as a share of the concrete area,
+ * ECP 203-2025 §4-2-1-2-ح and §6-2-1-2-3: 0.25 % with mild steel (fy ≤ 240),
+ * else 0.15 % up to fcu 30 and 0.18 % from fcu 40, linear in between.
+ */
+export const leastSteelRatio = (fcu: number, fy: number) => (fy <= 240 ? 0.0025 : 0.0015 + 0.0003 * Math.min(1, Math.max(0, (fcu - 30) / 10)));
+/** Least steel of a beam that no relaxation (1.3 × required) goes below, mm² (h = overall depth). */
+export const beamFloorSteel = (fcu: number, fy: number, b: number, h: number) => leastSteelRatio(fcu, fy) * b * h;
+/**
+ * Least steel of a slab / footing / wall over width b, mm²: 0.6/fy of the
+ * concrete area b·h (§6-2-1-2-3) and never under the least ratio. Without h the
+ * overall depth is taken as d + 30 mm; without fcu, 30 N/mm².
+ */
+export const slabMinSteel = (fy: number, b: number, d: number, h?: number, fcu = 30) => {
+  const ac = b * (h ?? d + 30);
+  return Math.max(0.6 / fy, leastSteelRatio(fcu, fy)) * ac;
+};
 export const COLUMN_MIN_STEEL = 0.008;
 /** Minimum eccentricity of a column side (mm): 0.05·side ≥ 20 mm. */
 export const minEccentricity = (side: number) => Math.max(0.05 * side, 20);
 /** Effective height factor of a braced column framed at both ends. */
 export const EFFECTIVE_HEIGHT_BRACED = 0.85;
+/**
+ * The same with flexible beams (hidden beams, flat slab): ECP 203-2025 Eq. 6-33
+ * He = Ho [0.85 + 0.05 αmin] ≤ Ho, and α (columns over beams) is large there, so He = Ho.
+ */
+export const EFFECTIVE_HEIGHT_FLEXIBLE = 1.0;
 /** Slenderness limit of a short braced column (He / side). */
 export const SHORT_COLUMN_LIMIT = 15;
 /** Additional moment of a long braced column, kN·m: Pu · λ² · side / 2000. */
