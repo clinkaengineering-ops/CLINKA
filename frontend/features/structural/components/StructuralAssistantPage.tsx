@@ -37,6 +37,7 @@ import type { DesignInputs, Layout, ParsedDrawing, Wall } from "../engine/types"
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
 import { buildLearningRecord, learningRecordProblem } from "../engine/learning";
+import { columnSizeOf, findAnomalies } from "../engine/anomalies";
 import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine/pdfReader";
 import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
@@ -578,6 +579,12 @@ export function StructuralAssistantPage() {
     }
     return [...byKind].map(([k, ids]) => t(`st.warn.${k}`, { id: ids.join("، ") }));
   }, [layout, design, drawingSet, t]);
+
+  // results no engineer would believe (a misread plan): the drawings wait for a human look
+  const anomalies = useMemo(() => (layout && design ? findAnomalies(layout, design, inputs) : []), [layout, design, inputs]);
+  const anomalyKey = anomalies.map((a) => `${a.kind}:${a.ids.join(",")}`).join("|");
+  const [anomalyAck, setAnomalyAck] = useState("");
+  const blocked = anomalies.length > 0 && anomalyAck !== anomalyKey;
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
 
@@ -1239,7 +1246,7 @@ export function StructuralAssistantPage() {
               <h3 className="font-semibold">{t("st.report.title")}</h3>
               <p className="text-sm text-slate-500">{t("st.report.hint", { n: design.records?.length ?? 0 })}</p>
             </div>
-            <Button size="sm" variant="secondary" onClick={openReport}>
+            <Button size="sm" variant="secondary" onClick={openReport} disabled={blocked} title={blocked ? t("st.anom.blocked") : undefined}>
               {t("st.report.open")}
             </Button>
           </Card>
@@ -1255,7 +1262,25 @@ export function StructuralAssistantPage() {
             </span>
           </label>
         )}
-        {drawingSet && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} />}
+        {anomalies.length > 0 && (
+          <Card className="border-red-400 bg-red-50 p-5 dark:border-red-800 dark:bg-red-950/40" role="alert">
+            <h3 className="font-semibold text-red-800 dark:text-red-200">{t("st.anom.title")}</h3>
+            <p className="mt-1 text-sm text-red-900 dark:text-red-100">{t("st.anom.intro")}</p>
+            <ul className="mt-2 list-disc space-y-1 ps-5 text-sm text-red-900 dark:text-red-100">
+              {anomalies.map((a) => (
+                <li key={a.kind}>
+                  {t(`st.anom.${a.kind}`, { ids: a.ids.join("، "), v: a.kind === "column-huge" ? columnSizeOf(a.value) : String(a.value) })}
+                </li>
+              ))}
+            </ul>
+            <label className="mt-3 flex items-start gap-2 text-sm font-medium text-red-900 dark:text-red-100">
+              <input type="checkbox" className="mt-1" checked={!blocked} onChange={(e) => setAnomalyAck(e.target.checked ? anomalyKey : "")} />
+              <span>{t("st.anom.ack")}</span>
+            </label>
+          </Card>
+        )}
+        {drawingSet && !blocked && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} />}
+        {drawingSet && blocked && <p className="text-sm text-red-700 dark:text-red-300">{t("st.anom.blocked")}</p>}
 
           {assumptions.length > 0 && (
             <Card className="border-amber-300 p-5 dark:border-amber-900">

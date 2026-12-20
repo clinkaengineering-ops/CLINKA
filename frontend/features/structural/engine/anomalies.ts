@@ -1,0 +1,80 @@
+// Sanity limits on a finished design. A design can pass every code check and
+// still be nonsense when the plan was misread: two columns read where the
+// architect drew eight, a hall taken for a room, a wall taken for a beam line.
+// The results then show it — a 110 × 180 column in a two-storey villa, a 12 m
+// slab — and the platform stops there and asks the engineer to look, instead
+// of handing over drawings that look normal.
+//
+// The limits are an experienced engineer's "this cannot be right" for the
+// buildings the platform designs (houses, blocks of flats, offices up to about
+// 15 storeys), not code limits: a design beyond them may be correct, but it
+// must not leave without a human looking at it.
+
+import type { DesignInputs, DesignResult, Layout } from "./types";
+
+export type AnomalyKind =
+  | "long-span" // a slab or beam span the platform's systems are not meant for (mosques, halls)
+  | "few-columns" // far more floor per column than any building of this kind
+  | "column-trib" // one column carrying a huge area
+  | "column-huge" // a column far bigger than the building's height explains
+  | "beam-huge"; // a beam deeper or wider than ordinary floors ever need
+
+export interface Anomaly {
+  kind: AnomalyKind;
+  /** the elements concerned (panel, column or beam names) */
+  ids: string[];
+  /** the number that tripped it, for the message */
+  value: number;
+}
+
+/** The limits, in one place. */
+export const ANOMALY = {
+  /** slab short span beyond which the floor is a hall, m */
+  maxSlabSpan: 8,
+  /** beam span beyond which the floor is a hall, m */
+  maxBeamSpan: 10,
+  /** floor area per column above this: columns missing, m² */
+  maxAreaPerColumn: 45,
+  /** one column's floor area, m² per floor */
+  maxTribArea: 55,
+  /** column section per storey it carries, m² (a 12-storey tower: ~0.04) */
+  maxColumnAreaPerFloor: 0.15,
+  /** largest column side, mm */
+  maxColumnSide: 1500,
+  /** beam depth (dropped beams), mm, and any beam's width, mm */
+  maxBeamDepth: 1100,
+  maxBeamWidth: 900,
+} as const;
+
+export function findAnomalies(layout: Layout, design: DesignResult, inputs: DesignInputs): Anomaly[] {
+  const out: Anomaly[] = [];
+  // a one- or two-storey building is judged as a three-storey one: its columns
+  // keep a practical minimum size whatever they carry (a 40 × 40 mosque column is normal)
+  const floors = Math.max(3, inputs.floors);
+  // spans: the slab panels' short sides and the beams' lengths
+  const longSlabs = layout.slabs.filter((p) => Math.min(p.max.x - p.min.x, p.max.y - p.min.y) / 1000 > ANOMALY.maxSlabSpan);
+  const longBeams = layout.beams.filter((b) => b.length / 1000 > ANOMALY.maxBeamSpan);
+  if (longSlabs.length || longBeams.length) {
+    const span = Math.max(0, ...longSlabs.map((p) => Math.min(p.max.x - p.min.x, p.max.y - p.min.y) / 1000), ...longBeams.map((b) => b.length / 1000));
+    out.push({ kind: "long-span", ids: [...longSlabs.map((p) => p.id), ...longBeams.map((b) => b.id)].slice(0, 12), value: Math.round(span * 10) / 10 });
+  }
+  // columns: how much floor each one carries
+  const area = layout.slabs.reduce((s, p) => s + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
+  if (design.columns.length && area / design.columns.length > ANOMALY.maxAreaPerColumn)
+    out.push({ kind: "few-columns", ids: [], value: Math.round(area / design.columns.length) });
+  const bigTrib = design.columns.filter((c) => c.tribArea > ANOMALY.maxTribArea);
+  if (bigTrib.length) out.push({ kind: "column-trib", ids: bigTrib.map((c) => c.id).slice(0, 12), value: Math.round(Math.max(...bigTrib.map((c) => c.tribArea))) });
+  const huge = design.columns.filter((c) => (c.b * c.t) / 1e6 / floors > ANOMALY.maxColumnAreaPerFloor || Math.max(c.b, c.t) > ANOMALY.maxColumnSide);
+  if (huge.length) {
+    const worst = huge.reduce((a, c) => (c.b * c.t > a.b * a.t ? c : a));
+    out.push({ kind: "column-huge", ids: huge.map((c) => c.id).slice(0, 12), value: Math.round(worst.b / 10) * 1000 + Math.round(worst.t / 10) });
+  }
+  const bigBeams = design.beams.filter((b) => (!b.hidden && b.h > ANOMALY.maxBeamDepth) || (!b.hidden && b.b > ANOMALY.maxBeamWidth));
+  if (bigBeams.length) out.push({ kind: "beam-huge", ids: bigBeams.map((b) => b.id).slice(0, 12), value: Math.max(...bigBeams.map((b) => b.h / 10)) });
+  return out;
+}
+
+/** "110×180" from the packed value of a column-huge anomaly. */
+export function columnSizeOf(value: number): string {
+  return `${Math.floor(value / 1000)}×${value % 1000}`;
+}

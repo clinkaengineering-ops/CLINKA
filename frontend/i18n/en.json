@@ -2324,5 +2324,14 @@
   "st.learn.label": "Help the platform learn from your edits",
   "st.learn.hint": "When you download the ZIP, the platform sends numbers only: how many columns you added or removed and where (corner, junction, wall end), the thickness and sizes. No drawing, no dimensions, no name, no project name. A structural engineer reviews what is learned before any rule changes.",
   "st.warn.rib-deflection": "The hourdi ribs of slabs {id} deflect beyond the limit even with the deepest block (30 cm) — the brick walls on them may crack. Add a beam at mid-span or use a solid slab on beams.",
-  "st.warn.slab-deflection": "Slabs {id} deflect beyond the limit even at 25 cm — the brick walls on them may crack. Split the slab with a beam."
+  "st.warn.slab-deflection": "Slabs {id} deflect beyond the limit even at 25 cm — the brick walls on them may crack. Split the slab with a beam.",
+  "st.anom.title": "⛔ The platform stopped: this result is not believable",
+  "st.anom.intro": "The design passed the code checks, but some numbers cannot occur in an ordinary building. The plan was most likely misread (missing columns, two plans read as one building, a large hall). Review the plan and edit the columns before downloading any sheet.",
+  "st.anom.long-span": "A {v} m span (at {ids}) — the platform does not design long-span buildings yet (mosques, halls, auditoriums). They need large dropped beams or trusses designed by an engineer.",
+  "st.anom.few-columns": "One column for every {v} m² of floor — columns are missing. The architect probably drew only the main ones. Add columns with the edit tools.",
+  "st.anom.column-trib": "A column carrying {v} m² of floor (at {ids}) — far too much for one column.",
+  "st.anom.column-huge": "A {v} cm column (at {ids}) — far bigger than this building needs. Columns are probably missing around it.",
+  "st.anom.beam-huge": "A beam {v} cm deep (at {ids}) — the span is too long, add a column at mid-span.",
+  "st.anom.ack": "I have reviewed these notes, the plan was read correctly and this design is intended",
+  "st.anom.blocked": "Sheet download is held until you review the notes above."
 }
