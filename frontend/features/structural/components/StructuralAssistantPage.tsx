@@ -25,6 +25,7 @@ import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine
 import { buildCalcReport } from "../engine/codes/report";
 import { buildDrawingSet } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
+import { buildPackage } from "./deliverable";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
 import { columnLevels } from "../engine/levels";
@@ -96,6 +97,8 @@ function download(name: string, content: string, mime: string) {
 export function StructuralAssistantPage() {
   const { t, lang } = useI18n();
   const [stage, setStage] = useState<Stage>("upload");
+  /** progress of the one-click package (null when idle) */
+  const [packing, setPacking] = useState<number | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [raw, setRaw] = useState<RawFile | null>(null);
   /** the floor the platform picked by itself from a file with many sheets */
@@ -555,14 +558,10 @@ export function StructuralAssistantPage() {
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
 
   /** The calculation report, built only from the engine's records (print → PDF). */
-  const openReport = () => {
-    if (!design || !loaded) return;
-    const w = window.open("", "_blank");
-    if (!w) {
-      setError(t("st.sheets.popup"));
-      return;
-    }
-    const html = buildCalcReport(
+  const reportHtml = () =>
+    !design || !loaded
+      ? ""
+      : buildCalcReport(
       design,
       inputs,
       {
@@ -574,9 +573,50 @@ export function StructuralAssistantPage() {
       { warnings, assumptions: assumptions.map((a) => t(`st.assume.${a.key}`, { v: a.value })) },
       lang === "ar" ? "ar" : "en",
     );
+  const openReport = () => {
+    if (!design || !loaded) return;
+    const w = window.open("", "_blank");
+    if (!w) {
+      setError(t("st.sheets.popup"));
+      return;
+    }
     w.document.open();
-    w.document.write(html);
+    w.document.write(reportHtml());
     w.document.close();
+  };
+
+  /** Everything in one ZIP: drawings (DXF, PDF, SVG), calculations, schedules, the ETABS / SAP2000 model. */
+  const downloadPackage = async () => {
+    if (!design || !loaded || !layout || !drawingSet || packing !== null) return;
+    setPacking(0);
+    try {
+      const csv = [{ name: `${baseName}-schedules.csv`, text: schedulesCsv(design, (k) => t(k)) }];
+      if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: barScheduleCsv(bbs, (k) => t(k), inputs.floors) });
+      const blob = await buildPackage({
+        set: drawingSet,
+        lang: lang === "ar" ? "ar" : "en",
+        baseName,
+        title: project.trim() || loaded.sheetTitle || baseName,
+        reportHtml: reportHtml(),
+        csv,
+        layout,
+        design,
+        inputs,
+        onProgress: (d, n) => setPacking(Math.round((d / n) * 100)),
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${baseName}-CLINKA-structural.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch {
+      setError(t("st.pack.error"));
+    } finally {
+      setPacking(null);
+    }
   };
 
   const steps: { id: Stage; label: string }[] = [
@@ -1158,7 +1198,7 @@ export function StructuralAssistantPage() {
             </Button>
           </Card>
 
-          {drawingSet && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} />}
+          {drawingSet && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} />}
 
           {assumptions.length > 0 && (
             <Card className="border-amber-300 p-5 dark:border-amber-900">

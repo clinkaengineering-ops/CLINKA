@@ -29,6 +29,7 @@ import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
 
+import { check3d } from "./buildingModel";
 import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
@@ -802,7 +803,20 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
-  const result = { ...r, columns, lateral, warnings, stairs, cantilevers };
+  const pre = { ...r, columns, lateral, warnings, stairs, cantilevers };
+  // the whole building in 3-D (as in ETABS): the design is raised wherever the analysis needs more
+  const c3 = check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel });
+  const result: DesignResult = c3
+    ? {
+        ...c3.design,
+        model3d: c3.check,
+        warnings: [
+          ...c3.design.warnings,
+          ...(c3.check.upgraded.beams.length || c3.check.upgraded.columns.length ? [`3d-upgraded:${[...c3.check.upgraded.columns, ...c3.check.upgraded.beams].join(",")}`] : []),
+          ...(c3.check.failed.length ? [`3d-failed:${c3.check.failed.join(",")}`] : []),
+        ],
+      }
+    : { ...pre, warnings: [...warnings, "3d-skipped"] };
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs) };
 }
 

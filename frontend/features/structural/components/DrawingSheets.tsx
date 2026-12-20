@@ -12,10 +12,14 @@ interface Props {
   set: DrawingSet;
   baseName: string;
   onDownload: (name: string, content: string, mime: string) => void;
+  /** the one-click package of everything */
+  onPackage?: () => void;
+  /** its progress, % (null when idle) */
+  packing?: number | null;
 }
 
 /** The final drawing sheets: preview, print to PDF, download for AutoCAD. */
-export function DrawingSheets({ set, baseName, onDownload }: Props) {
+export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = null }: Props) {
   const { t, lang } = useI18n();
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -42,19 +46,30 @@ export function DrawingSheets({ set, baseName, onDownload }: Props) {
           <h3 className="text-lg font-bold">{t("st.sheets.title")}</h3>
           <p className="text-sm text-slate-500">{t("st.sheets.subtitle", { n: set.sheets.length })}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => print(false)}>
+        {onPackage && (
+          <div className="flex flex-col items-end gap-1">
+            <Button onClick={onPackage} disabled={packing !== null}>
+              {packing !== null ? t("st.pack.busy", { p: packing }) : t("st.pack.button")}
+            </Button>
+            <span className="max-w-xs text-end text-[11px] leading-snug text-slate-500">{t("st.pack.hint")}</span>
+          </div>
+        )}
+      </div>
+      <details className="border-b border-slate-200 px-4 py-3 text-sm dark:border-slate-800">
+        <summary className="cursor-pointer text-slate-600 dark:text-slate-300">{t("st.pack.separate")}</summary>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" onClick={() => print(false)}>
             {t("st.sheets.pdf")}
           </Button>
           <Button size="sm" variant="secondary" onClick={() => print(true)}>
             {t("st.sheets.pdfMono")}
           </Button>
-          <Button size="sm" onClick={() => onDownload(`${baseName}-CLINKA-structural.dxf`, drawingSetDxf(set.sheets, { lang, measure: canvasMeasure() }), "application/dxf")}>
+          <Button size="sm" variant="secondary" onClick={() => onDownload(`${baseName}-CLINKA-structural.dxf`, drawingSetDxf(set.sheets, { lang, measure: canvasMeasure() }), "application/dxf")}>
             {t("st.sheets.dxf")}
           </Button>
         </div>
-      </div>
-      <p className="border-b border-slate-200 px-4 py-3 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-300">{t("st.sheets.dxfNote")}</p>
+        <p className="mt-3 text-slate-600 dark:text-slate-300">{t("st.sheets.dxfNote")}</p>
+      </details>
       {blocked && <p className="px-4 pt-3 text-sm text-rose-600">{t("st.sheets.popup")}</p>}
       <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3 pt-3 dark:border-slate-800">
         {set.sheets.map((s, i) => (

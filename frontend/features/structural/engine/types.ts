@@ -336,6 +336,8 @@ export interface DesignResult {
   lateral?: import("./lateral").LateralResult;
   /** every calculation step with the code rule it comes from */
   records?: import("./codes/types").CalcRecord[];
+  /** the whole building analysed in 3-D (as ETABS / SAP2000) against the design */
+  model3d?: import("./buildingModel").Model3dCheck;
   /** independent checks of the result (load balance, capacities, ranges) */
   validation?: import("./validation").ValidationResult;
 }

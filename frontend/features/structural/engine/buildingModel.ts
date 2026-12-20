@@ -1,0 +1,640 @@
+// The whole building as one 3-D analysis model — the model an engineer would
+// build in ETABS / SAP2000 from these drawings: every column of every storey
+// with its own section and orientation, every beam of every floor, fixed feet,
+// a rigid diaphragm per floor, and the loads as load patterns:
+//   DEAD  self weight of the columns, of the beams below the slab, and of the slabs,
+//   SDL   finishes, walls / parapets, balconies, roof room and tanks,
+//   LIVE  the live load of each floor,
+//   EQX, EQY, WX, WY  the storey forces of the lateral analysis, at each floor's centre.
+// Slab loads reach the beams the way ETABS distributes a two-way / one-way
+// slab: 45° trapezoids and triangles, or one way along the ribs (exact linear
+// strips, not equivalent uniform loads).
+//
+// The same model is analysed here (frame3d) and written to the ETABS / SAP2000
+// files, so the engineer can run it in his program and compare.
+import type { Beam, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
+import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type Ends3, type Frame3Result, type Member3, type Node3, type Strip } from "./frame3d";
+import { columnLevels } from "./levels";
+import { roofLayoutOf } from "./design";
+import { cantileverBeamLoads } from "./cantilevers";
+import { BASEMENT, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, concreteE, family, gravityUltimate, withCode } from "./codes/active";
+
+export type Pattern = "DEAD" | "SDL" | "LIVE" | "EQX" | "EQY" | "WX" | "WY";
+export const PATTERNS: Pattern[] = ["DEAD", "SDL", "LIVE", "EQX", "EQY", "WX", "WY"];
+
+export interface ModelStorey {
+  name: string; // "GF", "F1" … "ROOF"
+  kind: "ground" | "typical" | "roof";
+  z: number; // m, slab level
+  height: number; // m, storey below this slab
+  slabThickness: number; // mm
+  /** live load and finishes on the floor, kN/m² */
+  live: number;
+  cover: number;
+}
+
+export interface ModelNode extends Node3 {
+  id: string; // "N12" …
+  plan: string; // plan point label (the same at every floor)
+  storey: number; // −1 base, else index into storeys
+  master?: boolean;
+}
+
+export interface ModelMember extends Member3 {
+  id: string; // "C1-F1", "B4-F2-1" …
+  kind: "column" | "beam";
+  ref: string; // the layout's column / beam id
+  storey: number; // floor index (beams) / storey index below that floor (columns)
+  /** section, mm: columns dx (along X) × dy (along Y); beams b × h */
+  b: number;
+  h: number;
+  section: string;
+}
+
+export interface BuildingModel {
+  storeys: ModelStorey[];
+  nodes: ModelNode[];
+  members: ModelMember[];
+  diaphragms: Diaphragm[];
+  /** E, G (kN/m²), concrete strength (MPa) and unit weight (kN/m³) */
+  material: { E: number; G: number; fc: number; unit: number; name: string };
+  loads: Record<Pattern, { strips: Map<number, Strip[]>; nodal: Map<number, number[]> }>;
+  /** ultimate combinations of the code in force */
+  combos: { name: string; factors: Partial<Record<Pattern, number>> }[];
+  /** slab panels per floor with their loads, for the area loads of the export */
+  panels: { storey: number; panel: SlabPanel; dead: number; sdl: number; live: number; mode: "two-way" | "one-way-x" | "one-way-y" }[];
+  notes: string[];
+}
+
+const key = (x: number, y: number) => `${Math.round(x)}:${Math.round(y)}`;
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
+/** the dead load per m² of a slab (self weight + finishes), backed out of its ultimate load */
+function slabDead(sd: SlabDesign | undefined, live: number, fallback: number) {
+  if (!sd) return fallback;
+  const lin = (sd.wu - LIVE_FACTOR * live) / DEAD_FACTOR;
+  // ACI: 1.4 D may govern instead of 1.2 D + 1.6 L
+  for (const d of [lin, sd.wu / 1.4]) if (d > 0 && Math.abs(gravityUltimate(d, live) - sd.wu) < 1e-3 * sd.wu) return d;
+  return Math.max(lin, fallback);
+}
+
+export function buildModel(layout: Layout, design: DesignResult, inputs: DesignInputs): BuildingModel {
+  return withCode(inputs.profile, () => buildModelImpl(layout, design, inputs));
+}
+
+function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInputs): BuildingModel {
+  const notes: string[] = [];
+  const n = Math.max(1, inputs.floors);
+  const bm = inputs.basement;
+  // --- storeys (slab levels from the bottom)
+  const storeys: ModelStorey[] = [];
+  let z = 0;
+  if (bm) {
+    z += bm.height / 1000;
+    storeys.push({ name: "GF", kind: "ground", z, height: bm.height / 1000, slabThickness: design.basement?.slabThickness ?? design.slabThickness, live: Math.max(bm.groundLive, BASEMENT.groundLiveMin), cover: inputs.floorCover });
+  }
+  for (let k = 1; k <= n; k++) {
+    const h = (k === 1 ? inputs.groundHeight ?? inputs.floorHeight : inputs.floorHeight) / 1000;
+    z += h;
+    const roof = k === n;
+    storeys.push({
+      name: roof ? "ROOF" : `F${k}`,
+      kind: roof ? "roof" : "typical",
+      z,
+      height: h,
+      slabThickness: roof && n > 1 ? design.roof?.slabThickness ?? design.slabThickness : design.slabThickness,
+      live: roof ? (inputs.roofAccessible === false ? ROOF.liveInaccessible : ROOF.liveAccessible) : inputs.liveLoad,
+      cover: roof ? ROOF.finishes : inputs.floorCover,
+    });
+  }
+  const E = concreteE(inputs.fcu) * 1000, G = E / 2.4;
+
+  // --- plan points: columns, beam ends, and where a beam lands on another
+  const plan = new Map<string, { x: number; y: number; column?: string }>();
+  for (const c of layout.columns) plan.set(key(c.at.x, c.at.y), { x: c.at.x, y: c.at.y, column: c.id });
+  for (const b of layout.beams) for (const p of [b.a, b.b]) if (!plan.has(key(p.x, p.y))) plan.set(key(p.x, p.y), { x: p.x, y: p.y });
+  const pts = [...plan.entries()];
+  /** the points along a beam, in order from a to b */
+  const along = (b: Beam) => {
+    const L = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y);
+    const ux = (b.b.x - b.a.x) / L, uy = (b.b.y - b.a.y) / L;
+    return pts
+      .map(([k, p]) => ({ k, s: (p.x - b.a.x) * ux + (p.y - b.a.y) * uy, off: Math.abs(-(p.x - b.a.x) * uy + (p.y - b.a.y) * ux) }))
+      .filter((q) => q.off < 5 && q.s > -5 && q.s < L + 5)
+      .sort((p, q) => p.s - q.s);
+  };
+  const planLabel = new Map(pts.map(([k], i) => [k, `P${i + 1}`]));
+
+  // --- nodes, storey by storey (a small profile for the solver), each floor's master last
+  const nodes: ModelNode[] = [];
+  const nodeAt = new Map<string, number>(); // `${storey}|${planKey}`
+  const add = (nd: ModelNode) => nodes.push(nd) - 1;
+  for (const [k, p] of pts)
+    if (p.column) nodeAt.set(`-1|${k}`, add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: 0, plan: planLabel.get(k)!, storey: -1, fix: [true, true, true, true, true, true] }));
+  // centre of mass of the floor: centroid of the slab panels
+  let ax = 0, ay = 0, area = 0;
+  for (const s of layout.slabs) {
+    const a = ((s.max.x - s.min.x) / 1000) * ((s.max.y - s.min.y) / 1000);
+    ax += a * (s.min.x + s.max.x) / 2000;
+    ay += a * (s.min.y + s.max.y) / 2000;
+    area += a;
+  }
+  const cm = area ? { x: ax / area, y: ay / area } : { x: 0, y: 0 };
+  const diaphragms: Diaphragm[] = [];
+  storeys.forEach((st, si) => {
+    const slaves: number[] = [];
+    for (const [k, p] of pts) {
+      const i = add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: st.z, plan: planLabel.get(k)!, storey: si });
+      nodeAt.set(`${si}|${k}`, i);
+      slaves.push(i);
+    }
+    const master = add({ id: `N${nodes.length + 1}`, x: cm.x, y: cm.y, z: st.z, plan: "CM", storey: si, master: true, fix: [false, false, true, true, true, false] });
+    diaphragms.push({ master, slaves });
+  });
+
+  // --- columns: section of each storey from the floor-by-floor schedule, oriented as drawn
+  const members: ModelMember[] = [];
+  const levels = columnLevels(layout, design, inputs);
+  const designCol = new Map(design.columns.map((c) => [c.id, c]));
+  for (const c of layout.columns) {
+    const d = designCol.get(c.id);
+    if (!d) continue;
+    const lv = levels.find((t) => t.type === d.type);
+    const xIsLong = d.gravity?.xIsLong ?? (c.arch && !c.arch.round ? c.arch.w > c.arch.h : false);
+    storeys.forEach((st, si) => {
+      // floor numbering of the schedule: 1 = the lowest storey above the foundation (a basement storey shares it)
+      const floor = Math.max(1, bm ? si : si + 1);
+      const l = lv?.levels.find((v) => v.fromFloor <= floor && floor <= v.toFloor) ?? { b: d.b, t: d.t };
+      const lo = Math.min(l.b, l.t), hi = Math.max(l.b, l.t);
+      const dx = xIsLong ? hi : lo, dy = xIsLong ? lo : hi;
+      const s = rectSection(dy / 1000, dx / 1000); // vertical member: local y = X (h = dx), local z = Y (b = dy)
+      const i = nodeAt.get(`${si - 1}|${key(c.at.x, c.at.y)}`)!, j = nodeAt.get(`${si}|${key(c.at.x, c.at.y)}`)!;
+      members.push({ id: `${c.id}-${st.name}`, kind: "column", ref: c.id, storey: si, b: dx, h: dy, section: `C${dx}X${dy}`, i, j, E, G, ...s, wz: CONCRETE_UNIT * (dx / 1000) * (dy / 1000) });
+    });
+  }
+
+  // --- beams of every floor
+  const beamsOf = (st: ModelStorey) => (st.kind === "roof" && n > 1 ? design.roof?.beams : st.kind === "ground" ? design.basement?.beams : undefined) ?? design.beams;
+  const typical = new Map(design.beams.map((b) => [b.id, b]));
+  const gridX = layout.grid.x.map((g) => g.pos), gridY = layout.grid.y.map((g) => g.pos);
+  const tributary = (b: Beam) => {
+    const g = b.axis === "X" ? gridY : gridX;
+    const lo = g[b.line - 1] ?? g[b.line], hi = g[b.line + 1] ?? g[b.line];
+    return Math.max(300, (hi - lo) / 2);
+  };
+  const beamMembers: { m: number; beam: Beam; from: number; to: number }[][] = storeys.map(() => []); // plan mm along the beam
+  storeys.forEach((st, si) => {
+    const sizes = new Map(beamsOf(st).map((b) => [b.id, b]));
+    for (const b of layout.beams) {
+      const d = sizes.get(b.id) ?? typical.get(b.id);
+      // a flat slab has no beams: its strips are modelled as wide shallow members (equivalent frame)
+      const bw = d ? d.b : tributary(b);
+      const bh = d ? d.h : st.slabThickness;
+      if (!d && !notes.includes("flat-strips")) notes.push("flat-strips");
+      const s = rectSection(bw / 1000, bh / 1000);
+      const seq = along(b);
+      for (let q = 0; q + 1 < seq.length; q++) {
+        const i = nodeAt.get(`${si}|${seq[q].k}`)!, j = nodeAt.get(`${si}|${seq[q + 1].k}`)!;
+        const m = members.push({
+          id: seq.length > 2 ? `${b.id}-${st.name}-${q + 1}` : `${b.id}-${st.name}`,
+          kind: "beam", ref: b.id, storey: si, b: bw, h: bh, section: `B${bw}X${bh}`, i, j, E, G, ...s,
+          // only the web below the slab: the slab's own weight already covers the top (no double count)
+          wz: CONCRETE_UNIT * (bw / 1000) * (Math.max(0, bh - st.slabThickness) / 1000),
+        }) - 1;
+        beamMembers[si].push({ m, beam: b, from: seq[q].s, to: seq[q + 1].s });
+      }
+    }
+  });
+
+  // a plan point no member reaches on a floor is not part of the model there
+  const used = new Set<number>();
+  for (const m of members) used.add(m.i).add(m.j);
+  nodes.forEach((nd, i) => {
+    if (!nd.master && !used.has(i)) nd.fix = [true, true, true, true, true, true];
+  });
+  for (const d of diaphragms) {
+    d.slaves = d.slaves.filter((s) => used.has(s));
+    if (!d.slaves.length) nodes[d.master].fix = [true, true, true, true, true, true];
+  }
+
+  // --- loads
+  const loads = Object.fromEntries(PATTERNS.map((p) => [p, { strips: new Map<number, Strip[]>(), nodal: new Map<number, number[]>() }])) as BuildingModel["loads"];
+  const addStrip = (p: Pattern, m: number, s: Strip) => {
+    if (Math.abs(s.wa) < 1e-9 && Math.abs(s.wb) < 1e-9) return;
+    const l = loads[p].strips.get(m) ?? [];
+    l.push(s);
+    loads[p].strips.set(m, l);
+  };
+  const addNodal = (p: Pattern, node: number, v: number[]) => {
+    const o = loads[p].nodal.get(node) ?? [0, 0, 0, 0, 0, 0];
+    loads[p].nodal.set(node, o.map((x, k) => x + (v[k] ?? 0)));
+  };
+  // self weight of every frame member
+  members.forEach((m, idx) => addStrip("DEAD", idx, { a: 0, b: Math.hypot(nodes[m.j].x - nodes[m.i].x, nodes[m.j].y - nodes[m.i].y, nodes[m.j].z - nodes[m.i].z), wa: m.wz!, wb: m.wz! }));
+  members.forEach((m) => delete m.wz); // the loads live in the patterns only
+
+  const panels: BuildingModel["panels"] = [];
+  const roofLay = roofLayoutOf(layout);
+  storeys.forEach((st, si) => {
+    const slabs = st.kind === "roof" && n > 1 ? design.roof?.slabs : st.kind === "ground" ? design.basement?.slabs : design.slabs;
+    const byId = new Map((slabs ?? design.slabs).map((s) => [s.id, s]));
+    for (const p of layout.slabs) {
+      const sd = byId.get(p.id);
+      const dead = slabDead(sd, st.live, (st.slabThickness / 1000) * CONCRETE_UNIT + st.cover);
+      const self = Math.max(0, dead - st.cover);
+      const lx = (p.max.x - p.min.x) / 1000, ly = (p.max.y - p.min.y) / 1000;
+      const short = Math.min(lx, ly), long = Math.max(lx, ly);
+      const ribs = sd?.rib?.dir;
+      const mode: "two-way" | "one-way-x" | "one-way-y" =
+        ribs === "X" ? "one-way-x" : ribs === "Y" ? "one-way-y" : sd?.kind !== "flat" && long / Math.max(1e-9, short) > 2 ? (lx < ly ? "one-way-x" : "one-way-y") : "two-way";
+      panels.push({ storey: si, panel: p, dead: r2(self), sdl: r2(st.cover), live: st.live, mode });
+      // the four edges: [fixed coordinate, along-axis, start, end, edge length, carries?]
+      const edges = [
+        { axis: "X" as const, at: p.min.y, from: p.min.x, to: p.max.x },
+        { axis: "X" as const, at: p.max.y, from: p.min.x, to: p.max.x },
+        { axis: "Y" as const, at: p.min.x, from: p.min.y, to: p.max.y },
+        { axis: "Y" as const, at: p.max.x, from: p.min.y, to: p.max.y },
+      ];
+      for (const e of edges) {
+        const Le = (e.to - e.from) / 1000;
+        // intensity per kN/m² of slab load at s metres along the edge
+        let f: (s: number) => number;
+        const breaks: number[] = [];
+        if (mode === "two-way") {
+          f = (s) => Math.max(0, Math.min(s, Le - s, short / 2));
+          breaks.push(short / 2, Le - short / 2);
+        } else {
+          const spanX = mode === "one-way-x"; // spans along X: the load goes to the edges along Y
+          const carries = spanX ? e.axis === "Y" : e.axis === "X";
+          const half = (spanX ? lx : ly) / 2;
+          f = () => (carries ? half : 0);
+        }
+        for (const bmm of beamMembers[si]) {
+          const b = bmm.beam;
+          if (b.axis !== e.axis) continue;
+          const pos = e.axis === "X" ? b.a.y : b.a.x;
+          if (Math.abs(pos - e.at) > 5) continue;
+          // member's plan span along the edge axis (mm), oriented from its node i
+          const a0 = e.axis === "X" ? b.a.x : b.a.y, dir = (e.axis === "X" ? b.b.x - b.a.x : b.b.y - b.a.y) >= 0 ? 1 : -1;
+          const p0 = a0 + dir * bmm.from, p1 = a0 + dir * bmm.to;
+          const lo = Math.max(Math.min(p0, p1), e.from), hi = Math.min(Math.max(p0, p1), e.to);
+          if (hi - lo < 1) continue;
+          // stations in member metres (t from node i), with the breaks of f
+          const tOf = (pp: number) => ((pp - p0) * dir) / 1000;
+          const ts = new Set<number>([tOf(lo), tOf(hi)]);
+          for (const sb of breaks) {
+            const pp = e.from + sb * 1000;
+            if (pp > lo && pp < hi) ts.add(tOf(pp));
+          }
+          const st2 = [...ts].sort((x, y) => x - y);
+          const sAt = (t: number) => (p0 + (dir * t * 1000) - e.from) / 1000;
+          for (let q = 0; q + 1 < st2.length; q++) {
+            const ta = st2[q], tb = st2[q + 1];
+            const fa = f(sAt(ta)), fb = f(sAt(tb));
+            addStrip("DEAD", bmm.m, { a: ta, b: tb, wa: self * fa, wb: self * fb });
+            addStrip("SDL", bmm.m, { a: ta, b: tb, wa: st.cover * fa, wb: st.cover * fb });
+            addStrip("LIVE", bmm.m, { a: ta, b: tb, wa: st.live * fa, wb: st.live * fb });
+          }
+        }
+      }
+    }
+    // walls on the beams (the roof: the parapet on the outline)
+    const lay = st.kind === "roof" ? roofLay : layout;
+    const wallBy = new Map(lay.beams.map((b) => [b.id, b]));
+    const above = storeys[si + 1]?.height ?? st.height;
+    for (const bmm of beamMembers[si]) {
+      const b = wallBy.get(bmm.beam.id);
+      if (!b?.carriesWall) continue;
+      const m = members[bmm.m];
+      const H = st.kind === "roof" ? ROOF.parapetHeight : Math.max(0, above - m.h / 1000);
+      const w = (b.wallThickness / 1000) * H * inputs.wallUnitWeight;
+      addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w, wb: w });
+    }
+    // balconies on the typical floors (their ultimate line load, as a superimposed dead load)
+    if (st.kind === "typical") {
+      const cant = cantileverBeamLoads(layout, design.slabThickness, inputs);
+      for (const bmm of beamMembers[si]) {
+        const w = cant.get(bmm.beam.id);
+        if (w) addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w / DEAD_FACTOR, wb: w / DEAD_FACTOR });
+      }
+    }
+  });
+  // the stair room and tanks on the roof, on their columns (ultimate → dead)
+  const roofIdx = storeys.length - 1;
+  for (const [id, v] of Object.entries(design.roofRoom?.perColumn ?? {})) {
+    const c = layout.columns.find((k) => k.id === id);
+    const node = c && nodeAt.get(`${roofIdx}|${key(c.at.x, c.at.y)}`);
+    if (node !== undefined) addNodal("SDL", node, [0, 0, -v / DEAD_FACTOR]);
+  }
+  if (design.stairs?.length) notes.push("stairs-not-modelled");
+
+  // --- lateral storey forces at each floor's centre (the lateral analysis' own forces)
+  const L = design.lateral;
+  if (L) {
+    const above = storeys.map((s, i) => ({ s, i })).filter((q) => q.s.kind !== "ground");
+    L.storeys.forEach((f, k) => {
+      const q = above[k];
+      if (!q) return;
+      const m = diaphragms[q.i].master;
+      addNodal("EQX", m, [f.fx, 0, 0]);
+      addNodal("EQY", m, [0, f.fx, 0]);
+      addNodal("WX", m, [f.wx, 0, 0]);
+      addNodal("WY", m, [0, f.wy, 0]);
+    });
+  }
+
+  const combos: BuildingModel["combos"] = [{ name: "ULS1", factors: { DEAD: DEAD_FACTOR, SDL: DEAD_FACTOR, LIVE: LIVE_FACTOR } }];
+  if (family === "ACI") combos.push({ name: "ULS2", factors: { DEAD: 1.4, SDL: 1.4 } });
+  return {
+    storeys,
+    nodes,
+    members,
+    diaphragms,
+    material: { E, G, fc: inputs.fcu, unit: CONCRETE_UNIT, name: `CONC${inputs.fcu}` },
+    loads,
+    combos,
+    panels,
+    notes,
+  };
+}
+
+// ------------------------------------------------------------------ analysis
+
+/** results of every load pattern, and the combination of any of them */
+export interface ModelResults {
+  model: BuildingModel;
+  byPattern: Record<Pattern, Frame3Result>;
+  combine: (factors: Partial<Record<Pattern, number>>) => { ends: Ends3[]; disp: number[][]; reactions: number[][] };
+}
+
+export function analyzeModel(model: BuildingModel): ModelResults {
+  const frame = new SpaceFrame(model.nodes, model.members, model.diaphragms);
+  const byPattern = Object.fromEntries(PATTERNS.map((p) => [p, frame.solve({ strips: model.loads[p].strips, nodal: model.loads[p].nodal })])) as Record<Pattern, Frame3Result>;
+  const combine = (factors: Partial<Record<Pattern, number>>) => {
+    const fs = (Object.entries(factors) as [Pattern, number][]).filter(([, f]) => f);
+    const ends = model.members.map((_, k) => {
+      const i = [0, 0, 0, 0, 0, 0] as Ends3["i"], j = [0, 0, 0, 0, 0, 0] as Ends3["j"];
+      const qy: Strip[] = [];
+      let Lm = 0;
+      for (const [p, f] of fs) {
+        const e = byPattern[p].ends[k];
+        Lm = e.L;
+        e.i.forEach((v, d) => (i[d] += f * v));
+        e.j.forEach((v, d) => (j[d] += f * v));
+        for (const s of e.qy) qy.push({ a: s.a, b: s.b, wa: f * s.wa, wb: f * s.wb });
+      }
+      return { i, j, L: Lm || byPattern.DEAD.ends[k].L, qy };
+    });
+    const sum = (pick: (r: Frame3Result) => number[][]) =>
+      model.nodes.map((_, n) => [0, 1, 2, 3, 4, 5].map((d) => fs.reduce((s, [p, f]) => s + f * pick(byPattern[p])[n][d], 0)));
+    return { ends, disp: sum((r) => r.disp), reactions: sum((r) => r.reactions) };
+  };
+  return { model, byPattern, combine };
+}
+
+// ------------------------------------------------------------------ comparison with the design
+
+export interface ForceCheck {
+  id: string;
+  type: string;
+  /** what the design used (kN or kN·m) */
+  design: number;
+  /** the 3-D analysis (envelope of the ultimate combinations) */
+  model: number;
+  /** design / model; below 0.95 the design is more than 5 % short of the 3-D analysis */
+  ratio: number;
+}
+
+export interface ModelComparison {
+  columns: ForceCheck[];
+  beamsPos: ForceCheck[];
+  beamsNeg: ForceCheck[];
+  /** largest storey drift ratio of the 3-D model under EQX / EQY (elastic, before the code's amplification) */
+  drift: { x: number; y: number };
+  /** total gravity reaction vs the loads applied (equilibrium, should be 1.000) */
+  equilibrium: number;
+  dof: number;
+  notes: string[];
+}
+
+const ratio = (d: number, m: number) => (m > 1e-6 ? Math.round((d / m) * 1000) / 1000 : 1);
+
+export function compareWithDesign(res: ModelResults, design: DesignResult): ModelComparison {
+  const { model } = res;
+  const envs = model.combos.map((c) => res.combine(c.factors));
+  // columns: axial force at the foot of the lowest storey
+  const firstStorey = 0;
+  const colDesign = new Map(design.columns.map((c) => [c.id, c]));
+  const columns: ForceCheck[] = [];
+  model.members.forEach((m, k) => {
+    if (m.kind !== "column" || m.storey !== firstStorey) return;
+    const d = colDesign.get(m.ref);
+    if (!d) return;
+    const N = Math.max(...envs.map((e) => e.ends[k].i[0]));
+    columns.push({ id: m.ref, type: d.type, design: Math.round(d.pu), model: Math.round(N), ratio: ratio(d.pu, N) });
+  });
+  // beams of the lowest typical floor (or the only floor) and the roof
+  const beamChecks = (si: number[], list: { id: string; type: string; mPos: number; mNeg: number }[]) => {
+    const pos: ForceCheck[] = [], neg: ForceCheck[] = [];
+    const by = new Map(list.map((b) => [b.id, b]));
+    const agg = new Map<string, { pos: number; neg: number }>();
+    model.members.forEach((m, k) => {
+      if (m.kind !== "beam" || !si.includes(m.storey)) return;
+      const a = agg.get(m.ref) ?? { pos: 0, neg: 0 };
+      for (const e of envs) {
+        a.pos = Math.max(a.pos, maxSaggingZ(e.ends[k]));
+        const h = hoggingZ(e.ends[k]);
+        a.neg = Math.max(a.neg, h.i, h.j);
+      }
+      agg.set(m.ref, a);
+    });
+    for (const [id, a] of agg) {
+      const d = by.get(id);
+      if (!d) continue;
+      const tag = si.length > 1 ? "F*" : model.storeys[si[0]].name;
+      pos.push({ id: `${id} ${tag}`, type: d.type, design: r2(d.mPos), model: r2(a.pos), ratio: ratio(d.mPos, a.pos) });
+      if (a.neg > 1) neg.push({ id: `${id} ${tag}`, type: d.type, design: r2(d.mNeg), model: r2(a.neg), ratio: ratio(d.mNeg, a.neg) });
+    }
+    return { pos, neg };
+  };
+  const typ = model.storeys.map((s, i) => (s.kind === "typical" ? i : -1)).filter((i) => i >= 0);
+  const roofIdx = model.storeys.length - 1;
+  const t = typ.length ? beamChecks(typ, design.beams) : beamChecks([roofIdx], design.beams);
+  const r = typ.length && design.roof ? beamChecks([roofIdx], design.roof.beams) : { pos: [], neg: [] };
+  // drift: storey by storey at the masters
+  const drift = { x: 0, y: 0 };
+  for (const [p, d] of [["EQX", 0], ["EQY", 1]] as const) {
+    const disp = res.byPattern[p].disp;
+    model.diaphragms.forEach((dg, si) => {
+      const below = si > 0 ? disp[model.diaphragms[si - 1].master][d] : 0;
+      const dr = Math.abs(disp[dg.master][d] - below) / model.storeys[si].height;
+      if (d === 0) drift.x = Math.max(drift.x, dr);
+      else drift.y = Math.max(drift.y, dr);
+    });
+  }
+  // equilibrium of the gravity patterns
+  const applied = (["DEAD", "SDL", "LIVE"] as Pattern[]).reduce((s, p) => {
+    let tot = 0;
+    model.loads[p].strips.forEach((ss) => ss.forEach((q) => (tot += ((q.wa + q.wb) / 2) * (q.b - q.a))));
+    model.loads[p].nodal.forEach((v) => (tot -= v[2]));
+    return s + tot;
+  }, 0);
+  const reacted = (["DEAD", "SDL", "LIVE"] as Pattern[]).reduce((s, p) => s + res.byPattern[p].reactions.reduce((a, v) => a + v[2], 0), 0);
+  return {
+    columns,
+    beamsPos: [...t.pos, ...r.pos],
+    beamsNeg: [...t.neg, ...r.neg],
+    drift: { x: Math.round(drift.x * 1e5) / 1e5, y: Math.round(drift.y * 1e5) / 1e5 },
+    equilibrium: applied > 0 ? Math.round((reacted / applied) * 10000) / 10000 : 1,
+    dof: model.nodes.length * 6,
+    notes: model.notes,
+  };
+}
+
+/** a short summary: how many members the design has more than 5 % below the 3-D analysis */
+export function comparisonSummary(c: ModelComparison) {
+  const s = (l: ForceCheck[]) => ({
+    count: l.length,
+    under: l.filter((x) => x.ratio < 0.95).length,
+    min: l.length ? Math.min(...l.map((x) => x.ratio)) : 1,
+    mean: l.length ? Math.round((l.reduce((a, x) => a + x.ratio, 0) / l.length) * 1000) / 1000 : 1,
+  });
+  return { columns: s(c.columns), beamsPos: s(c.beamsPos), beamsNeg: s(c.beamsNeg) };
+}
+
+// ------------------------------------------------------------------ the 3-D check of a design
+
+export interface Model3dCheck {
+  dof: number;
+  equilibrium: number;
+  /** before the reinforcement was raised */
+  before: ReturnType<typeof comparisonSummary>;
+  /** after: every ratio ≥ 0.95 unless a section cannot take it */
+  after: ReturnType<typeof comparisonSummary>;
+  upgraded: { beams: string[]; columns: string[] };
+  /** members the 3-D forces need a bigger section for (the engineer resizes them) */
+  failed: string[];
+  drift: { x: number; y: number };
+  /** the members furthest from the 3-D analysis before the upgrade */
+  worst: ForceCheck[];
+  /** member by member, the final design against the 3-D analysis */
+  comparison: ModelComparison;
+  notes: string[];
+}
+
+/**
+ * Run the whole building in 3-D and make the design at least as strong as the
+ * analysis says (within 5 %): beam and column steel raised by type, the way an
+ * engineer updates his design after checking it in ETABS.
+ */
+export function check3d(layout: Layout, design: DesignResult, inputs: DesignInputs, helpers: Check3dHelpers): { design: DesignResult; check: Model3dCheck } | null {
+  return withCode(inputs.profile, () => {
+    let model: BuildingModel, cmp: ModelComparison;
+    try {
+      model = buildModel(layout, design, inputs);
+      cmp = compareWithDesign(analyzeModel(model), design);
+    } catch {
+      return null; // an unstable model (a column-less floor part): the 2-D design stands, the check says so
+    }
+    const before = comparisonSummary(cmp);
+    const failed: string[] = [];
+    const upBeams: string[] = [], upCols: string[] = [];
+    const short = (x: ForceCheck) => x.ratio < 0.95;
+    const raiseBeams = (beams: DesignResult["beams"], tagOk: (id: string) => boolean) => {
+      const need = new Map<string, { pos: number; neg: number }>(); // per type
+      const typeOf = new Map(beams.map((b) => [b.id, b.type]));
+      for (const [list, key] of [[cmp.beamsPos, "pos"], [cmp.beamsNeg, "neg"]] as const)
+        for (const x of list) {
+          const [id] = x.id.split(" ");
+          if (!tagOk(x.id) || !short(x)) continue;
+          const t = typeOf.get(id);
+          if (!t) continue;
+          const o = need.get(t) ?? { pos: 0, neg: 0 };
+          o[key] = Math.max(o[key], x.model);
+          need.set(t, o);
+        }
+      return beams.map((b) => {
+        const nd = need.get(b.type);
+        if (!nd) return b;
+        // a section too small for the 3-D moments: wider (hidden beam) or deeper (dropped), as the design does
+        let bw = b.b, bh = b.h;
+        const fits = (w: number, h: number) => [nd.pos, nd.neg].every((m) => m <= 0 || helpers.flexureSteel(m, w, h - 43, inputs.fcu, inputs.fy) !== null);
+        if (!fits(bw, bh)) {
+          if (b.hidden) while (bw < 2000 && !fits(bw, bh)) bw += 50;
+          else while (bh < 1200 && !fits(bw, bh)) bh += 50;
+        }
+        const d = bh - 25 - 8 - 10;
+        let { bottom, top } = b;
+        const notes = [...b.notes];
+        if (bw !== b.b || bh !== b.h) notes.push("3d-resized");
+        for (const [m, which] of [[nd.pos, "bottom"], [nd.neg, "top"]] as const) {
+          if (m <= 0) continue;
+          const as = helpers.flexureSteel(m, bw, d, inputs.fcu, inputs.fy);
+          if (as === null) {
+            if (!failed.includes(b.type)) failed.push(b.type);
+            continue;
+          }
+          const cur = which === "bottom" ? bottom : top;
+          if (as > cur.area) {
+            const bars = helpers.beamBars(as, bw);
+            if (which === "bottom") bottom = bars;
+            else top = bars;
+          }
+        }
+        if (!notes.includes("3d")) notes.push("3d");
+        if (!upBeams.includes(b.type)) upBeams.push(b.type);
+        return { ...b, b: bw, h: bh, bottom, top, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && !failed.includes(b.type) };
+      });
+    };
+    const roofTag = model.storeys[model.storeys.length - 1].name;
+    const hasTyp = model.storeys.some((s) => s.kind === "typical");
+    const beams = raiseBeams(design.beams, (id) => (hasTyp ? !id.endsWith(" " + roofTag) : true));
+    const roof = design.roof && hasTyp ? { ...design.roof, beams: raiseBeams(design.roof.beams, (id) => id.endsWith(" " + roofTag)) } : design.roof;
+    // columns: the axial load of the 3-D analysis at the foot, by type
+    const colNeed = new Map<string, number>();
+    const typeOfCol = new Map(design.columns.map((k) => [k.id, k.type]));
+    const factor = new Map<string, number>();
+    for (const x of cmp.columns)
+      if (short(x)) {
+        const t = typeOfCol.get(x.id)!;
+        colNeed.set(t, Math.max(colNeed.get(t) ?? 0, x.model));
+        factor.set(x.id, x.model / Math.max(1, x.design));
+      }
+    const columns = design.columns.map((k) => {
+      const need = colNeed.get(k.type);
+      const f = factor.get(k.id) ?? 1;
+      if (!need) return k;
+      const as = Math.max(0, helpers.columnAxialSteel(need, inputs.fcu, inputs.fy, k.b * k.t));
+      const notes = k.notes.includes("3d") ? k.notes : [...k.notes, "3d"];
+      if (!upCols.includes(k.type)) upCols.push(k.type);
+      let bars = k.bars;
+      let ok = k.ok;
+      if (as > 0.04 * k.b * k.t) {
+        ok = false;
+        if (!failed.includes(k.type)) failed.push(k.type);
+      } else if (as > k.bars.area) bars = helpers.columnBars(as, k.b, k.t);
+      return { ...k, bars, ok, notes, pu: Math.max(k.pu, f * k.pu), perFloor: k.perFloor ? k.perFloor * Math.max(1, f) : k.perFloor };
+    });
+    // one reinforcement per column type
+    const heaviest = new Map<string, (typeof columns)[number]["bars"]>();
+    for (const k of columns) if (!heaviest.has(k.type) || heaviest.get(k.type)!.area < k.bars.area) heaviest.set(k.type, k.bars);
+    for (const k of columns) k.bars = heaviest.get(k.type) ?? k.bars;
+    const next: DesignResult = { ...design, beams, columns, ...(roof ? { roof } : {}) };
+    // the same comparison on the raised design (its forces now cover the analysis)
+    const afterCmp = compareWithDesign(analyzeModel(model), next);
+    const after = comparisonSummary(afterCmp);
+    const worst = [...cmp.columns, ...cmp.beamsPos, ...cmp.beamsNeg].sort((a, b) => a.ratio - b.ratio).slice(0, 8);
+    return {
+      design: next,
+      check: { dof: cmp.dof, equilibrium: cmp.equilibrium, before, after, upgraded: { beams: upBeams, columns: upCols }, failed, drift: cmp.drift, worst, comparison: afterCmp, notes: cmp.notes },
+    };
+  });
+}
+
+/** design helpers passed in (design.ts imports this file: no circular call at load) */
+export interface Check3dHelpers {
+  flexureSteel: (mu: number, b: number, d: number, fcu: number, fy: number) => number | null;
+  beamBars: (as: number, b: number) => DesignResult["beams"][number]["bottom"];
+  columnBars: (as: number, b: number, t: number) => DesignResult["columns"][number]["bars"];
+  columnAxialSteel: (pu: number, fcu: number, fy: number, ac: number) => number;
+}

@@ -88,6 +88,16 @@ export const ECP203_RULES = {
       ar: "طريقة الإطار الجزئي؛ عزوم الأعمدة من نفس التحليل. شفة الكمرة (T) والتشرخ مش متمثلين (قطاعات مستطيلة كاملة).",
     },
   ),
+  analysis3d: rule(
+    "analysis.space",
+    "Check of the whole building in 3-D (space frame, as ETABS / SAP2000 frame objects)",
+    "مراجعة المبنى كله ثلاثي الأبعاد (إطار فراغي زي ETABS / SAP2000)",
+    "6 DOF per node, every storey's columns and beams, fixed feet, rigid diaphragm per floor ; DEAD + SDL + LIVE (slab loads as 45° trapezoids / one way along the ribs) ; ultimate combinations of the code ; design forces ≥ 95 % of the 3-D forces, else the steel (or section) is raised",
+    {
+      en: "Linear elastic, gross sections; solver checked against closed-form solutions to 1e-9. The same model is exported to ETABS (.e2k) and SAP2000 (.s2k).",
+      ar: "تحليل خطي مرن بقطاعات كاملة؛ المحلّل متراجع على حلول مقفولة بدقة 1e-9. نفس النموذج بيتصدّر لـ ETABS (.e2k) وSAP2000 (.s2k).",
+    },
+  ),
   deflection: rule(
     "serviceability.deflection",
     "Beam deflection under service loads",

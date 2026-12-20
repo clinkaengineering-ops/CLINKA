@@ -59,6 +59,25 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     });
   }
 
+  // The whole building in 3-D: equilibrium, and how close the design came to its forces
+  const m3 = design.model3d;
+  if (m3) {
+    const a = m3.after, b = m3.before;
+    out.push({
+      rule: ECP203_RULES.analysis3d.id,
+      subject: { en: "whole building", ar: "المبنى كله" },
+      inputs: { DOF: m3.dof, storeys: inputs.floors, "drift X": m3.drift.x, "drift Y": m3.drift.y },
+      output: {
+        "reactions/loads": m3.equilibrium,
+        "columns min (before)": b.columns.min,
+        "beams M+ min (before)": b.beamsPos.min,
+        "beams M− min (before)": b.beamsNeg.min,
+        raised: [...m3.upgraded.columns, ...m3.upgraded.beams].join(" ") || "—",
+      },
+      check: { demand: 0.95, capacity: Math.min(a.columns.min, a.beamsPos.min, a.beamsNeg.min), unit: "design/3-D", ok: !m3.failed.length && Math.min(a.columns.min, a.beamsPos.min, a.beamsNeg.min) >= 0.95 - 1e-9 },
+    });
+  }
+
   // Columns: axial capacity of the governing member of each type
   for (const c of worstOfType(design.columns, (k) => k.pu)) {
     const cap = columnAxial(inputs.fcu, inputs.fy, c.b * c.t, c.bars.area);

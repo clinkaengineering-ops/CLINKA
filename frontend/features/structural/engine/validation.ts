@@ -53,8 +53,10 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   const typicalFloor = slabLoad + beamSelf + wallLoad + colSelf + balconies;
   // the roof, from its own slabs and beams and a parapet on the outline (not the designer's sum)
   let roofFloor = typicalFloor;
-  if (design.roof && n > 1) {
-    const rt = design.roof.slabThickness;
+  // a one-storey building's only slab is its roof (roof loads, a parapet, no partitions)
+  const roofSrc = n > 1 ? design.roof : { slabThickness: design.slabThickness, slabs: design.slabs, beams: design.beams };
+  if (roofSrc) {
+    const rt = roofSrc.slabThickness;
     const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
     const outline = layout.beams.filter((b) => {
       for (let k = Math.min(b.from, b.to); k < Math.max(b.from, b.to); k++) {
@@ -65,8 +67,8 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       return false;
     });
     roofFloor =
-      design.roof.slabs.reduce((s, p) => s + (p.la / 1000) * (p.lb / 1000) * p.wu, 0) +
-      design.roof.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - rt) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
+      roofSrc.slabs.reduce((s, p) => s + (p.la / 1000) * (p.lb / 1000) * p.wu, 0) +
+      roofSrc.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - rt) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
       outline.reduce((s, b) => s + DEAD_FACTOR * (ROOF.parapetThickness / 1000) * ROOF.parapetHeight * (b.length / 1000) * inputs.wallUnitWeight, 0) +
       colSelf;
   }
@@ -76,7 +78,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   // the stair room and tanks on the roof go straight to the core columns
   const onRoof = roofRoomLoads(layout, inputs);
   const roomLoad = onRoof ? onRoof.room + onRoof.tanks : 0;
-  const expected = (n > 1 ? (n - 1) * typicalFloor + roofFloor : typicalFloor) / n + basementFloor / n + roomLoad / n;
+  const expected = (n > 1 ? (n - 1) * typicalFloor + roofFloor : roofFloor + balconies) / n + basementFloor / n + roomLoad / n;
   const delivered = design.columns.reduce((s, c) => s + c.pu, 0) / (1.1 * n); // design adds 10 % and repeats the floor n times
   const ratio = expected > 0 ? delivered / expected : 0;
   add(
@@ -247,6 +249,22 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       "الزلازل: قص القاعدة / الوزن، ومجموع قوى الأدوار",
       !closes ? "fail" : ratioW >= 0.02 && ratioW <= 0.3 ? "pass" : "review",
       `Fb/W = ${pct(ratioW)} (usual 2–30%), Σ storey forces ${Math.round(sum)} vs Fb ${L.baseShearSeismic} kN`,
+    );
+  }
+
+  // 10. The whole building in 3-D (as ETABS / SAP2000): equilibrium, and the design ≥ 95 % of its forces
+  const m3 = design.model3d;
+  if (m3) {
+    const a = m3.after, b = m3.before;
+    const under = a.columns.under + a.beamsPos.under + a.beamsNeg.under;
+    const minBefore = Math.min(b.columns.min, b.beamsPos.min, b.beamsNeg.min);
+    add(
+      "model-3d",
+      "3-D analysis of the whole building (as ETABS / SAP2000): equilibrium, design ≥ 95 % of its forces",
+      "تحليل ثلاثي الأبعاد للمبنى كله (زي ETABS / SAP2000): الاتزان، والتصميم ≥ 95% من قواه",
+      Math.abs(m3.equilibrium - 1) > 0.001 || m3.failed.length ? "fail" : under ? "review" : "pass",
+      `${m3.dof} DOF, reactions / loads = ${m3.equilibrium.toFixed(4)}; before the check: lowest design/3-D ${pct(minBefore)}; ` +
+        `raised by the check: ${[...m3.upgraded.columns, ...m3.upgraded.beams].join(", ") || "none"}; after: ${a.columns.count} columns, ${a.beamsPos.count} beams, all ≥ 95%${under ? ` except ${under}` : ""}`,
     );
   }
 

@@ -1,0 +1,445 @@
+// Space frame analysis by the stiffness method — the same linear elastic
+// method as ETABS / SAP2000 frame objects: every node has six degrees of
+// freedom (three displacements, three rotations), every member axial,
+// bending about both axes and torsion stiffness (Euler–Bernoulli, prismatic).
+// The global stiffness matrix is solved by a skyline (profile) LDLᵀ
+// factorisation, so a building of a few thousand degrees of freedom solves in
+// a fraction of a second in the browser.
+//
+// Units: kN and m. Global axes: X, Y horizontal, Z up.
+// Member local axes (the convention the export files use too):
+//  • x from node i to node j;
+//  • a member that is not vertical: y up in the vertical plane through the
+//    member, z = x × y (horizontal) — gravity bends it about z;
+//  • a vertical member: y = global X, z = global Y.
+// Iz is the second moment for bending in the local x–y plane (about z), Iy in
+// the x–z plane (about y).
+
+export interface Node3 {
+  x: number;
+  y: number;
+  z: number;
+  /** restrained: UX UY UZ RX RY RZ */
+  fix?: [boolean, boolean, boolean, boolean, boolean, boolean];
+}
+
+export interface Member3 {
+  i: number;
+  j: number;
+  E: number; // kN/m²
+  G: number; // kN/m²
+  A: number; // m²
+  Iy: number; // m⁴ (bending in the local x–z plane)
+  Iz: number; // m⁴ (bending in the local x–y plane)
+  J: number; // m⁴ torsion constant
+  /** uniform load along global −Z (gravity), kN/m of member length */
+  wz?: number;
+}
+
+/** a linearly varying gravity load (global −Z) from a to b metres along the member, kN/m */
+export interface Strip {
+  a: number;
+  b: number;
+  wa: number;
+  wb: number;
+}
+
+/** member end forces in local axes, acting ON the member: N, Vy, Vz, T, My, Mz at i and j */
+export interface Ends3 {
+  i: [number, number, number, number, number, number];
+  j: [number, number, number, number, number, number];
+  L: number;
+  /** load along local y (kN/m, linear pieces): what the moments along the member come from */
+  qy: Strip[];
+}
+
+export interface Frame3Result {
+  disp: number[][]; // per node, 6 values
+  ends: Ends3[];
+  reactions: number[][]; // per node, 6 values (zero where free)
+}
+
+export class Frame3Error extends Error {}
+
+type V3 = [number, number, number];
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a: V3): V3 => {
+  const l = Math.hypot(a[0], a[1], a[2]);
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+
+/** direction cosines: rows are the local x, y, z axes in global coordinates */
+export function localAxes(a: Node3, b: Node3): { L: number; R: [V3, V3, V3] } {
+  const d: V3 = [b.x - a.x, b.y - a.y, b.z - a.z];
+  const L = Math.hypot(d[0], d[1], d[2]);
+  if (L < 1e-9) throw new Frame3Error("zero-length member");
+  const x = norm(d);
+  const vertical = Math.abs(x[2]) > 1 - 1e-9;
+  let y: V3, z: V3;
+  if (vertical) {
+    y = [1, 0, 0];
+    z = cross(x, y);
+  } else {
+    const up: V3 = [0, 0, 1];
+    const dot = up[0] * x[0] + up[1] * x[1] + up[2] * x[2];
+    y = norm([up[0] - dot * x[0], up[1] - dot * x[1], up[2] - dot * x[2]]);
+    z = cross(x, y);
+  }
+  return { L, R: [x, y, z] };
+}
+
+/** 12 × 12 local stiffness of a prismatic member */
+function localK(m: Member3, L: number): number[][] {
+  const k = Array.from({ length: 12 }, () => new Array<number>(12).fill(0));
+  const EA = (m.E * m.A) / L, GJ = (m.G * m.J) / L;
+  const z12 = (12 * m.E * m.Iz) / L ** 3, z6 = (6 * m.E * m.Iz) / L ** 2, z4 = (4 * m.E * m.Iz) / L, z2 = (2 * m.E * m.Iz) / L;
+  const y12 = (12 * m.E * m.Iy) / L ** 3, y6 = (6 * m.E * m.Iy) / L ** 2, y4 = (4 * m.E * m.Iy) / L, y2 = (2 * m.E * m.Iy) / L;
+  const set = (r: number, c: number, v: number) => {
+    k[r][c] = v;
+    k[c][r] = v;
+  };
+  set(0, 0, EA); set(6, 6, EA); set(0, 6, -EA);
+  set(3, 3, GJ); set(9, 9, GJ); set(3, 9, -GJ);
+  // bending in x–y (v, θz): dofs 1, 5, 7, 11
+  set(1, 1, z12); set(7, 7, z12); set(1, 7, -z12);
+  set(1, 5, z6); set(1, 11, z6); set(5, 7, -z6); set(7, 11, -z6);
+  set(5, 5, z4); set(11, 11, z4); set(5, 11, z2);
+  // bending in x–z (w, θy): dofs 2, 4, 8, 10 (signs follow the right-hand rule)
+  set(2, 2, y12); set(8, 8, y12); set(2, 8, -y12);
+  set(2, 4, -y6); set(2, 10, -y6); set(4, 8, y6); set(8, 10, y6);
+  set(4, 4, y4); set(10, 10, y4); set(4, 10, y2);
+  return k;
+}
+
+const GX = [-0.9061798459386640, -0.5384693101056831, 0, 0.5384693101056831, 0.9061798459386640];
+const GW = [0.2369268850561891, 0.4786286704993665, 0.5688888888888889, 0.4786286704993665, 0.2369268850561891];
+/** ∫ q(x) g(x) dx over the strips, q linear on each */
+function integrate(strips: Strip[], g: (x: number) => number) {
+  let s = 0;
+  for (const t of strips) {
+    const h = (t.b - t.a) / 2, m = (t.a + t.b) / 2;
+    if (h <= 0) continue;
+    for (let k = 0; k < 5; k++) {
+      const x = m + h * GX[k];
+      const q = t.wa + ((t.wb - t.wa) * (x - t.a)) / (t.b - t.a);
+      s += GW[k] * h * q * g(x);
+    }
+  }
+  return s;
+}
+
+/** fixed-end forces (on the member, local) of strip loads along local x, y, z (kN/m, + along the axes) */
+function fixedEndStrips(sx: Strip[], sy: Strip[], sz: Strip[], L: number): number[] {
+  const f = new Array<number>(12).fill(0);
+  const vi = (x: number) => ((L - x) ** 2 * (L + 2 * x)) / L ** 3, vj = (x: number) => (x * x * (3 * L - 2 * x)) / L ** 3;
+  const mi = (x: number) => (x * (L - x) ** 2) / (L * L), mj = (x: number) => (x * x * (L - x)) / (L * L);
+  f[0] = -integrate(sx, (x) => (L - x) / L);
+  f[6] = -integrate(sx, (x) => x / L);
+  f[1] = -integrate(sy, vi);
+  f[7] = -integrate(sy, vj);
+  f[5] = -integrate(sy, mi);
+  f[11] = integrate(sy, mj);
+  f[2] = -integrate(sz, vi);
+  f[8] = -integrate(sz, vj);
+  f[4] = integrate(sz, mi);
+  f[10] = -integrate(sz, mj);
+  return f;
+}
+
+/** fixed-end forces (on the member, local) of uniform loads qy, qz (kN/m, + along the local axes) */
+export function fixedEnd(qy: number, qz: number, L: number): number[] {
+  const f = new Array<number>(12).fill(0);
+  // reactions oppose the load: a load +qy needs end shears −qy L/2
+  f[1] = (-qy * L) / 2;
+  f[7] = (-qy * L) / 2;
+  f[5] = (-qy * L * L) / 12;
+  f[11] = (qy * L * L) / 12;
+  f[2] = (-qz * L) / 2;
+  f[8] = (-qz * L) / 2;
+  f[4] = (qz * L * L) / 12;
+  f[10] = (-qz * L * L) / 12;
+  return f;
+}
+
+/** global → local for 12 dofs: v_local = T v_global */
+const toLocal = (R: [V3, V3, V3], v: number[]) => {
+  const out = new Array<number>(12).fill(0);
+  for (let b = 0; b < 4; b++)
+    for (let r = 0; r < 3; r++) out[3 * b + r] = R[r][0] * v[3 * b] + R[r][1] * v[3 * b + 1] + R[r][2] * v[3 * b + 2];
+  return out;
+};
+const toGlobal = (R: [V3, V3, V3], v: number[]) => {
+  const out = new Array<number>(12).fill(0);
+  for (let b = 0; b < 4; b++)
+    for (let c = 0; c < 3; c++) out[3 * b + c] = R[0][c] * v[3 * b] + R[1][c] * v[3 * b + 1] + R[2][c] * v[3 * b + 2];
+  return out;
+};
+
+/** Kg = Tᵀ k T, done block by block */
+function globalK(R: [V3, V3, V3], k: number[][]): number[][] {
+  const kg = Array.from({ length: 12 }, () => new Array<number>(12).fill(0));
+  // k T : each 3×3 block times R
+  const kt = k.map((row) => {
+    const out = new Array<number>(12).fill(0);
+    for (let b = 0; b < 4; b++)
+      for (let c = 0; c < 3; c++) out[3 * b + c] = row[3 * b] * R[0][c] + row[3 * b + 1] * R[1][c] + row[3 * b + 2] * R[2][c];
+    return out;
+  });
+  for (let b = 0; b < 4; b++)
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 12; c++) kg[3 * b + r][c] = R[0][r] * kt[3 * b][c] + R[1][r] * kt[3 * b + 1][c] + R[2][r] * kt[3 * b + 2][c];
+  return kg;
+}
+
+/**
+ * Skyline symmetric matrix: column j holds rows first[j] … j. Factorised in
+ * place to L D Lᵀ (Crout), then solved for any number of load vectors.
+ */
+class Skyline {
+  first: Int32Array;
+  ptr: Int32Array; // start of column j in `a`; a[ptr[j] + (i − first[j])] = K[i][j]
+  a: Float64Array;
+  constructor(public n: number, first: Int32Array) {
+    this.first = first;
+    this.ptr = new Int32Array(n + 1);
+    for (let j = 0; j < n; j++) this.ptr[j + 1] = this.ptr[j] + (j - first[j] + 1);
+    this.a = new Float64Array(this.ptr[n]);
+  }
+  add(i: number, j: number, v: number) {
+    if (i > j) [i, j] = [j, i];
+    this.a[this.ptr[j] + (i - this.first[j])] += v;
+  }
+  get(i: number, j: number) {
+    if (i > j) [i, j] = [j, i];
+    return i < this.first[j] ? 0 : this.a[this.ptr[j] + (i - this.first[j])];
+  }
+  factor() {
+    const { n, first, ptr, a } = this;
+    const scale = Math.max(...Array.from({ length: n }, (_, j) => Math.abs(a[ptr[j] + (j - first[j])])));
+    for (let j = 0; j < n; j++) {
+      const fj = first[j], pj = ptr[j];
+      // off-diagonal terms of column j: g_ij = K_ij − Σ L_ki g_kj
+      for (let i = fj + 1; i < j; i++) {
+        const fi = first[i], pi = ptr[i];
+        const lo = Math.max(fi, fj);
+        let s = 0;
+        for (let k = lo; k < i; k++) s += a[pi + (k - fi)] * a[pj + (k - fj)];
+        a[pj + (i - fj)] -= s;
+      }
+      // L_ij = g_ij / d_i ; d_j = K_jj − Σ L_ij g_ij
+      let d = a[pj + (j - fj)];
+      for (let i = fj; i < j; i++) {
+        const g = a[pj + (i - fj)];
+        const l = g / a[ptr[i] + (i - first[i])];
+        d -= l * g;
+        a[pj + (i - fj)] = l;
+      }
+      if (!(Math.abs(d) > 1e-12 * scale)) throw new Frame3Error("unstable structure (mechanism) at degree of freedom " + j);
+      a[pj + (j - fj)] = d;
+    }
+  }
+  solve(b: Float64Array): Float64Array {
+    const { n, first, ptr, a } = this;
+    const x = Float64Array.from(b);
+    for (let j = 0; j < n; j++) {
+      const fj = first[j], pj = ptr[j];
+      let s = 0;
+      for (let i = fj; i < j; i++) s += a[pj + (i - fj)] * x[i];
+      x[j] -= s;
+    }
+    for (let j = 0; j < n; j++) x[j] /= a[ptr[j] + (j - first[j])];
+    for (let j = n - 1; j >= 0; j--) {
+      const fj = first[j], pj = ptr[j];
+      const xj = x[j];
+      for (let i = fj; i < j; i++) x[i] -= a[pj + (i - fj)] * xj;
+    }
+    return x;
+  }
+}
+
+/** one load case: nodal loads (FX FY FZ MX MY MZ per node) and member loads replace the members' own wz */
+export interface LoadCase3 {
+  nodal?: Map<number, number[]>;
+  /** gravity strips per member index (global −Z); a member listed here ignores its own wz */
+  strips?: Map<number, Strip[]>;
+  /** uniform gravity load per member index, kN/m (global −Z) */
+  wz?: Map<number, number>;
+}
+
+/**
+ * A rigid floor diaphragm (as ETABS assigns to a slab): every slave node moves
+ * with the master in plan — UX, UY and RZ — enforced by stiff penalty terms.
+ * The master sits at the floor's centre of mass, free in UX, UY, RZ only.
+ */
+export interface Diaphragm {
+  master: number;
+  slaves: number[];
+}
+
+/** A prepared model: factorised once, solved for many load cases. */
+export class SpaceFrame {
+  private sky: Skyline;
+  private dofOf: Int32Array; // global dof → equation number (−1 restrained)
+  private geo: { L: number; R: [V3, V3, V3]; k: number[][] }[];
+  constructor(public nodes: Node3[], public members: Member3[], public diaphragms: Diaphragm[] = []) {
+    const n = nodes.length * 6;
+    this.dofOf = new Int32Array(n).fill(-1);
+    let eq = 0;
+    nodes.forEach((nd, i) => {
+      for (let d = 0; d < 6; d++) if (!nd.fix?.[d]) this.dofOf[6 * i + d] = eq++;
+    });
+    const first = new Int32Array(eq);
+    for (let j = 0; j < eq; j++) first[j] = j;
+    const eqs = (m: Member3) => [...Array(6).keys()].map((d) => this.dofOf[6 * m.i + d]).concat([...Array(6).keys()].map((d) => this.dofOf[6 * m.j + d]));
+    for (const m of members) {
+      const e = eqs(m).filter((v) => v >= 0);
+      const lo = Math.min(...e);
+      for (const v of e) if (lo < first[v]) first[v] = lo;
+    }
+    // the diaphragm constraints couple each slave's UX, UY, RZ with the master's
+    const tie = (d: Diaphragm, s: number) => [6 * s, 6 * s + 1, 6 * s + 5, 6 * d.master, 6 * d.master + 1, 6 * d.master + 5].map((g) => this.dofOf[g]).filter((v) => v >= 0);
+    for (const d of diaphragms)
+      for (const s of d.slaves) {
+        const e = tie(d, s);
+        const lo = Math.min(...e);
+        for (const v of e) if (lo < first[v]) first[v] = lo;
+      }
+    this.sky = new Skyline(eq, first);
+    this.geo = members.map((m) => {
+      const { L, R } = localAxes(nodes[m.i], nodes[m.j]);
+      const k = localK(m, L);
+      const kg = globalK(R, k);
+      const e = eqs(m);
+      for (let r = 0; r < 12; r++) {
+        if (e[r] < 0) continue;
+        for (let c = r; c < 12; c++) if (e[c] >= 0) this.sky.add(e[r], e[c], kg[r][c]);
+      }
+      return { L, R, k };
+    });
+    if (diaphragms.length) {
+      let big = 0;
+      for (let j = 0; j < eq; j++) big = Math.max(big, Math.abs(this.sky.get(j, j)));
+      const alpha = 1e5 * big;
+      for (const d of diaphragms) {
+        const m = nodes[d.master];
+        for (const s of d.slaves) {
+          const p = nodes[s];
+          // u_s − u_m + θm (y_s − y_m) = 0 ; v_s − v_m − θm (x_s − x_m) = 0 ; θz_s − θz_m = 0
+          const rows: [number, number][][] = [
+            [[6 * s, 1], [6 * d.master, -1], [6 * d.master + 5, p.y - m.y]],
+            [[6 * s + 1, 1], [6 * d.master + 1, -1], [6 * d.master + 5, -(p.x - m.x)]],
+            [[6 * s + 5, 1], [6 * d.master + 5, -1]],
+          ];
+          for (const row of rows) {
+            const terms = row.map(([g, v]) => [this.dofOf[g], v] as [number, number]).filter(([e]) => e >= 0);
+            for (const [a, va] of terms) for (const [b, vb] of terms) if (a <= b) this.sky.add(a, b, alpha * va * vb);
+          }
+        }
+      }
+    }
+    this.sky.factor();
+  }
+
+  /** a member's gravity strips (global −Z) as fixed-end forces in local axes */
+  private memberLoad(idx: number, strips: Strip[]) {
+    const { R, L } = this.geo[idx];
+    // global load (0, 0, −w) per unit length → local components
+    const along = (k: number) => strips.map((s) => ({ a: s.a, b: s.b, wa: -s.wa * R[k][2], wb: -s.wb * R[k][2] }));
+    const sx = along(0), sy = along(1), sz = along(2);
+    return { fe: fixedEndStrips(sx, sy, sz, L), qy: sy };
+  }
+
+  solve(lc: LoadCase3 = {}): Frame3Result {
+    const { nodes, members } = this;
+    const F = new Float64Array(nodes.length * 6);
+    lc.nodal?.forEach((v, i) => v.forEach((x, d) => (F[6 * i + d] += x)));
+    const fes = members.map((m, idx) => {
+      const L = this.geo[idx].L;
+      const w = lc.wz?.get(idx) ?? m.wz ?? 0;
+      const strips = lc.strips?.get(idx) ?? (w ? [{ a: 0, b: L, wa: w, wb: w }] : []);
+      const ld = this.memberLoad(idx, strips);
+      const g = toGlobal(this.geo[idx].R, ld.fe);
+      for (let d = 0; d < 6; d++) {
+        F[6 * m.i + d] -= g[d];
+        F[6 * m.j + d] -= g[6 + d];
+      }
+      return ld;
+    });
+    const b = new Float64Array(this.sky.n);
+    this.dofOf.forEach((e, g) => {
+      if (e >= 0) b[e] = F[g];
+    });
+    const x = this.sky.solve(b);
+    const u = new Float64Array(nodes.length * 6);
+    this.dofOf.forEach((e, g) => {
+      if (e >= 0) u[g] = x[e];
+    });
+    const reactions = nodes.map(() => new Array<number>(6).fill(0));
+    const ends = members.map((m, idx) => {
+      const { R, k, L } = this.geo[idx];
+      const ug = [...Array(6).keys()].map((d) => u[6 * m.i + d]).concat([...Array(6).keys()].map((d) => u[6 * m.j + d]));
+      const ul = toLocal(R, ug);
+      const f = k.map((row, r) => row.reduce((s, v, c) => s + v * ul[c], 0) + fes[idx].fe[r]);
+      // end forces in global, collected at restrained nodes as reactions
+      const fg = toGlobal(R, f);
+      for (let d = 0; d < 6; d++) {
+        if (nodes[m.i].fix?.[d]) reactions[m.i][d] += fg[d];
+        if (nodes[m.j].fix?.[d]) reactions[m.j][d] += fg[6 + d];
+      }
+      return { i: f.slice(0, 6) as Ends3["i"], j: f.slice(6) as Ends3["j"], L, qy: fes[idx].qy };
+    });
+    // a load applied straight to a restrained node goes to its support
+    lc.nodal?.forEach((v, i) => v.forEach((x, d) => {
+      if (nodes[i].fix?.[d]) reactions[i][d] -= x;
+    }));
+    const disp = nodes.map((_, i) => Array.from(u.slice(6 * i, 6 * i + 6)));
+    return { disp, ends, reactions };
+  }
+}
+
+export function analyzeSpaceFrame(nodes: Node3[], members: Member3[], lc: LoadCase3 = {}, diaphragms: Diaphragm[] = []): Frame3Result {
+  return new SpaceFrame(nodes, members, diaphragms).solve(lc);
+}
+
+/**
+ * Bending moment Mz along a member at x from node i, beam sign convention:
+ * sagging (tension on the local −y side, the bottom of a beam) positive.
+ */
+export function momentZAt(e: Ends3, x: number) {
+  // ∫0^x qy(s) (x − s) ds, exact for linear pieces
+  let load = 0;
+  for (const t of e.qy) {
+    const b = Math.min(t.b, x);
+    if (b <= t.a) continue;
+    const k = (t.wb - t.wa) / Math.max(1e-12, t.b - t.a);
+    const u = b - t.a, d = x - t.a; // with s' = s − a: ∫0^u (wa + k s')(d − s') ds'
+    load += t.wa * (d * u - (u * u) / 2) + k * ((d * u * u) / 2 - (u * u * u) / 3);
+  }
+  return -e.i[5] + e.i[1] * x + load;
+}
+
+/** largest sagging Mz along the member (scanned finely, plus the strip ends) */
+export function maxSaggingZ(e: Ends3): number {
+  const xs = [0, e.L, ...e.qy.flatMap((t) => [t.a, t.b])];
+  for (let k = 1; k < 200; k++) xs.push((k * e.L) / 200);
+  // refine around the best point
+  let best = Math.max(...xs.map((x) => momentZAt(e, x)));
+  let at = xs.find((x) => momentZAt(e, x) === best) ?? 0;
+  for (let h = e.L / 400; h > 1e-6; h /= 2)
+    for (const x of [at - h, at + h])
+      if (x > 0 && x < e.L && momentZAt(e, x) > best) {
+        best = momentZAt(e, x);
+        at = x;
+      }
+  return best;
+}
+
+/** hogging (top tension) moments at the two ends, ≥ 0 when hogging */
+export const hoggingZ = (e: Ends3) => ({ i: -momentZAt(e, 0), j: -momentZAt(e, e.L) });
+
+/** rectangular section b (along local z) × h (along local y): A, Iz (bending in x–y), Iy, J (St Venant) */
+export function rectSection(b: number, h: number) {
+  const a = Math.max(b, h), c = Math.min(b, h);
+  const J = a * c ** 3 * (1 / 3 - 0.21 * (c / a) * (1 - c ** 4 / (12 * a ** 4)));
+  return { A: b * h, Iz: (b * h ** 3) / 12, Iy: (h * b ** 3) / 12, J };
+}

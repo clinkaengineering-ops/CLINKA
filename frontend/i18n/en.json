@@ -2257,5 +2257,13 @@
   "st.warn.ec8-dcm-detailing": "Ductility class medium (DCM): capacity-design detailing per EN 1998 is required — the platform does not draw it yet; the engineer reviews it",
   "st.warn.lateral-sbc-special-detailing": "Seismic design category D: special frame detailing is required by the code — not drawn by the platform yet; the engineer reviews it",
   "st.warn.lateral-ec8-very-low": "Very low seismicity (ag·S ≤ 0.05g): the code does not require seismic design; wind governs",
-  "st.warn.lateral-ec8-dcm-detailing": "Ductility class medium (DCM): capacity-design detailing per EN 1998 is required — the platform does not draw it yet; the engineer reviews it"
+  "st.warn.lateral-ec8-dcm-detailing": "Ductility class medium (DCM): capacity-design detailing per EN 1998 is required — the platform does not draw it yet; the engineer reviews it",
+  "st.pack.button": "Download the full package (ZIP)",
+  "st.pack.busy": "Preparing the package… {p}%",
+  "st.pack.hint": "One file: the sheets (AutoCAD DXF + PDF), the calculation report, the schedules and bar bending schedule, and the ETABS / SAP2000 model to check.",
+  "st.pack.separate": "Download separate files",
+  "st.pack.error": "Something went wrong while preparing the package. Try again; if it repeats, download the files separately.",
+  "st.warn.3d-upgraded": "The 3-D analysis of the whole building (as ETABS) found forces more than 5% above the design in: {id} — their steel was raised automatically",
+  "st.warn.3d-failed": "The 3-D analysis needs a bigger section for: {id} — enlarge the section",
+  "st.warn.3d-skipped": "The 3-D analysis could not run on this building (part of a floor without columns) — check the model in ETABS"
 }
