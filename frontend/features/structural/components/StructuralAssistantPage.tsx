@@ -16,6 +16,7 @@ import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/t
 import { GroundCheckPanel } from "./GroundCheckPanel";
 import { AreaPicker } from "./AreaPicker";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
+import { removeVoidPanels } from "../engine/openings";
 import { findAxes } from "../engine/axes";
 import { findStairs, type Stair } from "../engine/stairs";
 import { findCantilevers } from "../engine/cantilevers";
@@ -82,7 +83,7 @@ function roomNames(drawing: ParsedDrawing) {
 
 /** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
 function finishLayout(l: Layout, ld: Loaded): Layout {
-  return markWetPanels({ ...l, openings: ld.openings, stairs: ld.stairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms);
+  return removeVoidPanels(markWetPanels({ ...l, openings: ld.openings, stairs: ld.stairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
 }
 
 function download(name: string, content: string, mime: string) {

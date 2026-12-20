@@ -189,8 +189,8 @@ export interface Layout {
   beams: Beam[];
   slabs: SlabPanel[];
   warnings: string[];
-  /** elevator shafts / light wells: openings in the slab */
-  openings?: { at: Pt; w: number; h: number }[];
+  /** elevator shafts / light wells: openings in the slab ("shaft": an elevator with core walls; "well": a light well or service opening) */
+  openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well" }[];
   /** stairs found on the architect's plan */
   stairs?: Stair[];
   /** cantilever slabs (balconies) beyond the outer beams */

@@ -134,11 +134,11 @@ function planExtent(layout: Layout) {
   };
 }
 
-/** Core walls: the four sides of every elevator shaft / stair core opening. */
+/** Core walls: the four sides of every elevator shaft (not of a light well). */
 export function coreWalls(layout: Layout, t: number): Omit<WallDesign, "share" | "vu" | "mu" | "web" | "ends" | "endLength" | "ok" | "notes">[] {
   const walls: Omit<WallDesign, "share" | "vu" | "mu" | "web" | "ends" | "endLength" | "ok" | "notes">[] = [];
   let n = 0;
-  for (const o of layout.openings ?? []) {
+  for (const o of (layout.openings ?? []).filter((q) => q.kind !== "well")) {
     const x0 = o.at.x - o.w / 2 - t / 2, x1 = o.at.x + o.w / 2 + t / 2;
     const y0 = o.at.y - o.h / 2 - t / 2, y1 = o.at.y + o.h / 2 + t / 2;
     const push = (a: Pt, b: Pt, dir: "X" | "Y") =>

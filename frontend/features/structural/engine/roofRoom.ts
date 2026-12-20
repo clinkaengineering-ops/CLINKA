@@ -37,7 +37,7 @@ export function roofRoomLoads(layout: Layout, inputs: DesignInputs): RoofRoomLoa
   // the core: the stairs, else a lift shaft, else 4 × 4 m in the middle
   let min: Pt, max: Pt, source: RoofRoomLoads["source"];
   const stairs = layout.stairs ?? [];
-  const shafts = layout.openings ?? [];
+  const shafts = (layout.openings ?? []).filter((o) => o.kind !== "well"); // an elevator, not a light well
   if (stairs.length) {
     min = { x: Math.min(...stairs.map((s) => s.min.x)), y: Math.min(...stairs.map((s) => s.min.y)) };
     max = { x: Math.max(...stairs.map((s) => s.max.x)), y: Math.max(...stairs.map((s) => s.max.y)) };

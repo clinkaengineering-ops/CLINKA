@@ -1,6 +1,8 @@
 // Many architects already draw the columns (layer COL / COLUMN / أعمدة). When
 // they do, the structural proposal starts from them instead of guessing.
 import type { ParsedDrawing, Pt, Segment } from "./types";
+import { findOpenings } from "./openings";
+import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
 export interface ArchColumn {
   at: Pt;
@@ -128,8 +130,26 @@ export function findArchColumns(d: ParsedDrawing): ArchColumn[] {
   return out.filter((c, i) => !out.some((o, j) => j < i && Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
 }
 
-/** Big squares on the column layer: elevator shafts / light wells (openings in the slab). */
-export function findShafts(d: ParsedDrawing): { at: Pt; w: number; h: number }[] {
+/**
+ * Openings in the slab: big squares on the column layer (elevator shafts), and
+ * every rectangle the architect crossed with its two diagonals (light wells,
+ * shafts — the "X" of every plan, dashed or solid).
+ */
+export function findShafts(d: ParsedDrawing): { at: Pt; w: number; h: number; kind: "shaft" | "well" }[] {
+  // drawn on the column layer: an elevator shaft (its core walls carry the earthquake)
+  const out: { at: Pt; w: number; h: number; kind: "shaft" | "well" }[] = findColumnLayerShafts(d).map((o) => ({ ...o, kind: "shaft" }));
+  // crossed with an X: a light well, unless the architect wrote "elevator" in it
+  const kc = fileUsesKeyCodedArabic(d.texts);
+  const lift = /أسانسير|اسانسير|مصعد|elevator|lift/i;
+  for (const o of findOpenings(d)) {
+    if (out.some((p) => Math.hypot(p.at.x - o.at.x, p.at.y - o.at.y) < 500)) continue;
+    const named = d.texts.some((t) => Math.abs(t.at.x - o.at.x) < o.w / 2 + 300 && Math.abs(t.at.y - o.at.y) < o.h / 2 + 300 && lift.test(decodeArabic(t.text, kc)));
+    out.push({ ...o, kind: named ? "shaft" : "well" });
+  }
+  return out;
+}
+
+function findColumnLayerShafts(d: ParsedDrawing): { at: Pt; w: number; h: number }[] {
   const layers = new Set(columnLayers(d));
   const segs = d.segments.filter((s) => layers.has(s.layer));
   const out: { at: Pt; w: number; h: number }[] = [];

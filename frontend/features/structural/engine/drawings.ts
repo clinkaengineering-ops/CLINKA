@@ -558,6 +558,11 @@ function slabSheet(
   drawColumns(pen, layout, design, walls, m, true);
   const sd = new Map(design.slabs.map((s) => [s.id, s]));
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  // the openings on the sheet (paper coordinates)
+  const openingRects = (layout.openings ?? []).map((o) => {
+    const q0 = m.P({ x: o.at.x - o.w / 2, y: o.at.y - o.h / 2 }), q1 = m.P({ x: o.at.x + o.w / 2, y: o.at.y + o.h / 2 });
+    return { x0: Math.min(q0.x, q1.x), x1: Math.max(q0.x, q1.x), y0: Math.min(q0.y, q1.y), y1: Math.max(q0.y, q1.y) };
+  });
   for (const p of layout.slabs) {
     const s = sd.get(p.id);
     if (!s) continue;
@@ -587,18 +592,36 @@ function slabSheet(
     const shortIsX = p.max.x - p.min.x <= p.max.y - p.min.y;
     const [lx, ly] = shortIsX ? [s.bottomShort.label, s.bottomLong.label] : [s.bottomLong.label, s.bottomShort.label];
     const hook = Math.min(1.6, wy * 0.1);
+    // a bar line never crosses an opening: try other places in the panel
+    const holes = openingRects.filter((r) => r.x1 > a.x && r.x0 < b.x && r.y1 > a.y && r.y0 < b.y);
+    const clearX = (y: number) => !holes.some((r) => y > r.y0 - 1 && y < r.y1 + 1);
+    const clearY = (x: number) => !holes.some((r) => x > r.x0 - 1 && x < r.x1 + 1);
+    const yBar = [-0.12, -0.3, 0.3, -0.4, 0.4].map((f) => cy + f * wy).find(clearX);
+    const xBar = [0.15, -0.15, 0.32, -0.32, 0.42].map((f) => cx + f * wx).find(clearY);
     // bottom bar along X
-    pen.line({ x: a.x + wx * 0.08, y: cy - wy * 0.12 + hook }, { x: a.x + wx * 0.08, y: cy - wy * 0.12 }, "SLAB-BOT");
-    pen.line({ x: a.x + wx * 0.08, y: cy - wy * 0.12 }, { x: b.x - wx * 0.08, y: cy - wy * 0.12 }, "SLAB-BOT");
-    pen.line({ x: b.x - wx * 0.08, y: cy - wy * 0.12 }, { x: b.x - wx * 0.08, y: cy - wy * 0.12 + hook }, "SLAB-BOT");
-    pen.label({ x: cx, y: cy - wy * 0.12 + 0.8 }, Math.min(2.8, wy / 5), lx, "SLAB-BOT");
+    if (yBar !== undefined) {
+      pen.line({ x: a.x + wx * 0.08, y: yBar + hook }, { x: a.x + wx * 0.08, y: yBar }, "SLAB-BOT");
+      pen.line({ x: a.x + wx * 0.08, y: yBar }, { x: b.x - wx * 0.08, y: yBar }, "SLAB-BOT");
+      pen.line({ x: b.x - wx * 0.08, y: yBar }, { x: b.x - wx * 0.08, y: yBar + hook }, "SLAB-BOT");
+      pen.label({ x: cx, y: yBar + 0.8 }, Math.min(2.8, wy / 5), lx, "SLAB-BOT");
+    }
     // bottom bar along Y
     const hk = Math.min(1.6, wx * 0.1);
-    pen.line({ x: cx + wx * 0.15 - hk, y: a.y + wy * 0.08 }, { x: cx + wx * 0.15, y: a.y + wy * 0.08 }, "SLAB-BOT");
-    pen.line({ x: cx + wx * 0.15, y: a.y + wy * 0.08 }, { x: cx + wx * 0.15, y: b.y - wy * 0.08 }, "SLAB-BOT");
-    pen.line({ x: cx + wx * 0.15, y: b.y - wy * 0.08 }, { x: cx + wx * 0.15 - hk, y: b.y - wy * 0.08 }, "SLAB-BOT");
-    pen.label({ x: cx + wx * 0.15 - 1, y: cy + wy * 0.15 }, Math.min(2.8, wx / 5), ly, "SLAB-BOT", { rot: 90 });
-    pen.label({ x: a.x + wx * 0.22, y: b.y - Math.min(4, wy * 0.2) }, Math.min(2.4, wy / 7), `${p.id} t=${s.thickness / 10}`, "TEXT");
+    if (xBar !== undefined) {
+      pen.line({ x: xBar - hk, y: a.y + wy * 0.08 }, { x: xBar, y: a.y + wy * 0.08 }, "SLAB-BOT");
+      pen.line({ x: xBar, y: a.y + wy * 0.08 }, { x: xBar, y: b.y - wy * 0.08 }, "SLAB-BOT");
+      pen.line({ x: xBar, y: b.y - wy * 0.08 }, { x: xBar - hk, y: b.y - wy * 0.08 }, "SLAB-BOT");
+      pen.label({ x: xBar - 1, y: cy + wy * 0.15 }, Math.min(2.8, wx / 5), ly, "SLAB-BOT", { rot: 90 });
+    }
+    // the slab thickness in a diamond (cm), as Egyptian sheets mark it, with the panel name
+    const ds = Math.min(2.4, wx / 8, wy / 8);
+    const dc = { x: a.x + wx * 0.22, y: b.y - Math.min(4, wy * 0.2) };
+    pen.line({ x: dc.x - ds * 1.4, y: dc.y }, { x: dc.x, y: dc.y + ds }, "TEXT");
+    pen.line({ x: dc.x, y: dc.y + ds }, { x: dc.x + ds * 1.4, y: dc.y }, "TEXT");
+    pen.line({ x: dc.x + ds * 1.4, y: dc.y }, { x: dc.x, y: dc.y - ds }, "TEXT");
+    pen.line({ x: dc.x, y: dc.y - ds }, { x: dc.x - ds * 1.4, y: dc.y }, "TEXT");
+    pen.label({ x: dc.x, y: dc.y - ds * 0.4 }, ds * 0.9, `${s.thickness / 10}`, "TEXT", { bold: true });
+    pen.label({ x: dc.x + ds * 2.6, y: dc.y - ds * 0.4 }, ds * 0.75, p.id, "TEXT");
   }
   // top bars across beams with slab on both sides
   const panelAt = new Map<string, string>();
@@ -625,13 +648,51 @@ function slabSheet(
     if (bm.axis === "X") pen.label({ x: p2.x - 1, y: (p1.y + p2.y) / 2 }, 2.2, lab, "SLAB-TOP", { rot: 90 });
     else pen.label({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 2.2, lab, "SLAB-TOP");
   }
-  // elevator shafts / light wells: opening with an X
+  // light wells / shafts: an opening with an X, and trimmer bars ("فواتير") on every
+  // side no beam runs along — they carry the slab bars the opening cuts: half the cut
+  // steel on each side, at least 2Φ12, running 50 cm past each corner
   for (const o of layout.openings ?? []) {
-    const a = m.P({ x: o.at.x - o.w / 2, y: o.at.y - o.h / 2 }), b = m.P({ x: o.at.x + o.w / 2, y: o.at.y + o.h / 2 });
-    pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "BEAM");
-    pen.line(a, b, "BEAM");
-    pen.line({ x: a.x, y: b.y }, { x: b.x, y: a.y }, "BEAM");
-    pen.text({ x: (a.x + b.x) / 2, y: b.y + 1.2 }, 2.2, "SHAFT", "بير أسانسير", "TEXT");
+    const x0 = o.at.x - o.w / 2, x1 = o.at.x + o.w / 2, y0 = o.at.y - o.h / 2, y1 = o.at.y + o.h / 2;
+    const a = m.P({ x: x0, y: y0 }), b = m.P({ x: x1, y: y1 });
+    pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "TEXT");
+    pen.line(a, b, "TEXT", true);
+    pen.line({ x: a.x, y: b.y }, { x: b.x, y: a.y }, "TEXT", true);
+    const well = o.kind === "well";
+    pen.text({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 1.8 }, 2.2, well ? "LIGHT WELL" : "LIFT SHAFT", well ? "منور" : "بير أسانسير", "TEXT", { bold: true });
+    // the slab around: its bottom steel per metre, cut over the opening width
+    const host = layout.slabs.find((p) => o.at.x > p.min.x - o.w && o.at.x < p.max.x + o.w && o.at.y > p.min.y - o.h && o.at.y < p.max.y + o.h);
+    const hs = host && sd.get(host.id);
+    const perM = hs?.bottomShort?.area ?? 0;
+    if (!perM) continue; // no slab next to it (a void panel between beams): nothing is cut
+    const onBeam = (horizontal: boolean, at: number, from: number, to: number) =>
+      layout.beams.some((bm) =>
+        horizontal
+          ? bm.axis === "X" && Math.abs(bm.a.y - at) < 250 && Math.min(bm.a.x, bm.b.x) <= from + 250 && Math.max(bm.a.x, bm.b.x) >= to - 250
+          : bm.axis === "Y" && Math.abs(bm.a.x - at) < 250 && Math.min(bm.a.y, bm.b.y) <= from + 250 && Math.max(bm.a.y, bm.b.y) >= to - 250,
+      );
+    const trimmer = (cutWidth: number) => {
+      const as = Math.max(2 * 113, (perM * cutWidth) / 1000 / 2);
+      const dia = as / 79 <= 4 ? 10 : 12;
+      return `${Math.max(2, Math.ceil(as / (dia === 10 ? 79 : 113)))}Φ${dia}`;
+    };
+    const ext = 500;
+    const sides: { horizontal: boolean; at: number; from: number; to: number; out: number }[] = [
+      { horizontal: true, at: y0, from: x0, to: x1, out: -1 },
+      { horizontal: true, at: y1, from: x0, to: x1, out: 1 },
+      { horizontal: false, at: x0, from: y0, to: y1, out: -1 },
+      { horizontal: false, at: x1, from: y0, to: y1, out: 1 },
+    ];
+    for (const s of sides) {
+      if (onBeam(s.horizontal, s.at, s.from, s.to)) continue;
+      const off = s.at + s.out * 100;
+      const p = s.horizontal ? m.P({ x: s.from - ext, y: off }) : m.P({ x: off, y: s.from - ext });
+      const q = s.horizontal ? m.P({ x: s.to + ext, y: off }) : m.P({ x: off, y: s.to + ext });
+      pen.line(p, q, "SLAB-BOT");
+      // bars across the opening width are cut by it: the side along X takes the Y bars
+      const bars = trimmer(s.horizontal ? x1 - x0 : y1 - y0);
+      const at = s.horizontal ? { x: (p.x + q.x) / 2, y: p.y + s.out * -1.4 } : { x: p.x + s.out * 1.4, y: (p.y + q.y) / 2 };
+      pen.text(at, 1.9, `${bars} TRIMMER`, `${bars} فواتير`, "SLAB-BOT", s.horizontal ? {} : { rot: 90 });
+    }
   }
   const sys = design.system ?? "solid";
   const t10 = design.slabThickness / 10;

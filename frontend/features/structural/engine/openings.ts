@@ -1,0 +1,169 @@
+// Openings in the floor (light wells, elevator and service shafts) drawn the
+// way every architect draws them: a rectangle crossed by its two diagonals
+// (an "X", often dashed). In a PDF or an exploded DXF a dashed diagonal arrives
+// as dozens of short pieces, so the pieces are joined into lines first.
+import type { Layout, ParsedDrawing, Pt } from "./types";
+
+export interface Opening {
+  at: Pt;
+  w: number;
+  h: number;
+  /** "shaft": an elevator (core walls around it); "well": a light well or service opening */
+  kind?: "shaft" | "well";
+}
+
+/** a diagonal line by its two ends, a.x ≤ b.x */
+interface Line {
+  a: Pt;
+  b: Pt;
+}
+
+const ANGLE_TOL = (3 * Math.PI) / 180; // the dashes of one line, drawn with rounded coordinates
+const OFFSET_TOL = 40; // mm off the line
+const GAP_TOL = 400; // mm between dashes
+
+const angleOf = (l: Line) => Math.atan2(l.b.y - l.a.y, l.b.x - l.a.x);
+const lengthOf = (l: Line) => Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y);
+
+/** distance of p from the infinite line through l, and its position along l (0 at a) */
+function place(l: Line, p: Pt) {
+  const len = lengthOf(l) || 1;
+  const ux = (l.b.x - l.a.x) / len, uy = (l.b.y - l.a.y) / len;
+  const dx = p.x - l.a.x, dy = p.y - l.a.y;
+  return { off: Math.abs(-uy * dx + ux * dy), t: ux * dx + uy * dy, len };
+}
+
+/** Diagonal segments joined into lines across dash gaps. */
+export function diagonalLines(d: ParsedDrawing): Line[] {
+  const pieces: Line[] = [];
+  for (const s of d.segments) {
+    const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 20) continue;
+    // only true diagonals: 15°–75° from the axes
+    if (Math.abs(dx) / len < 0.26 || Math.abs(dy) / len < 0.26) continue;
+    pieces.push(dx >= 0 ? { a: { ...s.a }, b: { ...s.b } } : { a: { ...s.b }, b: { ...s.a } });
+  }
+  // along each line in order, so a line grows dash by dash
+  pieces.sort((p, q) => angleOf(p) - angleOf(q) || p.a.x - q.a.x);
+  const lines: Line[] = [];
+  const used = new Array(pieces.length).fill(false);
+  for (let i = 0; i < pieces.length; i++) {
+    if (used[i]) continue;
+    const line = { a: { ...pieces[i].a }, b: { ...pieces[i].b } };
+    used[i] = true;
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (let k = 0; k < pieces.length; k++) {
+        if (used[k]) continue;
+        const p = pieces[k];
+        if (Math.abs(angleOf(p) - angleOf(line)) > ANGLE_TOL) continue;
+        const pa = place(line, p.a), pb = place(line, p.b);
+        if (pa.off > OFFSET_TOL || pb.off > OFFSET_TOL) continue;
+        const t0 = Math.min(pa.t, pb.t), t1 = Math.max(pa.t, pb.t);
+        if (t0 > pa.len + GAP_TOL || t1 < -GAP_TOL) continue;
+        // extend to the outermost ends
+        if (p.a.x < line.a.x) line.a = { ...p.a };
+        if (p.b.x > line.b.x) line.b = { ...p.b };
+        used[k] = true;
+        grew = true;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+/**
+ * Rectangles crossed by both diagonals: the light wells and shafts of the plan,
+ * 0.6 m to 8 m a side (a stair's single break line is not an X).
+ */
+export function findOpenings(d: ParsedDrawing): Opening[] {
+  // the joined dashed lines, and the solid diagonals as drawn (a well's X can lie on
+  // the same line as a stair's diagonals, and joining would run it past its box)
+  const solid: Line[] = d.segments
+    .filter((s) => Math.abs(s.b.x - s.a.x) > 20 && Math.abs(s.b.y - s.a.y) > 20)
+    .map((s) => (s.b.x >= s.a.x ? { a: { ...s.a }, b: { ...s.b } } : { a: { ...s.b }, b: { ...s.a } }));
+  const lines = [...diagonalLines(d), ...solid].filter((l) => lengthOf(l) > 700);
+  const rising = lines.filter((l) => l.b.y > l.a.y), falling = lines.filter((l) => l.b.y < l.a.y);
+  // first the drawn rectangles around a crossing (exact sides), then X's with no box drawn
+  const out: Opening[] = crossedBoxes(d, lines);
+  const tol = 150;
+  for (const r of rising) {
+    // r: lower-left → upper-right; f: upper-left → lower-right
+    for (const f of falling) {
+      if (Math.abs(r.a.x - f.a.x) > tol || Math.abs(r.b.x - f.b.x) > tol || Math.abs(r.a.y - f.b.y) > tol || Math.abs(r.b.y - f.a.y) > tol) continue;
+      const x0 = (r.a.x + f.a.x) / 2, x1 = (r.b.x + f.b.x) / 2, y0 = (r.a.y + f.b.y) / 2, y1 = (r.b.y + f.a.y) / 2;
+      const w = x1 - x0, h = y1 - y0;
+      if (w < 600 || h < 600 || w > 8000 || h > 8000) continue;
+      const at = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+      if (out.some((o) => Math.hypot(o.at.x - at.x, o.at.y - at.y) < 300)) continue;
+      out.push({ at, w, h });
+    }
+  }
+  return out;
+}
+
+/** Rectangles drawn around the crossing of a rising and a falling diagonal, corners on both. */
+function crossedBoxes(d: ParsedDrawing, lines: Line[]): Opening[] {
+  const tol = 60;
+  const vert = d.segments.filter((s) => Math.abs(s.a.x - s.b.x) < 5 && Math.abs(s.a.y - s.b.y) > 300);
+  const horiz = d.segments.filter((s) => Math.abs(s.a.y - s.b.y) < 5 && Math.abs(s.a.x - s.b.x) > 300);
+  const spansY = (s: { a: Pt; b: Pt }, y0: number, y1: number) => Math.min(s.a.y, s.b.y) <= y0 + tol && Math.max(s.a.y, s.b.y) >= y1 - tol;
+  const spansX = (s: { a: Pt; b: Pt }, x0: number, x1: number) => Math.min(s.a.x, s.b.x) <= x0 + tol && Math.max(s.a.x, s.b.x) >= x1 - tol;
+  const out: Opening[] = [];
+  const rising = lines.filter((l) => l.b.y > l.a.y), falling = lines.filter((l) => l.b.y < l.a.y);
+  for (const r of rising) {
+    const sr = (r.b.y - r.a.y) / (r.b.x - r.a.x);
+    for (const f of falling) {
+      const sf = (f.b.y - f.a.y) / (f.b.x - f.a.x);
+      // the two slopes of one rectangle are equal and opposite
+      if (Math.abs(sr + sf) > 0.08 * Math.max(sr, -sf)) continue;
+      // crossing point, inside both lines
+      const x = (f.a.y - r.a.y + sr * r.a.x - sf * f.a.x) / (sr - sf);
+      const y = r.a.y + sr * (x - r.a.x);
+      if (x < Math.max(r.a.x, f.a.x) - tol || x > Math.min(r.b.x, f.b.x) + tol) continue;
+      // the nearest drawn vertical sides left and right at the same distance
+      for (const left of vert) {
+        const hw = x - left.a.x;
+        if (hw < 300 || hw > 4000) continue;
+        const hh = sr * hw;
+        if (hh < 300 || hh > 4000) continue;
+        const x0 = x - hw, x1 = x + hw, y0 = y - hh, y1 = y + hh;
+        if (!spansY(left, y0, y1)) continue;
+        if (!vert.some((s) => Math.abs(s.a.x - x1) < tol && spansY(s, y0, y1))) continue;
+        if (!horiz.some((s) => Math.abs(s.a.y - y0) < tol && spansX(s, x0, x1))) continue;
+        if (!horiz.some((s) => Math.abs(s.a.y - y1) < tol && spansX(s, x0, x1))) continue;
+        // the diagonals reach the corners (not a line that merely passes by)
+        if (r.a.x > x0 + tol || r.b.x < x1 - tol || f.a.x > x0 + tol || f.b.x < x1 - tol) continue;
+        const at = { x, y };
+        if (!out.some((o) => Math.hypot(o.at.x - at.x, o.at.y - at.y) < 300)) out.push({ at, w: 2 * hw, h: 2 * hh });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Slab panels the openings take up (70 % or more of the panel): no slab there —
+ * no load, no reinforcement; the beams around stay. Smaller openings stay
+ * inside their panel and get trimmer bars on the sheet.
+ */
+export function removeVoidPanels(l: Layout): Layout {
+  const openings = l.openings ?? [];
+  if (!openings.length) return l;
+  const covered = (p: Layout["slabs"][number]) => {
+    const area = (p.max.x - p.min.x) * (p.max.y - p.min.y);
+    let inside = 0;
+    for (const o of openings) {
+      const w = Math.min(p.max.x, o.at.x + o.w / 2) - Math.max(p.min.x, o.at.x - o.w / 2);
+      const h = Math.min(p.max.y, o.at.y + o.h / 2) - Math.max(p.min.y, o.at.y - o.h / 2);
+      if (w > 0 && h > 0) inside += w * h;
+    }
+    return area > 0 ? inside / area : 0;
+  };
+  const slabs = l.slabs.filter((p) => covered(p) < 0.7);
+  return slabs.length === l.slabs.length || !slabs.length ? l : { ...l, slabs, warnings: [...l.warnings, `void-panels:${l.slabs.length - slabs.length}`] };
+}
