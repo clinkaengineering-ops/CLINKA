@@ -2308,5 +2308,7 @@
   "st.fb.close": "Close",
   "st.fb.error": "It was not sent. Please try again shortly.",
   "st.m3d.zoomIn": "Zoom in",
-  "st.m3d.zoomOut": "Zoom out"
+  "st.m3d.zoomOut": "Zoom out",
+  "st.warn.3d-floating": "These beams rest on no column and no other beam: {id} — left out of the 3-D model; the rest of the building was analysed. Put a column under them or connect them to a beam.",
+  "st.warn.3d-dropped": "These hidden beams carry more in the 3-D analysis than a hidden beam can, even 2 m wide: {id} — they became dropped beams. If the ceiling must stay flat, thicken the slab or add a column."
 }

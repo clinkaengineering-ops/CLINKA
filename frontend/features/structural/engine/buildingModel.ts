@@ -206,6 +206,32 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     }
   });
 
+  // A beam with nothing under it (no column, no beam it rests on — the layout
+  // warns "edge without column") would make the whole model a mechanism and
+  // stop the analysis, as it stops ETABS. It is left out of the 3-D model, the
+  // rest of the building is analysed, and the engineer is told which beams.
+  {
+    const parent = nodes.map((_, i) => i);
+    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (const m of members) parent[find(m.i)] = find(m.j);
+    const grounded = new Set<number>();
+    nodes.forEach((nd, i) => nd.storey === -1 && grounded.add(find(i)));
+    const keep = members.map((m) => grounded.has(find(m.i)));
+    if (keep.some((k) => !k)) {
+      const floating = [...new Set(members.filter((_, k) => !keep[k]).map((m) => m.ref))];
+      notes.push(`floating:${floating.join(",")}`);
+      const newIndex = new Map<number, number>();
+      const kept = members.filter((_, k) => keep[k] && newIndex.set(k, newIndex.size));
+      members.length = 0;
+      members.push(...kept);
+      for (const list of beamMembers) {
+        const next = list.filter((q) => newIndex.has(q.m)).map((q) => ({ ...q, m: newIndex.get(q.m)! }));
+        list.length = 0;
+        list.push(...next);
+      }
+    }
+  }
+
   // a plan point no member reaches on a floor is not part of the model there
   const used = new Set<number>();
   for (const m of members) used.add(m.i).add(m.j);
@@ -514,6 +540,8 @@ export interface Model3dCheck {
   upgraded: { beams: string[]; columns: string[] };
   /** members the 3-D forces need a bigger section for (the engineer resizes them) */
   failed: string[];
+  /** hidden beam types that became dropped beams (too heavy for a practical width) */
+  dropped: string[];
   drift: { x: number; y: number };
   /** the members furthest from the 3-D analysis before the upgrade */
   worst: ForceCheck[];
@@ -527,106 +555,192 @@ export interface Model3dCheck {
  * analysis says (within 5 %): beam and column steel raised by type, the way an
  * engineer updates his design after checking it in ETABS.
  */
+/** the widest hidden beam the check will make before it drops the beam below the slab, mm (the design's own limit) */
+const HIDDEN_MAX_WIDTH = 2000;
+/** the longest column side the check will make, mm */
+const COLUMN_MAX_LONG = 1200;
+
 export function check3d(layout: Layout, design: DesignResult, inputs: DesignInputs, helpers: Check3dHelpers): { design: DesignResult; check: Model3dCheck } | null {
   return withCode(inputs.profile, () => {
+    const short = (x: ForceCheck) => x.ratio < 0.95;
+    const upBeams: string[] = [], upCols: string[] = [], dropped: string[] = [];
+    let failed: string[] = []; // beam types (reset each pass: a resized beam may fit)
+    const failedCols = new Set<string>(); // column types (kept until a pass makes them fit)
+    const firstBars = new Map(design.columns.map((k) => [k.id, k.bars.area])); // the 2-D design's steel: never less
+    const fitsFor = (nd: { pos: number; neg: number }) => (w: number, h: number) =>
+      [nd.pos, nd.neg].every((m) => m <= 0 || helpers.flexureSteel(m, w, h - 43, inputs.fcu, inputs.fy) !== null);
+    /**
+     * The section an engineer would move to when the 3-D moments do not fit:
+     * a hidden beam gets wider up to 2 m (the design's own limit), then becomes a dropped
+     * beam; a dropped beam gets deeper to 1.0 m, then wider to 0.6 m, then
+     * deeper to 1.2 m.
+     */
+    const resize = (b: DesignResult["beams"][number], fits: (w: number, h: number) => boolean) => {
+      let bw = b.b, bh = b.h, hidden = !!b.hidden;
+      if (fits(bw, bh)) return { bw, bh, hidden };
+      if (hidden) {
+        while (bw < HIDDEN_MAX_WIDTH && !fits(bw, bh)) bw += 50;
+        if (fits(bw, bh)) return { bw, bh, hidden };
+        hidden = false;
+        bw = 300;
+        bh = Math.max(500, bh);
+      }
+      while (!fits(bw, bh)) {
+        if (bh < 1000) bh += 50;
+        else if (bw < 600) bw += 50;
+        else if (bh < 1200) bh += 50;
+        else break;
+      }
+      return { bw, bh, hidden };
+    };
+
+    /** one pass: analyse the design as it stands, raise whatever the analysis needs */
+    const pass = (cur: DesignResult, model: BuildingModel, cmp: ModelComparison) => {
+      failed = [];
+      let resized = false;
+      const raiseBeams = (beams: DesignResult["beams"], tagOk: (id: string) => boolean) => {
+        const need = new Map<string, { pos: number; neg: number }>(); // per type
+        const typeOf = new Map(beams.map((b) => [b.id, b.type]));
+        for (const [list, key] of [[cmp.beamsPos, "pos"], [cmp.beamsNeg, "neg"]] as const)
+          for (const x of list) {
+            const [id] = x.id.split(" ");
+            if (!tagOk(x.id) || !short(x)) continue;
+            const t = typeOf.get(id);
+            if (!t) continue;
+            const o = need.get(t) ?? { pos: 0, neg: 0 };
+            o[key] = Math.max(o[key], x.model);
+            need.set(t, o);
+          }
+        return beams.map((b) => {
+          const nd = need.get(b.type);
+          if (!nd) return b;
+          const { bw, bh, hidden } = resize(b, fitsFor(nd));
+          const d = bh - 25 - 8 - 10;
+          let { bottom, top } = b;
+          const notes = [...b.notes];
+          if (bw !== b.b || bh !== b.h) {
+            resized = true;
+            if (!notes.includes("3d-resized")) notes.push("3d-resized");
+          }
+          if (b.hidden && !hidden) {
+            if (!notes.includes("3d-dropped")) notes.push("3d-dropped");
+            if (!dropped.includes(b.type)) dropped.push(b.type);
+          }
+          for (const [m, which] of [[nd.pos, "bottom"], [nd.neg, "top"]] as const) {
+            if (m <= 0) continue;
+            const as = helpers.flexureSteel(m, bw, d, inputs.fcu, inputs.fy);
+            if (as === null) {
+              if (!failed.includes(b.type)) failed.push(b.type);
+              continue;
+            }
+            const cur2 = which === "bottom" ? bottom : top;
+            if (as > cur2.area) {
+              const bars = helpers.beamBars(as, bw);
+              if (which === "bottom") bottom = bars;
+              else top = bars;
+            }
+          }
+          if (!notes.includes("3d")) notes.push("3d");
+          if (!upBeams.includes(b.type)) upBeams.push(b.type);
+          return { ...b, b: bw, h: bh, hidden, bottom, top, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && !failed.includes(b.type) };
+        });
+      };
+      const roofTag = model.storeys[model.storeys.length - 1].name;
+      const hasTyp = model.storeys.some((s) => s.kind === "typical");
+      const beams = raiseBeams(cur.beams, (id) => (hasTyp ? !id.endsWith(" " + roofTag) : true));
+      const roof = cur.roof && hasTyp ? { ...cur.roof, beams: raiseBeams(cur.roof.beams, (id) => id.endsWith(" " + roofTag)) } : cur.roof;
+      // columns: the axial load of the 3-D analysis at the foot, by type
+      const colNeed = new Map<string, number>();
+      const typeOfCol = new Map(cur.columns.map((k) => [k.id, k.type]));
+      const factor = new Map<string, number>();
+      for (const x of cmp.columns)
+        if (short(x)) {
+          const t = typeOfCol.get(x.id)!;
+          colNeed.set(t, Math.max(colNeed.get(t) ?? 0, x.model));
+          factor.set(x.id, x.model / Math.max(1, x.design));
+        }
+      // a column type the 3-D load needs more than 4 % steel for gets a longer section
+      // (the short side stays: it is the wall thickness), as an engineer would size it
+      const steelFor = (need: number, b: number, t: number) => Math.max(0, helpers.columnAxialSteel(need, inputs.fcu, inputs.fy, b * t));
+      const longer = new Map<string, number>();
+      for (const [type, need] of colNeed) {
+        const k = cur.columns.find((q) => q.type === type)!;
+        let t = Math.max(k.b, k.t);
+        const b = Math.min(k.b, k.t);
+        // to 3 % (the usual practice): the bar count rounds up without passing the 4 % limit
+        while (t < COLUMN_MAX_LONG && steelFor(need, b, t) > 0.03 * b * t) t += 50;
+        if (t !== Math.max(k.b, k.t)) longer.set(type, t);
+      }
+      const columns = cur.columns.map((k) => {
+        const need = colNeed.get(k.type);
+        const f = factor.get(k.id) ?? 1;
+        if (!need) return k;
+        const notes = k.notes.includes("3d") ? [...k.notes] : [...k.notes, "3d"];
+        if (!upCols.includes(k.type)) upCols.push(k.type);
+        // the long side is whichever of b, t was longer
+        const tl = longer.get(k.type);
+        const [cb, ct] = tl === undefined ? [k.b, k.t] : k.t >= k.b ? [k.b, tl] : [tl, k.t];
+        if (tl !== undefined) {
+          resized = true;
+          if (!notes.includes("3d-resized")) notes.push("3d-resized");
+        }
+        const as = steelFor(need, cb, ct);
+        let bars = k.bars;
+        let ok = k.ok;
+        if (as > 0.04 * cb * ct) {
+          ok = false;
+          failedCols.add(k.type);
+        } else {
+          // fits now: a failure the 3-D check itself had set is cleared, a 2-D one stays
+          if (failedCols.has(k.type)) ok = true;
+          failedCols.delete(k.type);
+          if (tl !== undefined) bars = helpers.columnBars(Math.max(as, firstBars.get(k.id) ?? 0), cb, ct); // a new section: from the 2-D steel up
+          else if (as > k.bars.area) bars = helpers.columnBars(as, cb, ct);
+        }
+        return { ...k, b: cb, t: ct, bars, ok, notes, pu: Math.max(k.pu, f * k.pu), perFloor: k.perFloor ? k.perFloor * Math.max(1, f) : k.perFloor };
+      });
+      // one reinforcement per column type
+      const heaviest = new Map<string, (typeof columns)[number]["bars"]>();
+      for (const k of columns) if (!heaviest.has(k.type) || heaviest.get(k.type)!.area < k.bars.area) heaviest.set(k.type, k.bars);
+      for (const k of columns) k.bars = heaviest.get(k.type) ?? k.bars;
+      return { next: { ...cur, beams, columns, ...(roof ? { roof } : {}) } as DesignResult, resized };
+    };
+
     let model: BuildingModel, cmp: ModelComparison;
     try {
       model = buildModel(layout, design, inputs);
       cmp = compareWithDesign(analyzeModel(model), design);
     } catch {
-      return null; // an unstable model (a column-less floor part): the 2-D design stands, the check says so
+      return null; // an unstable model: the 2-D design stands, the check says so
     }
-    const before = comparisonSummary(cmp);
-    const failed: string[] = [];
-    const upBeams: string[] = [], upCols: string[] = [];
-    const short = (x: ForceCheck) => x.ratio < 0.95;
-    const raiseBeams = (beams: DesignResult["beams"], tagOk: (id: string) => boolean) => {
-      const need = new Map<string, { pos: number; neg: number }>(); // per type
-      const typeOf = new Map(beams.map((b) => [b.id, b.type]));
-      for (const [list, key] of [[cmp.beamsPos, "pos"], [cmp.beamsNeg, "neg"]] as const)
-        for (const x of list) {
-          const [id] = x.id.split(" ");
-          if (!tagOk(x.id) || !short(x)) continue;
-          const t = typeOf.get(id);
-          if (!t) continue;
-          const o = need.get(t) ?? { pos: 0, neg: 0 };
-          o[key] = Math.max(o[key], x.model);
-          need.set(t, o);
-        }
-      return beams.map((b) => {
-        const nd = need.get(b.type);
-        if (!nd) return b;
-        // a section too small for the 3-D moments: wider (hidden beam) or deeper (dropped), as the design does
-        let bw = b.b, bh = b.h;
-        const fits = (w: number, h: number) => [nd.pos, nd.neg].every((m) => m <= 0 || helpers.flexureSteel(m, w, h - 43, inputs.fcu, inputs.fy) !== null);
-        if (!fits(bw, bh)) {
-          if (b.hidden) while (bw < 2000 && !fits(bw, bh)) bw += 50;
-          else while (bh < 1200 && !fits(bw, bh)) bh += 50;
-        }
-        const d = bh - 25 - 8 - 10;
-        let { bottom, top } = b;
-        const notes = [...b.notes];
-        if (bw !== b.b || bh !== b.h) notes.push("3d-resized");
-        for (const [m, which] of [[nd.pos, "bottom"], [nd.neg, "top"]] as const) {
-          if (m <= 0) continue;
-          const as = helpers.flexureSteel(m, bw, d, inputs.fcu, inputs.fy);
-          if (as === null) {
-            if (!failed.includes(b.type)) failed.push(b.type);
-            continue;
-          }
-          const cur = which === "bottom" ? bottom : top;
-          if (as > cur.area) {
-            const bars = helpers.beamBars(as, bw);
-            if (which === "bottom") bottom = bars;
-            else top = bars;
-          }
-        }
-        if (!notes.includes("3d")) notes.push("3d");
-        if (!upBeams.includes(b.type)) upBeams.push(b.type);
-        return { ...b, b: bw, h: bh, bottom, top, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && !failed.includes(b.type) };
-      });
-    };
-    const roofTag = model.storeys[model.storeys.length - 1].name;
-    const hasTyp = model.storeys.some((s) => s.kind === "typical");
-    const beams = raiseBeams(design.beams, (id) => (hasTyp ? !id.endsWith(" " + roofTag) : true));
-    const roof = design.roof && hasTyp ? { ...design.roof, beams: raiseBeams(design.roof.beams, (id) => id.endsWith(" " + roofTag)) } : design.roof;
-    // columns: the axial load of the 3-D analysis at the foot, by type
-    const colNeed = new Map<string, number>();
-    const typeOfCol = new Map(design.columns.map((k) => [k.id, k.type]));
-    const factor = new Map<string, number>();
-    for (const x of cmp.columns)
-      if (short(x)) {
-        const t = typeOfCol.get(x.id)!;
-        colNeed.set(t, Math.max(colNeed.get(t) ?? 0, x.model));
-        factor.set(x.id, x.model / Math.max(1, x.design));
-      }
-    const columns = design.columns.map((k) => {
-      const need = colNeed.get(k.type);
-      const f = factor.get(k.id) ?? 1;
-      if (!need) return k;
-      const as = Math.max(0, helpers.columnAxialSteel(need, inputs.fcu, inputs.fy, k.b * k.t));
-      const notes = k.notes.includes("3d") ? k.notes : [...k.notes, "3d"];
-      if (!upCols.includes(k.type)) upCols.push(k.type);
-      let bars = k.bars;
-      let ok = k.ok;
-      if (as > 0.04 * k.b * k.t) {
-        ok = false;
-        if (!failed.includes(k.type)) failed.push(k.type);
-      } else if (as > k.bars.area) bars = helpers.columnBars(as, k.b, k.t);
-      return { ...k, bars, ok, notes, pu: Math.max(k.pu, f * k.pu), perFloor: k.perFloor ? k.perFloor * Math.max(1, f) : k.perFloor };
-    });
-    // one reinforcement per column type
-    const heaviest = new Map<string, (typeof columns)[number]["bars"]>();
-    for (const k of columns) if (!heaviest.has(k.type) || heaviest.get(k.type)!.area < k.bars.area) heaviest.set(k.type, k.bars);
-    for (const k of columns) k.bars = heaviest.get(k.type) ?? k.bars;
-    const next: DesignResult = { ...design, beams, columns, ...(roof ? { roof } : {}) };
-    // the same comparison on the raised design (its forces now cover the analysis)
-    const afterCmp = compareWithDesign(analyzeModel(model), next);
-    const after = comparisonSummary(afterCmp);
-    const worst = [...cmp.columns, ...cmp.beamsPos, ...cmp.beamsNeg].sort((a, b) => a.ratio - b.ratio).slice(0, 8);
+    const first = cmp;
+    let cur = design;
+    // a bigger section attracts more moment: analyse again with the new sections (as in ETABS), up to three passes
+    for (let k = 0; k < 3; k++) {
+      const { next, resized } = pass(cur, model, cmp);
+      cur = next;
+      if (!resized) break;
+      model = buildModel(layout, cur, inputs);
+      cmp = compareWithDesign(analyzeModel(model), cur);
+    }
+    // the final design against the analysis of its own sections
+    const afterCmp = compareWithDesign(analyzeModel(model), cur);
+    const worst = [...first.columns, ...first.beamsPos, ...first.beamsNeg].sort((a, b) => a.ratio - b.ratio).slice(0, 8);
     return {
-      design: next,
-      check: { dof: cmp.dof, equilibrium: cmp.equilibrium, before, after, upgraded: { beams: upBeams, columns: upCols }, failed, drift: cmp.drift, worst, comparison: afterCmp, notes: cmp.notes },
+      design: cur,
+      check: {
+        dof: first.dof,
+        equilibrium: afterCmp.equilibrium,
+        before: comparisonSummary(first),
+        after: comparisonSummary(afterCmp),
+        upgraded: { beams: upBeams, columns: upCols },
+        failed: [...failed, ...failedCols],
+        dropped,
+        drift: afterCmp.drift,
+        worst,
+        comparison: afterCmp,
+        notes: afterCmp.notes,
+      },
     };
   });
 }
