@@ -309,12 +309,22 @@ function Viewer({ layout, design, inputs }: Props) {
             {t(`st.m3d.view.${v}`)}
           </button>
         ))}
+        {([["+", 1.25], ["−", 0.8]] as const).map(([label, f]) => (
+          <button
+            key={label}
+            aria-label={t(f > 1 ? "st.m3d.zoomIn" : "st.m3d.zoomOut")}
+            onClick={() => setCam((c) => ({ ...c, zoom: Math.max(0.3, Math.min(8, c.zoom * f)) }))}
+            className="w-8 rounded-md border border-slate-300 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            {label}
+          </button>
+        ))}
         <span className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />
         {(["structure", "deformed"] as Show[]).map((v) => (
           <button
             key={v}
             onClick={() => setShow(v)}
-            className={cn("rounded-md border px-2.5 py-1", show === v ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800")}
+            className={cn("rounded-md border px-2.5 py-1", show === v ? "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950" : "border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800")}
           >
             {t(`st.m3d.show.${v}`)}
           </button>

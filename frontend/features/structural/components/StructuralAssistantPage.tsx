@@ -26,6 +26,7 @@ import { buildCalcReport } from "../engine/codes/report";
 import { buildDrawingSet } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
+import { StructuralFeedback } from "./StructuralFeedback";
 import { buildPackage } from "./deliverable";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
@@ -620,6 +621,18 @@ export function StructuralAssistantPage() {
     }
   };
 
+  /** what goes with a feedback message: the design's settings and checks (no drawing, no names) */
+  const feedbackContext = [
+    `page: structural assistant · stage ${stage} · lang ${lang}`,
+    loaded ? `file type: ${loaded.name.split(".").pop()?.toLowerCase()} · walls ${loaded.walls.length}` : "no file",
+    `code ${inputs.profile ?? "-"} · ${inputs.buildingType} · system ${inputs.system} · floors ${inputs.floors} · fcu ${inputs.fcu} · fy ${inputs.fy}`,
+    layout ? `layout: ${layout.columns.length} columns · ${layout.beams.length} beams · ${layout.slabs.length} slabs` : "",
+    design?.validation ? `checks: ${design.validation.counts.pass} pass · ${design.validation.counts.review} review · ${design.validation.counts.fail} fail` : "",
+    design ? `warnings: ${[...new Set(design.warnings.map((w) => w.split(":")[0]))].join(", ") || "-"}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   const steps: { id: Stage; label: string }[] = [
     { id: "upload", label: t("st.step.upload") },
     ...(raw ? [{ id: "sheet" as Stage, label: t("st.step.sheet") }] : []),
@@ -661,8 +674,12 @@ export function StructuralAssistantPage() {
         </ol>
       </div>
 
-      <div className="rounded-xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-        ⚠️ {t("st.disclaimer")}
+      <div className="space-y-2 rounded-xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+        <p>⚠️ {t("st.disclaimer")}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-300/50 pt-2 dark:border-amber-500/20">
+          <p className="font-semibold">🧪 {t("st.beta")}</p>
+          <StructuralFeedback context={feedbackContext} />
+        </div>
       </div>
 
       {error && (
