@@ -9,6 +9,7 @@
 // 93–100 % where the architect drew the columns).
 import type { Pt, Wall } from "./types";
 import type { ArchColumn } from "./archColumns";
+import { wallRuns } from "./walls";
 
 interface Node {
   at: Pt;
@@ -127,4 +128,76 @@ export function autoColumns(walls: Wall[], o: AutoColumnOptions = {}): ArchColum
     }
   }
   return chosen.map((c) => ({ at: c.at, w: c.alongX ? 500 : 250, h: c.alongX ? 250 : 500 }));
+}
+
+/**
+ * Columns on axes, the way the engineers of the benchmark projects lay them:
+ * lines are picked first — one through every long run of collinear walls, the
+ * heavier (more wall along it) the better, 2.5 m to `maxSpan` apart, the outer
+ * façades always — and the columns go where an X line crosses a Y line inside a
+ * wall. Gaps longer than the span along a wall line get the line between.
+ */
+export function axisColumns(walls0: Wall[], o: AutoColumnOptions = {}): ArchColumn[] {
+  const minWall = o.minWall ?? 100;
+  const maxSpan = o.maxSpan ?? 5000;
+  const minGap = o.minGap ?? 2500;
+  const raw = walls0.filter((w) => w.thickness >= minWall && Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) >= 300);
+  if (raw.length < 4) return [];
+  const runs = wallRuns(raw, 3500);
+  const pick = (o2: "H" | "V") => {
+    const pos = (w: Wall) => (o2 === "H" ? w.a.y : w.a.x);
+    const len = (w: Wall) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+    // candidate lines: wall runs clustered within 300 mm, weighted by length
+    const cands: { at: number; weight: number }[] = [];
+    for (const w of runs.filter((r) => r.orientation === o2).sort((p, q) => len(q) - len(p))) {
+      const c = cands.find((k) => Math.abs(k.at - pos(w)) < 300);
+      if (c) c.weight += len(w);
+      else cands.push({ at: pos(w), weight: len(w) });
+    }
+    if (!cands.length) return [];
+    // the heaviest lines first. The outermost wall lines are not forced: a light
+    // one (a balcony parapet, a façade of windows) is left to a cantilever
+    const chosen: number[] = [];
+    const minWeight = 2500;
+    for (const k of [...cands].sort((p, q) => q.weight - p.weight)) {
+      if (k.weight < minWeight) break;
+      if (chosen.every((x) => Math.abs(x - k.at) >= minGap)) chosen.push(k.at);
+    }
+    if (!chosen.length) return [];
+    // …but no cantilever longer than 2 m: the outermost line beyond it is taken
+    const edge = 2000;
+    for (const side of [-1, 1]) {
+      const end = side < 0 ? Math.min(...chosen) : Math.max(...chosen);
+      const beyond = cands.filter((k) => side * (k.at - end) > edge).sort((p, q) => side * (q.at - p.at))[0];
+      if (beyond) chosen.push(beyond.at);
+    }
+    chosen.sort((a, b) => a - b);
+    // no bay wider than the span: the heaviest line inside, else the middle
+    for (let i = 0; i + 1 < chosen.length; i++) {
+      const gap = chosen[i + 1] - chosen[i];
+      if (gap <= maxSpan * 1.05) continue;
+      const inside = cands.filter((k) => k.at > chosen[i] + 1500 && k.at < chosen[i + 1] - 1500).sort((p, q) => q.weight - p.weight)[0];
+      chosen.splice(i + 1, 0, inside ? inside.at : chosen[i] + gap / Math.ceil(gap / maxSpan));
+      i--;
+    }
+    return chosen;
+  };
+  const X = pick("V"), Y = pick("H");
+  const tol = 250;
+  const inWall = (p: Pt) =>
+    raw.find((w) => {
+      const along = w.orientation === "H" ? p.x : p.y, across = w.orientation === "H" ? p.y : p.x;
+      const line = w.orientation === "H" ? w.a.y : w.a.x;
+      const a = w.orientation === "H" ? Math.min(w.a.x, w.b.x) : Math.min(w.a.y, w.b.y), b = w.orientation === "H" ? Math.max(w.a.x, w.b.x) : Math.max(w.a.y, w.b.y);
+      return Math.abs(across - line) <= w.thickness / 2 + tol && along >= a - tol && along <= b + tol;
+    });
+  const out: ArchColumn[] = [];
+  for (const x of X)
+    for (const y of Y) {
+      const w = inWall({ x, y });
+      if (!w) continue;
+      const alongX = w.orientation === "H";
+      out.push({ at: { x, y }, w: alongX ? 500 : 250, h: alongX ? 250 : 500 });
+    }
+  return out;
 }

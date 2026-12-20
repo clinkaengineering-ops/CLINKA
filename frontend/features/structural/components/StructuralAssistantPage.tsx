@@ -40,7 +40,7 @@ import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine
 import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
 import { isSpecialFloor } from "../engine/typicalFloor";
-import { autoColumns, completeArchitectColumns } from "../engine/autoColumns";
+import { autoColumns, axisColumns, completeArchitectColumns } from "../engine/autoColumns";
 
 type Stage = "upload" | "sheet" | "inputs" | "result";
 
@@ -108,7 +108,7 @@ export function StructuralAssistantPage() {
   const [autoPick, setAutoPick] = useState<Pick<TypicalPick, "reason" | "confident"> | null>(null);
   const [useArch, setUseArch] = useState(true);
   /** how columns are placed when the architect drew none: on axes through the building, or where the walls meet */
-  const [colMode, setColMode] = useState<"axes" | "walls">("axes");
+  const [colMode, setColMode] = useState<"axes" | "walls" | "engineer">("axes");
   /** the engineer asked to add columns where the architect's leave holes */
   const [fillHoles, setFillHoles] = useState(false);
   const [project, setProject] = useState("");
@@ -394,7 +394,10 @@ export function StructuralAssistantPage() {
   };
 
   // Automatic proposal, then the engineer's edits applied on top of it.
-  const wallColumns = useMemo(() => (loaded ? autoColumns(loaded.walls, { maxSpan: inputs.maxSpan }) : []), [loaded, inputs.maxSpan]);
+  const wallColumns = useMemo(
+    () => (!loaded || colMode === "axes" ? [] : colMode === "engineer" ? axisColumns(loaded.walls, { maxSpan: inputs.maxSpan }) : autoColumns(loaded.walls, { maxSpan: inputs.maxSpan })),
+    [loaded, inputs.maxSpan, colMode],
+  );
   const architectCols = !!loaded && useArch && loaded.archColumns.length >= 4;
   // what completing the architect's columns would add (offered, never applied unasked:
   // across 181 plans it would have tripled columns where the architect had drawn them all)
@@ -411,7 +414,7 @@ export function StructuralAssistantPage() {
               ? fillHoles && holesToFill > 0
                 ? completed
                 : loaded.archColumns
-              : colMode === "walls" && wallColumns.length >= 4
+              : colMode !== "axes" && wallColumns.length >= 4
                 ? wallColumns
                 : undefined,
             edges: loaded.edges,
@@ -1087,7 +1090,7 @@ export function StructuralAssistantPage() {
             {mode === "layout" && !architectCols && (
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 text-sm dark:border-slate-800">
                 <span className="text-slate-500">{t("st.colmode.label")}</span>
-                {(["axes", "walls"] as const).map((k) => (
+                {(["axes", "walls", "engineer"] as const).map((k) => (
                   <button
                     key={k}
                     type="button"

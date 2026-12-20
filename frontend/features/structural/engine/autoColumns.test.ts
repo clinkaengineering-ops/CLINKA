@@ -58,3 +58,26 @@ describe("columns where the walls meet", () => {
     expect(r.validation!.items.filter((i) => i.status === "fail")).toEqual([]);
   });
 });
+
+describe("columns on axes picked from the walls", () => {
+  it("a 2×2-bay plan: columns on the shared wall lines, none in mid-room", async () => {
+    const { axisColumns } = await import("./autoColumns");
+    const H = (y: number, x0: number, x1: number) => ({ a: { x: x0, y }, b: { x: x1, y }, thickness: 250, orientation: "H" as const });
+    const V = (x: number, y0: number, y1: number) => ({ a: { x, y: y0 }, b: { x, y: y1 }, thickness: 250, orientation: "V" as const });
+    // 8 × 8 m: outer walls, a cross wall each way with a 1 m door in it
+    const walls = [H(0, 0, 8000), H(8000, 0, 8000), V(0, 0, 8000), V(8000, 0, 8000), H(4000, 0, 3000), H(4000, 4000, 8000), V(4000, 0, 5000), V(4000, 6000, 8000)];
+    const cols = axisColumns(walls, { maxSpan: 5000 });
+    const at = (x: number, y: number) => cols.some((c) => Math.hypot(c.at.x - x, c.at.y - y) < 300);
+    expect(cols).toHaveLength(9); // 3 axes × 3 axes, all in walls
+    for (const x of [0, 4000, 8000]) for (const y of [0, 4000, 8000]) expect(at(x, y)).toBe(true);
+  });
+  it("a crossing off every wall gets no column", async () => {
+    const { axisColumns } = await import("./autoColumns");
+    const H = (y: number, x0: number, x1: number) => ({ a: { x: x0, y }, b: { x: x1, y }, thickness: 250, orientation: "H" as const });
+    const V = (x: number, y0: number, y1: number) => ({ a: { x, y: y0 }, b: { x, y: y1 }, thickness: 250, orientation: "V" as const });
+    // the inner walls stop short of each other: their lines cross in an open hall
+    const walls = [H(0, 0, 9000), H(9000, 0, 9000), V(0, 0, 9000), V(9000, 0, 9000), H(4500, 0, 2500), V(4500, 6500, 9000)];
+    const cols = axisColumns(walls, { maxSpan: 5000 });
+    expect(cols.some((c) => Math.hypot(c.at.x - 4500, c.at.y - 4500) < 300)).toBe(false);
+  });
+});

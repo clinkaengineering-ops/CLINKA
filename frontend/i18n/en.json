@@ -2317,5 +2317,7 @@
   "st.windTerrain.C": "Centre of a large city (tall, close buildings)",
   "st.q.windTerrainAssumed": "If you do not choose, suburbs (B) are assumed. In open country the wind on tall buildings is much larger.",
   "st.assume.windTerrain": "Wind exposure zone {v} (suburbs, small towns), ECP 201 Table 7-3",
-  "st.q.asceSds": "ASCE 7-22 (11.4.3) takes the values straight from the USGS Seismic Design Geodatabase for your site class; it has no Fa / Fv tables. Read SDS and SD1 from the ASCE Hazard Tool or the site report and type them here."
+  "st.q.asceSds": "ASCE 7-22 (11.4.3) takes the values straight from the USGS Seismic Design Geodatabase for your site class; it has no Fa / Fv tables. Read SDS and SD1 from the ASCE Hazard Tool or the site report and type them here.",
+  "st.colmode.engineer": "Axes on the walls (engineer-like)",
+  "st.colmode.engineer.hint": "Straight axes through the long walls, with columns only where they cross inside a wall — as the engineers did on the projects studied. Fewer columns and continuous beams. Review it before adopting."
 }
