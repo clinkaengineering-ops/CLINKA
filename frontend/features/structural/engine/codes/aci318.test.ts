@@ -134,3 +134,27 @@ describe("ACI 318-19 (the American profile) against SBC 304-2018 (the Saudi prof
     expect(A.profileId).toBe("EG");
   });
 });
+describe("SBC 301-CR-18 against the printed tables", () => {
+  it("Tables 11-1, 11-2: Fa and Fv", () => {
+    expect(designAccelerations(0.25, 0.1, "D").fa).toBeCloseTo(1.6, 9);
+    expect(designAccelerations(0.75, 0.3, "C").fa).toBeCloseTo(1.1, 9);
+    expect(designAccelerations(0.75, 0.3, "C").fv).toBeCloseTo(1.5, 9);
+    expect(designAccelerations(1.25, 0.5, "E").fv).toBeCloseTo(2.4, 9);
+  });
+
+  it("Tables 11-3, 11-4: risk category IV goes one step up (B to C, C to D)", () => {
+    expect(designCategory(0.2, 0.05)).toBe("B");
+    expect(designCategory(0.2, 0.05, true)).toBe("C");
+    expect(designCategory(0.4, 0.1, true)).toBe("D");
+    expect(designCategory(0.1, 0.05, true)).toBe("A");
+  });
+
+  it("Table 12-1: the Saudi R values are lower than ASCE 7's", () => {
+    expect(systemFactors("D", false, true).R).toBe(6.5);
+    expect(systemFactors("D", false).R).toBe(8);
+    expect(systemFactors("C", false, true).R).toBe(4);
+    expect(systemFactors("B", false, true).R).toBe(2.5);
+    expect(systemFactors("D", true, true).R).toBe(5);
+    expect(systemFactors("C", true, true).R).toBe(4);
+  });
+});

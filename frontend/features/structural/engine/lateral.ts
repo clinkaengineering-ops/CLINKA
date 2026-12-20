@@ -237,8 +237,8 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     // SBC 301 / ASCE 7 equivalent lateral force
     const given = opts.sds !== undefined && opts.sd1 !== undefined;
     const acc = given ? { sds: opts.sds!, sd1: opts.sd1! } : SBC.designAccelerations(opts.ss ?? 0, opts.s1 ?? 0, opts.siteClass ?? "D");
-    const sdc = SBC.designCategory(acc.sds, acc.sd1);
-    const sys = SBC.systemFactors(sdc, hasCore);
+    const sdc = SBC.designCategory(acc.sds, acc.sd1, inputs.buildingType === "hospital");
+    const sys = SBC.systemFactors(sdc, hasCore, inputs.profile === "SA");
     T = SBC.periodOf(H, hasCore);
     gI = SBC.importanceOf(inputs.buildingType);
     R = sys.R;
