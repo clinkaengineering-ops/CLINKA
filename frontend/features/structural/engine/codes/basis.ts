@@ -50,14 +50,16 @@ export function checkDesignInputs(inputs: DesignInputs): { missing: MissingItem[
   if (!aci && inputs.seismicZone === undefined) missing.push({ key: "seismicZone" });
   // SBC 301 / ASCE 7: the site's mapped accelerations, typed from the code maps (never guessed),
   // and the basic wind speed of the site map (it varies too much across the Gulf to assume)
-  if (aci && !(inputs.ss !== undefined && inputs.ss >= 0 && inputs.s1 !== undefined && inputs.s1 >= 0)) missing.push({ key: "seismicSite" });
+  const tables = inputs.ss !== undefined && inputs.ss >= 0 && inputs.s1 !== undefined && inputs.s1 >= 0;
+  const direct = inputs.sds !== undefined && inputs.sds >= 0 && inputs.sd1 !== undefined && inputs.sd1 >= 0;
+  if (aci && !tables && !direct) missing.push({ key: "seismicSite" });
   if (aci && inputs.windSpeed === undefined) missing.push({ key: "windSpeed" });
   if (!inputs.soilSource) missing.push({ key: "soil" });
   else if (inputs.soilSource === "report" && !(inputs.soilBearing > 0 && inputs.soilBearingFromReport)) missing.push({ key: "soilBearing" });
   if (!inputs.materialsConfirmed) missing.push({ key: "materials" });
 
   if (!aci && inputs.windSpeed === undefined) assumptions.push({ key: "windSpeed", value: "33 m/s" });
-  if (aci && inputs.siteClass === undefined) assumptions.push({ key: "siteClass", value: "D" });
+  if (aci && !direct && inputs.siteClass === undefined) assumptions.push({ key: "siteClass", value: "D" });
   if (!aci && inputs.soilSource && inputs.soilClass === undefined) assumptions.push({ key: "soilClass", value: inputs.soilSource === "rock" ? "A" : inputs.soilSource === "fill" ? "D" : "C" });
   if (inputs.soilSource && inputs.soilSource !== "report") assumptions.push({ key: "soilBearingTypical", value: `${(inputs.soilBearing / 100).toFixed(1)} kg/cm²` });
   assumptions.push({ key: "floorCover", value: `${inputs.floorCover} kN/m²` });

@@ -71,6 +71,23 @@ describe("SBC 301 / ASCE 7 earthquake by hand", () => {
     expect(responseCoefficient(0.4667, 0.2667, 0.2, T, R, 1)).toBeCloseTo(0.4667 / 8, 4);
   });
 
+  it("an American building with SDS / SD1 typed: the tables are bypassed, ACI 318 / ASCE 7 are cited", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const inputs = { ...TEST_INPUTS, profile: "US" as const, floors: 3, fcu: 28, fy: 420, sds: 0.3, sd1: 0.12, windSpeed: 50 };
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), inputs);
+    const r = designStructure(layout, inputs);
+    // SDS 0.30 → category B (< 0.33), SD1 0.12 → B (< 0.133): ordinary frame R 3, Cs = SDS / R unless SD1/(T R) is less
+    expect(r.lateral?.sbc?.sdc).toBe("B");
+    expect(r.lateral?.sbc?.given).toBe(true);
+    const T = r.lateral!.period;
+    expect(r.lateral!.sbc!.cs).toBeCloseTo(Math.max(Math.min(0.3 / 3, 0.12 / (T * 3)), 0.044 * 0.3, 0.01), 3);
+    expect(r.validation!.items.filter((i) => i.status === "fail")).toEqual([]);
+    const rules = traceDesign(r, inputs).map((x) => x.rule);
+    expect(rules).toContain("ASCE7.seismic.given");
+    expect(rules).toContain("ACI318.loads.gravity");
+    expect(rules.some((x) => x.startsWith("SBC") || x.startsWith("ECP201."))).toBe(false);
+  });
+
   it("a Saudi villa designs end to end with SBC, and every independent check passes", () => {
     const d = parseDxf(sampleVillaDxf());
     const inputs = { ...TEST_INPUTS, profile: "SA" as const, floors: 2, fcu: 28, fy: 420, ss: 0.15, s1: 0.06, siteClass: "D" as const, windSpeed: 45, system: "hourdi" as const };

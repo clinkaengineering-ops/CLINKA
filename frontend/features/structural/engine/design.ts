@@ -744,6 +744,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult
       windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given (ECP)
       ss: inputs.ss,
       s1: inputs.s1,
+      sds: inputs.sds,
+      sd1: inputs.sd1,
       siteClass: inputs.siteClass ?? "D", // listed as an assumption when not given (SBC / ASCE)
     });
   let lateral = lateralOf(r);

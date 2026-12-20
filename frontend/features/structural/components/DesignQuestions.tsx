@@ -420,7 +420,13 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
       </Question>
 
       {aci ? (
-        <Question id="q-seismicSite" n={7} title={t("st.q.sbcSeismic")} hint={t("st.q.sbcSeismicHint")} need={inputs.ss === undefined || inputs.s1 === undefined || inputs.windSpeed === undefined}>
+        <Question
+          id="q-seismicSite"
+          n={7}
+          title={t(inputs.profile === "US" ? "st.q.asceSeismic" : "st.q.sbcSeismic")}
+          hint={t(inputs.profile === "US" ? "st.q.asceSeismicHint" : "st.q.sbcSeismicHint")}
+          need={((inputs.ss === undefined || inputs.s1 === undefined) && (inputs.sds === undefined || inputs.sd1 === undefined)) || inputs.windSpeed === undefined}
+        >
           <div className="grid max-w-xl gap-3 sm:grid-cols-2">
             <Num label={t("st.q.ss")} value={inputs.ss} step={0.01} min={0} max={3} onChange={(v) => set("ss", v)} suffix="g" />
             <Num label={t("st.q.s1")} value={inputs.s1} step={0.01} min={0} max={1.5} onChange={(v) => set("s1", v)} suffix="g" />
@@ -433,9 +439,14 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
               </Choice>
             ))}
           </div>
-          {inputs.siteClass === undefined && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{t("st.q.siteClassAssumed")}</p>}
+          {inputs.siteClass === undefined && inputs.sds === undefined && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{t("st.q.siteClassAssumed")}</p>}
+          <p className="mt-4 text-xs text-slate-500">{t("st.q.sdsOr")}</p>
+          <div className="mt-2 grid max-w-xl gap-3 sm:grid-cols-2">
+            <Num label="SDS" value={inputs.sds} step={0.01} min={0} max={3} onChange={(v) => set("sds", v)} suffix="g" />
+            <Num label="SD1" value={inputs.sd1} step={0.01} min={0} max={2} onChange={(v) => set("sd1", v)} suffix="g" />
+          </div>
           <div className="mt-4 max-w-xs" id="q-windSpeed">
-            <Num label={t("st.q.windSbc")} value={inputs.windSpeed} step={1} min={25} max={70} onChange={(v) => set("windSpeed", v)} suffix={t("st.unit.ms")} />
+            <Num label={t(inputs.profile === "US" ? "st.q.windAsce" : "st.q.windSbc")} value={inputs.windSpeed} step={1} min={25} max={70} onChange={(v) => set("windSpeed", v)} suffix={t("st.unit.ms")} />
           </div>
         </Question>
       ) : (

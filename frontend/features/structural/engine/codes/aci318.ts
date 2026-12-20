@@ -12,29 +12,35 @@
 // Here `fcu` (the engine's name) carries the CYLINDER strength fc' (MPa).
 import type { RuleInfo } from "./types";
 
-const rule = (id: string, en: string, ar: string, equation: string, code: "ACI 318" | "SBC 304" = "SBC 304"): RuleInfo => ({
-  id: `${code === "SBC 304" ? "SBC304" : "ACI318"}.${id}`,
-  title: { en, ar },
-  equation,
-  ref: { code, edition: code === "SBC 304" ? "2018 (unconfirmed)" : "318-19 (unconfirmed)", clause: null },
-  status: "draft",
-});
-
-export const ACI318_RULES = {
-  loads: rule("loads.gravity", "Gravity load combinations", "تركيبات الأحمال الرأسية", "U = max(1.4 D, 1.2 D + 1.6 L)"),
-  flexure: rule("flexure.phi", "Flexure: φ = 0.9, stress block 0.85 fc' over β1·c, tension-controlled c/d ≤ 0.375", "الانحناء: φ = 0.9، مستطيل إجهادات 0.85 fc' على β1·c، والقطاع مشدود c/d ≤ 0.375", "φMn = 0.9 As fy (d − a/2), a = As fy / (0.85 fc' b), β1 = 0.85 − 0.05 (fc' − 28)/7 ∈ [0.65, 0.85]"),
-  shear: rule("shear.vc", "One-way shear: φ = 0.75, Vc = 0.17 λ √fc' bw d, Vs ≤ 0.66 √fc' bw d", "القص: φ = 0.75، Vc = 0.17 λ √fc' bw d، وVs ≤ 0.66 √fc' bw d", "φVc / (bw d) = 0.75 × 0.17 √fc' ; max = 0.75 (0.17 + 0.66) √fc'"),
-  joist: rule("shear.joist", "Joist (rib) shear: 1.1 Vc", "قص الأعصاب: 1.1 Vc", "φVc,rib = 1.1 × 0.75 × 0.17 √fc'"),
-  punching: rule("punching.vc", "Two-way (punching) shear: φ = 0.75, least of three", "القص الثاقب: φ = 0.75، أقل الثلاثة", "vc = min(0.33, 0.17 (1 + 2/β), 0.083 (αs d / b0 + 2)) √fc', αs = 40 / 30 / 20"),
-  column: rule("columns.axial", "Tied column, maximum axial strength", "أقصى حمل محوري للعمود بالكانات", "φPn,max = 0.65 × 0.80 [0.85 fc' (Ag − Ast) + fy Ast]"),
-  columnMin: rule("columns.minSteel", "Column steel 1 % – 8 %", "حديد العمود 1% – 8%", "0.01 Ag ≤ Ast ≤ 0.08 Ag"),
-  columnPM: rule("columns.pm", "Column with moment: φ = 0.65 (compression-controlled, conservative)", "عمود عليه عزم: φ = 0.65 (محكوم بالضغط، متحفظ)", "φ = 0.65 over the whole interaction diagram"),
-  beamMin: rule("beams.minSteel", "Beam minimum steel", "أقل حديد للكمرات", "As,min = max(0.25 √fc' / fy, 1.4 / fy) bw d"),
-  slabMin: rule("slabs.minSteel", "Slab (and footing) minimum steel", "أقل حديد للبلاطات والقواعد", "As,min = 0.0018 Ag (fy = 420), 0.0020 Ag (fy < 420)"),
-  modulus: rule("concrete.E", "Modulus of elasticity", "معاير المرونة", "Ec = 4700 √fc'"),
-  lap: rule("bars.lap", "Development and lap length (simplified, Class B lap)", "طول التماسك والوصلات (مبسط، وصلة B)", "ld = fy ψt ψe / (1.7 λ √fc') db, lap = 1.3 ld"),
-  slender: rule("columns.slender", "Short braced column (approximation)", "العمود القصير المقيد (تقريب)", "k lu / r ≤ 34 → lu / h ≤ ~10 (r = 0.3 h); longer columns get the additional moment of the platform"),
+type Row = [id: string, en: string, ar: string, equation: string];
+const row = (id: string, en: string, ar: string, equation: string): Row => [id, en, ar, equation];
+const RULE_ROWS = {
+  loads: row("loads.gravity", "Gravity load combinations", "تركيبات الأحمال الرأسية", "U = max(1.4 D, 1.2 D + 1.6 L)"),
+  flexure: row("flexure.phi", "Flexure: φ = 0.9, stress block 0.85 fc' over β1·c, tension-controlled c/d ≤ 0.375", "الانحناء: φ = 0.9، مستطيل إجهادات 0.85 fc' على β1·c، والقطاع مشدود c/d ≤ 0.375", "φMn = 0.9 As fy (d − a/2), a = As fy / (0.85 fc' b), β1 = 0.85 − 0.05 (fc' − 28)/7 ∈ [0.65, 0.85]"),
+  shear: row("shear.vc", "One-way shear: φ = 0.75, Vc = 0.17 λ √fc' bw d, Vs ≤ 0.66 √fc' bw d", "القص: φ = 0.75، Vc = 0.17 λ √fc' bw d، وVs ≤ 0.66 √fc' bw d", "φVc / (bw d) = 0.75 × 0.17 √fc' ; max = 0.75 (0.17 + 0.66) √fc'"),
+  joist: row("shear.joist", "Joist (rib) shear: 1.1 Vc", "قص الأعصاب: 1.1 Vc", "φVc,rib = 1.1 × 0.75 × 0.17 √fc'"),
+  punching: row("punching.vc", "Two-way (punching) shear: φ = 0.75, least of three", "القص الثاقب: φ = 0.75، أقل الثلاثة", "vc = min(0.33, 0.17 (1 + 2/β), 0.083 (αs d / b0 + 2)) √fc', αs = 40 / 30 / 20"),
+  column: row("columns.axial", "Tied column, maximum axial strength", "أقصى حمل محوري للعمود بالكانات", "φPn,max = 0.65 × 0.80 [0.85 fc' (Ag − Ast) + fy Ast]"),
+  columnMin: row("columns.minSteel", "Column steel 1 % – 8 %", "حديد العمود 1% – 8%", "0.01 Ag ≤ Ast ≤ 0.08 Ag"),
+  columnPM: row("columns.pm", "Column with moment: φ = 0.65 (compression-controlled, conservative)", "عمود عليه عزم: φ = 0.65 (محكوم بالضغط، متحفظ)", "φ = 0.65 over the whole interaction diagram"),
+  beamMin: row("beams.minSteel", "Beam minimum steel", "أقل حديد للكمرات", "As,min = max(0.25 √fc' / fy, 1.4 / fy) bw d"),
+  slabMin: row("slabs.minSteel", "Slab (and footing) minimum steel", "أقل حديد للبلاطات والقواعد", "As,min = 0.0018 Ag (fy = 420), 0.0020 Ag (fy < 420)"),
+  modulus: row("concrete.E", "Modulus of elasticity", "معاير المرونة", "Ec = 4700 √fc'"),
+  lap: row("bars.lap", "Development and lap length (simplified, Class B lap)", "طول التماسك والوصلات (مبسط، وصلة B)", "ld = fy ψt ψe / (1.7 λ √fc') db, lap = 1.3 ld"),
+  slender: row("columns.slender", "Short braced column (approximation)", "العمود القصير المقيد (تقريب)", "k lu / r ≤ 34 → lu / h ≤ ~10 (r = 0.3 h); longer columns get the additional moment of the platform"),
 } as const;
+
+/** the same rules under each code that carries them: SBC 304 (Saudi) and ACI 318 (American) */
+function rulesOf(code: "SBC 304" | "ACI 318") {
+  const prefix = code === "SBC 304" ? "SBC304" : "ACI318";
+  const edition = code === "SBC 304" ? "2018 (unconfirmed)" : "318-19 (unconfirmed)";
+  const out = {} as Record<keyof typeof RULE_ROWS, RuleInfo>;
+  for (const [k, [id, en, ar, equation]] of Object.entries(RULE_ROWS) as [keyof typeof RULE_ROWS, Row][])
+    out[k] = { id: `${prefix}.${id}`, title: { en, ar }, equation, ref: { code, edition, clause: null }, status: "draft" };
+  return out;
+}
+export const SBC304_RULES = rulesOf("SBC 304");
+export const ACI318_RULES = rulesOf("ACI 318");
 
 const PHI_FLEX = 0.9, PHI_SHEAR = 0.75, PHI_COL = 0.65;
 

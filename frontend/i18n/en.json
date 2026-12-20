@@ -1777,7 +1777,7 @@
   "st.title": "Structural Assistant",
   "st.badge": "Beta",
   "st.subtitle": "Upload the architectural plan and get a preliminary proposal for columns, beams, slabs and their reinforcement — then review and edit.",
-  "st.disclaimer": "This is a preliminary design per the code you chose (Egyptian or Saudi), as an aid only. It must be reviewed and approved by a licensed structural engineer before construction.",
+  "st.disclaimer": "This is a preliminary design per the code you chose (Egyptian, Saudi or American), as an aid only. It must be reviewed and approved by a licensed structural engineer before construction.",
   "st.step.upload": "Upload plan",
   "st.step.inputs": "Design data",
   "st.step.result": "Structural proposal",
@@ -2233,5 +2233,9 @@
   "st.gate.seismicSite": "Earthquake data: type SS and S1 of the site from the code maps.",
   "st.gate.windSpeed": "Basic wind speed of the site from the code map.",
   "st.assume.siteClass": "Seismic site class: {v}",
-  "st.warn.sbc-special-detailing": "Seismic design category D: special frame detailing is required by the code — not drawn by the platform yet; the engineer reviews it"
+  "st.warn.sbc-special-detailing": "Seismic design category D: special frame detailing is required by the code — not drawn by the platform yet; the engineer reviews it",
+  "st.q.asceSeismic": "Site earthquake and wind data (ASCE 7)",
+  "st.q.asceSeismicHint": "Best: type SDS and SD1 from the official hazard tool (ASCE Hazard Tool / USGS) or the site study, so any edition works (7-16, 7-22). With SS and S1 only, the platform uses the ASCE 7-10 tables.",
+  "st.q.sdsOr": "Or type the design accelerations directly (they replace the tables):",
+  "st.q.windAsce": "Basic wind speed (3-s gust, ASCE 7 strength-design map)"
 }

@@ -19,6 +19,15 @@ export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, S
 
 // ---- the code family's values (live bindings) ----
 export let family: CodeFamily = "ECP";
+/** the profile in force (the same family serves Saudi Arabia and the USA under different code names) */
+export let profileId: ProfileId = "EG";
+/** names of the codes in force, for notes, titles and reports */
+export const codeNames = (p: ProfileId = profileId) =>
+  p === "SA"
+    ? { concrete: "SBC 304", loads: "SBC 301", basis: { en: "built on ACI 318 / ASCE 7", ar: "مبنيين على ACI 318 / ASCE 7" } }
+    : p === "US"
+      ? { concrete: "ACI 318", loads: "ASCE 7", basis: { en: "American codes", ar: "الأكواد الأمريكية" } }
+      : { concrete: "ECP 203", loads: "ECP 201", basis: { en: "Egyptian codes", ar: "الأكواد المصرية" } };
 export let GAMMA_C: number = ECP.GAMMA_C;
 export let GAMMA_S: number = ECP.GAMMA_S;
 export let CONCRETE_UNIT: number = ECP.CONCRETE_UNIT;
@@ -96,11 +105,13 @@ export function setCodeFamily(f: CodeFamily) {
 
 /** Run `fn` with the project's code, and put the previous one back after. */
 export function withCode<T>(profile: ProfileId | undefined, fn: () => T): T {
-  const before = family;
+  const before = family, beforeProfile = profileId;
   setCodeFamily(familyOf(profile));
+  profileId = profile ?? "EG";
   try {
     return fn();
   } finally {
     setCodeFamily(before);
+    profileId = beforeProfile;
   }
 }

@@ -95,6 +95,13 @@ export interface DesignInputs {
    */
   ss?: number;
   s1?: number;
+  /**
+   * design accelerations SDS, SD1 (g) typed from the hazard tool / site study of
+   * the edition in force — they replace the site-coefficient tables (ASCE 7-16 and
+   * 7-22 changed them)
+   */
+  sds?: number;
+  sd1?: number;
   siteClass?: "A" | "B" | "C" | "D" | "E";
   /** hollow block height for hourdi slabs (mm): 150, 200, 250, 300 — auto when missing */
   blockHeight?: number;

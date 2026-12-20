@@ -30,6 +30,9 @@ export interface LateralOptions {
   ss?: number;
   s1?: number;
   siteClass?: SBC.SiteClass;
+  /** SDS, SD1 typed by the engineer: used instead of the tables */
+  sds?: number;
+  sd1?: number;
 }
 
 export interface StoreyForce {
@@ -76,7 +79,7 @@ export interface LateralResult {
   governs: { x: "seismic" | "wind"; y: "seismic" | "wind" };
   storeys: StoreyForce[];
   /** SBC 301 / ASCE 7 only: design accelerations, category, system */
-  sbc?: { sds: number; sd1: number; sdc: SBC.Sdc; system: string; Cd: number; cs: number };
+  sbc?: { sds: number; sd1: number; sdc: SBC.Sdc; system: string; Cd: number; cs: number; given: boolean };
   walls: WallDesign[];
   drift: { x: number; y: number; limit: number; ok: boolean };
   /** part of the lateral stiffness (and so of the force) taken by the column–beam frames */
@@ -200,7 +203,8 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   let sbc: LateralResult["sbc"];
   if (aci) {
     // SBC 301 / ASCE 7 equivalent lateral force
-    const acc = SBC.designAccelerations(opts.ss ?? 0, opts.s1 ?? 0, opts.siteClass ?? "D");
+    const given = opts.sds !== undefined && opts.sd1 !== undefined;
+    const acc = given ? { sds: opts.sds!, sd1: opts.sd1! } : SBC.designAccelerations(opts.ss ?? 0, opts.s1 ?? 0, opts.siteClass ?? "D");
     const sdc = SBC.designCategory(acc.sds, acc.sd1);
     const sys = SBC.systemFactors(sdc, hasCore);
     T = SBC.periodOf(H, hasCore);
@@ -213,7 +217,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     driftAmp = sys.Cd / gI;
     driftLim = SBC.driftLimit(inputs.buildingType);
     kDist = SBC.distributionK(T);
-    sbc = { sds: Math.round(acc.sds * 1000) / 1000, sd1: Math.round(acc.sd1 * 1000) / 1000, sdc, system: sys.name, Cd: sys.Cd, cs: Math.round(cs * 10000) / 10000 };
+    sbc = { sds: Math.round(acc.sds * 1000) / 1000, sd1: Math.round(acc.sd1 * 1000) / 1000, sdc, system: sys.name, Cd: sys.Cd, cs: Math.round(cs * 10000) / 10000, given };
     if (sdc === "D") warnings.push("sbc-special-detailing");
     // the equivalent lateral force procedure: regular buildings, T < 3.5 Ts
     if (acc.sds > 0 && T > 3.5 * (acc.sd1 / acc.sds)) reasons.push("period");

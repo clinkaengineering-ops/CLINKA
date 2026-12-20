@@ -4,8 +4,8 @@
 import { ECP201_RULES } from "./ecp201";
 import { ECP203_RULES } from "./ecp203";
 import { ASSUMPTIONS } from "./assumptions";
-import { ACI318_RULES } from "./aci318";
-import { SBC301_RULES } from "./sbc301";
+import { ACI318_RULES, SBC304_RULES } from "./aci318";
+import { ASCE7_RULES, SBC301_RULES } from "./sbc301";
 import type { CodeId, RuleInfo, RuleStatus } from "./types";
 
 export * from "./types";
@@ -64,13 +64,13 @@ export const PROFILES: CodeProfile[] = [
     id: "US",
     name: { en: "American codes", ar: "الأكواد الأمريكية" },
     codes: [
-      { role: "loads", code: "ASCE 7", edition: "to choose" },
-      { role: "seismic", code: "ASCE 7", edition: "to choose" },
-      { role: "wind", code: "ASCE 7", edition: "to choose" },
-      { role: "concrete", code: "ACI 318", edition: "to choose" },
+      { role: "loads", code: "ASCE 7", edition: "7-16 / 7-22: type SDS, SD1 (7-10 tables from SS, S1) (unconfirmed)" },
+      { role: "seismic", code: "ASCE 7", edition: "7-16 / 7-22: type SDS, SD1 (7-10 tables from SS, S1) (unconfirmed)" },
+      { role: "wind", code: "ASCE 7", edition: "ultimate wind speed maps (unconfirmed)" },
+      { role: "concrete", code: "ACI 318", edition: "318-19 (unconfirmed)" },
     ],
     concreteStrength: "cylinder",
-    available: false,
+    available: true,
     countries: {
       en: "USA; widely accepted in the Gulf (UAE, Kuwait, Qatar, Bahrain, Oman) and in Jordan",
       ar: "أمريكا، ومقبول على نطاق واسع في الخليج (الإمارات، الكويت، قطر، البحرين، عُمان) وفي الأردن",
@@ -100,8 +100,10 @@ export type ProfileId = CodeProfile["id"];
 export const ALL_RULES: RuleInfo[] = [
   ...Object.values(ECP203_RULES),
   ...Object.values(ECP201_RULES),
-  ...Object.values(ACI318_RULES),
+  ...Object.values(SBC304_RULES),
   ...Object.values(SBC301_RULES),
+  ...Object.values(ACI318_RULES),
+  ...Object.values(ASCE7_RULES),
 ];
 export const ALL_ASSUMPTIONS = Object.values(ASSUMPTIONS);
 

@@ -6,15 +6,10 @@
 // the platform never guesses them for a city.
 import type { RuleInfo } from "./types";
 
-const rule = (id: string, en: string, ar: string, equation: string): RuleInfo => ({
-  id: `SBC301.${id}`,
-  title: { en, ar },
-  equation,
-  ref: { code: "SBC 301", edition: "2018 (unconfirmed)", clause: null },
-  status: "draft",
-});
+type Row = [id: string, en: string, ar: string, equation: string];
+const rule = (id: string, en: string, ar: string, equation: string): Row => [id, en, ar, equation];
 
-export const SBC301_RULES = {
+const RULE_ROWS = {
   site: rule("seismic.site", "Site coefficients Fa, Fv", "معاملات الموقع Fa وFv", "SMS = Fa SS, SM1 = Fv S1, SDS = ⅔ SMS, SD1 = ⅔ SM1 (tables by site class A–E)"),
   sdc: rule("seismic.sdc", "Seismic design category", "فئة التصميم الزلزالي", "A: SDS < 0.167, SD1 < 0.067; B: < 0.33 / 0.133; C: < 0.50 / 0.20; D otherwise"),
   system: rule("seismic.system", "Lateral system: R, Cd by category", "النظام المقاوم: R وCd حسب الفئة", "RC moment frame ordinary (A/B) R 3 Cd 2.5, intermediate (C) R 5 Cd 4.5, special (D) R 8 Cd 5.5; building frame with RC walls ordinary R 5 Cd 4.5, special (D) R 6 Cd 5"),
@@ -24,7 +19,20 @@ export const SBC301_RULES = {
   drift: rule("seismic.drift", "Storey drift", "الإزاحة النسبية للدور", "δ = Cd δe / Ie ≤ 0.020 hsx (0.015 for essential facilities)"),
   importance: rule("seismic.importance", "Importance factor", "معامل الأهمية", "Ie = 1.0 (residential, office, factory), 1.5 (hospital)"),
   wind: rule("wind.pressure", "Wind pressure (simplified directional procedure)", "ضغط الرياح (طريقة مبسطة)", "qz = 0.613 Kz Kzt Kd V² (Pa), Kd 0.85, exposure C, p = qz G (Cp,w + Cp,l) = qz × 0.85 × 1.3"),
+  given: rule("seismic.given", "Design accelerations typed by the engineer", "عجلات التصميم مكتوبة من المهندس", "SDS, SD1 from the hazard tool / site study of the edition in force (they replace the site-coefficient tables)"),
 } as const;
+
+/** the same rules under SBC 301 (Saudi) and ASCE 7 (American) */
+function rulesOf(code: "SBC 301" | "ASCE 7") {
+  const prefix = code === "SBC 301" ? "SBC301" : "ASCE7";
+  const edition = code === "SBC 301" ? "2018 (unconfirmed)" : "7-10 tables (unconfirmed)";
+  const out = {} as Record<keyof typeof RULE_ROWS, RuleInfo>;
+  for (const [k, [id, en, ar, equation]] of Object.entries(RULE_ROWS) as [keyof typeof RULE_ROWS, Row][])
+    out[k] = { id: `${prefix}.${id}`, title: { en, ar }, equation, ref: { code, edition, clause: null }, status: "draft" };
+  return out;
+}
+export const SBC301_RULES = rulesOf("SBC 301");
+export const ASCE7_RULES = rulesOf("ASCE 7");
 
 export type SiteClass = "A" | "B" | "C" | "D" | "E";
 

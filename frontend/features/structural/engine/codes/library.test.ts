@@ -8,7 +8,7 @@ const ENGINE = path.resolve(__dirname, "..");
 describe("code library", () => {
   it("every rule names its code and edition and has a status", () => {
     for (const r of ALL_RULES) {
-      expect(r.id).toMatch(/^(ECP203|ECP201|SBC304|SBC301|ACI318)\./);
+      expect(r.id).toMatch(/^(ECP203|ECP201|SBC304|SBC301|ACI318|ASCE7)\./);
       expect(r.ref.edition.length).toBeGreaterThan(0);
       expect(["draft", "verified-text", "verified-example", "engineer-reviewed"]).toContain(r.status);
       // a rule can only claim to be checked against the text when its clause is recorded
@@ -18,7 +18,7 @@ describe("code library", () => {
   });
 
   it("only the Egyptian profile is available today, and it uses cube strength", () => {
-    expect(PROFILES.filter((p) => p.available).map((p) => p.id)).toEqual(["EG", "SA"]);
+    expect(PROFILES.filter((p) => p.available).map((p) => p.id)).toEqual(["EG", "SA", "US"]);
     expect(PROFILES.find((p) => p.id === "EG")!.concreteStrength).toBe("cube");
     expect(verificationSummary("EG").draft).toBeGreaterThan(0);
   });
