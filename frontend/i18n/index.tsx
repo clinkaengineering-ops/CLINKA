@@ -111,3 +111,15 @@ export function I18nProvider({ children, serverLocale }: { children: ReactNode; 
 }
 
 export const useI18n = () => useContext(I18nCtx);
+
+/**
+ * A text in a given language, whatever the site's language is — e.g. the
+ * structural sheets and report, whose language the engineer chooses.
+ */
+export function translate(lang: Lang, k: string, params?: Record<string, string | number>): string {
+  let str = dicts[lang]?.[k] ?? dicts.en[k] ?? k;
+  for (const [key, value] of Object.entries(params ?? {})) {
+    str = str.replace(new RegExp(`{${key}}`, "g"), String(value));
+  }
+  return str;
+}

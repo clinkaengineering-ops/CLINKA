@@ -132,8 +132,8 @@ describe("what the architect's drawing tells us", () => {
   });
 
   it("writes the new labels in Arabic", () => {
-    expect(arLabel("1Φ16 straight + 1Φ16 bent /rib")).toBe("1Φ16 عدل + 1Φ16 مكسح /عصب");
-    expect(arLabel("B7 (80×25) hidden")).toBe("ك7 (80×25) مخفية");
+    expect(arLabel("1Φ16 straight + 1Φ16 bent /rib")).toBe("1Φ16 مستقيم + 1Φ16 مثني /عصب");
+    expect(arLabel("B7 (80×25) hidden")).toBe("ج7 (80×25) مخفي");
   });
 });
 
@@ -168,6 +168,6 @@ describe("hourdi ribs short in shear: a wider solid zone, drawn and checked", ()
     expect(ribs?.status).toBe("pass");
     const set = buildDrawingSet(layout, r, detectWalls(d), inputs, { project: "t", date: "-" });
     const texts = set.sheets.flatMap((sh) => sh.items).filter((it) => it.k === "text").map((it) => ("ar" in it ? String(it.ar) : ""));
-    expect(texts.some((tx) => tx.includes("سم من الكمرات"))).toBe(true);
+    expect(texts.some((tx) => tx.includes("سم من الجسور"))).toBe(true);
   });
 });

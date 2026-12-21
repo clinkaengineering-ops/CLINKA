@@ -91,7 +91,7 @@ export const PROFILES: CodeProfile[] = [
     available: true,
     countries: {
       en: "UK and Europe; used in Qatar (QCS), the UAE, Oman and Bahrain, mostly on government and consultant-led projects",
-      ar: "بريطانيا وأوروبا، ومستخدم في قطر (QCS) والإمارات وعُمان والبحرين، خصوصاً في المشاريع الحكومية ومشاريع الاستشاريين",
+      ar: "بريطانيا وأوروبا، ومستخدم في قطر (QCS) والإمارات وعُمان والبحرين، ولا سيما في المشاريع الحكومية ومشاريع الاستشاريين",
     },
   },
 ];

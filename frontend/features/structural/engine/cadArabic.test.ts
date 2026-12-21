@@ -44,9 +44,9 @@ describe("Arabic text for AutoCAD", () => {
     expect(cadEscape("مΦ1")).toBe("\\U+0645\\U+03A61");
   });
 
-  it("names axes and members the Egyptian way", () => {
+  it("names axes and members in formal Arabic (ج = جسر)", () => {
     expect(["A", "B", "E", "Q"].map(arAxis)).toEqual(["أ", "ب", "هـ", "ف"]);
-    expect(arLabel("B2 (25×70)")).toBe("ك2 (25×70)");
+    expect(arLabel("B2 (25×70)")).toBe("ج2 (25×70)");
     expect(arLabel("C3")).toBe("ع3");
     expect(arLabel("5Φ10/m'")).toBe("5Φ10/م");
     expect(arLabel("8Φ16 (2 layers)")).toBe("8Φ16 (صفين)");

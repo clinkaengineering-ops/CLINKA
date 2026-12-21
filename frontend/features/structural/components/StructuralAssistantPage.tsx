@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card } from "@/components/UI";
 import { IconUpload, IconLayers, IconFile } from "@/components/Icons";
-import { useI18n } from "@/i18n";
+import { translate, useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import { parseDxf, DxfError, decodeDxfBytes, isXrefOnly } from "../engine/dxfParser";
 import { resolveApiBaseUrl } from "@/lib/apiBaseUrl";
@@ -601,7 +601,7 @@ export function StructuralAssistantPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [stage]);
 
-  const warnings = useMemo(() => {
+  const warnKinds = useMemo(() => {
     if (!layout || !design) return [];
     // one line per kind of note, listing every place it applies to
     const byKind = new Map<string, string[]>();
@@ -611,8 +611,31 @@ export function StructuralAssistantPage() {
       if (id) ids.push(id);
       byKind.set(k, ids);
     }
-    return [...byKind].map(([k, ids]) => t(`st.warn.${k}`, { id: ids.join("، ") }));
-  }, [layout, design, drawingSet, t]);
+    return [...byKind];
+  }, [layout, design, drawingSet]);
+  const warnings = useMemo(() => warnKinds.map(([k, ids]) => t(`st.warn.${k}`, { id: ids.join("، ") })), [warnKinds, t]);
+
+  // The language of the final files (sheets, report, schedules): the engineer's
+  // choice, independent of the site's language; remembered on this device.
+  const [outLangPick, setOutLangPick] = useState<"ar" | "en" | null>(null);
+  useEffect(() => {
+    try {
+      const s = localStorage.getItem("clinka.st.outLang");
+      if (s === "ar" || s === "en") setOutLangPick(s);
+    } catch {
+      /* storage blocked: follows the site's language */
+    }
+  }, []);
+  const outLang: "ar" | "en" = outLangPick ?? (lang === "ar" ? "ar" : "en");
+  const setOutLang = (l: "ar" | "en") => {
+    setOutLangPick(l);
+    try {
+      localStorage.setItem("clinka.st.outLang", l);
+    } catch {
+      /* ignore */
+    }
+  };
+  const tOut = (k: string, params?: Record<string, string | number>) => translate(outLang, k, params);
 
   // results no engineer would believe (a misread plan): the drawings wait for a human look
   const anomalies = useMemo(() => (layout && design ? findAnomalies(layout, design, inputs) : []), [layout, design, inputs]);
@@ -635,8 +658,11 @@ export function StructuralAssistantPage() {
         date: new Date().toISOString().slice(0, 10),
         source: loaded.name,
       },
-      { warnings, assumptions: assumptions.map((a) => t(`st.assume.${a.key}`, { v: a.value })) },
-      lang === "ar" ? "ar" : "en",
+      {
+        warnings: warnKinds.map(([k, ids]) => tOut(`st.warn.${k}`, { id: ids.join(outLang === "ar" ? "، " : ", ") })),
+        assumptions: assumptions.map((a) => tOut(`st.assume.${a.key}`, { v: a.value })),
+      },
+      outLang,
     );
   /** The key this building is counted under (file name, walls, plan area). */
   const projectKey = loaded ? projectKeyOf(loaded.name, loaded.walls) : "";
@@ -672,11 +698,11 @@ export function StructuralAssistantPage() {
     if (!design || !loaded || !layout || !drawingSet || packing !== null) return;
     setPacking(0);
     try {
-      const csv = [{ name: `${baseName}-schedules.csv`, text: schedulesCsv(design, (k) => t(k)) }];
-      if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: barScheduleCsv(bbs, (k) => t(k), inputs.floors) });
+      const csv = [{ name: `${baseName}-schedules.csv`, text: schedulesCsv(design, (k) => tOut(k)) }];
+      if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: barScheduleCsv(bbs, (k) => tOut(k), inputs.floors) });
       const blob = await buildPackage({
         set: drawingSet,
-        lang: lang === "ar" ? "ar" : "en",
+        lang: outLang,
         baseName,
         title: project.trim() || loaded.sheetTitle || baseName,
         reportHtml: reportHtml(),
@@ -1181,7 +1207,7 @@ export function StructuralAssistantPage() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => guard(() => download(`${baseName}-schedules.csv`, schedulesCsv(design, (k) => t(k)), "text/csv;charset=utf-8"))}
+                  onClick={() => guard(() => download(`${baseName}-schedules.csv`, schedulesCsv(design, (k) => tOut(k)), "text/csv;charset=utf-8"))}
                 >
                   {t("st.dl.csv")}
                 </Button>
@@ -1367,7 +1393,7 @@ export function StructuralAssistantPage() {
             </label>
           </Card>
         )}
-        {drawingSet && !blocked && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} />}
+        {drawingSet && !blocked && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} outLang={outLang} onOutLang={setOutLang} />}
         {drawingSet && blocked && <p className="text-sm text-red-700 dark:text-red-300">{t("st.anom.blocked")}</p>}
 
           {assumptions.length > 0 && (
@@ -1605,7 +1631,7 @@ export function StructuralAssistantPage() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => guard(() => download(`${baseName}-bar-schedule.csv`, barScheduleCsv(bbs, (k) => t(k), inputs.floors), "text/csv;charset=utf-8"))}
+                  onClick={() => guard(() => download(`${baseName}-bar-schedule.csv`, barScheduleCsv(bbs, (k) => tOut(k), inputs.floors), "text/csv;charset=utf-8"))}
                 >
                   {t("st.bbs.download")}
                 </Button>

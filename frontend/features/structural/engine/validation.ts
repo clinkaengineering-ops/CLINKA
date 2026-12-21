@@ -113,7 +113,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   add(
     "beams-capacity",
     "Beams: bars and section carry the moments and shear",
-    "الكمرات: الحديد والقطاع شايلين العزوم والقص",
+    "الجسور: التسليح والقطاع يقاومان العزوم والقص",
     beamFail ? "fail" : beamReview ? "review" : "pass",
     `${design.beams.length} beams, failing ${beamFail}, at the limit ${beamReview}, highest demand/capacity ${worst.toFixed(2)}`,
   );
@@ -135,7 +135,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     add(
       "beams-statics",
       "Beams: span + support moments carry the free moment wL²/8 (statics of the analysis)",
-      "الكمرات: عزم البحر + عزم الركيزة شايلين العزم الحر wL²/8 (اتزان التحليل)",
+      "الجسور: عزم البحر + عزم الركيزة يوازنان العزم الحر wL²/8 (اتزان التحليل)",
       staticsLow ? "fail" : "pass",
       `${design.beams.filter((b) => b.analysis === "frame").length} analysed beams, below wL²/8: ${staticsLow}, lowest (M+ + M−)/(wL²/8) = ${staticsWorst.toFixed(2)}`,
     );
@@ -153,7 +153,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   add(
     "beams-deflection",
     "Beams: stiff enough (span/depth, deflection ≤ L/250)",
-    "الكمرات: جساءة كفاية (البحر/العمق، والترخيم ≤ البحر/250)",
+    "الجسور: جساءة كافية (البحر/العمق، والترخيم ≤ البحر/250)",
     deflFail ? "review" : "pass",
     `${design.beams.length} beams, beyond span/depth ${slenderBeams} (checked by calculation), deflection over L/250 ${deflFail}`,
   );
@@ -185,7 +185,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   add(
     "slabs",
     "Slabs: designed, span/thickness ≤ 45",
-    "البلاطات: متصممة، والبحر/السمك ≤ 45",
+    "البلاطات: مصمَّمة، والبحر/السُمك ≤ 45",
     slabFail ? "fail" : slabReview ? "review" : "pass",
     `${design.slabs.length} panels, failing ${slabFail}, slender ${slabReview}, thickness ${t} mm`,
   );
@@ -223,7 +223,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     add(
       "ribs",
       "Hourdi ribs: bottom bars for the span, top bars over the beams",
-      "أعصاب الهوردي: الحديد السفلي للبحر، والعلوي فوق الكمرات",
+      "أعصاب البلاطة المفرّغة: التسليح السفلي للبحر، والعلوي فوق الجسور",
       ribFail ? "fail" : "pass",
       `${ribs} panels, failing ${ribFail}`,
     );
@@ -267,7 +267,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     add(
       "model-3d",
       "3-D analysis of the whole building (as ETABS / SAP2000): equilibrium, design ≥ 95 % of its forces",
-      "تحليل ثلاثي الأبعاد للمبنى كله (زي ETABS / SAP2000): الاتزان، والتصميم ≥ 95% من قواه",
+      "تحليل ثلاثي الأبعاد للمبنى كاملاً (كما في ETABS / SAP2000): الاتزان، والتصميم ≥ 95% من قواه",
       Math.abs(m3.equilibrium - 1) > 0.001 || m3.failed.length ? "fail" : under ? "review" : "pass",
       `${m3.dof} DOF, reactions / loads = ${m3.equilibrium.toFixed(4)}; before the check: lowest design/3-D ${pct(minBefore)}; ` +
         `raised by the check: ${[...m3.upgraded.columns, ...m3.upgraded.beams].join(", ") || "none"}; after: ${a.columns.count} columns, ${a.beamsPos.count} beams, all ≥ 95%${under ? ` except ${under}` : ""}`,

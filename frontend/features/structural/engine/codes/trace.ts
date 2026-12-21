@@ -118,7 +118,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     const qu = (b.vu * 1000) / (b.b * d);
     out.push({
       rule: pick(ECP203_RULES.shearQmax, "shear"),
-      subject: { en: `beam ${b.type} (${b.id})`, ar: `الكمرة ${b.type} (${b.id})` },
+      subject: { en: `beam ${b.type} (${b.id})`, ar: `الجسر ${b.type} (${b.id})` },
       inputs: { b: b.b, h: b.h, Vu: Math.round(b.vu), fcu: inputs.fcu },
       output: { qu: r2(qu), qmax: r2(qmax), stirrups: b.stirrups, bottom: b.bottom.label, top: b.top.label },
       check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: qu <= qmax + 1e-9 && b.ok },
@@ -131,7 +131,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     const dfl = b.deflection!;
     out.push({
       rule: ECP203_RULES.deflection.id,
-      subject: { en: `beam ${b.type} (${b.id})${b.hidden ? ", hidden" : ""}`, ar: `الكمرة ${b.type} (${b.id})${b.hidden ? "، مخفية" : ""}` },
+      subject: { en: `beam ${b.type} (${b.id})${b.hidden ? ", hidden" : ""}`, ar: `الجسر ${b.type} (${b.id})${b.hidden ? "، مخفي" : ""}` },
       inputs: { b: b.b, h: b.h, L: b.length, bottom: b.bottom.label },
       output: { "δ (mm)": dfl.total, "L/250 (mm)": dfl.allowed },
       check: { demand: dfl.total, capacity: dfl.allowed, unit: "mm", ok: dfl.ok },
@@ -142,7 +142,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   for (const s of design.stairs ?? []) {
     out.push({
       rule: ECP203_RULES.stair.id,
-      subject: { en: `stair ${s.id}`, ar: `السلم ${s.id}` },
+      subject: { en: `stair ${s.id}`, ar: `الدرج ${s.id}` },
       inputs: { span: s.span, t: s.t, risers: s.risers, riser: s.riser, going: s.going, wu: s.wu },
       output: { Mu: s.mu, main: s.main.label, distribution: s.distribution.label, top: s.top.label },
       check: { demand: s.riser, capacity: STAIR.riserMax, unit: "mm riser", ok: s.ok && !s.notes.includes("stair-riser") },
@@ -153,7 +153,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   for (const c of design.cantilevers ?? []) {
     out.push({
       rule: ECP203_RULES.cantilever.id,
-      subject: { en: `balcony ${c.id} on beam ${c.beamId}`, ar: `البلكونة ${c.id} على الكمرة ${c.beamId}` },
+      subject: { en: `balcony ${c.id} on beam ${c.beamId}`, ar: `الشرفة ${c.id} على الجسر ${c.beamId}` },
       inputs: { L: c.projection, t: c.t, wu: c.wu, parapet: c.parapet },
       output: { Mu: c.mu, top: c.top.label, bottom: c.bottom.label, "beam load (kN/m)": c.beamLoad },
       check: { demand: c.projection / c.t, capacity: CANTILEVER.spanDepth, unit: "L/t", ok: c.ok && c.projection / c.t <= CANTILEVER.spanDepth + 1e-9 },
@@ -165,7 +165,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     const w = design.basement.wall;
     out.push({
       rule: ECP203_RULES.retainingWall.id,
-      subject: { en: "basement retaining wall", ar: "حيطة سند البدروم" },
+      subject: { en: "basement retaining wall", ar: "الجدار الساند للقبو" },
       inputs: { H: w.H, t: w.t, "p base": w.pBase, surcharge: w.qSur },
       output: { "M base": w.mBase, "M span": w.mSpan, "V base": w.vBase, outside: w.outside.label, inside: w.inside.label },
       check: { demand: w.t, capacity: 600, unit: "mm", ok: w.ok },
@@ -174,7 +174,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     if (u)
       out.push({
         rule: ECP203_RULES.uplift.id,
-        subject: { en: "water uplift under the basement", ar: "ضغط المية تحت البدروم" },
+        subject: { en: "water uplift under the basement", ar: "ضغط المياه تحت القبو" },
         inputs: { "head m": u.head, "area m²": u.area, "floor t": u.floorT, "span m": u.span },
         output: { "uplift kN": u.uplift, "weight kN": u.weight, "safety factor": u.fs, "w net": u.wNet, top: u.top.label, bottom: u.bottom.label },
         check: { demand: Math.round(1.1 * u.uplift), capacity: u.weight, unit: "kN", ok: u.ok },
@@ -187,7 +187,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     const cols = Object.keys(rr.perColumn);
     out.push({
       rule: ECP203_RULES.roofRoom.id,
-      subject: { en: "stair room and tanks on the roof", ar: "غرفة السلم والخزانات على السطح" },
+      subject: { en: "stair room and tanks on the roof", ar: "غرفة الدرج والخزانات على السطح" },
       inputs: { "core m": `${((rr.max.x - rr.min.x) / 1000).toFixed(1)}×${((rr.max.y - rr.min.y) / 1000).toFixed(1)}`, from: rr.source },
       output: { "room kN": rr.room, "tanks kN": rr.tanks, columns: cols.join(" "), "each kN": cols.length ? rr.perColumn[cols[0]] : 0 },
     });

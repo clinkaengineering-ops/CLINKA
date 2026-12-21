@@ -16,7 +16,7 @@ const rule = (id: string, en: string, ar: string, equation: string, note?: RuleI
 
 export const ECP203_RULES = {
   gammaC: rule("material.gammaC", "Material factor for concrete", "معامل أمان الخرسانة", "γc = 1.5"),
-  gammaS: rule("material.gammaS", "Material factor for steel", "معامل أمان الحديد", "γs = 1.15"),
+  gammaS: rule("material.gammaS", "Material factor for steel", "معامل أمان حديد التسليح", "γs = 1.15"),
   unitWeight: rule("loads.concreteUnitWeight", "Unit weight of reinforced concrete", "وزن وحدة الحجوم للخرسانة المسلحة", "25 kN/m³"),
   gravityCombo: rule("loads.gravity", "Ultimate gravity load combination", "تجميعة الأحمال القصوى الرأسية", "U = 1.4 D + 1.6 L"),
   seismicCombo: rule(
@@ -26,7 +26,7 @@ export const ECP203_RULES = {
     "U = 1.12 D + α L + S ;  U = 0.9 D + S",
     {
       en: "Columns use 0.75·Pu and 0.55·Pu of the gravity Pu as an approximation of these two combinations.",
-      ar: "الأعمدة بتستخدم 0.75 و0.55 من الحمل الرأسي الأقصى كتقريب للتجميعتين.",
+      ar: "تستخدم الأعمدة 0.75 و0.55 من الحمل الرأسي الأقصى تقريباً للتجميعتين.",
     },
   ),
   windCombo: rule("loads.wind", "Load combination with wind", "تجميعة الأحمال مع الرياح", "U = 0.8 (1.4 D + 1.6 L + 1.6 W) → wind × 1.28"),
@@ -35,11 +35,11 @@ export const ECP203_RULES = {
   shearQcu: rule(
     "shear.qcu",
     "Concrete shear strength: without shear steel / its share with stirrups",
-    "مقاومة الخرسانة للقص: من غير حديد قص / نصيبها مع الكانات",
+    "مقاومة الخرسانة للقص: دون تسليح قص / نصيبها مع الأساور",
     "qcu = 0.16 √(fcu/γc) (no shear steel) ; 0.12 √(fcu/γc) (concrete share, stirrups take qu − 0.12 √(fcu/γc))",
     {
       en: "Cross-checked (secondary source citing ECP 203-2020 Eq. 4-29 / 4-30): 0.16 uncracked, 0.12 cracked. The platform used 0.24 for ribs and walls before — 0.24 is not a concrete shear strength in that edition; corrected.",
-      ar: "متطابق مع مصدر ثانوي بيستشهد بـ ECP 203-2020 معادلة 4-29 و4-30: 0.16 من غير تشرخ و0.12 مع الكانات. المنصة كانت بتستخدم 0.24 في الأعصاب والحوائط، واتصلحت.",
+      ar: "مطابق لمصدر ثانوي يستشهد بـ ECP 203-2020 معادلة 4-29 و4-30: 0.16 دون تشقق و0.12 مع الأساور. كانت المنصة تستخدم 0.24 في الأعصاب والحوائط، وصُحّح ذلك.",
     },
   ),
   shearQmax: rule(
@@ -49,10 +49,10 @@ export const ECP203_RULES = {
     "qu,max = 0.7 √(fcu/γc) ≤ 4 N/mm²",
     {
       en: "A secondary source citing ECP 203-2020 Eq. 4-27 gives the cap as 4.4 N/mm²; the platform keeps 4.0 (on the safe side) until checked on the printed code.",
-      ar: "مصدر ثانوي بيستشهد بـ ECP 203-2020 معادلة 4-27 بيقول الحد 4.4؛ المنصة سايبة 4.0 (في الجانب الآمن) لحد المراجعة على الكود المطبوع.",
+      ar: "مصدر ثانوي يستشهد بـ ECP 203-2020 معادلة 4-27 يذكر أن الحد 4.4؛ والمنصة تُبقي 4.0 (في الجانب الآمن) إلى أن يُراجَع على الكود المطبوع.",
     },
   ),
-  ribShear: rule("shear.ribs", "Concrete shear strength of ribs (ribbed slabs, no stirrups)", "مقاومة الخرسانة للقص في الأعصاب (من غير كانات)", "qcu,rib = 1.1 × 0.16 √(fcu/γc)"),
+  ribShear: rule("shear.ribs", "Concrete shear strength of ribs (ribbed slabs, no stirrups)", "مقاومة الخرسانة للقص في الأعصاب (دون أساور)", "qcu,rib = 1.1 × 0.16 √(fcu/γc)"),
   punching: rule(
     "punching.qcup",
     "Punching shear strength",
@@ -67,7 +67,7 @@ export const ECP203_RULES = {
     "εcu = 0.003, Es = 200 GPa, bars equal on both faces at 50 mm",
   ),
   columnMinSteel: rule("columns.minSteel", "Minimum column steel used by the platform", "أقل تسليح للأعمدة في المنصة", "As ≥ 0.8 % Ac"),
-  footingMinSteel: rule("footings.minSteel", "Minimum bottom steel of footings and rafts (as for slabs)", "أقل حديد سفلي للقواعد واللبشة (زي البلاطات)", "As ≥ 0.6 / fy · b · d each way, and ≥ 0.075 % b·h"),
+  footingMinSteel: rule("footings.minSteel", "Minimum bottom steel of footings and rafts (as for slabs)", "أقل تسليح سفلي للقواعد والحصيرة (كما في البلاطات)", "As ≥ 0.6 / fy · b · d each way, and ≥ 0.075 % b·h"),
   columnGravityMoment: rule(
     "columns.gravityMoment",
     "Gravity moment on edge and corner columns (biaxial at corners)",
@@ -75,58 +75,58 @@ export const ECP203_RULES = {
     "exterior M = w·L²/16 (beams), 0.30·w·L²/8 (flat slab) ; interior M = 0.07((fD + ½fL)·w1·L1² − fD·w2·L2²) ; ½ to the storey (all at the top) ; Mx/Mux + My/Muy ≤ 1",
     {
       en: "Approximate frame coefficients (not from the printed ECP 203); the linear biaxial interaction is on the safe side. To be replaced by the code's frame method after checking the printed code.",
-      ar: "معاملات تقريبية للإطار (مش من نص الكود المطبوع)، وطريقة الجمع الخطي للعزمين في الجانب الآمن. تتبدّل بطريقة الكود بعد المراجعة على النسخة المطبوعة.",
+      ar: "معاملات تقريبية للإطار (ليست من نص الكود المطبوع)، وطريقة الجمع الخطي للعزمين في الجانب الآمن. تُستبدل بطريقة الكود بعد المراجعة على النسخة المطبوعة.",
     },
   ),
   frameAnalysis: rule(
     "analysis.subFrame",
     "Gravity analysis: each floor's beam lines as plane frames with the columns above and below (stiffness method)",
-    "التحليل للأحمال الرأسية: كل خط كمرات إطار مستوي مع الأعمدة اللي فوقه وتحته (طريقة الجساءة)",
+    "تحليل الأحمال الرأسية: كل خط جسور إطار مستوٍ مع الأعمدة التي فوقه وتحته (طريقة الجساءة)",
     "far column ends fixed, no sway ; E = 4400 √fcu, gross sections ; live load on all / alternate / adjacent spans, 1.0 D on unloaded spans ; top storey: columns below only",
     {
       en: "Sub-frame method; the columns' moments come from the same analysis. Beam T-flanges and cracking are not modelled (gross rectangular sections).",
-      ar: "طريقة الإطار الجزئي؛ عزوم الأعمدة من نفس التحليل. شفة الكمرة (T) والتشرخ مش متمثلين (قطاعات مستطيلة كاملة).",
+      ar: "طريقة الإطار الجزئي؛ عزوم الأعمدة من التحليل نفسه. شفة الجسر (T) والتشقق غير ممثَّلين (قطاعات مستطيلة كاملة).",
     },
   ),
   analysis3d: rule(
     "analysis.space",
     "Check of the whole building in 3-D (space frame, as ETABS / SAP2000 frame objects)",
-    "مراجعة المبنى كله ثلاثي الأبعاد (إطار فراغي زي ETABS / SAP2000)",
+    "مراجعة المبنى كاملاً بنموذج ثلاثي الأبعاد (إطار فراغي كما في ETABS / SAP2000)",
     "6 DOF per node, every storey's columns and beams, fixed feet, rigid diaphragm per floor ; DEAD + SDL + LIVE (slab loads as 45° trapezoids / one way along the ribs) ; ultimate combinations of the code ; design forces ≥ 95 % of the 3-D forces, else the steel (or section) is raised",
     {
       en: "Linear elastic, gross sections; solver checked against closed-form solutions to 1e-9. The same model is exported to ETABS (.e2k) and SAP2000 (.s2k).",
-      ar: "تحليل خطي مرن بقطاعات كاملة؛ المحلّل متراجع على حلول مقفولة بدقة 1e-9. نفس النموذج بيتصدّر لـ ETABS (.e2k) وSAP2000 (.s2k).",
+      ar: "تحليل خطي مرن بقطاعات كاملة؛ رُوجع المحلّل على حلول تحليلية مغلقة بدقة 1e-9. النموذج نفسه يُصدَّر إلى ETABS (.e2k) وSAP2000 (.s2k).",
     },
   ),
   deflection: rule(
     "serviceability.deflection",
     "Beam deflection under service loads",
-    "ترخيم الكمرات تحت أحمال التشغيل",
+    "ترخيم الجسور تحت أحمال التشغيل",
     "Ie = Icr + (Ig − Icr)(Mcr/Ma)³, Mcr = 0.6√fcu·Ig/yt ; δ = 5wL⁴/384EIe − (M1+M2)L²/16EIe ; total = δ(D+L) + 2·δ(D+0.25L) ≤ L/250 ; live δ ≤ L/360",
     {
       en: "Published sources on ECP 203 give total long-term ≤ L/250 and live-load ≤ L/360 (both used). The code's creep coefficient α (on the dead-load deflection) was not found in public sources: the platform's ×2 on D + 0.25 L is to be checked on the printed code.",
-      ar: "المصادر المنشورة عن ECP 203 بتقول: الكلي على المدى الطويل ≤ البحر/250، والحي ≤ البحر/360 (الاتنين مستخدمين). معامل الزحف α في الكود ملقتهوش في مصادر عامة، والمنصة بتستخدم ×2 على الميت + ربع الحي لحد المراجعة على الكود المطبوع.",
+      ar: "المصادر المنشورة عن ECP 203 تذكر: الترخيم الكلي على المدى الطويل ≤ البحر/250، والحي ≤ البحر/360 (والحدّان مستخدمان). معامل الزحف α في الكود لم يُعثر عليه في مصادر عامة، والمنصة تستخدم ×2 على الميت + ربع الحي إلى أن يُراجَع على الكود المطبوع.",
     },
   ),
-  spanDepth: rule("serviceability.spanDepth", "Span / depth of beams without a deflection calculation", "نسبة البحر للعمق للكمرات من غير حساب ترخيم", "L/h ≤ 16 (simple), 18.5 (one end continuous), 21 (both)"),
+  spanDepth: rule("serviceability.spanDepth", "Span / depth of beams without a deflection calculation", "نسبة البحر إلى العمق للجسور دون حساب الترخيم", "L/h ≤ 16 (simple), 18.5 (one end continuous), 21 (both)"),
   stair: rule(
     "stairs.waistSlab",
     "Stair waist slab (flight + landing, simply supported)",
-    "بلاطة السلم المائلة (القلبة + البسطة، بسيطة الارتكاز)",
+    "بلاطة الدرج المائلة (الشاحط + البسطة، بسيطة الارتكاز)",
     "t ≥ span/25 ≥ 140 mm ; w = t·25/cosθ + riser/2·25 + finishes, live ≥ 3 kN/m² ; M = wL²/8 ; distribution ≥ 20 % ; top ≥ 50 %",
     {
       en: "Span/depth, the stair live load and the riser range (140–190 mm) to be checked on the printed codes (ECP 203 / ECP 201).",
-      ar: "نسبة البحر للسمك، والحمل الحي للسلالم، ومدى القائمة (14–19 سم) تتراجع على الكود المطبوع (ECP 203 / ECP 201).",
+      ar: "نسبة البحر إلى السُمك، والحمل الحي للأدراج، ومدى القائمة (14–19 سم) تُراجَع على الكود المطبوع (ECP 203 / ECP 201).",
     },
   ),
   cantilever: rule(
     "slabs.cantilever",
     "Cantilever slab (balcony) and its load on the edge beam",
-    "البلاطة الكابولي (البلكونة) وحملها على الكمرة الطرفية",
+    "البلاطة الكابولية (الشرفة) وحملها على الجسر الطرفي",
     "t ≥ L/10 ≥ max(120 mm, floor slab) ; w = t·25 + finishes, live ≥ 3 kN/m² ; parapet 0.12 m × 1.0 m brick at the tip ; M = wL²/2 + P·L ; top bars back ≥ 1.5 L (≥ 1 m) ; beam load = wL + P",
     {
       en: "Span/depth for cantilever slabs, the balcony live load and the parapet weight to be checked on the printed codes. The torsion this puts on the edge beam is taken by the floor slab behind (continuous top bars).",
-      ar: "نسبة البحر للسمك للكوابيل، والحمل الحي للبلكونات، ووزن الدروة تتراجع على الكود المطبوع. اللي في الكمرة الطرفية بتشيله بلاطة الدور اللي ورا (الحديد العلوي مستمر).",
+      ar: "نسبة البحر إلى السُمك للكوابيل، والحمل الحي للشرفات، ووزن الجدار الحاجز تُراجَع على الكود المطبوع. العزم عند الجسر الطرفي تقاومه بلاطة الدور الخلفية (التسليح العلوي مستمر).",
     },
   ),
   roof: rule(
@@ -136,50 +136,50 @@ export const ECP203_RULES = {
     "roof: finishes 3.0 kN/m² (insulation + screed + tiles), live 2.0 (accessible) / 1.0 kN/m², no partitions, 1.0 m × 120 mm brick parapet on the outline ; columns: (n − 1) typical floors + the roof ; lowest storey at its own height",
     {
       en: "Roof finishes and live loads to be checked on ECP 201; water tanks and stair / lift rooms on the roof are not included yet (add them as loads).",
-      ar: "تشطيبات وحمل حي السطح تتراجع على ECP 201؛ الخزانات وغرف السلم والأسانسير فوق السطح مش متحسوبة لسه (تتضاف كأحمال).",
+      ar: "تشطيبات السطح وحمله الحي تُراجَع على ECP 201؛ الخزانات وغرف الدرج والمصعد فوق السطح تُضاف كأحمال.",
     },
   ),
   retainingWall: rule(
     "walls.basement",
     "Basement retaining wall (earth and water pressure), fixed on the raft, held by the ground floor slab",
-    "حيطة سند البدروم (ضغط التربة والمية)، مثبتة في اللبشة ومسنودة بسقف الأرضي",
+    "الجدار الساند للقبو (ضغط التربة والمياه)، مثبت في الحصيرة ومسنود بسقف القبو",
     "p = 1.6 [K0 (γ z + q) + γw zw] , K0 = 0.5, γ = 18 (8 under water), q = 10 kN/m² ; fixed–pinned: M_base = pH²/15 (triangle) + qH²/8 (uniform), M_span = 0.0298 pH² + 9qH²/128 ; shear ≤ 0.16 √(fcu/γc) ; t ≥ 250 mm",
     {
       en: "K0, soil unit weight, surcharge and the earth-pressure factor to be taken from the soil report and checked on the printed codes; water assumed up to ground level when 'high water table' is chosen.",
-      ar: "K0 ووزن التربة والحمل الإضافي ومعامل ضغط التربة يتاخدوا من تقرير التربة ويتراجعوا على الكود المطبوع؛ لو اخترت 'مية جوفية عالية' بنفترض المية لحد سطح الأرض.",
+      ar: "K0 ووزن التربة والحمل الإضافي ومعامل ضغط التربة تؤخذ من تقرير التربة وتُراجَع على الكود المطبوع؛ وعند اختيار «مياه جوفية مرتفعة» يُفترض منسوب المياه عند سطح الأرض.",
     },
   ),
   tieBeam: rule(
     "foundations.tieBeam",
     "Tie beams between footings: ground-floor wall + own weight, and a tie force",
-    "الميدات بين القواعد: حيطة الدور الأرضي ووزنها، وقوة ربط",
+    "جسور الربط بين القواعد: جدار الدور الأرضي ووزنه، وقوة الربط",
     "wu = 1.4 (γ t H_ground + 25 b h) ; M = wu L² / 10 ; T = 0.1 × larger column Pu, half each face ; b ≥ 250, h ≥ 500 and L/12 ; stirrups Φ8@200",
     {
       en: "The 10 % tie force follows common practice for footings tied against seismic movement; to be confirmed on the printed ECP 201/203. Tie beams on soil are not taken as carrying the slab.",
-      ar: "قوة الربط 10% من الممارسة المعتادة لربط القواعد ضد حركة الزلازل؛ لازم تتراجع على الكود المطبوع. الميدات مش محسوب إنها شايلة أرضية الدور.",
+      ar: "قوة الربط 10% وفق الممارسة المعتادة لربط القواعد ضد حركة الزلازل؛ ويجب مراجعتها على الكود المطبوع. جسور الربط غير محسوبة لحمل أرضية الدور.",
     },
   ),
   roofRoom: rule(
     "roof.room",
     "Stair / lift room and water tanks on the roof, carried by the core columns",
-    "غرفة السلم والأسانسير وخزانات المية على السطح، شايلاها أعمدة بيت السلم",
+    "غرفة الدرج والمصعد وخزانات المياه على السطح، محمولة على أعمدة بيت الدرج",
     "room = 1.4 [walls 2(lx+ly) × 3 m × (γ 0.12 + 0.6) + slab A (0.12 × 25 + 3)] + 1.6 × 1.0 A ; tanks = 1.6 × 10 V + 1.4 × 1.5 V ; shared equally by the columns within 1.5 m of the core (at least the nearest 4)",
     {
       en: "Tanks assumed on the room's slab over the stair core; the share between the core columns is equal, not by tributary area. Lift machine loads (if a machine room) to be added from the supplier.",
-      ar: "بنفترض الخزانات على سقف غرفة السلم فوق بيت السلم؛ والحمل بيتقسم بالتساوي على أعمدة بيت السلم مش حسب مساحة التحميل. حمل ماكينة الأسانسير (لو فيه غرفة ماكينة) يتزود من المورد.",
+      ar: "يُفترض أن الخزانات على سقف غرفة الدرج فوق بيت الدرج؛ ويُوزَّع الحمل بالتساوي على أعمدة بيت الدرج لا بحسب مساحة التحميل. حمل ماكينة المصعد (إن وُجدت غرفة ماكينة) يُضاف من بيانات المورّد.",
     },
   ),
   uplift: rule(
     "basement.uplift",
     "Water uplift under the basement: the building must not float, and the floor slab carries the water pressure upward",
-    "ضغط المية لفوق تحت البدروم: المبنى ميطفوش، وأرضية البدروم تشيل ضغط المية لفوق",
+    "ضغط المياه إلى الأعلى تحت القبو: المبنى لا يطفو، وأرضية القبو تقاوم ضغط المياه إلى الأعلى",
     "U = γw (H + t) A ; W (permanent, unfactored) ≥ 1.1 U ; floor: w = 1.6 γw (H + t) − 0.9 × 25 t , M = w L² / 10 each way (top in the span, bottom at the columns) ; shear ≤ 0.16 √(fcu/γc)",
     {
       en: "Water assumed up to ground level. Safety factor 1.1 against floating with permanent loads only (no live load, no partitions). The floor is taken as an upside-down flat slab between columns; the factors must be checked on the printed code.",
-      ar: "بنفترض المية لحد سطح الأرض. معامل أمان 1.1 ضد الطفو بالأحمال الدايمة بس (من غير الحي ولا الطوب). الأرضية بتتحسب كفلات سلاب مقلوبة بين الأعمدة؛ المعاملات لازم تتراجع على الكود المطبوع.",
+      ar: "يُفترض منسوب المياه عند سطح الأرض. معامل أمان 1.1 ضد الطفو بالأحمال الدائمة فقط (دون الحمل الحي والطوب). تُحسب الأرضية كبلاطة مسطحة مقلوبة بين الأعمدة؛ ويجب مراجعة المعاملات على الكود المطبوع.",
     },
   ),
-  columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (متغطية في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
+  columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (مشمولة في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
   columnSlenderness: rule(
     "columns.slenderness",
     "Slenderness of braced columns and additional moment",
@@ -187,7 +187,7 @@ export const ECP203_RULES = {
     "λ = 0.85 H / t ; λ > 15 → Madd = Pu · λ² · t / 2000",
     {
       en: "The building is taken as braced; an unbraced frame has a lower limit and needs the full code check.",
-      ar: "المبنى معتبر مقيد جانبياً؛ الإطار غير المقيد حدّه أقل ومحتاج مراجعة الكود الكاملة.",
+      ar: "يُعدّ المبنى مقيداً جانبياً؛ والإطار غير المقيد حدّه أقل ويحتاج إلى مراجعة الكود كاملة.",
     },
   ),
 } as const;

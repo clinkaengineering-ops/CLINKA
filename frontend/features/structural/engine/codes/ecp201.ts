@@ -32,7 +32,7 @@ export const ECP201_RULES = {
     "Sd(T) = ag γI S [2/3 + T/TB (2.5/R − 2/3)] … ag γI S 2.5/R … ×TC/T … ×TC·TD/T² ; Sd ≥ 0.2 ag γI",
     {
       en: "Type 2 applies within 40 km of the Mediterranean coast, Type 1 elsewhere; until the S, TB, TC, TD tables are checked the larger of the two is used.",
-      ar: "النوع 2 للساحل الشمالي (40 كم من البحر المتوسط) والنوع 1 لباقي مصر؛ لحد مراجعة الجداول بناخد الأكبر بين النوعين.",
+      ar: "النوع 2 للساحل الشمالي (40 كم من البحر المتوسط) والنوع 1 لباقي مصر؛ وإلى أن تُراجَع الجداول يؤخذ الأكبر من النوعين.",
     },
   ),
   importance: rule("seismic.importance", "Importance factor", "معامل الأهمية", "γI = 1.4 (hospitals) … 1.0 (ordinary buildings)"),
@@ -41,7 +41,7 @@ export const ECP201_RULES = {
     "Response modification factor",
     "معامل تعديل الاستجابة",
     "R = 5 (RC wall / dual system, limited ductility)",
-    { en: "Single conservative value for every system until the R table is checked.", ar: "قيمة واحدة محافظة لكل الأنظمة لحد مراجعة جدول R." },
+    { en: "Single conservative value for every system until the R table is checked.", ar: "قيمة واحدة متحفظة لجميع الأنظمة إلى أن يُراجَع جدول R." },
   ),
   period: rule("seismic.period", "Fundamental period", "الزمن الدوري الأساسي", "T1 = Ct H^(3/4), Ct = 0.075 (RC frames), 0.05 (other)"),
   lambda: rule("seismic.lambda", "Correction factor λ", "معامل التصحيح λ", "λ = 0.85 if T1 ≤ 2 TC and more than 2 storeys, else 1.0"),

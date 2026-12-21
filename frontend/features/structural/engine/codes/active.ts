@@ -25,7 +25,7 @@ export let profileId: ProfileId = "EG";
 /** names of the codes in force, for notes, titles and reports */
 export const codeNames = (p: ProfileId = profileId) =>
   p === "SA"
-    ? { concrete: "SBC 304", loads: "SBC 301", basis: { en: "built on ACI 318 / ASCE 7", ar: "مبنيين على ACI 318 / ASCE 7" } }
+    ? { concrete: "SBC 304", loads: "SBC 301", basis: { en: "built on ACI 318 / ASCE 7", ar: "مبنيان على ACI 318 / ASCE 7" } }
     : p === "US"
       ? { concrete: "ACI 318", loads: "ASCE 7", basis: { en: "American codes", ar: "الأكواد الأمريكية" } }
       : p === "UK"

@@ -2552,5 +2552,6 @@
   "stplan.gate.confirmTip2": "Make sure you reviewed the columns, beams and design data.",
   "stplan.gate.confirmTip3": "After downloading you can edit and download the same project again for free.",
   "stplan.gate.confirmGo": "OK, download",
-  "stplan.gate.confirmBack": "Go back and review"
+  "stplan.gate.confirmBack": "Go back and review",
+  "st.sheets.lang": "Language of the sheets and report"
 }

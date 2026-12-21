@@ -18,11 +18,15 @@ interface Props {
   packing?: number | null;
   /** final downloads go through the plan gate (sign-in, project count) */
   guard?: (run: () => void) => void;
+  /** the language of the sheets, chosen by the engineer (defaults to the site's language) */
+  outLang?: "ar" | "en";
+  onOutLang?: (l: "ar" | "en") => void;
 }
 
 /** The final drawing sheets: preview, print to PDF, download for AutoCAD. */
-export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = null, guard = (run) => run() }: Props) {
-  const { t, lang } = useI18n();
+export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = null, guard = (run) => run(), outLang, onOutLang }: Props) {
+  const { t, lang: siteLang } = useI18n();
+  const lang = outLang ?? siteLang;
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [blocked, setBlocked] = useState(false);
@@ -48,6 +52,27 @@ export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = 
           <h3 className="text-lg font-bold">{t("st.sheets.title")}</h3>
           <p className="text-sm text-slate-500">{t("st.sheets.subtitle", { n: set.sheets.length })}</p>
         </div>
+        {onOutLang && (
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] font-semibold text-slate-500">{t("st.sheets.lang")}</span>
+            <div className="inline-flex rounded-lg border border-slate-300 p-0.5 text-sm dark:border-slate-700" role="group" aria-label={t("st.sheets.lang")}>
+              {(["ar", "en"] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  aria-pressed={lang === l}
+                  onClick={() => onOutLang(l)}
+                  className={cn(
+                    "rounded-md px-3 py-1 font-semibold transition",
+                    lang === l ? "bg-brand-teal text-white dark:bg-electric-400 dark:text-slate-950" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800",
+                  )}
+                >
+                  {l === "ar" ? "العربية" : "English"}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {onPackage && (
           <div className="flex flex-col items-end gap-1">
             <Button onClick={onPackage} disabled={packing !== null}>

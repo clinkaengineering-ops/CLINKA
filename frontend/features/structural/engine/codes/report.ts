@@ -46,11 +46,11 @@ const USE: Record<DesignInputs["buildingType"], T> = {
   assembly: { en: "Mosque / assembly hall", ar: "مسجد / قاعة" },
 };
 const SYSTEM: Record<NonNullable<DesignInputs["system"]>, T> = {
-  solid: { en: "Solid slabs on dropped beams", ar: "بلاطات مصمتة وكمرات ساقطة" },
-  hourdi: { en: "Hollow-block ribbed slabs (hourdi) with hidden beams", ar: "هوردي (أعصاب) وكمرات مخفية" },
-  flat: { en: "Flat slab", ar: "فلات سلاب" },
-  hidden: { en: "Solid slabs with hidden beams", ar: "بلاطات مصمتة بكمرات مدفونة" },
-  auto: { en: "Mixed, per panel: solid on dropped beams, hourdi, beam grids over halls", ar: "مختلط حسب كل جزء: مصمت بكمرات ساقطة، وهوردي، وكمرات متقاطعة في الصالات" },
+  solid: { en: "Solid slabs on dropped beams", ar: "بلاطات مصمتة وجسور ساقطة" },
+  hourdi: { en: "Hollow-block ribbed slabs (hourdi) with hidden beams", ar: "بلاطات مفرّغة ذات أعصاب (هوردي) وجسور مخفية" },
+  flat: { en: "Flat slab", ar: "بلاطة مسطحة" },
+  hidden: { en: "Solid slabs with hidden beams", ar: "بلاطات مصمتة بجسور مدفونة" },
+  auto: { en: "Mixed, per panel: solid on dropped beams, hourdi, beam grids over halls", ar: "مختلط بحسب كل جزء: مصمتة بجسور ساقطة، ومفرّغة (هوردي)، وجسور متقاطعة في الصالات" },
 };
 
 function kv(o: Record<string, number | string>) {
@@ -184,7 +184,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
   ${design.validation ? `<h2>${tr("Independent validation", "التحقق المستقل")}</h2>
   <p class="muted">${tr(
     "Checks of the result only, recomputed with plain statics — not by the code that produced the design.",
-    "فحوص للنتيجة فقط، معاد حسابها بالاستاتيكا البسيطة — مش بنفس الكود اللي عمل التصميم.",
+    "فحوص للنتيجة فقط، أُعيد حسابها بالاستاتيكا البسيطة — وليست بالشيفرة نفسها التي أجرت التصميم.",
   )}</p>
   <table><thead><tr><th>${tr("Check", "الفحص")}</th><th>${tr("Result", "النتيجة")}</th><th>${tr("Details", "التفاصيل")}</th></tr></thead><tbody>
   ${design.validation.items
@@ -239,15 +239,15 @@ function specialSection(design: DesignResult, tr: (en: string, ar: string) => st
       ${row(tr("Loads (service / ultimate)", "الأحمال (تشغيلي / نهائي)"), `${d.w} / ${d.wu} kN/m²`)}
       ${row(tr("Forces at the base", "القوى عند القاعدة"), `Nφ = ${d.nPhi}, Nθ = ${d.nTheta} kN/m`)}
       ${row(tr("Buckling", "الانبعاج"), `${d.buckling.load} ≤ ${d.buckling.allowed} kN/m²`)}
-      ${row(tr("Mesh / hoop steel", "الشبكة / الحديد الحلقي"), `${d.mesh} / ${d.hoopSteel} mm²/m`)}
-      ${row(tr("Ring beam", "الكمرة الحلقية"), `${d.ring.b}×${d.ring.h} mm, T = ${d.ring.T} kN, As = ${d.ring.as} mm² (${d.ring.bars}), M = ${d.ring.bending} kN·m`)}
-      ${row(tr("On the building", "على المبنى"), sp.dome.columns.length ? `${sp.dome.perColumn} kN × ${sp.dome.columns.length} ${tr("columns", "عمود")} (${sp.dome.columns.join(", ")})` : tr("not placed (no hall found)", "ماتحطّتش (مفيش صالة)"))}
+      ${row(tr("Mesh / hoop steel", "الشبكة / التسليح الحلقي"), `${d.mesh} / ${d.hoopSteel} mm²/m`)}
+      ${row(tr("Ring beam", "الجسر الحلقي"), `${d.ring.b}×${d.ring.h} mm, T = ${d.ring.T} kN, As = ${d.ring.as} mm² (${d.ring.bars}), M = ${d.ring.bending} kN·m`)}
+      ${row(tr("On the building", "على المبنى"), sp.dome.columns.length ? `${sp.dome.perColumn} kN × ${sp.dome.columns.length} ${tr("columns", "عمود")} (${sp.dome.columns.join(", ")})` : tr("not placed (no hall found)", "لم توضع (لا توجد صالة)"))}
     </tbody></table>`);
   }
   if (sp.minaret) {
     const m = sp.minaret;
     parts.push(`<h3>${tr("Minaret", "المئذنة")} ${ok(m.ok)}</h3>
-    <p class="muted">${tr("A hollow RC cantilever: wind slice by slice (Cf 0.7), earthquake as the first mode, ring steel M = As fy 2r/π, raft within 1.33 × the allowable soil pressure.", "كابولي خرساني مجوف: الرياح شريحة شريحة (Cf 0.7)، والزلازل بالشكل الأول، وحديد الحلقة M = As fy 2r/π، واللبشة في حدود 1.33 × جهد التربة.")}</p>
+    <p class="muted">${tr("A hollow RC cantilever: wind slice by slice (Cf 0.7), earthquake as the first mode, ring steel M = As fy 2r/π, raft within 1.33 × the allowable soil pressure.", "كابولي خرساني مجوّف: الرياح شريحةً شريحة (Cf 0.7)، والزلازل بالشكل الأول، وتسليح الحلقة M = As fy 2r/π، والحصيرة ضمن 1.33 × جهد التربة.")}</p>
     <table><tbody>
       ${row(tr("Weight", "الوزن"), `${m.weight} kN`)}
       ${row(tr("Wind at the base (service)", "الرياح عند القاعدة (تشغيلي)"), `V = ${m.wind.shear} kN, M = ${m.wind.moment} kN·m`)}
@@ -255,13 +255,13 @@ function specialSection(design: DesignResult, tr: (en: string, ar: string) => st
       ${row(tr("Design moment", "العزم التصميمي"), `${m.mu} kN·m (${m.governs})`)}
       ${row(tr("Vertical / hoop steel", "رأسي / حلقات"), `${m.bars} (${m.ratio} %) / ${m.hoop}`)}
       ${row(tr("Base stress", "إجهاد القاعدة"), `${m.stress} N/mm²`)}
-      ${row(tr("Raft", "اللبشة"), `${m.foundation.B} × ${m.foundation.B} × ${m.foundation.t / 1000} m, q = ${m.foundation.qmax} / ${m.foundation.qmin} kN/m²`)}
+      ${row(tr("Raft", "الحصيرة"), `${m.foundation.B} × ${m.foundation.B} × ${m.foundation.t / 1000} m, q = ${m.foundation.qmax} / ${m.foundation.qmin} kN/m²`)}
     </tbody></table>`);
   }
   if (sp.truss) {
     const t = sp.truss;
-    parts.push(`<h3>${tr("Steel roof truss", "الجمالون الحديد")} ${ok(t.ok)}</h3>
-    <p class="muted">${tr("Parallel-chord Pratt truss solved by direct stiffness; SHS members to AISC 360 (tension φ0.9FyA, compression E3); deflection ≤ L/250. Wind uplift and bracing to be checked by the engineer.", "جمالون برات متوازي الأوتار متحلل بطريقة الجساءة؛ قطاعات SHS حسب AISC 360 (شد φ0.9FyA، ضغط E3)؛ الترخيم ≤ L/250. رفع الرياح والتربيط يراجعهم المهندس.")}</p>
+    parts.push(`<h3>${tr("Steel roof truss", "الجمالون الفولاذي")} ${ok(t.ok)}</h3>
+    <p class="muted">${tr("Parallel-chord Pratt truss solved by direct stiffness; SHS members to AISC 360 (tension φ0.9FyA, compression E3); deflection ≤ L/250. Wind uplift and bracing to be checked by the engineer.", "جمالون «برات» متوازي الأوتار يُحلَّل بطريقة الجساءة؛ قطاعات SHS وفق AISC 360 (شد φ0.9FyA، ضغط E3)؛ الترخيم ≤ L/250. رفع الرياح والتربيط يراجعهما المهندس.")}</p>
     <table><tbody>
       ${row(tr("Panels", "الفواصل"), `${t.panels} × ${t.panel} m`)}
       ${t.groups.map((g) => row(g.group, `${g.section}: +${g.tension} / ${g.compression} kN, L = ${g.length} m, ${Math.round(g.ratio * 100)} %`)).join("")}
