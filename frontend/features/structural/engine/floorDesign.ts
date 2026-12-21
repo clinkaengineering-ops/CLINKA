@@ -1,0 +1,88 @@
+// A floor that differs from the design floor, on the SAME columns.
+//
+// Columns run through the building, so a different floor does not get its own
+// columns: it keeps the design floor's axes and columns (less the ones it does
+// not reach — a set-back), and its beams, slabs and wall loads come from its
+// own plan. The designer then counts it among the floor slabs instead of the
+// design floor (design.ts → otherFloors).
+import type { DesignInputs, Layout, ParsedDrawing } from "./types";
+import type { GroundCheck } from "./groundCheck";
+import { detectDoors, outlineEdges } from "./walls";
+import { proposeWithSystems } from "./systemChoice";
+import { markWetPanels } from "./systems";
+import { removeVoidPanels } from "./openings";
+import { findShafts } from "./archColumns";
+import { findStairs } from "./stairs";
+import { findCantilevers } from "./cantilevers";
+import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
+
+/** A different floor ready for the designer. */
+export interface OtherFloorLayout {
+  title: string;
+  /** how many floor slabs of the building have this plan */
+  count: number;
+  layout: Layout;
+  /** this floor's column id → the building's (design floor's) column id */
+  ids: Record<string, string>;
+  /** columns of the building this floor does not reach */
+  ended: string[];
+}
+
+function roomNames(d: ParsedDrawing) {
+  const kc = fileUsesKeyCodedArabic(d.texts);
+  return d.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) }));
+}
+
+/**
+ * The layout of another floor on the design floor's axes and columns.
+ * `check`: that floor laid over the design floor (columnsThroughFloors), with
+ * each column's status on it; a column the floor does not reach is left out.
+ */
+export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: DesignInputs): Omit<OtherFloorLayout, "title" | "count"> {
+  const gridX = design.grid.x.map((g) => g.pos), gridY = design.grid.y.map((g) => g.pos);
+  const status = new Map(check.columns.map((c) => [c.id, c.status]));
+  const at = new Map(design.columns.map((c) => [`${c.xi},${c.yi}`, c]));
+  // exactly the building's columns that reach this floor — and none of its own
+  const columnOverrides: Record<string, boolean> = {};
+  const ended: string[] = [];
+  for (let i = 0; i < gridX.length; i++)
+    for (let j = 0; j < gridY.length; j++) {
+      const c = at.get(`${i},${j}`);
+      const here = !!c && status.get(c.id) !== "outside";
+      columnOverrides[`${i},${j}`] = here;
+      if (c && !here) ended.push(c.id);
+    }
+  const d = check.drawing; // already moved onto the design floor
+  // Laid out the way the design floor was: when its columns are the architect's
+  // (beams run column to column, panels between them), this floor's are too —
+  // else every grid cell would become its own slab with a beam on every line.
+  const archMode = design.columns.some((c) => c.arch);
+  const archColumns = archMode
+    ? design.columns.filter((c) => status.get(c.id) !== "outside").map((c) => ({ at: c.at, w: c.arch?.w ?? 300, h: c.arch?.h ?? 300 }))
+    : undefined;
+  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, columnOverrides, edges: outlineEdges(d), archColumns });
+  const layout = removeVoidPanels(
+    markWetPanels({ ...base, openings: findShafts(d), stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d)),
+  );
+  const ids: Record<string, string> = {};
+  for (const c of layout.columns) {
+    const b = at.get(`${c.xi},${c.yi}`);
+    if (b) ids[c.id] = b.id;
+  }
+  return { layout, ids, ended };
+}
+
+/**
+ * How many floor slabs have each plan. The building has `storeys` storeys, so
+ * `storeys − 1` floor slabs and a roof; the other floors take their counts
+ * first (never more than there are), the design floor takes the rest.
+ */
+export function shareFloorSlabs(storeys: number, counts: number[]): { others: number[]; design: number } {
+  let left = Math.max(0, Math.floor(storeys) - 1);
+  const others = counts.map((c) => {
+    const n = Math.min(left, Math.max(0, Math.floor(c) || 0));
+    left -= n;
+    return n;
+  });
+  return { others, design: left };
+}

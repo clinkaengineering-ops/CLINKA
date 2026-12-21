@@ -2587,5 +2587,18 @@
   "st.floors.planted.body": "Columns {ids} stand on an upper floor, but a floor below does not reach them. These are planted columns that need transfer beams. The platform does not design transfer beams and they are not on the sheets. The structural engineer must design them, or the columns must move so they run down to the foundations.",
   "st.floors.planted.ack": "I confirm the transfer beams of these columns will be designed by the structural engineer outside the platform",
   "st.floors.conflicts": "{n} columns stand in a room or a door on some floor: {ids}. Check their positions with the architect before fixing the layout.",
-  "st.floors.note": "For now slabs and beams are designed for the “design floor” and repeated over the storeys, and columns are checked on every floor. Designing each different floor's slabs and beams separately is being added."
+  "st.floors.note": "Columns are checked on every floor. Once the design is proposed, each different floor is designed from its own plan.",
+  "st.floors.col.slabs": "Floor slabs with this plan",
+  "st.floors.res.title": "Design of the different floors (each from its own plan, on the building's columns)",
+  "st.floors.res.floor": "Floor",
+  "st.floors.res.slabs": "Slabs",
+  "st.floors.res.t": "Slab thickness",
+  "st.floors.res.beams": "Beams",
+  "st.floors.res.load": "Floor load on the columns",
+  "st.floors.res.concrete": "Concrete, one floor",
+  "st.floors.res.steel": "Steel, one floor",
+  "st.floors.res.ended": "({n} columns do not reach it)",
+  "st.floors.res.beamFail": "{n} to review",
+  "st.floors.note3": "Each different floor's slabs and beams are designed from its own plan, and every column's load is the sum of the real floors (slabs × each plan's load + the roof). Enter how many floor slabs have each plan; the design floor takes the rest. The sheets, the quantities and the earthquake analysis are still for the design floor only; sheets for every floor are being added.",
+  "st.warn.other-floors": "{id} different floors were designed from their own plans on the building's columns, and their loads went into the columns and footings — see the floors table"
 }

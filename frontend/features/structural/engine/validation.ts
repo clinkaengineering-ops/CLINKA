@@ -81,7 +81,17 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   // and a dome over the hall on the columns round it (computed again here, independently)
   const domeLoad = inputs.special?.dome ? specialElements(layout, inputs)?.result.dome?.design.total ?? 0 : 0;
   const roomLoad = (onRoof ? onRoof.room + onRoof.tanks : 0) + (specialElements(layout, inputs)?.result.dome?.columns.length ? domeLoad : 0);
-  const expected = (n > 1 ? (n - 1) * typicalFloor + roofFloor : roofFloor + balconies) / n + basementFloor / n + roomLoad / n;
+  // floors that differ from the design floor: each replaces the design floor on `count` slabs.
+  // Recomputed here from its own slabs, beams and the walls on them (not the designer's sum).
+  const otherChange = (design.otherFloors ?? []).reduce((s, f) => {
+    const own =
+      f.slabs.reduce((a, p) => a + (p.la / 1000) * (p.lb / 1000) * p.wu, 0) +
+      f.beams.reduce((a, b) => a + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - f.slabThickness) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
+      f.beamWalls.reduce((a, w) => a + DEAD_FACTOR * (w.t / 1000) * Math.max(0, inputs.floorHeight / 1000 - 0.5) * (w.len / 1000) * inputs.wallUnitWeight, 0) +
+      colSelf;
+    return s + f.count * (own - typicalFloor);
+  }, 0);
+  const expected = (n > 1 ? (n - 1) * typicalFloor + roofFloor + otherChange : roofFloor + balconies) / n + basementFloor / n + roomLoad / n;
   const delivered = design.columns.reduce((s, c) => s + c.pu, 0) / (1.1 * n); // design adds 10 % and repeats the floor n times
   const ratio = expected > 0 ? delivered / expected : 0;
   add(

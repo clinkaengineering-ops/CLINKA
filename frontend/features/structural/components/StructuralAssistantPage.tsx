@@ -33,6 +33,7 @@ import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { projectKeyOfFile } from "../plans/plans";
 import { planDoubt } from "../engine/planCheck";
 import { columnsThroughFloors, listFloors } from "../engine/buildingFloors";
+import { layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
 import { buildPackage } from "./deliverable";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
@@ -497,15 +498,55 @@ export function StructuralAssistantPage() {
     // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
     return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
   }, [loaded, auto, edits, inputs, baseOpts]);
+  // Every floor of the building: which are the same, and each column on each floor.
+  const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets) : []), [raw]);
+  const designFloor = useMemo(
+    () => (raw && loaded ? floors.findIndex((f) => raw.sheets[f.sheet]?.title === loaded.sheetTitle) : -1),
+    [floors, raw, loaded],
+  );
+  /** the floors laid over the design floor (the roof plan is not a floor to check) */
+  const checkedFloors = useMemo(() => floors.filter((f) => f.kind !== "roof"), [floors]);
+  const through = useMemo(() => {
+    if (!raw || !loaded || !layout || floors.length < 2 || designFloor < 0) return null;
+    const kind = floors[designFloor].sameAs;
+    return columnsThroughFloors(
+      layout,
+      loaded.walls,
+      checkedFloors.map((f) => {
+        const same = f.sameAs === kind;
+        return { title: f.title, same, drawing: same ? null : cropToSheet(raw.drawing, raw.sheets[f.sheet]) };
+      }),
+    );
+  }, [raw, loaded, layout, floors, checkedFloors, designFloor]);
+  /**
+   * The floors designed from their own plan: the first of each kind that differs
+   * from the design floor and carries a suspended slab (not the ground floor or
+   * a basement, whose walls stand on the ground), and could be laid over it.
+   */
+  const [floorCounts, setFloorCounts] = useState<Record<number, number>>({});
+  const otherFloors = useMemo(() => {
+    if (!through || !layout || designFloor < 0) return [];
+    const kind = floors[designFloor].sameAs;
+    const out: { sheet: number; title: string; count: number; lay: ReturnType<typeof layoutOnFloor> }[] = [];
+    checkedFloors.forEach((f, k) => {
+      const index = floors.indexOf(f);
+      const check = through.floors[k]?.check;
+      if (f.sameAs !== index || f.sameAs === kind || f.kind === "ground" || f.kind === "basement" || !check) return;
+      const members = floors.filter((o) => o.sameAs === index).length;
+      out.push({ sheet: f.sheet, title: f.title, count: floorCounts[f.sheet] ?? members, lay: layoutOnFloor(layout, check, inputs) });
+    });
+    return out;
+  }, [through, layout, floors, checkedFloors, designFloor, floorCounts, inputs]);
+  const floorShare = useMemo(() => shareFloorSlabs(inputs.floors, otherFloors.map((o) => o.count)), [inputs.floors, otherFloors]);
   const design = useMemo(() => {
     if (!layout || !layout.slabs.length) return null;
     try {
-      return designStructure(layout, inputs);
+      return designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, ...o.lay })) });
     } catch (e) {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;
     }
-  }, [layout, inputs]);
+  }, [layout, inputs, otherFloors]);
   const edited = isEdited(edits);
 
   // The final sheets follow every edit of columns and axes.
@@ -658,26 +699,6 @@ export function StructuralAssistantPage() {
   const anomalyKey = anomalies.map((a) => `${a.kind}:${a.ids.join(",")}`).join("|");
   const [anomalyAck, setAnomalyAck] = useState("");
 
-  // Every floor of the building: which are the same, and each column on each floor.
-  const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets) : []), [raw]);
-  const designFloor = useMemo(
-    () => (raw && loaded ? floors.findIndex((f) => raw.sheets[f.sheet]?.title === loaded.sheetTitle) : -1),
-    [floors, raw, loaded],
-  );
-  const through = useMemo(() => {
-    if (!raw || !loaded || !layout || floors.length < 2 || designFloor < 0) return null;
-    const kind = floors[designFloor].sameAs;
-    return columnsThroughFloors(
-      layout,
-      loaded.walls,
-      floors
-        .filter((f) => f.kind !== "roof")
-        .map((f) => {
-          const same = f.sameAs === kind;
-          return { title: f.title, same, drawing: same ? null : cropToSheet(raw.drawing, raw.sheets[f.sheet]) };
-        }),
-    );
-  }, [raw, loaded, layout, floors, designFloor]);
   // a planted column needs a transfer beam the platform does not design: the engineer must take it on
   const [plantedAck, setPlantedAck] = useState(false);
   const plantedKey = through?.planted.join(",") ?? "";
@@ -1550,6 +1571,10 @@ export function StructuralAssistantPage() {
             through={through}
             plantedAck={plantedAck}
             onPlantedAck={setPlantedAck}
+            designed={otherFloors.map((o, k) => ({ sheet: o.sheet, count: floorShare.others[k] }))}
+            designCount={otherFloors.length ? floorShare.design : undefined}
+            onCount={(sheet, count) => setFloorCounts((c) => ({ ...c, [sheet]: count }))}
+            results={design?.otherFloors}
             onView={(sheet) => {
               setGroundFile(null);
               setGroundSheet(sheet);

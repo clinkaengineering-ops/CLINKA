@@ -4,6 +4,7 @@ import { Button, Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import type { ColumnsThroughFloors, FloorPlan } from "../engine/buildingFloors";
+import type { OtherFloorDesign } from "../engine/types";
 
 /**
  * Every floor of the building, bottom to top: which floors are the same, and —
@@ -17,6 +18,10 @@ export function BuildingFloorsCard({
   plantedAck,
   onPlantedAck,
   onView,
+  designed = [],
+  designCount,
+  onCount,
+  results = [],
 }: {
   floors: FloorPlan[];
   /** the floor being designed (index in `floors`), -1 when it is not one of them */
@@ -27,6 +32,13 @@ export function BuildingFloorsCard({
   onPlantedAck: (v: boolean) => void;
   /** show that floor with the columns over it */
   onView?: (sheet: number) => void;
+  /** the floors designed from their own plan: how many floor slabs have each */
+  designed?: { sheet: number; count: number }[];
+  /** floor slabs left for the design floor */
+  designCount?: number;
+  onCount?: (sheet: number, count: number) => void;
+  /** what the designer found for each of those floors */
+  results?: OtherFloorDesign[];
 }) {
   const { t } = useI18n();
   if (floors.length < 2) return null;
@@ -59,7 +71,7 @@ export function BuildingFloorsCard({
         <table className="w-full text-sm">
           <thead className="text-xs text-slate-500">
             <tr>
-              {["floor", "kind", "same", ...(through ? ["columns"] : []), ""].map((h) => (
+              {["floor", "kind", "same", ...(through ? ["slabs", "columns"] : []), ""].map((h) => (
                 <th key={h} className="px-2 py-2 text-start font-semibold">{h ? t(`st.floors.col.${h}`) : ""}</th>
               ))}
             </tr>
@@ -88,6 +100,27 @@ export function BuildingFloorsCard({
                       </span>
                     )}
                   </td>
+                  {through && (
+                    <td className="px-2 py-2">
+                      {(() => {
+                        const own = designed.find((o) => o.sheet === f.sheet);
+                        if (own && onCount)
+                          return (
+                            <input
+                              type="number"
+                              min={0}
+                              max={99}
+                              value={own.count}
+                              onChange={(e) => onCount(f.sheet, Math.max(0, Math.min(99, Number(e.target.value) || 0)))}
+                              aria-label={t("st.floors.col.slabs")}
+                              className="w-16 rounded-md border border-slate-300 bg-transparent px-2 py-1 text-center dark:border-slate-700"
+                            />
+                          );
+                        if (isDesign && designCount !== undefined) return <b>{designCount}</b>;
+                        return <span className="text-slate-400">—</span>;
+                      })()}
+                    </td>
+                  )}
                   {through && (
                     <td className="px-2 py-2">
                       {f.kind === "roof" ? (
@@ -119,7 +152,42 @@ export function BuildingFloorsCard({
           </tbody>
         </table>
       </div>
-      <p className="mt-3 text-xs text-slate-500">{t("st.floors.note")}</p>
+      {results.length > 0 && (
+        <div className="mt-4 space-y-2">
+          <h4 className="text-sm font-semibold">{t("st.floors.res.title")}</h4>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-xs text-slate-500">
+                <tr>
+                  {["floor", "slabs", "t", "beams", "load", "concrete", "steel"].map((h) => (
+                    <th key={h} className="px-2 py-2 text-start font-semibold">{t(`st.floors.res.${h}`)}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {results.map((r, k) => (
+                  <tr key={k}>
+                    <td className="px-2 py-2 font-semibold">
+                      {r.title || t("st.auto.untitled")}
+                      {r.ended.length > 0 && <span className="ms-2 text-xs font-normal text-slate-500">{t("st.floors.res.ended", { n: r.ended.length })}</span>}
+                    </td>
+                    <td className="px-2 py-2">{r.count}</td>
+                    <td className="px-2 py-2" dir="ltr">{r.slabThickness} mm</td>
+                    <td className="px-2 py-2">
+                      {r.beams.length}
+                      {r.beams.some((b) => !b.ok) && <b className="ms-2 text-rose-600">{t("st.floors.res.beamFail", { n: r.beams.filter((b) => !b.ok).length })}</b>}
+                    </td>
+                    <td className="px-2 py-2" dir="ltr">{r.floorLoad} kN</td>
+                    <td className="px-2 py-2" dir="ltr">{r.quantities.concrete.toFixed(1)} m³</td>
+                    <td className="px-2 py-2" dir="ltr">{r.quantities.steel.toFixed(2)} t</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-slate-500">{t(results.length ? "st.floors.note3" : "st.floors.note")}</p>
     </Card>
   );
 }

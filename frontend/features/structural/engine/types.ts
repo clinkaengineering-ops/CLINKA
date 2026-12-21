@@ -318,6 +318,28 @@ export interface ColumnDesign {
   };
 }
 
+/** One floor that differs from the design floor, designed from its own plan. */
+export interface OtherFloorDesign {
+  title: string;
+  /** how many floor slabs of the building have this plan */
+  count: number;
+  slabThickness: number;
+  thinSlabThickness?: number;
+  system?: SlabSystem;
+  slabs: SlabDesign[];
+  beams: BeamDesign[];
+  quantities: { concrete: number; steel: number };
+  /** total ultimate load of this floor reaching the columns, kN */
+  floorLoad: number;
+  /** its load on each column of the building (by the design floor's column id), kN */
+  columnLoads: Record<string, number>;
+  /** columns of the building this floor does not reach (a set-back) */
+  ended: string[];
+  /** the brick walls standing on its beams: thickness and length, mm (for the independent check) */
+  beamWalls: { t: number; len: number }[];
+  warnings: string[];
+}
+
 export interface DesignResult {
   slabThickness: number; // uniform thickness used for the floor (a mixed floor: its deep zone)
   /** a mixed floor: the thin (solid, dropped-beam) zone's thickness */
@@ -343,6 +365,12 @@ export interface DesignResult {
     /** the roof's load on each column, kN */
     columnLoads: Record<string, number>;
   };
+  /**
+   * Floors that differ from the design floor (a tower's shops, a set-back…): each
+   * designed from its own plan on the same columns, and counted `count` times
+   * among the floor slabs instead of the design floor.
+   */
+  otherFloors?: OtherFloorDesign[];
   /** the basement: the ground floor slab over it and its retaining walls */
   basement?: {
     slabThickness: number;

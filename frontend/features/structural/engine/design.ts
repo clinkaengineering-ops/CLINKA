@@ -10,9 +10,11 @@ import type {
   DesignInputs,
   DesignResult,
   Layout,
+  OtherFloorDesign,
   SlabDesign,
   SlabPanel,
 } from "./types";
+import { shareFloorSlabs, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor } from "./lateral";
 import { columnSteelWithMoments } from "./columnPM";
@@ -721,11 +723,58 @@ export function withGravity(
 }
 
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
-export function designStructure(layout: Layout, inputs: DesignInputs) : DesignResult {
-  return withCode(inputs.profile, () => designStructureImpl(layout, inputs));
+export function designStructure(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}) : DesignResult {
+  return withCode(inputs.profile, () => designStructureImpl(layout, inputs, building));
 }
 
-function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult {
+/** The floors of the building that differ from the design floor (floorDesign.ts). */
+export interface BuildingFloors {
+  otherFloors?: OtherFloorLayout[];
+}
+
+/**
+ * Each different floor designed from its own plan (one floor of gravity
+ * design on the building's columns), and what it changes on every column:
+ * `count` floor slabs carry this floor's load instead of the design floor's.
+ */
+function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, building: BuildingFloors) {
+  const list = (building.otherFloors ?? []).filter((o) => o.layout.slabs.length > 0);
+  if (n < 2 || !list.length) return null;
+  const { others: counts } = shareFloorSlabs(n, list.map((o) => o.count));
+  // the design floor's own load on each column (one floor)
+  const typical = designGravity(layout, { ...inputs, floors: 1 });
+  const typicalLoad = new Map(typical.columns.map((c) => [c.id, c.perFloor ?? 0]));
+  const change: Record<string, number> = {};
+  const floors: OtherFloorDesign[] = [];
+  list.forEach((o, k) => {
+    if (counts[k] <= 0) return;
+    const g = designGravity(o.layout, { ...inputs, floors: 1 });
+    const columnLoads: Record<string, number> = {};
+    for (const c of g.columns) {
+      const id = o.ids[c.id];
+      if (id) columnLoads[id] = (columnLoads[id] ?? 0) + (c.perFloor ?? 0);
+    }
+    for (const c of layout.columns) change[c.id] = (change[c.id] ?? 0) + counts[k] * ((columnLoads[c.id] ?? 0) - (typicalLoad.get(c.id) ?? 0));
+    floors.push({
+      title: o.title,
+      count: counts[k],
+      slabThickness: g.slabThickness,
+      thinSlabThickness: g.thinSlabThickness,
+      system: g.system,
+      slabs: g.slabs,
+      beams: g.beams,
+      quantities: g.quantities,
+      floorLoad: Math.round(g.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
+      columnLoads,
+      ended: o.ended,
+      beamWalls: o.layout.beams.filter((b) => b.carriesWall).map((b) => ({ t: b.wallThickness, len: b.length })),
+      warnings: g.warnings,
+    });
+  });
+  return floors.length ? { floors, change } : null;
+}
+
+function designStructureImpl(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}): DesignResult {
   // Essential data is never assumed: no design without it.
   const { missing } = checkDesignInputs(inputs);
   if (missing.length) throw new MissingDataError(missing);
@@ -750,7 +799,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult
   const special = specialElements(layout, inputs);
   const roofExtras: Record<string, number> = { ...(room?.perColumn ?? {}) };
   for (const [id, kN] of Object.entries(special?.perColumn ?? {})) roofExtras[id] = (roofExtras[id] ?? 0) + kN;
-  const extraLoad = mergeLoads(basementLoad, Object.keys(roofExtras).length ? roofExtras : undefined);
+  // floors that differ from the design floor: their own loads replace the design floor's on `count` slabs
+  const other = designOtherFloors(layout, inputs, n, building);
+  const extraLoad = mergeLoads(mergeLoads(basementLoad, Object.keys(roofExtras).length ? roofExtras : undefined), other?.change);
   const below = { extraLoad, extraHeight: bm?.height };
   let r = n > 1 ? designGravity(layout, inputs, { roofLoad, ...below }) : designGravity(roofLay, roofIn, { ...parapet, ...below });
   if (bm && groundSlab) {
@@ -787,6 +838,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult
         columnLoads: Object.fromEntries(roofLoad ?? []),
       },
     };
+  if (other) r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, `other-floors:${other.floors.length}`] };
   if (room) r = { ...r, roofRoom: room, warnings: [...r.warnings, `roof-room:${Object.keys(room.perColumn).join(",")}`] };
   if (special) {
     r = { ...r, special: special.result };

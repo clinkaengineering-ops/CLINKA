@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { designStructure } from "./design";
+import { detectDoors, detectWalls } from "./walls";
+import { proposeLayout } from "./layout";
+import { parseDxf } from "./dxfParser";
+import { sampleVillaDxf } from "./sampleVilla";
+import { TEST_INPUTS } from "./testInputs";
+import { checkGroundFloor, shiftDrawing } from "./groundCheck";
+import { layoutOnFloor, shareFloorSlabs } from "./floorDesign";
+import type { ParsedDrawing } from "./types";
+
+const inputs = { ...TEST_INPUTS, buildingType: "villa" as const, floors: 5 };
+const villa = () => parseDxf(sampleVillaDxf());
+const base = () => {
+  const d = villa();
+  const walls = detectWalls(d);
+  return { d, walls, layout: proposeLayout(walls, detectDoors(d), inputs) };
+};
+const sum = (r: { columns: { pu: number }[] }) => r.columns.reduce((s, c) => s + c.pu, 0);
+
+/** the villa without its inner walls: only the lines that touch the outline box stay */
+function openFloor(d: ParsedDrawing): ParsedDrawing {
+  const b = d.bounds, tol = 600;
+  const edge = (p: { x: number; y: number }) => p.x - b.min.x < tol || b.max.x - p.x < tol || p.y - b.min.y < tol || b.max.y - p.y < tol;
+  return { ...d, segments: d.segments.filter((s) => edge(s.a) && edge(s.b)), arcs: [] };
+}
+
+describe("how many floor slabs have each plan", () => {
+  it("the other floors take their counts first, the design floor the rest; never more than there are", () => {
+    expect(shareFloorSlabs(10, [2, 1])).toEqual({ others: [2, 1], design: 6 }); // 9 floor slabs + the roof
+    expect(shareFloorSlabs(3, [5, 4])).toEqual({ others: [2, 0], design: 0 });
+    expect(shareFloorSlabs(1, [1])).toEqual({ others: [0], design: 0 });
+  });
+});
+
+describe("a floor that differs from the design floor, on the same columns", () => {
+  it("keeps the building's axes and columns, and takes its beams and walls from its own plan", () => {
+    const { layout, walls } = base();
+    const check = checkGroundFloor(shiftDrawing(openFloor(villa()), 60000, 0), layout, walls)!;
+    expect(check).not.toBeNull();
+    const o = layoutOnFloor(layout, check, inputs);
+    expect(o.layout.grid.x.map((g) => g.pos)).toEqual(layout.grid.x.map((g) => g.pos));
+    // every column of this floor is one of the building's columns, at the same place
+    for (const c of o.layout.columns) {
+      const id = o.ids[c.id];
+      expect(id).toBeDefined();
+      expect(layout.columns.find((k) => k.id === id)!.at).toEqual(c.at);
+    }
+    expect(o.layout.columns.length + o.ended.length).toBe(layout.columns.length);
+    // no inner walls on this floor: fewer beams carry a wall than on the design floor
+    const walled = (l: typeof layout) => l.beams.filter((b) => b.carriesWall).length;
+    expect(walled(o.layout)).toBeLessThan(walled(layout));
+  });
+
+  it("the same plan as the design floor changes nothing on the columns", () => {
+    const { layout, walls } = base();
+    const same = layoutOnFloor(layout, checkGroundFloor(shiftDrawing(villa(), 60000, 0), layout, walls)!, inputs);
+    const plain = designStructure(layout, inputs);
+    const withSame = designStructure(layout, inputs, { otherFloors: [{ ...same, title: "same", count: 2 }] });
+    expect(withSame.otherFloors).toHaveLength(1);
+    expect(Math.abs(sum(withSame) / sum(plain) - 1)).toBeLessThan(0.03);
+  });
+
+  it("a lighter floor (no inner walls) on two slabs lowers the column loads, and the independent load balance still passes", () => {
+    const { layout, walls } = base();
+    const open = layoutOnFloor(layout, checkGroundFloor(shiftDrawing(openFloor(villa()), 60000, 0), layout, walls)!, inputs);
+    const plain = designStructure(layout, inputs);
+    const mixed = designStructure(layout, inputs, { otherFloors: [{ ...open, title: "open floor", count: 2 }] });
+    const f = mixed.otherFloors![0];
+    expect(f).toMatchObject({ title: "open floor", count: 2 });
+    expect(f.slabs.length).toBeGreaterThan(0);
+    expect(f.beams.length).toBeGreaterThan(0);
+    expect(sum(mixed)).toBeLessThan(sum(plain));
+    // its load is what the columns got: the design floor's on 2 slabs was replaced
+    expect(mixed.validation!.items.find((c) => c.id === "load-balance")!.status).toBe("pass");
+    expect(mixed.warnings).toContain("other-floors:1");
+  });
+
+  it("a count of zero, or a one-storey building, designs nothing more", () => {
+    const { layout, walls } = base();
+    const open = layoutOnFloor(layout, checkGroundFloor(shiftDrawing(openFloor(villa()), 60000, 0), layout, walls)!, inputs);
+    expect(designStructure(layout, inputs, { otherFloors: [{ ...open, title: "x", count: 0 }] }).otherFloors).toBeUndefined();
+    expect(designStructure(layout, { ...inputs, floors: 1 }, { otherFloors: [{ ...open, title: "x", count: 1 }] }).otherFloors).toBeUndefined();
+  });
+});
