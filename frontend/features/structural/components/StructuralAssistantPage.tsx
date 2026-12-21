@@ -35,6 +35,7 @@ import { columnLevels } from "../engine/levels";
 import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, PanelSystem, ParsedDrawing, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
+import { SpecialElements } from "./SpecialElements";
 import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
 import { buildLearningRecord, learningRecordProblem } from "../engine/learning";
 import { columnSizeOf, findAnomalies } from "../engine/anomalies";
@@ -1267,6 +1268,8 @@ export function StructuralAssistantPage() {
           </Card>
 
           {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
+
+          <SpecialElements inputs={inputs} design={design} />
 
           {drawingSet && (
           <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
