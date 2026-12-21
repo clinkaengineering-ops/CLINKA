@@ -2,7 +2,7 @@
 // designs the typical (repeated) floor first, so the platform picks it by
 // itself instead of asking — and says why, so the engineer can change it.
 import { cropToSheet, type Sheet } from "./sheets";
-import { detectWalls } from "./walls";
+import { detectDoors, detectWalls } from "./walls";
 import type { ParsedDrawing } from "./types";
 
 export type PickReason = "typical-title" | "upper-floor" | "most-walls" | "only-plan";
@@ -44,10 +44,16 @@ export function pickGroundFloor(d: ParsedDrawing, sheets: Sheet[], typical?: She
 }
 
 export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick | null {
-  const cands = sheets
+  let cands = sheets
     .filter((s) => !NOT_FLOOR.test(s.title))
-    .map((s) => ({ s, walls: detectWalls(cropToSheet(d, s)).length }))
+    .map((s) => {
+      const crop = cropToSheet(d, s);
+      return { s, walls: detectWalls(crop).length, doors: detectDoors(crop).length };
+    })
     .filter((c) => c.walls >= 20);
+  // An elevation or a section whose title cannot be read also "has walls", but
+  // no door swings: when some sheets have doors, only those are floor plans.
+  if (cands.some((c) => c.doors > 0)) cands = cands.filter((c) => c.doors > 0);
   if (cands.length === 0) return null;
   if (cands.length === 1) return { sheet: cands[0].s, reason: "only-plan", confident: true };
   // a title with "plan" in it first, then the sheet with most walls

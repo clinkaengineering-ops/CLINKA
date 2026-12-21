@@ -31,6 +31,7 @@ import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { projectKeyOf } from "../plans/plans";
+import { planDoubt } from "../engine/planCheck";
 import { buildPackage } from "./deliverable";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
@@ -177,6 +178,10 @@ export function StructuralAssistantPage() {
   /** the engineer is drawing a box around the building; the sheet before that box */
   const [picking, setPicking] = useState(false);
   const [fullDrawing, setFullDrawing] = useState<ParsedDrawing | null>(null);
+  /** the drawing that was being designed before the engineer boxed an area (to go back to it) */
+  const areaBackRef = useRef<ParsedDrawing | null>(null);
+  /** the engineer confirmed that a doubtful drawing (elevation / section?) is a floor plan */
+  const [planAck, setPlanAck] = useState(false);
 
   // Plans: final downloads count one project; after a finished project, a new drawing asks for a rating.
   const finishedRef = useRef(false);
@@ -219,6 +224,7 @@ export function StructuralAssistantPage() {
     setEditsRaw(NO_EDITS);
     setHistory([]);
     setError(null);
+    setPlanAck(false);
     setStage("inputs");
   };
 
@@ -516,8 +522,16 @@ export function StructuralAssistantPage() {
     return barSchedule(layout, design, inputs, drawingSet?.levels ?? columnLevels(layout, design, inputs), foundation);
   }, [layout, design, inputs, drawingSet]);
 
+  // an elevation or a section "has walls" too: doubt it before designing
+  const doubt = useMemo(() => (loaded ? planDoubt(loaded.rooms, loaded.doors.length) : null), [loaded]);
+  const doubtBlocks = (doubt === "elevation" || doubt === "levels") && !planAck;
+
   const run = () => {
     if (!loaded) return;
+    if (doubtBlocks) {
+      document.getElementById("plan-doubt")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     const gate = checkDesignInputs(inputs);
     setMissing(gate.missing);
     if (gate.missing.length) {
@@ -1069,13 +1083,48 @@ export function StructuralAssistantPage() {
             </div>
           )}
 
+          {doubt && (
+            <div
+              id="plan-doubt"
+              role="alert"
+              className={cn(
+                "mt-5 rounded-xl border p-4 text-sm",
+                doubt === "no-doors"
+                  ? "border-amber-300/70 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100"
+                  : "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-100",
+              )}
+            >
+              <p className="font-bold">{doubt === "no-doors" ? "⚠️" : "⛔"} {t(`st.doubt.${doubt}.title`)}</p>
+              <p className="mt-1">{t(`st.doubt.${doubt}.body`)}</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {raw && (
+                  <Button size="sm" variant="secondary" onClick={() => setStage("sheet")}>
+                    {t("st.auto.change")}
+                  </Button>
+                )}
+                <Button size="sm" variant="secondary" onClick={() => setPicking(true)}>
+                  {t("st.area.pick")}
+                </Button>
+              </div>
+              {doubt !== "no-doors" && (
+                <label className="mt-3 flex cursor-pointer items-start gap-2 font-semibold">
+                  <input type="checkbox" className="mt-1" checked={planAck} onChange={(e) => setPlanAck(e.target.checked)} />
+                  <span>{t("st.doubt.ack")}</span>
+                </label>
+              )}
+            </div>
+          )}
+
           {/* more than one plan on the sheet: the engineer draws a box around the building */}
           <div className="mt-5 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
             {picking ? (
               <AreaPicker
-                drawing={fullDrawing ?? loaded.drawing}
+                // the whole file, not only the sheet the platform picked: the plan the
+                // engineer wants may be another sheet (the picked one can be an elevation)
+                drawing={fullDrawing ?? raw?.drawing ?? loaded.drawing}
                 onPick={(area) => {
-                  const whole = fullDrawing ?? loaded.drawing;
+                  const whole = fullDrawing ?? raw?.drawing ?? loaded.drawing;
+                  if (!fullDrawing) areaBackRef.current = loaded.drawing;
                   setFullDrawing(whole);
                   setPicking(false);
                   pickSheet(loaded.name, cropToSheet(whole, area), loaded.sheetTitle);
@@ -1097,9 +1146,10 @@ export function StructuralAssistantPage() {
                       size="sm"
                       variant="ghost"
                       onClick={() => {
-                        const whole = fullDrawing;
+                        const before = areaBackRef.current ?? fullDrawing;
+                        areaBackRef.current = null;
                         setFullDrawing(null);
-                        pickSheet(loaded.name, whole, loaded.sheetTitle);
+                        pickSheet(loaded.name, before, loaded.sheetTitle);
                       }}
                     >
                       {t("st.area.reset")}
