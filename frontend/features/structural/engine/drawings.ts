@@ -106,19 +106,19 @@ export const arAxis = (id: string) => {
  * Arabic-Indic at render time.
  */
 export function arLabel(s: string): string {
-  const code: Record<string, string> = { C: "ع", B: "ج", F: "ق", S: "ب", W: "ح" };
+  const code: Record<string, string> = { C: "ع", B: "ك", F: "ق", S: "ب", W: "ح" };
   return s
     .replace(/\bCF(\d+)/g, "ق م$1")
-    .replace(/\bTB(\d+)/g, "جر$1") // tie beam (جسر ربط)
+    .replace(/\bTB(\d+)/g, "م$1") // tie beam (ميدة)
     .replace(/ \+ top /g, " + علوي ")
     .replace(/\b([CBFSW])(\d+)/g, (_m, k: string, n: string) => code[k] + n)
     .replace(/\/m''?/g, "/م")
     .replace(/\(2 layers\)/g, "(صفين)")
     .replace(/\bL=/g, "ط=")
-    .replace(/\bt=/g, "س=")
-    .replace(/ hidden\b/g, " مخفي")
-    .replace(/\bstraight\b/g, "مستقيم")
-    .replace(/\bbent\b/g, "مثني")
+    .replace(/\bt=/g, "ت=")
+    .replace(/ hidden\b/g, " مخفية")
+    .replace(/\bstraight\b/g, "عدل")
+    .replace(/\bbent\b/g, "مكسح")
     .replace(/\bdistribution\b/g, "توزيع")
     .replace(/ top \/rib\b/g, " علوي /عصب")
     .replace(/\/rib\b/g, "/عصب")
@@ -455,7 +455,7 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   // no column at all (a plan read without one): no schedule rather than a crash
   if (levels.length) y -= pen.table(x, y, [first, cnt, ...ranges.map(() => per)], head, rows, { en: "COLUMNS SCHEDULE (cm)", ar: "جدول الأعمدة (سم)" });
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
-  pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الأساور ${ties} — بحد أقصى 15Φ، وإسورتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
+  pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
   pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });
   notesBlock(pen, x, y - 12, W, { en: "COLUMN NOTES", ar: "ملاحظات الأعمدة" }, columnNotes(inputs));
   return { no: "S-01", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
@@ -474,7 +474,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   const notes: { en: string; ar: string }[] = [
     { en: `Allowable net soil pressure assumed ${inputs.soilBearing} kN/m² (${(inputs.soilBearing / 100).toFixed(2)} kg/cm²) — confirm by a soil report.`, ar: `جهد التربة الصافي المسموح المفترض ${inputs.soilBearing} كن/م² (${(inputs.soilBearing / 100).toFixed(2)} كجم/سم²) — يؤكَّد بتقرير تربة.` },
     { en: `Plain concrete ${PC_THICKNESS / 10} cm thick under the foundation, ${PC_PROJECTION / 10} cm projection.`, ar: `خرسانة عادية سمك ${PC_THICKNESS / 10} سم أسفل الأساسات وبروز ${PC_PROJECTION / 10} سم من كل جانب.` },
-    { en: "Column starter bars to be anchored in the foundation with standard hooks.", ar: "تُثبَّت قضبان انتظار الأعمدة داخل الأساسات بعُكفات قياسية." },
+    { en: "Column starter bars to be anchored in the foundation with standard hooks.", ar: "تُثبَّت قضبان انتظار الأعمدة داخل الأساسات بجنشات قياسية." },
   ];
 
   if (raft) {
@@ -483,7 +483,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     for (const s of raft.pcOutline) pen.line(m.P(s.a), m.P(s.b), "PC", true);
     for (const s of raft.outline) pen.line(m.P(s.a), m.P(s.b), "FOOTING");
     const c = m.P({ x: raft.x0, y: raft.y0 }), d = m.P({ x: raft.x1, y: raft.y1 });
-    pen.text({ x: (c.x + d.x) / 2, y: c.y + 3 }, 3, `RAFT  t = ${raft.h / 10} cm`, `حصيرة مسلحة  سمك ${raft.h / 10} سم`, "FOOTING", { bold: true });
+    pen.text({ x: (c.x + d.x) / 2, y: c.y + 3 }, 3, `RAFT  t = ${raft.h / 10} cm`, `لبشة مسلحة  سمك ${raft.h / 10} سم`, "FOOTING", { bold: true });
     drawColumns(pen, layout, design, walls, m, false);
     y -= pen.table(
       x, y,
@@ -496,11 +496,11 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         [{ en: "Area (follows the building)", ar: "المساحة (ماشية مع شكل المبنى)" }, { en: `${Math.round(raft.area)} m², edge ${(raft.projection / 1000).toFixed(2)} m beyond the column lines`, ar: `${Math.round(raft.area)} م²، الحرف بعد محاور الأعمدة بـ ${(raft.projection / 1000).toFixed(2)} م` }],
         [{ en: "Working soil pressure", ar: "ضغط التربة التشغيلي" }, `${Math.round(raft.qWork)} kN/m²`],
       ],
-      { en: "RAFT SCHEDULE", ar: "جدول الحصيرة" },
+      { en: "RAFT SCHEDULE", ar: "جدول اللبشة" },
     );
-    notes.push({ en: "Isolated footings would overlap under these loads, so a raft is proposed.", ar: "القواعد المنفصلة تتداخل تحت هذه الأحمال، لذلك اقتُرحت حصيرة مسلحة." });
+    notes.push({ en: "Isolated footings would overlap under these loads, so a raft is proposed.", ar: "القواعد المنفصلة تتداخل تحت هذه الأحمال، لذلك اقتُرحت لبشة مسلحة." });
     if (raft.qWork > inputs.soilBearing) {
-      notes.push({ en: `Soil pressure under the raft (${Math.round(raft.qWork)} kN/m²) exceeds the allowable — deep foundations (piles) needed.`, ar: `ضغط التربة أسفل الحصيرة (${Math.round(raft.qWork)} كن/م²) أكبر من المسموح — يلزم أساسات عميقة (ركائز).` });
+      notes.push({ en: `Soil pressure under the raft (${Math.round(raft.qWork)} kN/m²) exceeds the allowable — deep foundations (piles) needed.`, ar: `ضغط التربة أسفل اللبشة (${Math.round(raft.qWork)} كن/م²) أكبر من المسموح — يلزم أساسات عميقة (خوازيق).` });
     }
     notes.push({ en: "Add extra top/bottom bars under heavy columns after a full analysis.", ar: "يُضاف حديد إضافي علوي وسفلي تحت الأعمدة الثقيلة بعد التحليل الكامل." });
   } else {
@@ -593,9 +593,9 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       y -= pen.table(
         x, y,
         [W * 0.12, W * 0.1, W * 0.18, W * 0.2, W * 0.2, W * 0.2],
-        [v2("TYPE", "نموذج"), v2("No.", "العدد"), v2("b×h cm", "القطاع سم"), v2("TOP", "علوي"), v2("BOTTOM", "سفلي"), v2("STIRRUPS", "أساور")],
+        [v2("TYPE", "نموذج"), v2("No.", "العدد"), v2("b×h cm", "القطاع سم"), v2("TOP", "علوي"), v2("BOTTOM", "سفلي"), v2("STIRRUPS", "كانات")],
         tt.map((t) => [t.type, String(ties.filter((u) => u.type === t.type).length), `${t.b / 10}×${t.h / 10}`, t.top.label, t.bottom.label, t.stirrups]),
-        v2("TIE BEAMS SCHEDULE", "جدول جسور الربط"),
+        v2("TIE BEAMS SCHEDULE", "جدول الميدات"),
       );
       // a section of every tie beam type beside the schedule, 1:20, as the engineers
       // draw them on the foundation sheet: concrete, stirrup, top and bottom bars
@@ -616,7 +616,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         pen.label({ x: sx + bw / 2, y: sy + bh + 1.2 }, 1.9, t.top.label, "STEEL");
         pen.label({ x: sx + bw / 2, y: sy - 2.8 }, 1.9, t.bottom.label, "STEEL");
         pen.label({ x: sx + bw + 1, y: sy + bh / 2 }, 1.8, t.stirrups, "STEEL", { align: "l" });
-        pen.text({ x: sx + bw / 2, y: top0 - tallest - 7 }, 2.2, `SECTION ${t.type} ${t.b / 10}×${t.h / 10}`, `قطاع في جسر الربط ${arLabel(t.type)} ${t.b / 10}×${t.h / 10}`, "TEXT", { bold: true });
+        pen.text({ x: sx + bw / 2, y: top0 - tallest - 7 }, 2.2, `SECTION ${t.type} ${t.b / 10}×${t.h / 10}`, `قطاع في الميدة ${arLabel(t.type)} ${t.b / 10}×${t.h / 10}`, "TEXT", { bold: true });
       });
       y = top0 - tallest - 10;
     }
@@ -820,7 +820,7 @@ function slabSheet(
     }
     const well = o.kind === "well";
     const eye =(layout.stairs ?? []).some((st) => o.at.x > st.min.x && o.at.x < st.max.x && o.at.y > st.min.y && o.at.y < st.max.y);
-    pen.text({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 1.8 }, 2.2, eye ? "STAIR WELL" : well ? "LIGHT WELL" : "LIFT SHAFT", eye ? "فتحة الدرج" : well ? "منور" : "بئر مصعد", "TEXT", { bold: true });
+    pen.text({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 1.8 }, 2.2, eye ? "STAIR WELL" : well ? "LIGHT WELL" : "LIFT SHAFT", eye ? "فتحة السلم" : well ? "منور" : "بئر مصعد", "TEXT", { bold: true });
     if (eye) continue; // the flights frame the stair eye: no slab is cut there
     // the slab around: its bottom steel per metre, cut over the opening width
     const host = layout.slabs.find((p) => o.at.x > p.min.x - o.w && o.at.x < p.max.x + o.w && o.at.y > p.min.y - o.h && o.at.y < p.max.y + o.h);
@@ -907,8 +907,8 @@ function slabSheet(
       else pen.text({ x: t0.x + 0.8, y: y0 }, 1.7, `${sdz.top.label} TOP`, `${arLabel(sdz.top.label)} علوي`, "SLAB-TOP", { rot: 90 });
     }
     const lab = sdz
-      ? { en: `STAIR ${st.id} t=${sdz.t / 10} cm — distribution ${sdz.distribution.label} — see stair sheet`, ar: `درج ${st.id} سمك ${sdz.t / 10} سم — توزيع ${arLabel(sdz.distribution.label)} — انظر لوحة الدرج` }
-      : { en: `STAIR ${st.id}`, ar: `درج ${st.id}` };
+      ? { en: `STAIR ${st.id} t=${sdz.t / 10} cm — distribution ${sdz.distribution.label} — see stair sheet`, ar: `سلم ${st.id} سمك ${sdz.t / 10} سم — توزيع ${arLabel(sdz.distribution.label)} — انظر لوحة السلم` }
+      : { en: `STAIR ${st.id}`, ar: `سلم ${st.id}` };
     pen.text({ x: (a.x + b.x) / 2, y: Math.max(a.y, b.y) + 1.2 }, 2, lab.en, lab.ar, "TEXT", { bold: true });
   }
   const sys = design.system ?? "solid";
@@ -918,17 +918,17 @@ function slabSheet(
     sys === "auto"
       ? {
           en: `MIXED: solid ${(design.thinSlabThickness ?? design.slabThickness) / 10} cm on dropped beams${rib ? `, hourdi ${t10} cm` : ""}${layout.halls ? ", beam grid over the hall" : ""}`,
-          ar: `مختلط: مصمت ${(design.thinSlabThickness ?? design.slabThickness) / 10} سم بجسور ساقطة${rib ? `، ومفرّغة (هوردي) ${t10} سم بجسور مدفونة` : ""}${layout.halls ? "، وجسور متقاطعة في الصالة" : ""}`,
+          ar: `مختلط: مصمت ${(design.thinSlabThickness ?? design.slabThickness) / 10} سم بكمرات ساقطة${rib ? `، وهوردي ${t10} سم بكمرات مدفونة` : ""}${layout.halls ? "، وكمرات متقاطعة في الصالة" : ""}`,
         }
       : sys === "hidden"
-        ? { en: `SOLID SLAB t = ${t10} cm WITH HIDDEN BEAMS`, ar: `بلاطات مصمتة سمك ${t10} سم بجسور مدفونة` }
+        ? { en: `SOLID SLAB t = ${t10} cm WITH HIDDEN BEAMS`, ar: `بلاطات مصمتة سمك ${t10} سم بكمرات مدفونة` }
         : sys === "hourdi" && rib
-      ? { en: `HOLLOW-BLOCK RIBBED SLAB t = ${t10} cm (${rib.blockH / 10}+5)`, ar: `بلاطات مفرّغة (هوردي) سمك ${t10} سم (${rib.blockH / 10}+5)` }
+      ? { en: `HOLLOW-BLOCK RIBBED SLAB t = ${t10} cm (${rib.blockH / 10}+5)`, ar: `بلاطات هوردي سمك ${t10} سم (${rib.blockH / 10}+5)` }
       : sys === "flat"
-        ? { en: `FLAT SLAB t = ${t10} cm`, ar: `بلاطة مسطحة سمك ${t10} سم` }
+        ? { en: `FLAT SLAB t = ${t10} cm`, ar: `فلات سلاب سمك ${t10} سم` }
         : { en: `SLAB t = ${t10} cm`, ar: `سمك البلاطة ${t10} سم` };
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 8 }, 5, `${title.en}  1:${m.scale} — ${sysNote.en}`, `${title.ar}  1:${m.scale} — ${sysNote.ar}`, "TEXT", { bold: true });
-  pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams with their length L (m)", "الأزرق: تسليح سفلي — البرتقالي: تسليح علوي فوق الجسور بطوله ط (م)", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
+  pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams with their length L (m)", "الأزرق: تسليح سفلي — البرتقالي: تسليح علوي فوق الكمرات بطوله ط (م)", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   if (o.extraNote) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 5.5 }, 2.4, o.extraNote.en, o.extraNote.ar, "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
@@ -946,7 +946,7 @@ function roofSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls:
     title: { en: "ROOF SLAB REINFORCEMENT", ar: "تسليح بلاطة السطح" },
     extraNote: {
       en: `Roof: finishes + insulation, live load ${used ? "for a used roof" : "for maintenance only"}; parapet on the edge beams, no partition walls.${rr ? ` Stair room${inputs.roofRoom?.tanks ? ` + ${inputs.roofRoom.tanks} m³ tanks` : ""} over the core on columns ${cols}.` : ""}`,
-      ar: `السطح: تشطيبات وعزل، وحمل حي ${used ? "لسطح مستخدم" : "للصيانة فقط"}؛ جدار حاجز على الجسور الطرفية، ولا حوائط داخلية.${rr ? ` غرفة درج${inputs.roofRoom?.tanks ? ` + خزانات ${inputs.roofRoom.tanks} م³` : ""} فوق بيت الدرج على الأعمدة ${cols}.` : ""}`,
+      ar: `السطح: تشطيبات وعزل، وحمل حي ${used ? "لسطح مستخدم" : "للصيانة فقط"}؛ جدار حاجز على الكمرات الطرفية، ولا حوائط داخلية.${rr ? ` غرفة سلم${inputs.roofRoom?.tanks ? ` + خزانات ${inputs.roofRoom.tanks} م³` : ""} فوق بيت السلم على الأعمدة ${cols}.` : ""}`,
     },
   });
 }
@@ -1028,7 +1028,7 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
       }
       pen.text({ x: cx, y: cy - h / 2 - 4 }, 2.6, `${bb / 10}×${tt / 10}`, `${bb / 10}×${tt / 10}`, "DIM", { bold: true, ltr: true });
       pen.text({ x: cx, y: cy - h / 2 - 8 }, 2.4, l.bars.label, arLabel(l.bars.label), "TEXT");
-      pen.text({ x: cx, y: cy - h / 2 - 11.5 }, 2.2, `ties ${l.ties}`, `أساور ${arLabel(l.ties)}`, "TEXT");
+      pen.text({ x: cx, y: cy - h / 2 - 11.5 }, 2.2, `ties ${l.ties}`, `كانات ${arLabel(l.ties)}`, "TEXT");
     });
   });
   // typical elevation on the left: footing, two storeys, laps and close ties
@@ -1056,15 +1056,15 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
       yy += near ? 2.5 : 5;
     }
     pen.text({ x: ex + cwid / 2 + 3, y: y0 + lapH / 2 }, 2.2, `lap ${lapDiameters(inputs)}Φ`, `وصلة ${lapDiameters(inputs)}Φ`, "DIM", { align: "l" });
-    pen.text({ x: ex - cwid / 2 - 3, y: y0 + end / 2 }, 2.2, "ties @ s/2", "أساور s/2", "DIM", { align: "r" });
-    pen.text({ x: ex - cwid / 2 - 3, y: y0 + storey / 2 }, 2.2, "ties @ s", "أساور s", "DIM", { align: "r" });
+    pen.text({ x: ex - cwid / 2 - 3, y: y0 + end / 2 }, 2.2, "ties @ s/2", "كانات s/2", "DIM", { align: "r" });
+    pen.text({ x: ex - cwid / 2 - 3, y: y0 + storey / 2 }, 2.2, "ties @ s", "كانات s", "DIM", { align: "r" });
   }
   pen.text({ x: ex, y: eb - 17 }, 2.4, "starters hooked on the footing mesh", "قضبان انتظار مجنّشة على شبكة القاعدة", "TEXT");
   pen.text({ x: ex, y: AREA.y1 - 6 }, 3.2, "TYPICAL ELEVATION", "واجهة نموذجية", "TEXT", { bold: true });
   const notes = [
-    { en: "Laps above each slab, staggered: not more than half the bars lapped at one level.", ar: "الوصلات فوق كل بلاطة وبالتبادل: لا يوصَل أكثر من نصف القضبان عند المنسوب نفسه." },
-    { en: "Ties at half spacing over 1/6 of the storey (≥ 50 cm) at both ends, and through the beam-column joint.", ar: "الأساور بنصف المسافة على سُدس ارتفاع الدور (50 سم على الأقل) من الطرفين، وداخل تقاطع الجسر مع العمود." },
-    { en: "Cross-ties hold every other intermediate bar; hooks 135°.", ar: "روابط عرضية داخلية تمسك القضبان الوسطى بالتناوب؛ والعُكفات 135°." },
+    { en: "Laps above each slab, staggered: not more than half the bars lapped at one level.", ar: "الوصلات فوق كل بلاطة وبالتبادل: لا يوصَل أكثر من نصف الأسياخ عند المنسوب نفسه." },
+    { en: "Ties at half spacing over 1/6 of the storey (≥ 50 cm) at both ends, and through the beam-column joint.", ar: "الكانات بنصف المسافة على سُدس ارتفاع الدور (50 سم على الأقل) من الطرفين، وداخل تقاطع الكمرة مع العمود." },
+    { en: "Cross-ties hold every other intermediate bar; hooks 135°.", ar: "روابط عرضية داخلية تمسك الأسياخ الوسطى بالتناوب؛ والجنشات 135°." },
   ];
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 16 - i * 5 }, 2.2, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x0 + elevW + 4 }));
   pen.line({ x: AREA.x0 + elevW + 6, y: AREA.y0 }, { x: AREA.x0 + elevW + 6, y: AREA.y1 }, "TABLE");
@@ -1079,7 +1079,7 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
  */
 function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, footings: FootingDesign[], ties: TieBeamDesign[], no: string): DrawingSheet {
   const pen = new Pen();
-  const title = { en: "FOOTINGS & TIE BEAMS DETAILS", ar: "تفاصيل تسليح القواعد وجسور الربط" };
+  const title = { en: "FOOTINGS & TIE BEAMS DETAILS", ar: "تفاصيل تسليح القواعد والميدات" };
   const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true })).slice(0, 6);
   const colOf = new Map(design.columns.map((c) => [c.id, c]));
   const W = AREA.x1 - AREA.x0, H = AREA.y1 - AREA.y0;
@@ -1169,9 +1169,9 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     let y = AREA.y1 - 6;
     const tt = [...new Map(ties.map((t) => [t.type, t])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
     y -= pen.table(x, y, [tieW * 0.14, tieW * 0.1, tieW * 0.22, tieW * 0.18, tieW * 0.18, tieW * 0.18],
-      [v("TYPE", "النوع"), v("No.", "العدد"), v("b×h cm", "القطاع سم"), v("TOP", "علوي"), v("BOTTOM", "سفلي"), v("STIRRUPS", "أساور")],
+      [v("TYPE", "النوع"), v("No.", "العدد"), v("b×h cm", "القطاع سم"), v("TOP", "علوي"), v("BOTTOM", "سفلي"), v("STIRRUPS", "كانات")],
       tt.map((t) => [`${t.type}${t.ok ? "" : " !"}`, String(ties.filter((u) => u.type === t.type).length), `${t.b / 10}×${t.h / 10}`, t.top.label, t.bottom.label, t.stirrups]),
-      v("TIE BEAMS SCHEDULE", "جدول جسور الربط"));
+      v("TIE BEAMS SCHEDULE", "جدول الميدات"));
     // typical section of the deepest type
     const t0 = tt[0], ks = 1 / 20;
     const bw = t0.b * ks, bh = t0.h * ks;
@@ -1186,8 +1186,8 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     dots(Math.min(t0.top.count, 5), sy + bh - 2.5);
     pen.text({ x: sx + bw / 2, y: sy - 4 }, 2.4, `${t0.type} ${t0.b / 10}×${t0.h / 10} — 1:20`, `${t0.type} ${t0.b / 10}×${t0.h / 10} — 1:20`, "TEXT", { bold: true });
     const notes = [
-      v("Tie beams join every two neighbouring footings at their top; their bars run into the column starter zone a lap length.", "جسور الربط تربط كل قاعدتين متجاورتين من الأعلى؛ ويمتد تسليحها داخل منطقة قضبان انتظار العمود بطول وصلة."),
-      v("Ground-floor walls stand on the tie beams; the floor slab on grade is separate.", "جدران الدور الأرضي ترتكز على جسور الربط؛ وبلاطة الأرضية على التربة منفصلة."),
+      v("Tie beams join every two neighbouring footings at their top; their bars run into the column starter zone a lap length.", "الميدات تربط كل قاعدتين متجاورتين من الأعلى؛ ويمتد تسليحها داخل منطقة قضبان انتظار العمود بطول وصلة."),
+      v("Ground-floor walls stand on the tie beams; the floor slab on grade is separate.", "جدران الدور الأرضي ترتكز على الميدات؛ وبلاطة الأرضية على التربة منفصلة."),
       v(`Tie force ${Math.round(TIE_BEAM.tieShare * 100)} % of the larger column load (seismic tie), half each face.`, `قوة ربط ${Math.round(TIE_BEAM.tieShare * 100)}% من حمل العمود الأكبر (ربط ضد الزلازل)، نصفها في كل وجه.`),
     ];
     notes.forEach((n, i) => pen.text({ x, y: sy - 10 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + tieW }));
@@ -1206,7 +1206,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
  */
 function stairSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingSheet {
   const pen = new Pen();
-  const title = { en: "STAIR DETAILS", ar: "تفاصيل الأدراج" };
+  const title = { en: "STAIR DETAILS", ar: "تفاصيل السلالم" };
   // one section per different design
   const seen = new Set<string>();
   const types = (design.stairs ?? []).filter((s) => {
@@ -1340,10 +1340,10 @@ function stairSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingS
   y -= pen.table(x, y, [tableW * 0.1, tableW * 0.13, tableW * 0.1, tableW * 0.17, tableW * 0.17, tableW * 0.17, tableW * 0.16],
     [v("TYPE", "النوع"), v("SPAN m", "البحر م"), v("t cm", "السمك سم"), v("STEPS", "الدرج"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("DIST.", "توزيع")],
     types.map((s, i) => [`ST${i + 1}${s.ok ? "" : " !"}`, (s.span / 1000).toFixed(2), String(s.t / 10), `${s.riser}/${s.going}`, s.main.label, s.top.label, s.distribution.label]),
-    v("STAIR SCHEDULE", "جدول الأدراج"));
+    v("STAIR SCHEDULE", "جدول السلالم"));
   const notes = [
-    v("Flight and landing act as one waist slab simply supported between the floor beam and the landing beam (wL²/8, on the safe side).", "الشاحط والبسطة بلاطة واحدة بسيطة الارتكاز بين جسر الدور وجسر البسطة (wL²/8 في جانب الأمان)."),
-    v("At the knee the bottom bars of the flight and of the landing cross and continue a development length — never bend one bar around the inner corner.", "عند الكسرة يتقاطع التسليح السفلي للشاحط والبسطة ويمتد كلٌّ منهما طول تماسك — ويُمنع ثني القضيب حول الركن الداخلي."),
+    v("Flight and landing act as one waist slab simply supported between the floor beam and the landing beam (wL²/8, on the safe side).", "الشاحط والبسطة بلاطة واحدة بسيطة الارتكاز بين كمرة الدور وكمرة البسطة (wL²/8 في جانب الأمان)."),
+    v("At the knee the bottom bars of the flight and of the landing cross and continue a development length — never bend one bar around the inner corner.", "عند الكسرة يتقاطع التسليح السفلي للشاحط والبسطة ويمتد كلٌّ منهما طول تماسك — ويُمنع ثني السيخ حول الركن الداخلي."),
     v(`Steps cast with the waist; live load ${STAIR.liveMin} kN/m² at least.`, `تُصبّ الدرجات مع البلاطة؛ الحمل الحي ${STAIR.liveMin} كن/م² على الأقل.`),
   ];
   if (types.length > 2) notes.push(v("Sections drawn for the first two types; the others follow the schedule.", "القطاعات لأول نوعين، والباقي حسب الجدول."));
@@ -1376,7 +1376,7 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
   for (let y = yb; y < yb + H - 2; y += 4) pen.line({ x: x0 + t + 1, y }, { x: x0 + t + 5, y: y + 3 }, "PC");
   pen.line({ x: x0 + t, y: yb + H }, { x: x0 + t + 30, y: yb + H }, "PC");
   pen.text({ x: x0 + t + 18, y: yb + H / 2 }, 3, "SOIL", "ردم / تربة", "TEXT");
-  pen.text({ x: x0 - 3 * toe / 2, y: yb + H / 2 }, 3, "BASEMENT", "القبو", "TEXT");
+  pen.text({ x: x0 - 3 * toe / 2, y: yb + H / 2 }, 3, "BASEMENT", "البدروم", "TEXT");
   // bars: outside face (earth), inside face, dowels into the raft
   const c = 50 * k;
   pen.line({ x: x0 + t - c, y: yb - raftT + c }, { x: x0 + t - c, y: yb + H + topSlab - c }, "STEEL");
@@ -1416,7 +1416,7 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
     [v("Outside vertical", "رأسي خارجي"), w.outside.label],
     [v("Inside vertical", "رأسي داخلي"), w.inside.label],
     [v("Horizontal, each face", "أفقي لكل وجه"), w.horizontal.label],
-    [v("Wall length around the basement", "طول الجدار حول القبو"), `${w.perimeter.toFixed(1)} m`],
+    [v("Wall length around the basement", "طول الجدار حول البدروم"), `${w.perimeter.toFixed(1)} m`],
   ], v("RETAINING WALL DESIGN", "تصميم حائط السند"));
   const u = design.basement!.uplift;
   if (u) {
@@ -1426,19 +1426,19 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
       [v("Water uplift", "ضغط المياه إلى الأعلى"), `${u.uplift} kN`],
       [v("Permanent weight", "وزن المبنى الدايم"), `${u.weight} kN`],
       [v("Safety factor (≥ 1.1)", "معامل الأمان (≥ 1.1)"), `${u.fs}${u.ok ? "" : " !"}`],
-      [v("Basement floor (raft) thickness", "سُمك أرضية القبو (حصيرة)"), `${u.floorT / 10} cm`],
+      [v("Basement floor (raft) thickness", "سُمك أرضية البدروم (لبشة)"), `${u.floorT / 10} cm`],
       [v("Floor steel, top and bottom, each way", "حديد الأرضية فوق وتحت في الاتجاهين"), u.top.label],
-    ], v("WATER UPLIFT", "ضغط المياه تحت القبو"));
+    ], v("WATER UPLIFT", "ضغط المياه تحت البدروم"));
   }
   const notes = [
-    v("Wall fixed in the raft and propped by the ground-floor slab; at-rest earth pressure (K0 = 0.5), surcharge 10 kN/m².", "الجدار مثبت في الحصيرة ومسنود على سقف القبو؛ ضغط التربة في حالة السكون (K0 = 0.5)، وحمل إضافي 10 كن/م²."),
-    v("Outside bars continue into the raft as dowels; laps staggered.", "تسليح الوجه الخارجي يمتد داخل الحصيرة كقضبان انتظار، والوصلات بالتبادل."),
-    v("Waterproofing on the earth face and a water stop at the raft joint.", "عزل رطوبة على الوجه الخارجي، ومانع تسرب مائي (Water stop) عند وصلة الحصيرة."),
-    v("Backfill in layers and only after the ground-floor slab is cast.", "الردم على طبقات، وبعد صب سقف القبو فقط."),
+    v("Wall fixed in the raft and propped by the ground-floor slab; at-rest earth pressure (K0 = 0.5), surcharge 10 kN/m².", "الجدار مثبت في اللبشة ومسنود على سقف البدروم؛ ضغط التربة في حالة السكون (K0 = 0.5)، وحمل إضافي 10 كن/م²."),
+    v("Outside bars continue into the raft as dowels; laps staggered.", "تسليح الوجه الخارجي يمتد داخل اللبشة كقضبان انتظار، والوصلات بالتبادل."),
+    v("Waterproofing on the earth face and a water stop at the raft joint.", "عزل رطوبة على الوجه الخارجي، ومانع تسرب مائي (Water stop) عند وصلة اللبشة."),
+    v("Backfill in layers and only after the ground-floor slab is cast.", "الردم على طبقات، وبعد صب سقف البدروم فقط."),
   ];
   if (!w.ok) notes.unshift(v("Wall needs review: steel or shear exceeds the limits at this thickness.", "الجدار يحتاج إلى مراجعة: التسليح أو القص أكبر من المسموح بهذا السُمك."));
-  if (u?.needsAnchors) notes.unshift(v("NOT SAFE AGAINST FLOATING: tension piles or ground anchors required (geotechnical design).", "غير آمن ضد الطفو: تلزم ركائز شد أو مثبّتات أرضية (تصميم جيوتقني)."));
-  else if (u && !u.ok) notes.unshift(v("Weight below 1.1 × water uplift: thicken the floor or add tension piles.", "الوزن أقل من 1.1 × ضغط المياه: زِد سُمك الأرضية أو نفّذ ركائز شد."));
+  if (u?.needsAnchors) notes.unshift(v("NOT SAFE AGAINST FLOATING: tension piles or ground anchors required (geotechnical design).", "غير آمن ضد الطفو: تلزم خوازيق شد أو مثبّتات أرضية (تصميم جيوتقني)."));
+  else if (u && !u.ok) notes.unshift(v("Weight below 1.1 × water uplift: thicken the floor or add tension piles.", "الوزن أقل من 1.1 × ضغط المياه: زِد سُمك الأرضية أو نفّذ خوازيق شد."));
   notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + panelW, bold: (!w.ok || (!!u && !u.ok)) && i === 0 }));
   return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
@@ -1456,7 +1456,7 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
   if (solid > 300) {
     // say it on the sheet: the blocks stop this far from the beams
     const c = m.P({ x: (p.min.x + p.max.x) / 2, y: p.min.y + solid / 2 });
-    pen.text(c, 1.9, `SOLID ${solid / 10} cm FROM BEAMS`, `مصمت ${solid / 10} سم من الجسور`, "SLAB-BOT", { bold: true });
+    pen.text(c, 1.9, `SOLID ${solid / 10} cm FROM BEAMS`, `مصمت ${solid / 10} سم من الكمرات`, "SLAB-BOT", { bold: true });
   }
   const x0 = p.min.x + solid, x1 = p.max.x - solid, y0 = p.min.y + solid, y1 = p.max.y - solid;
   if (x1 - x0 < 600 || y1 - y0 < 600) return;
@@ -1530,19 +1530,19 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     [w * 0.12, w * 0.14, w * 0.17, w * 0.1, w * 0.13, w * 0.17, w * 0.17],
     [
       { en: "TYPE", ar: "نموذج" }, { en: "b×h (cm)", ar: "القطاع (سم)" }, { en: "BOTTOM a", ar: "سفلي (أ)" }, { en: "BOTTOM b", ar: "سفلي (ب)" },
-      { en: "TOP c", ar: "علوي (ج)" }, { en: "TOP d", ar: "علوي (د)" }, { en: "STIRRUPS", ar: "الأساور" },
+      { en: "TOP c", ar: "علوي (ج)" }, { en: "TOP d", ar: "علوي (د)" }, { en: "STIRRUPS", ar: "الكانات" },
     ],
     types.map((b) =>
       b.ok
         ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, "—", "2Φ12", b.top.label, b.stirrups]
         : [b.type, `${b.b / 10}×${b.h / 10}`, { en: "span too long", ar: "البحر كبير" }, "—", "—", { en: "add column", ar: "يلزم عمود" }, "—"],
     ),
-    { en: "BEAMS REINFORCEMENT SCHEDULE", ar: "جدول تسليح الجسور" },
+    { en: "BEAMS REINFORCEMENT SCHEDULE", ar: "جدول تسليح الكمرات" },
   );
 
   // typical longitudinal sections
   const diagram = (top: number, continuous: boolean) => {
-    const title = continuous ? { en: "TYPICAL CONTINUOUS BEAM", ar: "قطاع تسليح جسر مستمر" } : { en: "TYPICAL SIMPLE BEAM", ar: "قطاع تسليح جسر بسيط" };
+    const title = continuous ? { en: "TYPICAL CONTINUOUS BEAM", ar: "قطاع تسليح كمرة مستمرة" } : { en: "TYPICAL SIMPLE BEAM", ar: "قطاع تسليح كمرة بسيطة" };
     pen.text({ x: x + w / 2, y: top - 5 }, 3.6, title.en, title.ar, "TEXT", { bold: true });
     const bx0 = x + 6, bx1 = x + w - 6, h = 12, by = top - 30; // beam bottom line
     const spans = continuous ? 2 : 1;
@@ -1591,7 +1591,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     if (continuous) {
       pen.text({ x: bx0 + span + sup * 1.5, y: by + h + 7 }, 2.6, "(d) Top bars over support (see schedule): L/4 each side", "(د) تسليح علوي فوق الركيزة (حسب الجدول): ربع البحر من كل جانب", "SLAB-TOP");
     }
-    pen.text({ x: bx0 + sup + span / 2, y: by - 9 }, 2.4, "Stirrups (see schedule); closer in the first and last quarter", "أساور (حسب الجدول) وتُقلل المسافة في الربع الأول والأخير", "TEXT");
+    pen.text({ x: bx0 + sup + span / 2, y: by - 9 }, 2.4, "Stirrups (see schedule); closer in the first and last quarter", "كانات (حسب الجدول) وتُقلل المسافة في الربع الأول والأخير", "TEXT");
     return top - 52;
   };
   y = diagram(y - 6, true);
@@ -1602,7 +1602,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
   } else {
     y = diagram(y - 2, false);
   }
-  pen.text({ x: x + 2, y: y - 4 }, 2.4, "Beams deeper than 70 cm: 2Φ10 side bars every 30 cm.", "الجسور التي يزيد عمقها عن 70 سم: تسليح جانبي 2Φ10 كل 30 سم.", "TEXT", { align: "l", arRight: x + w - 2 });
+  pen.text({ x: x + 2, y: y - 4 }, 2.4, "Beams deeper than 70 cm: 2Φ10 side bars every 30 cm.", "الكمرات التي يزيد عمقها عن 70 سم: تسليح جانبي 2Φ10 كل 30 سم.", "TEXT", { align: "l", arRight: x + w - 2 });
   return y - 8;
 }
 
@@ -1647,18 +1647,18 @@ function slabNotes(inputs: DesignInputs, design: DesignResult): Note[] {
   const out: Note[] = [
     { en: "Check axes and dimensions against the architectural drawings before work starts.", ar: "تُراجع المحاور والأبعاد مع الرسومات المعمارية قبل البدء في التنفيذ." },
     design.system === "auto"
-      ? { en: `Mixed floor: solid slabs ${(design.thinSlabThickness ?? design.slabThickness) / 10} cm on dropped beams; hourdi / deep slabs ${t} cm with hidden beams; each panel's thickness in its diamond.`, ar: `سقف مختلط: البلاطات المصمتة ${(design.thinSlabThickness ?? design.slabThickness) / 10} سم بجسور ساقطة، والمفرّغة (هوردي) والمصمتة ذات الجسور المدفونة ${t} سم بجسور مدفونة، وسُمك كل بلاطة مكتوب في المعيّن الخاص بها.` }
+      ? { en: `Mixed floor: solid slabs ${(design.thinSlabThickness ?? design.slabThickness) / 10} cm on dropped beams; hourdi / deep slabs ${t} cm with hidden beams; each panel's thickness in its diamond.`, ar: `سقف مختلط: البلاطات المصمتة ${(design.thinSlabThickness ?? design.slabThickness) / 10} سم بكمرات ساقطة، والهوردي والمصمتة المدفونة ${t} سم بكمرات مدفونة، وسُمك كل بلاطة مكتوب في المعيّن الخاص بها.` }
       : design.system === "flat"
-      ? { en: `Flat slab ${t} cm thick unless noted otherwise.`, ar: `سمك البلاطة المسطحة ${t} سم ما لم يُذكر خلاف ذلك.` }
+      ? { en: `Flat slab ${t} cm thick unless noted otherwise.`, ar: `سمك الفلات سلاب ${t} سم ما لم يُذكر خلاف ذلك.` }
       : design.system === "hourdi"
-        ? { en: `Hollow-block slab ${t} cm thick unless noted otherwise.`, ar: `سمك البلاطات المفرّغة (هوردي) ${t} سم ما لم يُذكر خلاف ذلك.` }
+        ? { en: `Hollow-block slab ${t} cm thick unless noted otherwise.`, ar: `سمك بلاطات الهوردي ${t} سم ما لم يُذكر خلاف ذلك.` }
         : { en: `Solid slabs ${t} cm thick unless noted otherwise.`, ar: `سمك البلاطات المصمتة ${t} سم ما لم يُذكر خلاف ذلك.` },
     { en: "Bathrooms and kitchens (hatched): solid slab lowered 10 cm.", ar: "الحمامات والمطابخ (المهشّرة): بلاطة مصمتة هابطة 10 سم." },
     ...materialNotes(inputs, gradeOf(inputs)),
     { en: "Clear cover to slab bars 20 mm.", ar: "الغطاء الخرساني لتسليح البلاطات 20 مم." },
-    { en: "Bottom bars run into the supporting beams at least to the beam axis.", ar: "يدخل التسليح السفلي في الجسور الحاملة حتى محور الجسر على الأقل." },
-    { en: "Extra top bars over the beams run the lengths shown (a quarter of the larger span each side) and end in 90° hooks.", ar: "التسليح العلوي الإضافي فوق الجسور بالأطوال المبينة (ربع البحر الأكبر من كل جانب) وينتهي بعُكفة 90°." },
-    { en: `Laps not less than ${lap}Φ, staggered; no bottom lap at mid-span and no top lap over a support.`, ar: `الوصلات لا تقل عن ${lap} مرة قطر القضيب وبالتبادل؛ ولا توصل الشبكة السفلية في منتصف البحر ولا العلوية فوق الركائز.` },
+    { en: "Bottom bars run into the supporting beams at least to the beam axis.", ar: "يدخل التسليح السفلي في الكمرات الحاملة حتى محور الكمرة على الأقل." },
+    { en: "Extra top bars over the beams run the lengths shown (a quarter of the larger span each side) and end in 90° hooks.", ar: "التسليح العلوي الإضافي فوق الكمرات بالأطوال المبينة (ربع البحر الأكبر من كل جانب) وينتهي بجنش 90°." },
+    { en: `Laps not less than ${lap}Φ, staggered; no bottom lap at mid-span and no top lap over a support.`, ar: `الوصلات لا تقل عن ${lap} مرة قطر السيخ وبالتبادل؛ ولا توصل الشبكة السفلية في منتصف البحر ولا العلوية فوق الركائز.` },
     { en: "Trimmer bars around every opening as shown, top and bottom, 50 cm past the corners.", ar: "فواتير حول جميع الفتحات كما هو مبين، سفلي وعلوي، وتمتد 50 سم بعد الأركان." },
     { en: "Chairs under the top bars about every 1 m both ways, so the top steel keeps its level during casting.", ar: "تُعمل كراسي تحت التسليح العلوي كل حوالي 1 م في الاتجاهين بحيث يحافظ على منسوبه أثناء الصب." },
     { en: "Formwork stays at least 14 days under slabs and 21 days under cantilevers.", ar: "لا تُفك الشدة قبل 14 يوماً للبلاطات و21 يوماً للكوابيل." },
@@ -1670,7 +1670,7 @@ function slabNotes(inputs: DesignInputs, design: DesignResult): Note[] {
 /** "How the slab bars are laid", step by step, as on Egyptian slab sheets. */
 function slabLayingSteps(design: DesignResult): Note[] {
   const steps: Note[] = [
-    { en: "Lay the bottom bars of the short direction first, on spacers the cover thick, starting half a spacing from the beam face.", ar: "يُرصّ التسليح السفلي الرئيسي (الاتجاه القصير) أولاً على مباعدات بسُمك الغطاء، ويبدأ أول قضيب على نصف مسافة من وجه الجسر." },
+    { en: "Lay the bottom bars of the short direction first, on spacers the cover thick, starting half a spacing from the beam face.", ar: "يُرصّ التسليح السفلي الرئيسي (الاتجاه القصير) أولاً على مباعدات بسُمك الغطاء، ويبدأ أول سيخ على نصف مسافة من وجه الكمرة." },
     { en: "Lay the bottom bars of the long direction over them.", ar: "يتم رص حديد الغطاء السفلي (الاتجاه الطويل) فوقه." },
     { en: "Lay the trimmer bars around the openings.", ar: "يتم رص الفواتير حول الفتحات." },
     { en: "Fix the chairs that carry the top steel.", ar: "تُركَّب الكراسي الحاملة للتسليح العلوي." },
@@ -1680,7 +1680,7 @@ function slabLayingSteps(design: DesignResult): Note[] {
       { en: "Lay the top mesh: the short direction first, then the long direction.", ar: "يتم رص الشبكة العلوية: الفرش ثم الغطاء." },
       { en: "Add the extra top bars of the column strips over the columns with the lengths shown.", ar: "يتم رص التسليح العلوي الإضافي لشرائح الأعمدة فوق الأعمدة بالأطوال المبينة." },
     );
-  else steps.push({ en: "Lay the extra top bars over the beams with the lengths shown, hooks down.", ar: "يتم رص التسليح العلوي الإضافي فوق الجسور بالأطوال المبينة والعُكفات إلى الأسفل." });
+  else steps.push({ en: "Lay the extra top bars over the beams with the lengths shown, hooks down.", ar: "يتم رص التسليح العلوي الإضافي فوق الكمرات بالأطوال المبينة والجنشات إلى الأسفل." });
   steps.push(
     { en: "Tie every crossing with binding wire.", ar: "يتم ربط كل التقاطعات بسلك رباط." },
     { en: "Check the cover, the spacings and the top steel level before casting.", ar: "يتم مراجعة الغطاء والمسافات ومنسوب التسليح العلوي قبل الصب." },
@@ -1695,9 +1695,9 @@ function columnNotes(inputs: DesignInputs): Note[] {
     { en: "Check axes and dimensions against the architectural drawings before work starts.", ar: "تُراجع المحاور والأبعاد مع الرسومات المعمارية قبل البدء في التنفيذ." },
     ...materialNotes(inputs, gradeOf(inputs)),
     { en: "Clear cover to column bars 25 mm.", ar: "الغطاء الخرساني لتسليح الأعمدة 25 مم." },
-    { en: `Starter bars and laps not less than ${lap}Φ, staggered.`, ar: `قضبان انتظار الأعمدة والوصلات لا تقل عن ${lap} مرة قطر القضيب، وبالتبادل.` },
-    { en: "Tie spacing not more than 15Φ of the main bars nor 20 cm; ties continue through beams and slabs.", ar: "المسافة بين الأساور لا تزيد عن 15 مرة قطر القضيب الرئيسي ولا عن 20 سم، وتستمر الأساور داخل الجسور والبلاطات." },
-    { en: "Every main bar is held by a tie corner or a cross tie.", ar: "يُربط كل قضيب رئيسي بركن إسورة أو برباط عرضي." },
+    { en: `Starter bars and laps not less than ${lap}Φ, staggered.`, ar: `قضبان انتظار الأعمدة والوصلات لا تقل عن ${lap} مرة قطر السيخ، وبالتبادل.` },
+    { en: "Tie spacing not more than 15Φ of the main bars nor 20 cm; ties continue through beams and slabs.", ar: "المسافة بين الكانات لا تزيد عن 15 مرة قطر السيخ الرئيسي ولا عن 20 سم، وتستمر الكانات داخل الكمرات والبلاطات." },
+    { en: "Every main bar is held by a tie corner or a cross tie.", ar: "يُربط كل سيخ رئيسي بركن كانة أو برباط عرضي." },
     { en: "Columns are set out from the axes with the dimensions shown.", ar: "يتم توقيع الأعمدة من المحاور بالأبعاد المبينة." },
     { en: `Masonry not heavier than ${inputs.wallUnitWeight} kN/m³.`, ar: `يجب ألا يزيد وزن الطوب المستخدم عن ${inputs.wallUnitWeight} كن/م³.` },
   ];
@@ -1710,7 +1710,7 @@ function foundationNotes(): Note[] {
     { en: "Clear cover to footing bars 50 mm.", ar: "الغطاء الخرساني لتسليح القواعد 50 مم." },
     { en: "Plain concrete with at least 250 kg of cement per m³.", ar: "الخرسانة العادية بمحتوى أسمنت لا يقل عن 250 كجم/م³." },
     { en: "Sulphate-resisting cement where the soil report asks for it.", ar: "يُستخدم أسمنت مقاوم للكبريتات إذا أوصى تقرير التربة بذلك." },
-    { en: "Footings, tie beams and column necks are insulated with two coats of bitumen up to the ground floor level.", ar: "تُعزل القواعد وجسور الربط وأعناق الأعمدة بوجهين بيتومين حتى منسوب الدور الأرضي." },
+    { en: "Footings, tie beams and column necks are insulated with two coats of bitumen up to the ground floor level.", ar: "تُعزل القواعد والميدات وأعناق الأعمدة بوجهين بيتومين حتى منسوب الدور الأرضي." },
     { en: "Backfill in layers not over 25 cm, watered and compacted.", ar: "الردم حول الأساسات على طبقات لا تزيد عن 25 سم مع الرش بالماء والدمك." },
   ];
 }
@@ -1756,7 +1756,7 @@ function specialSheet(meta: SheetMeta, design: DesignResult, no: string): Drawin
         [v("Shell thickness", "سمك القشرة"), `${d.t / 10} cm`],
         [v("Mesh both ways", "شبكة في الاتجاهين"), `${d.mesh} mm²/m`],
         [v("Hoop steel near the base", "حديد حلقي عند القاعدة"), `${d.hoopSteel} mm²/m`],
-        [v("Ring beam", "الجسر الحلقي"), `${d.ring.b / 10}×${d.ring.h / 10} cm — ${d.ring.bars}`],
+        [v("Ring beam", "الكمرة الحلقية"), `${d.ring.b / 10}×${d.ring.h / 10} cm — ${d.ring.bars}`],
         [v("Ring tension", "شد الحلقة"), `${d.ring.T} kN`],
         [v("Load per column", "الحمل على العمود"), `${sp.dome!.perColumn} kN × ${sp.dome!.columns.length}`],
       ], v("DOME", "القبة"));
@@ -1771,7 +1771,7 @@ function specialSheet(meta: SheetMeta, design: DesignResult, no: string): Drawin
       pen.line({ x: ex - Dm / 2 - 3, y: ey + H }, { x: ex, y: ey + H + 8 }, "BEAM");
       pen.line({ x: ex + Dm / 2 + 3, y: ey + H }, { x: ex, y: ey + H + 8 }, "BEAM");
       pen.rect(ex - Dm, ey - 6, Dm * 2, 6, "FOOTING", { fill: true });
-      pen.text({ x: ex, y: ey - 12 }, 2.4, `raft ${m.foundation.B}×${m.foundation.B} m`, `حصيرة ${m.foundation.B}×${m.foundation.B} م`, "TEXT");
+      pen.text({ x: ex, y: ey - 12 }, 2.4, `raft ${m.foundation.B}×${m.foundation.B} m`, `لبشة ${m.foundation.B}×${m.foundation.B} م`, "TEXT");
       const sx = x0 + w * 0.7, sy = top - 60, R = 22;
       pen.circle({ x: sx, y: sy }, R, "BEAM");
       pen.circle({ x: sx, y: sy }, R * 0.78, "BEAM");
@@ -1787,7 +1787,7 @@ function specialSheet(meta: SheetMeta, design: DesignResult, no: string): Drawin
         [v("Vertical steel", "حديد رأسي"), `${m.bars} (${m.ratio}%)`],
         [v("Hoops", "حلقات"), m.hoop],
         [v("Base stress", "إجهاد القاعدة"), `${m.stress} N/mm²`],
-        [v("Raft", "الحصيرة"), `${m.foundation.B}×${m.foundation.B}×${m.foundation.t / 1000} m`],
+        [v("Raft", "اللبشة"), `${m.foundation.B}×${m.foundation.B}×${m.foundation.t / 1000} m`],
       ], v("MINARET", "المئذنة"));
     } else {
       const tr = sp.truss!;
@@ -1845,10 +1845,10 @@ function ribDetail(pen: Pen, design: DesignResult, x: number, top: number, w: nu
   pen.text({ x: x0 + rw + bw / 2, y: y0 + hb / 2 - 1 }, 2.2, `block ${rib.blockH / 10}×40`, `بلوك ${rib.blockH / 10}×40`, "TEXT");
   pen.text({ x: x0 + totalW + 6, y: y0 + t / 2 }, 2.2, `${s.thickness / 10} cm`, `${s.thickness / 10} سم`, "DIM", { align: "l" });
   pen.text({ x: x0 + rw / 2, y: y0 - 8 }, 2.2, "rib 10", "عصب 10", "DIM");
-  pen.text({ x: x + 2, y: y0 - 14 }, 2.4, "Ribs 10 cm @ 50 cm; 5 cm topping; blocks stop 30 cm before beams (solid zone).", "أعصاب 10 سم كل 50 سم، وبلاطة علوية 5 سم، ويتوقف البلوك 30 سم قبل الجسور (منطقة مصمتة).", "TEXT", { align: "l", arRight: x + w - 2 });
+  pen.text({ x: x + 2, y: y0 - 14 }, 2.4, "Ribs 10 cm @ 50 cm; 5 cm topping; blocks stop 30 cm before beams (solid zone).", "أعصاب 10 سم كل 50 سم، وبلاطة علوية 5 سم، ويتوقف البلوك 30 سم قبل الكمرات (منطقة مصمتة).", "TEXT", { align: "l", arRight: x + w - 2 });
   const topRibs = [...new Set(design.slabs.map((q) => q.rib?.top).filter((v): v is string => !!v))];
   if (topRibs.length) {
-    pen.text({ x: x + 2, y: y0 - 18 }, 2.4, `Over the beams: the bent bar + extra top bars in every rib (${topRibs.join(", ")} — see the plan), 0.3 of the span each side.`, `فوق الجسور: القضيب المثني + تسليح علوي إضافي في كل عصب (${topRibs.map(arLabel).join("، ")} — انظر المسقط)، بطول 0.3 من البحر من كل جانب.`, "TEXT", { align: "l", arRight: x + w - 2 });
+    pen.text({ x: x + 2, y: y0 - 18 }, 2.4, `Over the beams: the bent bar + extra top bars in every rib (${topRibs.join(", ")} — see the plan), 0.3 of the span each side.`, `فوق الكمرات: السيخ المثني + تسليح علوي إضافي في كل عصب (${topRibs.map(arLabel).join("، ")} — انظر المسقط)، بطول 0.3 من البحر من كل جانب.`, "TEXT", { align: "l", arRight: x + w - 2 });
     return y0 - 22;
   }
   return y0 - 18;
@@ -1871,7 +1871,7 @@ function punchingTable(pen: Pen, design: DesignResult, x: number, top: number, w
 
 function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>): DrawingSheet {
   const pen = new Pen();
-  const title = { en: `BEAMS DETAILS${part > 1 ? ` (${part})` : ""}`, ar: `تفاصيل الجسور${part > 1 ? ` (${part})` : ""}` };
+  const title = { en: `BEAMS DETAILS${part > 1 ? ` (${part})` : ""}`, ar: `تفاصيل الكمرات${part > 1 ? ` (${part})` : ""}` };
   frame(pen, meta, no, title, "AS SHOWN");
   const W = AREA.x1 - AREA.x0;
   // schedule on top
@@ -1882,14 +1882,14 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     [
       { en: "TYPE", ar: "النوع" }, { en: "No.", ar: "العدد" }, { en: "b×h (cm)", ar: "القطاع (سم)" },
       { en: "SPAN (m)", ar: "البحر (م)" }, { en: "BOTTOM", ar: "تسليح سفلي" }, { en: "TOP (at supports)", ar: "تسليح علوي (عند الركائز)" },
-      { en: "STIRRUPS", ar: "الأساور" },
+      { en: "STIRRUPS", ar: "الكانات" },
     ],
     types.map((b) =>
       b.ok
         ? [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, b.top.label, b.stirrups]
         : [`${b.type} ⚠`, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), { en: "SPAN TOO LONG", ar: "البحر كبير جداً" }, { en: "add a column", ar: "يلزم عمود وسطي" }, "—"],
     ),
-    { en: "BEAMS SCHEDULE", ar: "جدول الجسور" },
+    { en: "BEAMS SCHEDULE", ar: "جدول الكمرات" },
   );
   // one beam type a row: a large elevation with the bar curtailment, and two
   // sections (A at the support, B at mid-span) on the right
@@ -1903,7 +1903,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     if (!b.ok) {
       pen.rect(AREA.x0 + 8, top - rowH + 10, W - 16, rowH - 16, "STEEL", { dash: true });
       pen.text({ x: AREA.x0 + W / 2, y: top - rowH / 2 + 2 }, 4, `${b.type} (${b.b / 10}×${b.h / 10}) — SPAN ${(b.maxLength / 1000).toFixed(2)} m TOO LONG`, `${arLabel(b.type)} (${b.b / 10}×${b.h / 10}) — البحر ${(b.maxLength / 1000).toFixed(2)} م كبير جداً`, "STEEL", { bold: true });
-      pen.text({ x: AREA.x0 + W / 2, y: top - rowH / 2 - 6 }, 3, "Add an intermediate column or redesign as a deep/post-tensioned beam", "أضف عموداً وسطياً أو أعد التصميم كجسر عميق / سابق الإجهاد", "STEEL");
+      pen.text({ x: AREA.x0 + W / 2, y: top - rowH / 2 - 6 }, 3, "Add an intermediate column or redesign as a deep/post-tensioned beam", "أضف عموداً وسطياً أو أعد التصميم ككمرة عميقة / سابقة الإجهاد", "STEEL");
       return;
     }
     const sup = 300;
@@ -1949,7 +1949,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     pen.label({ x: ex + sw + q / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
     pen.label({ x: ex + sw + len - q / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
     pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, "2Φ12", "STEEL");
-    pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${b.stirrups} — laps ${lap}Φ`, `أساور ${arLabel(b.stirrups)} — وصلات ${lap}Φ`, "TEXT");
+    pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${b.stirrups} — laps ${lap}Φ`, `كانات ${arLabel(b.stirrups)} — وصلات ${lap}Φ`, "TEXT");
     // section marks on the elevation
     const mark = (x: number, t: string) => {
       pen.line({ x, y: ey + 7 }, { x, y: ey - hh - 2 }, "DIM", true);
@@ -2000,17 +2000,17 @@ function materialNotes(inputs: DesignInputs, grade: string): { en: string; ar: s
     const cls = `C${inputs.fcu}/${cube[inputs.fcu] ?? Math.round(inputs.fcu * 1.25)}`;
     return [
       { en: `Reinforced concrete: ${cls}, characteristic cylinder strength fck = ${inputs.fcu} N/mm² at 28 days (BS EN 206 / BS 8500).`, ar: `الخرسانة المسلحة: ${cls}، المقاومة المميزة للأسطوانات fck = ${inputs.fcu} ن/مم² بعد 28 يوماً (BS EN 206 / BS 8500).` },
-      { en: `Reinforcement: B500 (fyk = ${inputs.fy} N/mm²) to BS 4449, links B500 too.`, ar: `حديد التسليح: B500 (fyk = ${inputs.fy} ن/مم²) حسب BS 4449، والأساور B500 كذلك.` },
+      { en: `Reinforcement: B500 (fyk = ${inputs.fy} N/mm²) to BS 4449, links B500 too.`, ar: `حديد التسليح: B500 (fyk = ${inputs.fy} ن/مم²) حسب BS 4449، والكانات B500 كذلك.` },
     ];
   }
   if (family === "ACI")
     return [
       { en: `Reinforced concrete: specified cylinder strength fc' = ${inputs.fcu} MPa at 28 days.`, ar: `الخرسانة المسلحة: مقاومة الأسطوانات المحددة fc' = ${inputs.fcu} ميجاباسكال بعد 28 يوماً.` },
-      { en: `Reinforcement: deformed bars Grade ${inputs.fy} (fy = ${inputs.fy} MPa); ties Grade 420.`, ar: `حديد التسليح: قضبان ذات نتوءات رتبة ${inputs.fy} (fy = ${inputs.fy} ميجاباسكال)، والأساور رتبة 420.` },
+      { en: `Reinforcement: deformed bars Grade ${inputs.fy} (fy = ${inputs.fy} MPa); ties Grade 420.`, ar: `حديد التسليح: أسياخ ذات نتوءات رتبة ${inputs.fy} (fy = ${inputs.fy} ميجاباسكال)، والكانات رتبة 420.` },
     ];
   return [
     { en: `Reinforced concrete: characteristic cube strength fcu = ${inputs.fcu} N/mm² (${inputs.fcu * 10} kg/cm²) at 28 days.`, ar: `الخرسانة المسلحة: جهد الكسر المميز للمكعبات fcu = ${inputs.fcu} ن/مم² (${inputs.fcu * 10} كجم/سم²) بعد 28 يوماً.` },
-    { en: `Main steel: high tensile steel ${grade} (fy = ${inputs.fy} N/mm²); stirrups mild steel 24/35.`, ar: `حديد التسليح الرئيسي: فولاذ عالي المقاومة ${grade} (fy = ${inputs.fy} ن/مم²)، والأساور فولاذ طري 24/35.` },
+    { en: `Main steel: high tensile steel ${grade} (fy = ${inputs.fy} N/mm²); stirrups mild steel 24/35.`, ar: `حديد التسليح الرئيسي: فولاذ عالي المقاومة ${grade} (fy = ${inputs.fy} ن/مم²)، والكانات فولاذ طري 24/35.` },
   ];
 }
 
@@ -2022,12 +2022,12 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   const grade = inputs.fy >= 400 ? "40/60" : inputs.fy >= 360 ? "36/52" : "24/35";
   const notes: { en: string; ar: string }[] = [
     ...materialNotes(inputs, grade),
-    { en: "Clear cover: slabs 20 mm, beams 25 mm, columns 25 mm, footings 50 mm.", ar: "الغطاء الخرساني: البلاطات 20 مم، الجسور 25 مم، الأعمدة 25 مم، القواعد 50 مم." },
-    { en: `Development and lap lengths not less than ${lap}Φ; laps staggered.`, ar: `أطوال التماسك والوصلات لا تقل عن ${lap} مرة قطر القضيب، وتكون الوصلات بالتبادل.` },
+    { en: "Clear cover: slabs 20 mm, beams 25 mm, columns 25 mm, footings 50 mm.", ar: "الغطاء الخرساني: البلاطات 20 مم، الكمرات 25 مم، الأعمدة 25 مم، القواعد 50 مم." },
+    { en: `Development and lap lengths not less than ${lap}Φ; laps staggered.`, ar: `أطوال التماسك والوصلات لا تقل عن ${lap} مرة قطر السيخ، وتكون الوصلات بالتبادل.` },
     { en: `Solid slab thickness ${design.slabThickness / 10} cm unless noted otherwise.`, ar: `سمك جميع البلاطات المصمتة ${design.slabThickness / 10} سم ما لم يُذكر خلاف ذلك.` },
     { en: "Top steel over supports extends L/4 of the larger adjacent span on each side.", ar: "يمتد التسليح العلوي فوق الركائز مسافة ربع البحر الأكبر المجاور من كل جانب." },
-    { en: "Column ties continue through beams, slabs and footings.", ar: "تستمر أساور الأعمدة خلال تقاطعها مع الجسور والبلاطات والقواعد." },
-    { en: "Beams deeper than 70 cm: side bars 2Φ10 every 30 cm.", ar: "الجسور التي يزيد عمقها عن 70 سم: تسليح جانبي 2Φ10 كل 30 سم." },
+    { en: "Column ties continue through beams, slabs and footings.", ar: "تستمر كانات الأعمدة خلال تقاطعها مع الكمرات والبلاطات والقواعد." },
+    { en: "Beams deeper than 70 cm: side bars 2Φ10 every 30 cm.", ar: "الكمرات التي يزيد عمقها عن 70 سم: تسليح جانبي 2Φ10 كل 30 سم." },
     { en: `Loads used: live ${inputs.liveLoad} kN/m², finishes ${inputs.floorCover} kN/m², masonry ${inputs.wallUnitWeight} kN/m³, ${inputs.floors} floors of ${(inputs.floorHeight / 1000).toFixed(2)} m.`, ar: `الأحمال المستخدمة: حمل حي ${inputs.liveLoad} كن/م²، تشطيبات ${inputs.floorCover} كن/م²، مباني ${inputs.wallUnitWeight} كن/م³، عدد ${inputs.floors} دور بارتفاع ${(inputs.floorHeight / 1000).toFixed(2)} م.` },
     family === "EC"
       ? { en: `Design to ${codeNames().concrete} with the UK National Annex (limit states, γc = 1.5, γs = 1.15) for gravity loads; lateral loads per EN 1998-1 / EN 1991-1-4 where shown.`, ar: `التصميم وفق ${codeNames().concrete} مع الملحق البريطاني (حالات الحدود، γc = 1.5، γs = 1.15) للأحمال الرأسية، والأحمال الأفقية حسب EN 1998-1 / EN 1991-1-4 حيث مبيّن.` }
@@ -2041,8 +2041,8 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   if (design.system === "hourdi" || design.slabs.some((s) => s.kind === "ribbed")) {
     const rib = design.slabs.find((s) => s.rib)?.rib;
     notes.push(
-      { en: `Hollow-block ribbed slabs ${design.slabThickness / 10} cm (${(rib?.blockH ?? 200) / 10} cm blocks 40 cm wide + 5 cm topping); ribs 10 cm @ 50 cm.`, ar: `بلاطات مفرّغة (هوردي) سمك ${design.slabThickness / 10} سم (بلوك ${(rib?.blockH ?? 200) / 10} سم بعرض 40 سم + بلاطة علوية 5 سم)، وأعصاب 10 سم كل 50 سم.` },
-      { en: "Rib bars: one straight + one bent bar per rib, extra top bars over the beams where shown, and a top mesh in the topping. Hidden beams have the slab depth.", ar: "تسليح الأعصاب: قضيب مستقيم + قضيب مثني لكل عصب، وتسليح علوي إضافي فوق الجسور حيث مبيّن، مع شبكة علوية في البلاطة، والجسور المخفية بنفس سمك البلاطة." },
+      { en: `Hollow-block ribbed slabs ${design.slabThickness / 10} cm (${(rib?.blockH ?? 200) / 10} cm blocks 40 cm wide + 5 cm topping); ribs 10 cm @ 50 cm.`, ar: `بلاطات هوردي سمك ${design.slabThickness / 10} سم (بلوك ${(rib?.blockH ?? 200) / 10} سم بعرض 40 سم + بلاطة علوية 5 سم)، وأعصاب 10 سم كل 50 سم.` },
+      { en: "Rib bars: one straight + one bent bar per rib, extra top bars over the beams where shown, and a top mesh in the topping. Hidden beams have the slab depth.", ar: "تسليح الأعصاب: سيخ مستقيم + سيخ مثني لكل عصب، وتسليح علوي إضافي فوق الكمرات حيث مبيّن، مع شبكة علوية في البلاطة، والكمرات المخفية بنفس سمك البلاطة." },
       { en: "Bathrooms and kitchens: solid slabs lowered 10 cm below the floor slab.", ar: "الحمامات والمطابخ بلاطات مصمتة منخفضة 10 سم عن منسوب البلاطة." },
     );
     const crossed = design.slabs.filter((s) => s.rib?.cross).map((s) => s.id);
@@ -2052,7 +2052,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
         ar: `أعصاب عرضية (الكود المصري بند 6-2-2-2) في ${crossed.join("، ")}: عصب في منتصف البحر (وثلاثة إذا زاد البحر على 7 م)، بقطاع العصب الرئيسي وتسليحه السفلي نفسيهما، وتسليحه العلوي نصف السفلي.`,
       });
   } else if (design.system === "flat") {
-    notes.push({ en: `Flat slab ${design.slabThickness / 10} cm; drop panels where marked; punching shear checked at every column.`, ar: `بلاطة مسطحة سمك ${design.slabThickness / 10} سم، مع ألواح ساقطة حول الأعمدة المحددة، وتم التحقق من القص الثاقب عند كل عمود.` });
+    notes.push({ en: `Flat slab ${design.slabThickness / 10} cm; drop panels where marked; punching shear checked at every column.`, ar: `فلات سلاب سمك ${design.slabThickness / 10} سم، مع ألواح ساقطة حول الأعمدة المحددة، وتم التحقق من القص الثاقب عند كل عمود.` });
   }
   if (inputs.soilSource && inputs.soilSource !== "report") {
     notes.push({ en: `Soil pressure ${(inputs.soilBearing / 100).toFixed(1)} kg/cm² is a usual value, not from a soil report — a soil investigation is required.`, ar: `جهد التربة ${(inputs.soilBearing / 100).toFixed(1)} كجم/سم² قيمة معتادة وليس من تقرير تربة — يلزم عمل جسات وتقرير تربة.` });
@@ -2161,7 +2161,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
 
   const notes: { en: string; ar: string }[] = [
     w("Equivalent static method; walls and frames share the lateral load by stiffness, frames take at least 25 %. Columns must be designed for axial load + the moments shown.", "طريقة القوى الاستاتيكية المكافئة؛ تتقاسم الحوائط والإطارات الحمل الأفقي بحسب الجساءة، وتتحمل الإطارات 25% على الأقل. يجب تصميم الأعمدة على الضغط + العزوم الموضحة."),
-    w("Wall end bars over 0.15 L each end, closed ties Φ8@100.", "قضبان الأطراف على طول 0.15 من طول الحائط في كل طرف، بأساور مغلقة Φ8@100."),
+    w("Wall end bars over 0.15 L each end, closed ties Φ8@100.", "أسياخ الأطراف على طول 0.15 من طول الحائط في كل طرف، بكانات مقفولة Φ8@100."),
   ];
   if (L.needsDynamic) {
     notes.unshift(w("NOT FOR CONSTRUCTION: this building needs a full dynamic analysis (ETABS / SAP) — see reasons in the review notes.", "غير صالح للتنفيذ: هذا المبنى يحتاج إلى تحليل ديناميكي كامل (ETABS / SAP) — انظر الأسباب في ملاحظات المراجعة."));

@@ -12,7 +12,7 @@ const a = (id: string, en: string, ar: string, equation: string): Omit<RuleInfo,
 
 export const ASSUMPTIONS = {
   crackedStiffness: a("stiffness.cracked", "Cracked stiffness", "الجساءة بعد التشرخ", "walls 0.5 Ig, columns 0.7 Ig"),
-  frameRestraint: a("stiffness.frame", "Beam restraint on columns", "تقييد الجسور للأعمدة", "dropped beams 0.5, hidden (hourdi) beams 0.25, flat slab 0.2 of a fixed-fixed column"),
+  frameRestraint: a("stiffness.frame", "Beam restraint on columns", "تقييد الكمرات للأعمدة", "dropped beams 0.5, hidden (hourdi) beams 0.25, flat slab 0.2 of a fixed-fixed column"),
   driftShape: a("drift.shape", "Top storey drift vs average drift", "إزاحة الدور العلوي مقابل المتوسط", "storey drift ≈ 1.5 × top displacement / H"),
   wallCantilever: a("walls.cantilever", "Core walls as cantilevers under an inverted triangle", "حوائط القلب ككوابيل تحت حمل مثلثي", "δ = 11 V H³ / (60 E I)"),
   frameShare: a("frames.share", "Frames take at least 25 % of the lateral load", "الإطارات تاخد 25% على الأقل من الحمل الأفقي", "Vframe ≥ 0.25 V"),
@@ -21,7 +21,7 @@ export const ASSUMPTIONS = {
   footingSelfWeight: a("footings.selfWeight", "Footing self weight and soil above", "وزن القاعدة والردم فوقها", "+10 % of the column working load"),
   workingLoad: a("loads.working", "Working load from ultimate", "الحمل التشغيلي من الأقصى", "P = Pu / 1.45"),
   floorsIdentical: a("model.floors", "All floors like the typical floor", "جميع الأدوار مماثلة للدور المتكرر", "the typical floor is repeated over the height"),
-  beamPractice: a("beams.practice", "Least depth of a dropped beam as offices build it", "أقل عمق للجسر الساقط وفق الممارسة المعتادة في المكاتب", "h ≥ 500 mm (nine designed projects: 25×50 to 25×70), and h ≥ L/14 – L/10 by continuity"),
+  beamPractice: a("beams.practice", "Least depth of a dropped beam as offices build it", "أقل عمق للكمرة الساقطة وفق الممارسة المعتادة في المكاتب", "h ≥ 500 mm (nine designed projects: 25×50 to 25×70), and h ≥ L/14 – L/10 by continuity"),
   ribPractice: a("ribs.practice", "Least rib bars as offices build them", "أقل تسليح للعصب وفق الممارسة المعتادة في المكاتب", "two bars of at least Φ12 per rib (Egyptian office 1Φ16 + 1Φ16, Saudi office 2Φ12–2Φ16)"),
   columnPractice: a("columns.practice", "Least column size as offices build it", "أقل مقاس للعمود وفق الممارسة المعتادة في المكاتب", "long side ≥ 500 mm when the architect drew no column (designed projects: 20×50 to 40×60)"),
 } as const;

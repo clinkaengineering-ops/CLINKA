@@ -46,11 +46,11 @@ const USE: Record<DesignInputs["buildingType"], T> = {
   assembly: { en: "Mosque / assembly hall", ar: "مسجد / قاعة" },
 };
 const SYSTEM: Record<NonNullable<DesignInputs["system"]>, T> = {
-  solid: { en: "Solid slabs on dropped beams", ar: "بلاطات مصمتة وجسور ساقطة" },
-  hourdi: { en: "Hollow-block ribbed slabs (hourdi) with hidden beams", ar: "بلاطات مفرّغة ذات أعصاب (هوردي) وجسور مخفية" },
-  flat: { en: "Flat slab", ar: "بلاطة مسطحة" },
-  hidden: { en: "Solid slabs with hidden beams", ar: "بلاطات مصمتة بجسور مدفونة" },
-  auto: { en: "Mixed, per panel: solid on dropped beams, hourdi, beam grids over halls", ar: "مختلط بحسب كل جزء: مصمتة بجسور ساقطة، ومفرّغة (هوردي)، وجسور متقاطعة في الصالات" },
+  solid: { en: "Solid slabs on dropped beams", ar: "بلاطات مصمتة وكمرات ساقطة" },
+  hourdi: { en: "Hollow-block ribbed slabs (hourdi) with hidden beams", ar: "هوردي (أعصاب) وكمرات مخفية" },
+  flat: { en: "Flat slab", ar: "فلات سلاب" },
+  hidden: { en: "Solid slabs with hidden beams", ar: "بلاطات مصمتة بكمرات مدفونة" },
+  auto: { en: "Mixed, per panel: solid on dropped beams, hourdi, beam grids over halls", ar: "مختلط بحسب كل جزء: مصمتة بكمرات ساقطة، وهوردي، وكمرات متقاطعة في الصالات" },
 };
 
 function kv(o: Record<string, number | string>) {
@@ -240,14 +240,14 @@ function specialSection(design: DesignResult, tr: (en: string, ar: string) => st
       ${row(tr("Forces at the base", "القوى عند القاعدة"), `Nφ = ${d.nPhi}, Nθ = ${d.nTheta} kN/m`)}
       ${row(tr("Buckling", "الانبعاج"), `${d.buckling.load} ≤ ${d.buckling.allowed} kN/m²`)}
       ${row(tr("Mesh / hoop steel", "الشبكة / التسليح الحلقي"), `${d.mesh} / ${d.hoopSteel} mm²/m`)}
-      ${row(tr("Ring beam", "الجسر الحلقي"), `${d.ring.b}×${d.ring.h} mm, T = ${d.ring.T} kN, As = ${d.ring.as} mm² (${d.ring.bars}), M = ${d.ring.bending} kN·m`)}
+      ${row(tr("Ring beam", "الكمرة الحلقية"), `${d.ring.b}×${d.ring.h} mm, T = ${d.ring.T} kN, As = ${d.ring.as} mm² (${d.ring.bars}), M = ${d.ring.bending} kN·m`)}
       ${row(tr("On the building", "على المبنى"), sp.dome.columns.length ? `${sp.dome.perColumn} kN × ${sp.dome.columns.length} ${tr("columns", "عمود")} (${sp.dome.columns.join(", ")})` : tr("not placed (no hall found)", "لم توضع (لا توجد صالة)"))}
     </tbody></table>`);
   }
   if (sp.minaret) {
     const m = sp.minaret;
     parts.push(`<h3>${tr("Minaret", "المئذنة")} ${ok(m.ok)}</h3>
-    <p class="muted">${tr("A hollow RC cantilever: wind slice by slice (Cf 0.7), earthquake as the first mode, ring steel M = As fy 2r/π, raft within 1.33 × the allowable soil pressure.", "كابولي خرساني مجوّف: الرياح شريحةً شريحة (Cf 0.7)، والزلازل بالشكل الأول، وتسليح الحلقة M = As fy 2r/π، والحصيرة ضمن 1.33 × جهد التربة.")}</p>
+    <p class="muted">${tr("A hollow RC cantilever: wind slice by slice (Cf 0.7), earthquake as the first mode, ring steel M = As fy 2r/π, raft within 1.33 × the allowable soil pressure.", "كابولي خرساني مجوّف: الرياح شريحةً شريحة (Cf 0.7)، والزلازل بالشكل الأول، وتسليح الحلقة M = As fy 2r/π، واللبشة ضمن 1.33 × جهد التربة.")}</p>
     <table><tbody>
       ${row(tr("Weight", "الوزن"), `${m.weight} kN`)}
       ${row(tr("Wind at the base (service)", "الرياح عند القاعدة (تشغيلي)"), `V = ${m.wind.shear} kN, M = ${m.wind.moment} kN·m`)}
@@ -255,7 +255,7 @@ function specialSection(design: DesignResult, tr: (en: string, ar: string) => st
       ${row(tr("Design moment", "العزم التصميمي"), `${m.mu} kN·m (${m.governs})`)}
       ${row(tr("Vertical / hoop steel", "رأسي / حلقات"), `${m.bars} (${m.ratio} %) / ${m.hoop}`)}
       ${row(tr("Base stress", "إجهاد القاعدة"), `${m.stress} N/mm²`)}
-      ${row(tr("Raft", "الحصيرة"), `${m.foundation.B} × ${m.foundation.B} × ${m.foundation.t / 1000} m, q = ${m.foundation.qmax} / ${m.foundation.qmin} kN/m²`)}
+      ${row(tr("Raft", "اللبشة"), `${m.foundation.B} × ${m.foundation.B} × ${m.foundation.t / 1000} m, q = ${m.foundation.qmax} / ${m.foundation.qmin} kN/m²`)}
     </tbody></table>`);
   }
   if (sp.truss) {

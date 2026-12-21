@@ -113,7 +113,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   add(
     "beams-capacity",
     "Beams: bars and section carry the moments and shear",
-    "الجسور: التسليح والقطاع يقاومان العزوم والقص",
+    "الكمرات: التسليح والقطاع يقاومان العزوم والقص",
     beamFail ? "fail" : beamReview ? "review" : "pass",
     `${design.beams.length} beams, failing ${beamFail}, at the limit ${beamReview}, highest demand/capacity ${worst.toFixed(2)}`,
   );
@@ -135,7 +135,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     add(
       "beams-statics",
       "Beams: span + support moments carry the free moment wL²/8 (statics of the analysis)",
-      "الجسور: عزم البحر + عزم الركيزة يوازنان العزم الحر wL²/8 (اتزان التحليل)",
+      "الكمرات: عزم البحر + عزم الركيزة يوازنان العزم الحر wL²/8 (اتزان التحليل)",
       staticsLow ? "fail" : "pass",
       `${design.beams.filter((b) => b.analysis === "frame").length} analysed beams, below wL²/8: ${staticsLow}, lowest (M+ + M−)/(wL²/8) = ${staticsWorst.toFixed(2)}`,
     );
@@ -153,7 +153,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   add(
     "beams-deflection",
     "Beams: stiff enough (span/depth, deflection ≤ L/250)",
-    "الجسور: جساءة كافية (البحر/العمق، والترخيم ≤ البحر/250)",
+    "الكمرات: جساءة كافية (البحر/العمق، والترخيم ≤ البحر/250)",
     deflFail ? "review" : "pass",
     `${design.beams.length} beams, beyond span/depth ${slenderBeams} (checked by calculation), deflection over L/250 ${deflFail}`,
   );
@@ -223,7 +223,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     add(
       "ribs",
       "Hourdi ribs: bottom bars for the span, top bars over the beams",
-      "أعصاب البلاطة المفرّغة: التسليح السفلي للبحر، والعلوي فوق الجسور",
+      "أعصاب الهوردي: التسليح السفلي للبحر، والعلوي فوق الكمرات",
       ribFail ? "fail" : "pass",
       `${ribs} panels, failing ${ribFail}`,
     );
