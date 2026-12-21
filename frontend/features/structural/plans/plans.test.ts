@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PLANS, amountDue, monthlyShown, projectKeyOf } from "./plans";
+import { PLANS, amountDue, monthlyShown, projectKeyOf, projectKeyOfFile } from "./plans";
 
 const plan = (id: string) => PLANS.find((p) => p.id === id)!;
 
@@ -18,6 +18,13 @@ describe("structural plans", () => {
     expect(monthlyShown(plan("PRO"), "YEARLY")).toBe(39.2);
     expect(amountDue(plan("PRO"), "YEARLY")).toBe(470.4);
     expect(amountDue(plan("BASIC"), "MONTHLY", 25)).toBe(15);
+  });
+
+  it("the whole file is one project, whichever floor of it is designed", () => {
+    const whole = { segments: new Array(1200), bounds: { min: { x: 0, y: 0 }, max: { x: 80000, y: 30000 } } };
+    expect(projectKeyOfFile("Tower.DWG", whole)).toBe("tower.dwg|f1200|2400");
+    expect(projectKeyOfFile("tower.dwg", { ...whole })).toBe(projectKeyOfFile("Tower.DWG", whole));
+    expect(projectKeyOfFile("tower.dwg", { ...whole, segments: new Array(900) })).not.toBe(projectKeyOfFile("tower.dwg", whole));
   });
 
   it("the project key is stable for the same building and differs for another", () => {

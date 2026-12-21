@@ -37,7 +37,18 @@ export function amountDue(p: PlanDef, billing: Billing, promoPct = 0): number {
 }
 
 /**
- * A stable key for one building: the file name, the wall count and the plan
+ * A stable key for one building, from the WHOLE uploaded file (its name, the
+ * number of lines and its extent): choosing another floor of the same file, or
+ * boxing another area, is still the same project.
+ */
+export function projectKeyOfFile(name: string, whole: { segments: unknown[]; bounds: { min: { x: number; y: number }; max: { x: number; y: number } } }): string {
+  const b = whole.bounds;
+  const area = Math.round(((b.max.x - b.min.x) * (b.max.y - b.min.y)) / 1e6);
+  return `${name.trim().toLowerCase().slice(0, 150)}|f${whole.segments.length}|${area}`;
+}
+
+/**
+ * A stable key for one plan: the file name, the wall count and the plan
  * area (m²). Downloading the same project again does not use a new project.
  */
 export function projectKeyOf(name: string, walls: { a: { x: number; y: number }; b: { x: number; y: number } }[]): string {

@@ -30,8 +30,10 @@ import { ModelViewer3D } from "./ModelViewer3D";
 import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
-import { projectKeyOf } from "../plans/plans";
+import { projectKeyOfFile } from "../plans/plans";
 import { planDoubt } from "../engine/planCheck";
+import { columnsThroughFloors, listFloors } from "../engine/buildingFloors";
+import { BuildingFloorsCard } from "./BuildingFloorsCard";
 import { buildPackage } from "./deliverable";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
@@ -655,7 +657,32 @@ export function StructuralAssistantPage() {
   const anomalies = useMemo(() => (layout && design ? findAnomalies(layout, design, inputs) : []), [layout, design, inputs]);
   const anomalyKey = anomalies.map((a) => `${a.kind}:${a.ids.join(",")}`).join("|");
   const [anomalyAck, setAnomalyAck] = useState("");
-  const blocked = anomalies.length > 0 && anomalyAck !== anomalyKey;
+
+  // Every floor of the building: which are the same, and each column on each floor.
+  const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets) : []), [raw]);
+  const designFloor = useMemo(
+    () => (raw && loaded ? floors.findIndex((f) => raw.sheets[f.sheet]?.title === loaded.sheetTitle) : -1),
+    [floors, raw, loaded],
+  );
+  const through = useMemo(() => {
+    if (!raw || !loaded || !layout || floors.length < 2 || designFloor < 0) return null;
+    const kind = floors[designFloor].sameAs;
+    return columnsThroughFloors(
+      layout,
+      loaded.walls,
+      floors
+        .filter((f) => f.kind !== "roof")
+        .map((f) => {
+          const same = f.sameAs === kind;
+          return { title: f.title, same, drawing: same ? null : cropToSheet(raw.drawing, raw.sheets[f.sheet]) };
+        }),
+    );
+  }, [raw, loaded, layout, floors, designFloor]);
+  // a planted column needs a transfer beam the platform does not design: the engineer must take it on
+  const [plantedAck, setPlantedAck] = useState(false);
+  const plantedKey = through?.planted.join(",") ?? "";
+  useEffect(() => setPlantedAck(false), [plantedKey]);
+  const blocked = (anomalies.length > 0 && anomalyAck !== anomalyKey) || (!!through && through.planted.length > 0 && !plantedAck);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
 
@@ -679,7 +706,8 @@ export function StructuralAssistantPage() {
       outLang,
     );
   /** The key this building is counted under (file name, walls, plan area). */
-  const projectKey = loaded ? projectKeyOf(loaded.name, loaded.walls) : "";
+  // the whole file, so that another floor or another boxed area of it is the same project
+  const projectKey = loaded ? projectKeyOfFile(loaded.name, raw?.drawing ?? fullDrawing ?? loaded.drawing) : "";
   /** Final downloads go through the plan gate (sign-in, one project counted once). */
   const guard = (run: () => void | Promise<void>) => {
     if (!loaded) return;
@@ -980,6 +1008,12 @@ export function StructuralAssistantPage() {
               {loaded.drawing.unitSource === "guessed" && t("st.read.guessed")}
             </p>
           </div>
+
+          {floors.length >= 2 && (
+            <div className="mt-5">
+              <BuildingFloorsCard floors={floors} designIndex={designFloor} through={null} plantedAck={false} onPlantedAck={() => undefined} />
+            </div>
+          )}
 
           {autoPick && raw && (
             <div
@@ -1510,6 +1544,20 @@ export function StructuralAssistantPage() {
             </Card>
           </div>
 
+          <BuildingFloorsCard
+            floors={floors}
+            designIndex={designFloor}
+            through={through}
+            plantedAck={plantedAck}
+            onPlantedAck={setPlantedAck}
+            onView={(sheet) => {
+              setGroundFile(null);
+              setGroundSheet(sheet);
+              setTimeout(() => document.getElementById("floor-check")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+            }}
+          />
+
+          <div id="floor-check" className="scroll-mt-24" />
           {layout && loaded && (
             <GroundCheckPanel
               layout={layout}
