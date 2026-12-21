@@ -27,7 +27,10 @@ import { buildCalcReport } from "../engine/codes/report";
 import { buildDrawingSet } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
-import { StructuralFeedback } from "./StructuralFeedback";
+import { StructuralRating } from "./StructuralFeedback";
+import Link from "next/link";
+import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
+import { projectKeyOf } from "../plans/plans";
 import { buildPackage } from "./deliverable";
 import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
@@ -174,6 +177,21 @@ export function StructuralAssistantPage() {
   /** the engineer is drawing a box around the building; the sheet before that box */
   const [picking, setPicking] = useState(false);
   const [fullDrawing, setFullDrawing] = useState<ParsedDrawing | null>(null);
+
+  // Plans: final downloads count one project; after a finished project, a new drawing asks for a rating.
+  const finishedRef = useRef(false);
+  const [rateAsk, setRateAsk] = useState(false);
+  const onFinished = useMemo(() => () => { finishedRef.current = true; }, []);
+  const { gate, ent, dialog, closeDialog } = useDownloadGate(onFinished);
+  /** the built-in sample villa is a demo: its downloads are free and never count as a project */
+  const sampleRef = useRef(false);
+  const askRatingIfDone = () => {
+    sampleRef.current = false;
+    if (finishedRef.current) {
+      finishedRef.current = false;
+      setRateAsk(true);
+    }
+  };
 
   /** Reads one sheet (or the whole drawing) as the floor to design. */
   const pickSheet = (name: string, drawing: ParsedDrawing, sheetTitle: string, auto: TypicalPick | null = null) => {
@@ -338,6 +356,7 @@ export function StructuralAssistantPage() {
     setStage("sheet");
   };
   const onFiles = async (list: File[]) => {
+    if (list.length) askRatingIfDone();
     if (list.length <= 1) {
       setFiles(null);
       return onFile(list[0]);
@@ -619,7 +638,20 @@ export function StructuralAssistantPage() {
       { warnings, assumptions: assumptions.map((a) => t(`st.assume.${a.key}`, { v: a.value })) },
       lang === "ar" ? "ar" : "en",
     );
-  const openReport = () => {
+  /** The key this building is counted under (file name, walls, plan area). */
+  const projectKey = loaded ? projectKeyOf(loaded.name, loaded.walls) : "";
+  /** Final downloads go through the plan gate (sign-in, one project counted once). */
+  const guard = (run: () => void | Promise<void>) => {
+    if (!loaded) return;
+    if (sampleRef.current) {
+      void run();
+      return;
+    }
+    void gate(projectKey, run);
+  };
+
+  const openReport = () => guard(openReportNow);
+  const openReportNow = () => {
     if (!design || !loaded) return;
     const w = window.open("", "_blank");
     if (!w) {
@@ -632,7 +664,11 @@ export function StructuralAssistantPage() {
   };
 
   /** Everything in one ZIP: drawings (DXF, PDF, SVG), calculations, schedules, the ETABS / SAP2000 model. */
-  const downloadPackage = async () => {
+  const downloadPackage = () => {
+    if (!design || !loaded || !layout || !drawingSet || packing !== null) return;
+    guard(downloadPackageNow);
+  };
+  const downloadPackageNow = async () => {
     if (!design || !loaded || !layout || !drawingSet || packing !== null) return;
     setPacking(0);
     try {
@@ -693,44 +729,68 @@ export function StructuralAssistantPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
-      {/* header */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-bold tracking-tight">{t("st.title")}</h1>
-            <span className="rounded-full bg-[#c97a51]/15 px-2.5 py-0.5 text-xs font-semibold text-[#a85f3a] dark:text-[#e3a07c]">
-              {t("st.badge")}
-            </span>
+      {/* hero */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#062a2b] via-[#0b3b3c] to-[#12595a] px-6 py-7 text-white shadow-xl sm:px-8">
+        <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.12] [background-image:linear-gradient(rgba(255,255,255,.5)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.5)_1px,transparent_1px)] [background-size:32px_32px]" />
+        <div aria-hidden className="pointer-events-none absolute -end-24 -top-24 h-72 w-72 rounded-full bg-[#c97a51]/30 blur-3xl" />
+        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+          <div className="max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#f0b892]">
+                CLINKA · {t("stplan.hero.kicker")}
+              </span>
+            </div>
+            <h1 className="mt-3 text-3xl font-extrabold tracking-tight sm:text-4xl">{t("st.title")}</h1>
+            <p className="mt-2 text-sm leading-relaxed text-teal-50/80 sm:text-base">{t("st.subtitle")}</p>
           </div>
-          <p className="mt-1 max-w-2xl text-sm text-slate-500 dark:text-slate-400">{t("st.subtitle")}</p>
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row lg:flex-col lg:items-end">
+            <div className="rounded-2xl border border-white/15 bg-white/10 px-4 py-3 backdrop-blur">
+              {ent ? (
+                <>
+                  <p className="text-[11px] uppercase tracking-wider text-teal-100/70">{t(`stplan.plan.${ent.plan}`)}</p>
+                  <p className="text-2xl font-bold">
+                    {ent.remaining}
+                    <span className="text-sm font-medium text-teal-100/70"> / {ent.quota} {t("stplan.hero.projectsLeft")}</span>
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-[11px] uppercase tracking-wider text-teal-100/70">{t("stplan.plan.FREE")}</p>
+                  <p className="text-sm font-semibold">{t("stplan.hero.freeNote")}</p>
+                </>
+              )}
+            </div>
+            <Link href="/structural/pricing" className="inline-flex items-center justify-center rounded-xl bg-[#c97a51] px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-[#c97a51]/30 transition hover:bg-[#b5683f]">
+              {t("stplan.hero.plans")}
+            </Link>
+          </div>
         </div>
-        <ol className="flex items-center gap-2 text-sm">
+        <ol className="relative mt-6 flex flex-wrap items-center gap-2 border-t border-white/10 pt-5 text-sm">
           {steps.map((s, i) => (
             <li key={s.id} className="flex items-center gap-2">
               <span
                 className={cn(
                   "flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold",
-                  i < stageIndex && "bg-emerald-500 text-white",
-                  i === stageIndex && "bg-[#c97a51] text-white",
-                  i > stageIndex && "bg-slate-200 text-slate-500 dark:bg-slate-800",
+                  i < stageIndex && "bg-emerald-400 text-emerald-950",
+                  i === stageIndex && "bg-[#c97a51] text-white ring-4 ring-[#c97a51]/30",
+                  i > stageIndex && "bg-white/10 text-teal-100/70",
                 )}
               >
                 {i < stageIndex ? "✓" : i + 1}
               </span>
-              <span className={cn(i === stageIndex ? "font-semibold" : "text-slate-500")}>{s.label}</span>
-              {i < steps.length - 1 && <span className="mx-1 h-px w-6 bg-slate-300 dark:bg-slate-700" />}
+              <span className={cn(i === stageIndex ? "font-semibold text-white" : "text-teal-100/70")}>{s.label}</span>
+              {i < steps.length - 1 && <span className="mx-1 h-px w-6 bg-white/20" />}
             </li>
           ))}
         </ol>
+      </section>
+
+      <div className="rounded-xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+        <p>⚠️ {t("st.disclaimer")}</p>
       </div>
 
-      <div className="space-y-2 rounded-xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-        <p>⚠️ {t("st.disclaimer")}</p>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-300/50 pt-2 dark:border-amber-500/20">
-          <p className="font-semibold">🧪 {t("st.beta")}</p>
-          <StructuralFeedback context={feedbackContext} />
-        </div>
-      </div>
+      {rateAsk && <StructuralRating context={feedbackContext} onClose={() => setRateAsk(false)} />}
+      {dialog && <GateDialog kind={dialog} ent={ent} onClose={closeDialog} />}
 
       {error && (
         <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
@@ -779,7 +839,7 @@ export function StructuralAssistantPage() {
               <Button size="lg" onClick={() => fileRef.current?.click()} disabled={busy} icon={<IconFile width={18} height={18} />}>
                 {busy ? t("st.upload.reading") : t("st.upload.choose")}
               </Button>
-              <Button size="lg" variant="outline" onClick={() => load("sample-villa.dxf", sampleVillaDxf())} icon={<IconLayers width={18} height={18} />}>
+              <Button size="lg" variant="outline" onClick={() => { sampleRef.current = true; load("sample-villa.dxf", sampleVillaDxf()); }} icon={<IconLayers width={18} height={18} />}>
                 {t("st.upload.sample")}
               </Button>
             </div>
@@ -1111,7 +1171,7 @@ export function StructuralAssistantPage() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => download(`${baseName}-schedules.csv`, schedulesCsv(design, (k) => t(k)), "text/csv;charset=utf-8")}
+                  onClick={() => guard(() => download(`${baseName}-schedules.csv`, schedulesCsv(design, (k) => t(k)), "text/csv;charset=utf-8"))}
                 >
                   {t("st.dl.csv")}
                 </Button>
@@ -1297,7 +1357,7 @@ export function StructuralAssistantPage() {
             </label>
           </Card>
         )}
-        {drawingSet && !blocked && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} />}
+        {drawingSet && !blocked && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} />}
         {drawingSet && blocked && <p className="text-sm text-red-700 dark:text-red-300">{t("st.anom.blocked")}</p>}
 
           {assumptions.length > 0 && (
@@ -1535,7 +1595,7 @@ export function StructuralAssistantPage() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => download(`${baseName}-bar-schedule.csv`, barScheduleCsv(bbs, (k) => t(k), inputs.floors), "text/csv;charset=utf-8")}
+                  onClick={() => guard(() => download(`${baseName}-bar-schedule.csv`, barScheduleCsv(bbs, (k) => t(k), inputs.floors), "text/csv;charset=utf-8"))}
                 >
                   {t("st.bbs.download")}
                 </Button>

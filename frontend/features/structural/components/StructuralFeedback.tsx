@@ -124,3 +124,87 @@ export function StructuralFeedback({ context, className }: Props) {
     </div>
   );
 }
+
+/**
+ * After a finished project (a final download), the next drawing asks for a
+ * 1–5 star rating and a comment. Lands in the admin's support tickets.
+ */
+export function StructuralRating({ context, onClose }: { context: string; onClose: () => void }) {
+  const { t } = useI18n();
+  const user = useAuthStore((s) => s.user);
+  const [stars, setStars] = useState(0);
+  const [hover, setHover] = useState(0);
+  const [comment, setComment] = useState("");
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+
+  const send = async () => {
+    if (!stars || !emailOk || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await submitSupportTicket({
+        name: (user?.name ?? "Engineer").slice(0, 100),
+        email: email.trim(),
+        subject: `[Structural assistant] Rating ${stars}/5`,
+        message: `${"★".repeat(stars)}${"☆".repeat(5 - stars)} (${stars}/5)\n\n${comment.trim() || "-"}\n\n---\n${context}`.slice(0, 5000),
+      });
+      setSent(true);
+    } catch (e) {
+      setError(parseApiValidation(e).message || t("st.fb.error"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-[#c97a51]/30 bg-gradient-to-br from-[#c97a51]/10 to-transparent p-5 text-sm">
+      {sent ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="font-semibold text-emerald-700 dark:text-emerald-300">✔ {t("stplan.rate.thanks")}</p>
+          <Button size="sm" variant="secondary" onClick={onClose}>{t("st.fb.close")}</Button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h4 className="text-base font-bold">{t("stplan.rate.title")}</h4>
+              <p className="text-slate-500">{t("stplan.rate.hint")}</p>
+            </div>
+            <button type="button" className="text-xs text-slate-500 hover:underline" onClick={onClose}>{t("stplan.rate.later")}</button>
+          </div>
+          <div className="flex gap-1" dir="ltr" onMouseLeave={() => setHover(0)}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                aria-label={`${n}/5`}
+                onMouseEnter={() => setHover(n)}
+                onClick={() => setStars(n)}
+                className={`text-3xl leading-none transition ${(hover || stars) >= n ? "text-[#c97a51]" : "text-slate-300 dark:text-slate-600"}`}
+              >
+                ★
+              </button>
+            ))}
+          </div>
+          <textarea
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            rows={3}
+            maxLength={3000}
+            placeholder={t("stplan.rate.placeholder")}
+            className="w-full rounded-lg border border-slate-300 bg-white/70 px-3 py-2 dark:border-slate-700 dark:bg-slate-900/60"
+          />
+          {!user && <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("st.fb.email")} type="email" dir="ltr" />}
+          {error && <p className="text-xs text-red-600">{error}</p>}
+          <Button size="sm" onClick={send} disabled={!stars || !emailOk || busy}>
+            {busy ? t("st.fb.sending") : t("stplan.rate.send")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

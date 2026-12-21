@@ -16,10 +16,12 @@ interface Props {
   onPackage?: () => void;
   /** its progress, % (null when idle) */
   packing?: number | null;
+  /** final downloads go through the plan gate (sign-in, project count) */
+  guard?: (run: () => void) => void;
 }
 
 /** The final drawing sheets: preview, print to PDF, download for AutoCAD. */
-export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = null }: Props) {
+export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = null, guard = (run) => run() }: Props) {
   const { t, lang } = useI18n();
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -58,13 +60,13 @@ export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = 
       <details className="border-b border-slate-200 px-4 py-3 text-sm dark:border-slate-800">
         <summary className="cursor-pointer text-slate-600 dark:text-slate-300">{t("st.pack.separate")}</summary>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => print(false)}>
+          <Button size="sm" variant="secondary" onClick={() => guard(() => print(false))}>
             {t("st.sheets.pdf")}
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => print(true)}>
+          <Button size="sm" variant="secondary" onClick={() => guard(() => print(true))}>
             {t("st.sheets.pdfMono")}
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => onDownload(`${baseName}-CLINKA-structural.dxf`, drawingSetDxf(set.sheets, { lang, measure: canvasMeasure() }), "application/dxf")}>
+          <Button size="sm" variant="secondary" onClick={() => guard(() => onDownload(`${baseName}-CLINKA-structural.dxf`, drawingSetDxf(set.sheets, { lang, measure: canvasMeasure() }), "application/dxf"))}>
             {t("st.sheets.dxf")}
           </Button>
         </div>

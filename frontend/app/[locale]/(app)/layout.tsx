@@ -18,6 +18,7 @@ import useAuthStore from "@/store/authStore";
 import { featureFlags } from "@/lib/featureFlags";
 import { ProUpgradeCard } from "@/features/upgrade/components/ProUpgradeCard";
 import { hasPendingProjectDraft } from "@/features/projects/utils/pendingProjectDraft";
+import { NewBadge, StructuralAnnouncement } from "@/features/structural/plans/StructuralAnnouncement";
 
 const navItems = [
   // Discover
@@ -65,6 +66,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
         { href: "/projects", label: "side.findProjects", icon: IconBriefcase, section: "side.discover" },
         { href: "/structural", label: "side.structural", icon: IconLayers, section: "side.discover" },
         { href: "/admin", label: "side.admin", icon: IconShield, section: "side.workspace" },
+        { href: "/admin/structural", label: "side.structuralPlans", icon: IconLayers, section: "side.workspace" },
         { href: "/settings", label: "side.settings", icon: IconSettings, section: "side.operations" },
       ];
     }
@@ -175,6 +177,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
                         >
                           <Icon width={18} height={18} />
                           <span className="flex-1 text-start">{t(item.label)}</span>
+                          {item.href === "/structural" && <NewBadge />}
                           {active && <span className="h-1.5 w-1.5 rounded-full bg-electric-500" />}
                         </Link>
                       );
@@ -241,7 +244,10 @@ function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            <div className="p-4 sm:p-6 lg:p-8">{children}</div>
+            <div className="p-4 sm:p-6 lg:p-8">
+              <StructuralAnnouncement />
+              {children}
+            </div>
           </main>
         </div>
     </div>

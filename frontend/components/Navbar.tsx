@@ -10,6 +10,7 @@ import { LangToggle } from "@/components/LangToggle";
 import { ThemeToggle } from "@/components/theme";
 import { IconClose, IconMenu } from "@/components/Icons";
 import { cn } from "@/utils/cn";
+import { NewBadge } from "@/features/structural/plans/StructuralAnnouncement";
 
 const navItems = [
   { href: "/", label: "side.home" },
@@ -59,6 +60,7 @@ export function Navbar() {
                 }
               >
                 {t(item.label)}
+                {item.href === "/structural" && <NewBadge className="ms-1.5" />}
               </Link>
             );
           })}

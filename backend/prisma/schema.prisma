@@ -935,3 +935,48 @@ model StructuralLearningRecord {
 
   @@index([createdAt])
 }
+
+/// Structural assistant plans: a request for a plan, paid by transfer and
+/// activated by an administrator (manual activation while the service starts).
+model StructuralSubscription {
+  id          Int       @id @default(autoincrement())
+  userId      String
+  plan        String
+  billing     String
+  projects    Int
+  amountUsd   Decimal   @db.Decimal(18, 2)
+  promoCode   String?
+  discountPct Int       @default(0)
+  status      String    @default("PENDING")
+  transferRef String?
+  note        String?
+  periodStart DateTime?
+  periodEnd   DateTime?
+  createdAt   DateTime  @default(now())
+  decidedAt   DateTime?
+  decidedBy   String?
+
+  @@index([userId, status])
+}
+
+/// One project counted against an engineer's plan (the first final download of a drawing).
+model StructuralUsage {
+  id         Int      @id @default(autoincrement())
+  userId     String
+  projectKey String
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, projectKey])
+  @@index([userId, createdAt])
+}
+
+/// Discount codes for the structural assistant's plans.
+model StructuralPromoCode {
+  code       String    @id
+  percentOff Int
+  active     Boolean   @default(true)
+  expiresAt  DateTime?
+  maxUses    Int?
+  uses       Int       @default(0)
+  createdAt  DateTime  @default(now())
+}
