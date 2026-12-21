@@ -182,7 +182,7 @@ export function StructuralAssistantPage() {
   const finishedRef = useRef(false);
   const [rateAsk, setRateAsk] = useState(false);
   const onFinished = useMemo(() => () => { finishedRef.current = true; }, []);
-  const { gate, ent, dialog, closeDialog } = useDownloadGate(onFinished);
+  const { gate, ent, dialog, confirm: confirmCount, closeDialog } = useDownloadGate(onFinished);
   /** the built-in sample villa is a demo: its downloads are free and never count as a project */
   const sampleRef = useRef(false);
   const askRatingIfDone = () => {
@@ -790,7 +790,7 @@ export function StructuralAssistantPage() {
       </div>
 
       {rateAsk && <StructuralRating context={feedbackContext} onClose={() => setRateAsk(false)} />}
-      {dialog && <GateDialog kind={dialog} ent={ent} onClose={closeDialog} />}
+      {dialog && <GateDialog kind={dialog} ent={ent} onClose={closeDialog} onConfirm={confirmCount} />}
 
       {error && (
         <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
@@ -868,6 +868,16 @@ export function StructuralAssistantPage() {
                 <li>{t("st.tips.1")}</li>
                 <li>{t("st.tips.2")}</li>
                 <li>{t("st.tips.3")}</li>
+                <li>{t("st.tips.4")}</li>
+              </ul>
+            </Card>
+            <Card className="border-[#c97a51]/40 bg-[#c97a51]/5 p-5">
+              <h3 className="font-semibold text-[#a85f3a] dark:text-[#e3a07c]">{t("stplan.once.title")}</h3>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{t("stplan.once.body")}</p>
+              <ul className="mt-2 list-disc space-y-1.5 ps-5 text-sm text-slate-600 dark:text-slate-400">
+                <li>{t("stplan.once.1")}</li>
+                <li>{t("stplan.once.2")}</li>
+                <li>{t("stplan.once.3")}</li>
               </ul>
             </Card>
           </div>
