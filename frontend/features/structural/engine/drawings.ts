@@ -512,6 +512,21 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       const c = m.P({ x: f.at.x - hx, y: f.at.y - hy }), d = m.P({ x: f.at.x + hx, y: f.at.y + hy });
       pen.rect(c.x, c.y, d.x - c.x, d.y - c.y, "FOOTING");
       pen.label({ x: (c.x + d.x) / 2, y: c.y + 1.2 }, 2.6, f.type, "FOOTING", { bold: true });
+      // setting out from the axes, as the engineers dimension every footing: its
+      // edges from the column axis both ways (m), under it and beside it
+      {
+        const ax = m.P({ x: f.at.x, y: f.at.y });
+        const DH = 1.5, ty = c.y - 2.2, tx = c.x - 2.2;
+        const tickAt = (q: Pt) => pen.line({ x: q.x - 0.5, y: q.y - 0.5 }, { x: q.x + 0.5, y: q.y + 0.5 }, "DIM");
+        pen.line({ x: c.x, y: ty }, { x: d.x, y: ty }, "DIM");
+        for (const xx of [c.x, ax.x, d.x]) tickAt({ x: xx, y: ty });
+        pen.text({ x: (c.x + ax.x) / 2, y: ty - DH - 0.4 }, DH, (hx / 1000).toFixed(2), undefined, "DIM");
+        pen.text({ x: (ax.x + d.x) / 2, y: ty - DH - 0.4 }, DH, (hx / 1000).toFixed(2), undefined, "DIM");
+        pen.line({ x: tx, y: c.y }, { x: tx, y: d.y }, "DIM");
+        for (const yy of [c.y, ax.y, d.y]) tickAt({ x: tx, y: yy });
+        pen.text({ x: tx - 0.4, y: (c.y + ax.y) / 2 }, DH, (hy / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
+        pen.text({ x: tx - 0.4, y: (ax.y + d.y) / 2 }, DH, (hy / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
+      }
     }
     // tie beams between the footings: two dashed lines and the type
     const gxs = layout.grid.x.map((g) => g.pos), gys = layout.grid.y.map((g) => g.pos);
@@ -1436,7 +1451,13 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
  */
 function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout["slabs"][number], s: SlabDesign, openings: NonNullable<Layout["openings"]>) {
   const rib = s.rib!;
-  const solid = 300; // solid zone next to beams / hidden beams (mm)
+  // solid zone next to beams / hidden beams (mm): 30 cm, or the design's wider one
+  const solid = Math.max(300, rib.solidStrip ?? 300);
+  if (solid > 300) {
+    // say it on the sheet: the blocks stop this far from the beams
+    const c = m.P({ x: (p.min.x + p.max.x) / 2, y: p.min.y + solid / 2 });
+    pen.text(c, 1.9, `SOLID ${solid / 10} cm FROM BEAMS`, `مصمت ${solid / 10} سم من الكمرات`, "SLAB-BOT", { bold: true });
+  }
   const x0 = p.min.x + solid, x1 = p.max.x - solid, y0 = p.min.y + solid, y1 = p.max.y - solid;
   if (x1 - x0 < 600 || y1 - y0 < 600) return;
   const pitch = rib.spacing, blockW = rib.spacing - rib.width;
@@ -1504,15 +1525,17 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
   let y = yTop;
   y -= pen.table(
     x, y,
-    [w * 0.13, w * 0.17, w * 0.25, w * 0.25, w * 0.2],
+    // the Egyptian beam schedule: bars lettered as on the typical beams below —
+    // bottom (أ) main, (ب) extra; top (ج) hangers, (د) over the supports
+    [w * 0.12, w * 0.14, w * 0.17, w * 0.1, w * 0.13, w * 0.17, w * 0.17],
     [
-      { en: "TYPE", ar: "النوع" }, { en: "b×h (cm)", ar: "القطاع (سم)" }, { en: "BOTTOM", ar: "حديد سفلي" },
-      { en: "TOP", ar: "حديد علوي" }, { en: "STIRRUPS", ar: "الكانات" },
+      { en: "TYPE", ar: "نموذج" }, { en: "b×h (cm)", ar: "القطاع (سم)" }, { en: "BOTTOM a", ar: "سفلي (أ)" }, { en: "BOTTOM b", ar: "سفلي (ب)" },
+      { en: "TOP c", ar: "علوي (ج)" }, { en: "TOP d", ar: "علوي (د)" }, { en: "STIRRUPS", ar: "الكانات" },
     ],
     types.map((b) =>
       b.ok
-        ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, b.top.label, b.stirrups]
-        : [b.type, `${b.b / 10}×${b.h / 10}`, { en: "span too long", ar: "البحر كبير" }, { en: "add column", ar: "يلزم عمود" }, "—"],
+        ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, "—", "2Φ12", b.top.label, b.stirrups]
+        : [b.type, `${b.b / 10}×${b.h / 10}`, { en: "span too long", ar: "البحر كبير" }, "—", "—", { en: "add column", ar: "يلزم عمود" }, "—"],
     ),
     { en: "BEAMS REINFORCEMENT SCHEDULE", ar: "جدول تسليح الكمرات" },
   );
@@ -1563,10 +1586,10 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
       }
     }
     // labels
-    pen.text({ x: bx0 + sup + span / 2, y: by - 4 }, 2.6, "Bottom bars (see schedule)", "حديد سفلي (حسب الجدول)", "TEXT");
-    pen.text({ x: bx0 + sup + span / 2, y: by + h + 2 }, 2.6, "Hangers 2Φ12", "علاقات 2Φ12", "TEXT");
+    pen.text({ x: bx0 + sup + span / 2, y: by - 4 }, 2.6, "(a) Bottom bars (see schedule)", "(أ) حديد سفلي (حسب الجدول)", "TEXT");
+    pen.text({ x: bx0 + sup + span / 2, y: by + h + 2 }, 2.6, "(c) Hangers 2Φ12", "(ج) علاقات 2Φ12", "TEXT");
     if (continuous) {
-      pen.text({ x: bx0 + span + sup * 1.5, y: by + h + 7 }, 2.6, "Top bars over support (see schedule): L/4 each side", "حديد علوي فوق الركيزة (حسب الجدول): ربع البحر من كل جانب", "SLAB-TOP");
+      pen.text({ x: bx0 + span + sup * 1.5, y: by + h + 7 }, 2.6, "(d) Top bars over support (see schedule): L/4 each side", "(د) حديد علوي فوق الركيزة (حسب الجدول): ربع البحر من كل جانب", "SLAB-TOP");
     }
     pen.text({ x: bx0 + sup + span / 2, y: by - 9 }, 2.4, "Stirrups (see schedule); closer in the first and last quarter", "كانات (حسب الجدول) وتُقلل المسافة في الربع الأول والأخير", "TEXT");
     return top - 52;

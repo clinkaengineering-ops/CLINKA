@@ -211,7 +211,10 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     };
     const mPos = (w * L * L) / (c1 && c2 ? 12 : c1 || c2 ? 10 : 8);
     const topArea = s.rib.topBar?.area ?? 0;
-    if (cap(s.bottomShort.area, s.rib.spacing) < 0.95 * mPos || ((c1 || c2) && cap(topArea, s.rib.width) < 0.95 * ((w * L * L) / 10))) ribFail++;
+    // over the supports the compression is in the web — or in the whole width where
+    // the blocks stop short of the beam (a solid zone wider than the usual 30 cm)
+    const topWidth = (s.rib.solidStrip ?? 300) > 300 ? s.rib.spacing : s.rib.width;
+    if (cap(s.bottomShort.area, s.rib.spacing) < 0.95 * mPos || ((c1 || c2) && cap(topArea, topWidth) < 0.95 * ((w * L * L) / 10))) ribFail++;
   }
   if (ribs)
     add(

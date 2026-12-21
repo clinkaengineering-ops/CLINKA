@@ -178,7 +178,14 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     const long = twoWay ? steel(mLong) : { count: 1, dia: 10, label: "1Φ10 distribution /rib", area: area(10) };
     // shear in the rib web
     const v = (alpha * wRib * La) / 2 * (c1 || c2 ? 1.15 : 1);
-    if ((v * 1000) / (RIB_W * d) > qcu) notes.push("rib-shear-solid-strip");
+    // where the 10 cm web cannot take the shear, the blocks stop further from the
+    // beam: a solid zone out to where the shear drops to the web's capacity
+    let solidStrip = 300;
+    const vc = (qcu * RIB_W * d) / 1000; // kN
+    if (v > vc) {
+      notes.push("rib-shear-solid-strip");
+      solidStrip = Math.max(solidStrip, Math.ceil(((v - vc) / Math.max(1e-6, alpha * wRib)) * 10) * 100);
+    }
     // Negative moment over the (hidden) beams: top steel in the rib, compression
     // in the 10 cm web — or a solid strip at the support when the web is too
     // small. The bent bar gives one bar on top; what is missing are extra top
@@ -189,8 +196,11 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       const mNeg = (alpha * wRib * La * La) / 10;
       let asTop = flexureSteel(mNeg, RIB_W, d, inputs.fcu, inputs.fy);
       if (asTop === null) {
+        // the hogging moment needs the full width in compression: solid out to
+        // about 0.15 L, where it falls to a third of its value
         notes.push("solid-strip-at-supports");
         asTop = flexureSteel(mNeg, RIB_SPACING, d, inputs.fcu, inputs.fy) ?? 2 * area(16);
+        solidStrip = Math.max(solidStrip, Math.ceil((0.15 * s.la) / 100) * 100);
       }
       top = ribTopBars(asTop, short.dia);
     }
@@ -212,7 +222,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       ok,
       notes,
       kind: "ribbed",
-      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}), ...(cross ? { cross } : {}) },
+      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}), ...(cross ? { cross } : {}), solidStrip },
     };
   });
 

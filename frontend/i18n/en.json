@@ -1927,7 +1927,7 @@
   "st.unit.cm": "cm",
   "st.unit.m": "m",
   "st.unit.kgcm2": "kg/cm²",
-  "st.warn.rib-shear": "High shear in the ribs of some slabs — add a solid strip next to the beams",
+  "st.warn.rib-shear": "The shear in some slabs' ribs is more than the rib web takes alone, so the blocks stop further from the beams: the solid zone's width is worked out per slab, drawn and written on the hourdi sheet (\"SOLID … cm FROM BEAMS\").",
   "st.warn.flat-drop-panels": "Some columns need drop panels for punching shear",
   "st.warn.flat-punching-failed": "Some columns fail punching even with drop panels — enlarge them",
   "st.warn.flat-span-long": "Column spacing is too large for a flat slab — hourdi or solid suits this building better",

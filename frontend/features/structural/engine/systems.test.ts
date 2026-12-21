@@ -155,3 +155,19 @@ describe("wet rooms when the room names cannot be read", () => {
     expect(r.slabs.find((s) => s.id === small.id)?.notes).toContain("wet-lowered");
   });
 });
+describe("hourdi ribs short in shear: a wider solid zone, drawn and checked", () => {
+  it("under a heavy load the blocks stop further from the beams and the ribs check passes", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const inputs = { ...DEFAULT_INPUTS, system: "hourdi" as const, liveLoad: 10 };
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), inputs);
+    const r = designStructure(layout, inputs);
+    const strips = r.slabs.filter((s) => s.rib).map((s) => s.rib!.solidStrip ?? 0);
+    expect(Math.max(...strips)).toBeGreaterThan(300);
+    expect(strips.every((v) => v >= 300 && v % 100 === 0)).toBe(true);
+    const ribs = validateDesign(layout, r, inputs).items.find((i) => i.id === "ribs");
+    expect(ribs?.status).toBe("pass");
+    const set = buildDrawingSet(layout, r, detectWalls(d), inputs, { project: "t", date: "-" });
+    const texts = set.sheets.flatMap((sh) => sh.items).filter((it) => it.k === "text").map((it) => ("ar" in it ? String(it.ar) : ""));
+    expect(texts.some((tx) => tx.includes("سم من الكمرات"))).toBe(true);
+  });
+});

@@ -249,6 +249,8 @@ export interface SlabDesign {
     topBar?: BarSet;
     /** cross ribs across a one-way span (ECP 203-2025 §6-2-2-2): 0, 1 at mid-span or 3 */
     cross?: number;
+    /** solid zone (no blocks) from each supporting beam, mm: 300 at least, wider where the rib web cannot take the shear or the hogging moment */
+    solidStrip?: number;
   };
   /** flat slab: column strip / middle strip steel per metre */
   strips?: { csTop: BarSet; csBot: BarSet; msTop: BarSet; msBot: BarSet };
