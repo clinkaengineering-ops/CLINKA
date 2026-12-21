@@ -4,7 +4,7 @@
 // minaret, a steel roof truss — each designed on its own from a few numbers
 // the engineer types, with the platform's code, as a preliminary design.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { Card } from "@/components/UI";
@@ -13,6 +13,7 @@ import { withCode } from "../engine/codes/active";
 import { designDome } from "../engine/special/dome";
 import { designMinaret } from "../engine/special/minaret";
 import { designTruss } from "../engine/special/truss";
+import type { SpecialInputs } from "../engine/special/link";
 
 type Kind = "dome" | "minaret" | "truss";
 
@@ -49,7 +50,7 @@ function Rows({ rows }: { rows: [string, string | number][] }) {
   );
 }
 
-export function SpecialElements({ inputs, design }: { inputs: DesignInputs; design: DesignResult | null }) {
+export function SpecialElements({ inputs, design, onChange }: { inputs: DesignInputs; design: DesignResult | null; onChange?: (sp: SpecialInputs | undefined) => void }) {
   const { t } = useI18n();
   const [kind, setKind] = useState<Kind>("dome");
   const profile = inputs.profile ?? "EG";
@@ -85,6 +86,34 @@ export function SpecialElements({ inputs, design }: { inputs: DesignInputs; desi
       return null;
     }
   }, [kind, profile, dSpan, dRise, dSupports, mH, mD, mW, mTop, mCs, csDefault, tSpan, tDepth, tSpacing, tDead, tLive, inputs]);
+
+  // the elements added to the project follow their numbers here
+  const special = inputs.special;
+  const valuesOf = (k: Kind): NonNullable<SpecialInputs[Kind]> =>
+    (k === "dome" ? { span: dSpan, rise: dRise } : k === "minaret" ? { height: mH, diameter: mD, wall: mW, top: mTop, cs: mCs ?? csDefault } : { span: tSpan, depth: tDepth, spacing: tSpacing, dead: tDead, live: tLive }) as NonNullable<SpecialInputs[Kind]>;
+  const included = !!special?.[kind];
+  const toggle = (on: boolean) => {
+    const next: SpecialInputs = { ...(special ?? {}) };
+    if (on) (next as Record<Kind, unknown>)[kind] = valuesOf(kind);
+    else delete next[kind];
+    onChange?.(Object.keys(next).length ? next : undefined);
+  };
+  useEffect(() => {
+    if (!onChange || !special) return;
+    const next: SpecialInputs = { ...special };
+    let changed = false;
+    for (const k of ["dome", "minaret", "truss"] as Kind[]) {
+      if (!special[k]) continue;
+      const v = valuesOf(k);
+      if (JSON.stringify(v) !== JSON.stringify(special[k])) {
+        (next as Record<Kind, unknown>)[k] = v;
+        changed = true;
+      }
+    }
+    if (changed) onChange(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dSpan, dRise, mH, mD, mW, mTop, mCs, csDefault, tSpan, tDepth, tSpacing, tDead, tLive]);
+  const placed = design?.special?.dome;
 
   const okBadge = (ok: boolean) => (
     <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", ok ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-red-500/15 text-red-700 dark:text-red-300")}>
@@ -222,6 +251,18 @@ export function SpecialElements({ inputs, design }: { inputs: DesignInputs; desi
           )}
         </div>
       </div>
+      <label className="mt-4 flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={included} onChange={(e) => toggle(e.target.checked)} />
+        <span>
+          <span className="font-medium">{t(`st.sp.add.${kind}`)}</span>
+          <span className="block text-xs text-slate-500">{t(`st.sp.add.${kind}.hint`)}</span>
+          {kind === "dome" && included && placed && (
+            <span className="block text-xs font-medium text-teal-700 dark:text-teal-300">
+              {placed.columns.length ? t("st.sp.add.dome.on", { n: String(placed.columns.length), kN: String(placed.perColumn) }) : t("st.sp.add.dome.none")}
+            </span>
+          )}
+        </span>
+      </label>
       <p className="mt-3 text-xs text-slate-500">{t(`st.sp.${kind}.basis`)}</p>
     </Card>
   );

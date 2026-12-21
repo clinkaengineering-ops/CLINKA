@@ -360,7 +360,11 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   });
   // the stair room and tanks on the roof, on their columns (ultimate → dead)
   const roofIdx = storeys.length - 1;
-  for (const [id, v] of Object.entries(design.roofRoom?.perColumn ?? {})) {
+  // and a dome over the hall on the columns round it (ultimate → dead, on the roof)
+  const domeOn = Object.fromEntries((design.special?.dome?.columns ?? []).map((id) => [id, design.special!.dome!.perColumn]));
+  const roofPoint: Record<string, number> = { ...(design.roofRoom?.perColumn ?? {}) };
+  for (const [id, v] of Object.entries(domeOn)) roofPoint[id] = (roofPoint[id] ?? 0) + v;
+  for (const [id, v] of Object.entries(roofPoint)) {
     const c = layout.columns.find((k) => k.id === id);
     const node = c && nodeAt.get(`${roofIdx}|${key(c.at.x, c.at.y)}`);
     if (node !== undefined) addNodal("SDL", node, [0, 0, -v / DEAD_FACTOR]);

@@ -1715,6 +1715,102 @@ function foundationNotes(): Note[] {
   ];
 }
 
+/**
+ * Special elements: the dome's section with its ring beam, the minaret's
+ * elevation and its section, the truss's elevation with its member sections —
+ * each beside a small table, as they would sit on an engineer's detail sheet.
+ */
+function specialSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingSheet {
+  const pen = new Pen();
+  const title = { en: "SPECIAL ELEMENTS: DOME, MINARET, TRUSS", ar: "العناصر الخاصة: القبة، المئذنة، الجمالون" };
+  frame(pen, meta, no, title, "—");
+  const sp = design.special!;
+  const parts = [sp.dome && "dome", sp.minaret && "minaret", sp.truss && "truss"].filter(Boolean) as string[];
+  const W = (AREA.x1 - AREA.x0) / parts.length;
+  const v = (en: string, ar: string) => ({ en, ar });
+  parts.forEach((part, k) => {
+    const x0 = AREA.x0 + k * W + 6, w = W - 12, top = AREA.y1 - 10;
+    if (part === "dome") {
+      const d = sp.dome!.design;
+      const span = 2 * Math.sqrt(Math.max(0, d.R * d.R - (d.R * Math.cos((d.phi0 * Math.PI) / 180)) ** 2));
+      const s = Math.min((w - 20) / span, 120 / Math.max(1, d.R - d.R * Math.cos((d.phi0 * Math.PI) / 180)));
+      const cx = x0 + w / 2, base = top - 30 - (d.R - d.R * Math.cos((d.phi0 * Math.PI) / 180)) * s;
+      pen.text({ x: cx, y: top - 4 }, 3.6, "DOME SECTION", "قطاع في القبة", "TEXT", { bold: true });
+      // the shell: an arc of the sphere, inner and outer faces
+      for (const off of [0, d.t]) {
+        let prev: Pt | null = null;
+        for (let a = -d.phi0; a <= d.phi0 + 1e-6; a += d.phi0 / 30) {
+          const rr = (d.R + off) * s, ang = (a * Math.PI) / 180;
+          const p = { x: cx + rr * Math.sin(ang), y: base - d.R * Math.cos((d.phi0 * Math.PI) / 180) * s + rr * Math.cos(ang) };
+          if (prev) pen.line(prev, p, "BEAM");
+          prev = p;
+        }
+      }
+      // ring beams at both ends
+      const rb = (d.ring.b * s), rh = (d.ring.h * s);
+      for (const sx of [-1, 1]) pen.rect(cx + sx * (span / 2) * s - rb / 2, base - rh, rb, rh, "COLUMN", { fill: true });
+      pen.line({ x: cx - (span / 2) * s, y: base - rh - 4 }, { x: cx + (span / 2) * s, y: base - rh - 4 }, "DIM");
+      pen.text({ x: cx, y: base - rh - 8 }, 2.4, `D = ${(span / 1000).toFixed(2)} m`, `القطر = ${(span / 1000).toFixed(2)} م`, "DIM");
+      let y = base - rh - 14;
+      y -= pen.table(x0, y, [w * 0.55, w * 0.45], [v("ITEM", "البند"), v("VALUE", "القيمة")], [
+        [v("Shell thickness", "سمك القشرة"), `${d.t / 10} cm`],
+        [v("Mesh both ways", "شبكة في الاتجاهين"), `${d.mesh} mm²/m`],
+        [v("Hoop steel near the base", "حديد حلقي عند القاعدة"), `${d.hoopSteel} mm²/m`],
+        [v("Ring beam", "الكمرة الحلقية"), `${d.ring.b / 10}×${d.ring.h / 10} cm — ${d.ring.bars}`],
+        [v("Ring tension", "شد الحلقة"), `${d.ring.T} kN`],
+        [v("Load per column", "الحمل على العمود"), `${sp.dome!.perColumn} kN × ${sp.dome!.columns.length}`],
+      ], v("DOME", "القبة"));
+      void y;
+    } else if (part === "minaret") {
+      const m = sp.minaret!;
+      pen.text({ x: x0 + w / 2, y: top - 4 }, 3.6, "MINARET", "المئذنة", "TEXT", { bold: true });
+      // elevation (scaled to fit) and the base section
+      const H = 140, Dm = Math.max(8, Math.min(30, (H * 3) / 30));
+      const ex = x0 + w * 0.25, ey = top - 20 - H;
+      pen.rect(ex - Dm / 2, ey, Dm, H, "BEAM");
+      pen.line({ x: ex - Dm / 2 - 3, y: ey + H }, { x: ex, y: ey + H + 8 }, "BEAM");
+      pen.line({ x: ex + Dm / 2 + 3, y: ey + H }, { x: ex, y: ey + H + 8 }, "BEAM");
+      pen.rect(ex - Dm, ey - 6, Dm * 2, 6, "FOOTING", { fill: true });
+      pen.text({ x: ex, y: ey - 12 }, 2.4, `raft ${m.foundation.B}×${m.foundation.B} m`, `لبشة ${m.foundation.B}×${m.foundation.B} م`, "TEXT");
+      const sx = x0 + w * 0.7, sy = top - 60, R = 22;
+      pen.circle({ x: sx, y: sy }, R, "BEAM");
+      pen.circle({ x: sx, y: sy }, R * 0.78, "BEAM");
+      // the wall's concrete (the bars must lie inside it)
+      pen.solid(Array.from({ length: 48 }, (_, q) => ({ x: sx + R * Math.cos((q / 48) * 2 * Math.PI), y: sy + R * Math.sin((q / 48) * 2 * Math.PI) })));
+      for (let a = 0; a < 24; a++) {
+        const ang = (a / 24) * 2 * Math.PI;
+        for (const rr of [R - 2, R * 0.78 + 2]) pen.circle({ x: sx + rr * Math.cos(ang), y: sy + rr * Math.sin(ang) }, 0.6, "STEEL", true);
+      }
+      pen.text({ x: sx, y: sy - R - 6 }, 2.4, `SECTION — ${m.bars}`, `قطاع — ${m.bars}`, "STEEL", { bold: true });
+      pen.table(x0, sy - R - 14, [w * 0.55, w * 0.45], [v("ITEM", "البند"), v("VALUE", "القيمة")], [
+        [v("Design moment", "العزم التصميمي"), `${m.mu} kN·m`],
+        [v("Vertical steel", "حديد رأسي"), `${m.bars} (${m.ratio}%)`],
+        [v("Hoops", "حلقات"), m.hoop],
+        [v("Base stress", "إجهاد القاعدة"), `${m.stress} N/mm²`],
+        [v("Raft", "اللبشة"), `${m.foundation.B}×${m.foundation.B}×${m.foundation.t / 1000} m`],
+      ], v("MINARET", "المئذنة"));
+    } else {
+      const tr = sp.truss!;
+      pen.text({ x: x0 + w / 2, y: top - 4 }, 3.6, "STEEL TRUSS ELEVATION", "واجهة الجمالون", "TEXT", { bold: true });
+      const n = tr.panels, pw = (w - 10) / n, h = Math.min(30, pw * 1.2), by = top - 40, tx0 = x0 + 5;
+      pen.line({ x: tx0, y: by }, { x: tx0 + n * pw, y: by }, "BEAM");
+      pen.line({ x: tx0, y: by + h }, { x: tx0 + n * pw, y: by + h }, "BEAM");
+      // steel sections, not rebar: drawn as members
+      for (let i = 0; i <= n; i++) pen.line({ x: tx0 + i * pw, y: by }, { x: tx0 + i * pw, y: by + h }, "BEAM");
+      for (let i = 0; i < n; i++) {
+        if (i < n / 2) pen.line({ x: tx0 + i * pw, y: by + h }, { x: tx0 + (i + 1) * pw, y: by }, "BEAM");
+        else pen.line({ x: tx0 + i * pw, y: by }, { x: tx0 + (i + 1) * pw, y: by + h }, "BEAM");
+      }
+      pen.text({ x: tx0 + (n * pw) / 2, y: by - 6 }, 2.4, `${n} × ${tr.panel} m`, `${n} × ${tr.panel} م`, "DIM");
+      const ar: Record<string, string> = { top: "الوتر العلوي", bottom: "الوتر السفلي", vertical: "القوائم", diagonal: "الموربات" };
+      pen.table(x0, by - 12, [w * 0.35, w * 0.4, w * 0.25], [v("MEMBER", "العضو"), v("SECTION", "القطاع"), v("USE", "الاستغلال")],
+        tr.groups.map((g) => [v(g.group, ar[g.group]), g.section, `${Math.round(g.ratio * 100)}%`]), v("TRUSS MEMBERS (S275)", "أعضاء الجمالون (S275)"));
+    }
+  });
+  pen.text({ x: AREA.x0 + 4, y: AREA.y0 + 6 }, 2.4, "Preliminary design of each element alone; an engineer ties it to the building and checks wind uplift, bracing and connections.", "تصميم مبدئي لكل عنصر لوحده؛ المهندس يربطه بالمبنى ويراجع رفع الرياح والتربيط والوصلات.", "TEXT", { align: "l", arRight: AREA.x1 - 4 });
+  return { no, title, scale: 0, items: pen.items, concrete: pen.concrete };
+}
+
 /** Typical rib section of the hourdi slab: blocks, ribs with their bars, topping and top mesh. */
 function ribDetail(pen: Pen, design: DesignResult, x: number, top: number, w: number): number {
   const s = design.slabs.find((q) => q.rib);
@@ -2146,6 +2242,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   }
   if (design.stairs?.length) sheets.push(stairSheet(meta, design, next()));
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
+  if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic));

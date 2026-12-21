@@ -1269,7 +1269,7 @@ export function StructuralAssistantPage() {
 
           {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
 
-          <SpecialElements inputs={inputs} design={design} />
+          <SpecialElements inputs={inputs} design={design} onChange={(sp) => setInputs((i) => ({ ...i, special: sp }))} />
 
           {drawingSet && (
           <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">

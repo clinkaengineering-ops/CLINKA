@@ -77,6 +77,8 @@ export interface DesignInputs {
   roofAccessible?: boolean;
   /** stair / lift room and water tanks on the roof */
   roofRoom?: import("./roofRoom").RoofRoomInputs;
+  /** special elements the engineer added to the project (dome, minaret, steel truss), in the units of their inputs */
+  special?: import("./special/link").SpecialInputs;
   /** a basement under the building */
   basement?: import("./basement").BasementInputs;
   /** slab system: solid slab on dropped beams, hollow-block ribbed (هوردي) with hidden beams, flat slab */
@@ -354,6 +356,8 @@ export interface DesignResult {
   };
   /** stair room and tanks on the roof, and the core columns carrying them */
   roofRoom?: import("./roofRoom").RoofRoomLoads;
+  /** the special elements designed with the building and the columns they load */
+  special?: import("./special/link").SpecialResult;
   /** gravity frame analysis: plane frames and solves (absent: code coefficients) */
   analysis?: { frames: number; solves: number };
   /** flat slab punching checks per column */

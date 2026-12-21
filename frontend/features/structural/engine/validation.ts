@@ -9,6 +9,7 @@
 import type { DesignInputs, DesignResult, Layout } from "./types";
 import { COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
 import { roofRoomLoads } from "./roofRoom";
+import { specialElements } from "./special/link";
 
 export type ValidationStatus = "pass" | "review" | "fail";
 
@@ -77,7 +78,9 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   const basementFloor = design.basement ? design.basement.floorLoad + colSelf * ((inputs.basement?.height ?? 0) / inputs.floorHeight) : 0;
   // the stair room and tanks on the roof go straight to the core columns
   const onRoof = roofRoomLoads(layout, inputs);
-  const roomLoad = onRoof ? onRoof.room + onRoof.tanks : 0;
+  // and a dome over the hall on the columns round it (computed again here, independently)
+  const domeLoad = inputs.special?.dome ? specialElements(layout, inputs)?.result.dome?.design.total ?? 0 : 0;
+  const roomLoad = (onRoof ? onRoof.room + onRoof.tanks : 0) + (specialElements(layout, inputs)?.result.dome?.columns.length ? domeLoad : 0);
   const expected = (n > 1 ? (n - 1) * typicalFloor + roofFloor : roofFloor + balconies) / n + basementFloor / n + roomLoad / n;
   const delivered = design.columns.reduce((s, c) => s + c.pu, 0) / (1.1 * n); // design adds 10 % and repeats the floor n times
   const ratio = expected > 0 ? delivered / expected : 0;

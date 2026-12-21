@@ -192,6 +192,8 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
     .join("")}
   </tbody></table>` : ""}
 
+  ${design.special ? specialSection(design, tr) : ""}
+
   <h2>${Lat ? 6 : 5}. ${tr("Review notes", "ملاحظات المراجعة")}</h2>
   <ul>${notes.warnings.map((w) => `<li>${esc(w)}</li>`).join("") || `<li>—</li>`}</ul>
 
@@ -219,4 +221,54 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
   <script>window.addEventListener("load", function () { setTimeout(function () { window.print(); }, 300); });</script>
 </body>
 </html>`;
+}
+
+/** The special elements: each one's method, its numbers and its checks. */
+function specialSection(design: DesignResult, tr: (en: string, ar: string) => string): string {
+  const sp = design.special!;
+  const row = (k: string, v: string | number) => `<tr><td>${k}</td><td dir="ltr" class="vals">${v}</td></tr>`;
+  const ok = (b: boolean) => `<span class="${b ? "ok" : "bad"}">${b ? tr("✔ OK", "✔ سليم") : tr("✘ review", "✘ يراجَع")}</span>`;
+  const parts: string[] = [];
+  if (sp.dome) {
+    const d = sp.dome.design;
+    parts.push(`<h3>${tr("Concrete dome", "القبة الخرسانية")} ${ok(d.ok)}</h3>
+    <p class="muted">${tr("Membrane theory of spherical shells: Nφ = −wR/(1+cosφ), Nθ = wR(1/(1+cosφ) − cosφ); ring tension T = |Nφ| cosφ0 · a; buckling w ≤ 0.05 E (t/R)².", "نظرية الغشاء للقشريات الكروية: Nφ = −wR/(1+cosφ)، Nθ = wR(1/(1+cosφ) − cosφ)؛ شد الحلقة T = |Nφ| cosφ0 · a؛ الانبعاج w ≤ 0.05 E (t/R)².")}</p>
+    <table><tbody>
+      ${row(tr("Sphere radius / half-angle", "نصف قطر الكرة / نصف الزاوية"), `R = ${(d.R / 1000).toFixed(2)} m, φ0 = ${d.phi0}°`)}
+      ${row(tr("Shell thickness", "سمك القشرة"), `${d.t} mm`)}
+      ${row(tr("Loads (service / ultimate)", "الأحمال (تشغيلي / نهائي)"), `${d.w} / ${d.wu} kN/m²`)}
+      ${row(tr("Forces at the base", "القوى عند القاعدة"), `Nφ = ${d.nPhi}, Nθ = ${d.nTheta} kN/m`)}
+      ${row(tr("Buckling", "الانبعاج"), `${d.buckling.load} ≤ ${d.buckling.allowed} kN/m²`)}
+      ${row(tr("Mesh / hoop steel", "الشبكة / الحديد الحلقي"), `${d.mesh} / ${d.hoopSteel} mm²/m`)}
+      ${row(tr("Ring beam", "الكمرة الحلقية"), `${d.ring.b}×${d.ring.h} mm, T = ${d.ring.T} kN, As = ${d.ring.as} mm² (${d.ring.bars}), M = ${d.ring.bending} kN·m`)}
+      ${row(tr("On the building", "على المبنى"), sp.dome.columns.length ? `${sp.dome.perColumn} kN × ${sp.dome.columns.length} ${tr("columns", "عمود")} (${sp.dome.columns.join(", ")})` : tr("not placed (no hall found)", "ماتحطّتش (مفيش صالة)"))}
+    </tbody></table>`);
+  }
+  if (sp.minaret) {
+    const m = sp.minaret;
+    parts.push(`<h3>${tr("Minaret", "المئذنة")} ${ok(m.ok)}</h3>
+    <p class="muted">${tr("A hollow RC cantilever: wind slice by slice (Cf 0.7), earthquake as the first mode, ring steel M = As fy 2r/π, raft within 1.33 × the allowable soil pressure.", "كابولي خرساني مجوف: الرياح شريحة شريحة (Cf 0.7)، والزلازل بالشكل الأول، وحديد الحلقة M = As fy 2r/π، واللبشة في حدود 1.33 × جهد التربة.")}</p>
+    <table><tbody>
+      ${row(tr("Weight", "الوزن"), `${m.weight} kN`)}
+      ${row(tr("Wind at the base (service)", "الرياح عند القاعدة (تشغيلي)"), `V = ${m.wind.shear} kN, M = ${m.wind.moment} kN·m`)}
+      ${row(tr("Earthquake at the base", "الزلازل عند القاعدة"), `V = ${m.quake.shear} kN, M = ${m.quake.moment} kN·m`)}
+      ${row(tr("Design moment", "العزم التصميمي"), `${m.mu} kN·m (${m.governs})`)}
+      ${row(tr("Vertical / hoop steel", "رأسي / حلقات"), `${m.bars} (${m.ratio} %) / ${m.hoop}`)}
+      ${row(tr("Base stress", "إجهاد القاعدة"), `${m.stress} N/mm²`)}
+      ${row(tr("Raft", "اللبشة"), `${m.foundation.B} × ${m.foundation.B} × ${m.foundation.t / 1000} m, q = ${m.foundation.qmax} / ${m.foundation.qmin} kN/m²`)}
+    </tbody></table>`);
+  }
+  if (sp.truss) {
+    const t = sp.truss;
+    parts.push(`<h3>${tr("Steel roof truss", "الجمالون الحديد")} ${ok(t.ok)}</h3>
+    <p class="muted">${tr("Parallel-chord Pratt truss solved by direct stiffness; SHS members to AISC 360 (tension φ0.9FyA, compression E3); deflection ≤ L/250. Wind uplift and bracing to be checked by the engineer.", "جمالون برات متوازي الأوتار متحلل بطريقة الجساءة؛ قطاعات SHS حسب AISC 360 (شد φ0.9FyA، ضغط E3)؛ الترخيم ≤ L/250. رفع الرياح والتربيط يراجعهم المهندس.")}</p>
+    <table><tbody>
+      ${row(tr("Panels", "الفواصل"), `${t.panels} × ${t.panel} m`)}
+      ${t.groups.map((g) => row(g.group, `${g.section}: +${g.tension} / ${g.compression} kN, L = ${g.length} m, ${Math.round(g.ratio * 100)} %`)).join("")}
+      ${row(tr("Reaction per column", "رد الفعل على العمود"), `${t.reaction} kN`)}
+      ${row(tr("Deflection", "الترخيم"), `${t.deflection} ≤ ${t.deflectionAllowed} mm`)}
+      ${row(tr("Steel", "الحديد"), `${t.kgPerM2} kg/m²`)}
+    </tbody></table>`);
+  }
+  return `<h2>${tr("Special elements", "العناصر الخاصة")}</h2>${parts.join("")}`;
 }

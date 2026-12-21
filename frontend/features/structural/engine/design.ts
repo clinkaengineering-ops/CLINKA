@@ -25,6 +25,7 @@ import { cantileverBeamLoads, designCantilever } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
 import { PRACTICE_MIN_BEAM_DEPTH, PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
 import { roofRoomLoads } from "./roofRoom";
+import { specialElements } from "./special/link";
 import { traceDesign } from "./codes/trace";
 import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
@@ -745,7 +746,11 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult
   const basementLoad = groundSlab ? new Map(groundSlab.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
   // The stair room and water tanks on the roof: straight down the core columns, every storey.
   const room = roofRoomLoads(layout, inputs);
-  const extraLoad = mergeLoads(basementLoad, room?.perColumn);
+  // the special elements: a dome over the hall on the columns round it (every storey below)
+  const special = specialElements(layout, inputs);
+  const roofExtras: Record<string, number> = { ...(room?.perColumn ?? {}) };
+  for (const [id, kN] of Object.entries(special?.perColumn ?? {})) roofExtras[id] = (roofExtras[id] ?? 0) + kN;
+  const extraLoad = mergeLoads(basementLoad, Object.keys(roofExtras).length ? roofExtras : undefined);
   const below = { extraLoad, extraHeight: bm?.height };
   let r = n > 1 ? designGravity(layout, inputs, { roofLoad, ...below }) : designGravity(roofLay, roofIn, { ...parapet, ...below });
   if (bm && groundSlab) {
@@ -783,6 +788,10 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs): DesignResult
       },
     };
   if (room) r = { ...r, roofRoom: room, warnings: [...r.warnings, `roof-room:${Object.keys(room.perColumn).join(",")}`] };
+  if (special) {
+    r = { ...r, special: special.result };
+    if (special.result.dome) r = { ...r, warnings: [...r.warnings, special.result.dome.columns.length ? `special-dome:${special.result.dome.columns.length}` : "special-dome-unplaced"] };
+  }
   if (!layout.slabs.length) return r;
   const lateralOf = (d: DesignResult) =>
     designLateral(layout, d, inputs, {

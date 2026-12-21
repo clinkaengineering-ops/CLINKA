@@ -2404,5 +2404,15 @@
   "st.sp.note.minaret-stress": "High compression at the base: thicken the wall.",
   "st.sp.note.truss-shallow": "Shallow truss (span over 14 × depth): make it deeper.",
   "st.sp.note.truss-deflection": "Deflection beyond the limit: deeper truss or bigger sections.",
-  "st.sp.note.truss-uplift-bracing": "Check wind uplift on the light roof (load reversal) and the chords' lateral bracing — not covered here."
+  "st.sp.note.truss-uplift-bracing": "Check wind uplift on the light roof (load reversal) and the chords' lateral bracing — not covered here.",
+  "st.sp.add.dome": "Add the dome to the project",
+  "st.sp.add.dome.hint": "The dome sits over the largest hall; its load is shared by the columns round the hall down to the foundations, and it appears on the sheets and in the report.",
+  "st.sp.add.dome.on": "Placed on {n} columns round the hall: {kN} kN on each.",
+  "st.sp.add.dome.none": "No hall or columns round the largest slab: the dome is not placed on the building.",
+  "st.sp.add.minaret": "Add the minaret to the project",
+  "st.sp.add.minaret.hint": "The minaret stands on its own foundation and loads no column of the building. It appears on the special elements sheet and in the report.",
+  "st.sp.add.truss": "Add the truss to the project",
+  "st.sp.add.truss.hint": "It appears on the sheets and in the report with its reaction per column. Whether it replaces the hall's concrete roof is the engineer's decision (the platform does not remove that roof by itself).",
+  "st.warn.special-dome": "The dome sits over the hall; its load is on the {id} columns round it, down to the foundations.",
+  "st.warn.special-dome-unplaced": "The dome is designed but no hall was found for it: its load is not on the building's columns."
 }
