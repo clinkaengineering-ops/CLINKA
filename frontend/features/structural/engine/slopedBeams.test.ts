@@ -3,6 +3,14 @@ import { designSlopedBeams, slopedRuns } from "./slopedBeams";
 import { TEST_INPUTS } from "./testInputs";
 import { CONCRETE_UNIT, DEAD_FACTOR, withCode } from "./codes/active";
 import type { Beam, Column, Layout, Pt, SlabPanel } from "./types";
+import { parseDxf } from "./dxfParser";
+import { sampleVillaDxf } from "./sampleVilla";
+import { detectDoors, detectWalls } from "./walls";
+import { proposeLayout } from "./layout";
+import { designStructure } from "./design";
+import { buildDrawingSet } from "./drawings";
+import { barSchedule } from "./bbs";
+import { buildCalcReport } from "./codes/report";
 
 const k = Math.SQRT1_2;
 const piece = (x: number, y: number, len: number, t = 250) => ({ a: { x, y }, b: { x: x + len * k, y: y + len * k }, thickness: t });
@@ -73,5 +81,50 @@ describe("beams under sloped walls", () => {
   it("a short splay gets no beam, nor a wall outside the building", () => {
     expect(designSlopedBeams(floor(), 150, inputs, [piece(5000, 5000, 1000)])).toHaveLength(0);
     expect(designSlopedBeams(floor(), 150, inputs, [piece(900000, 900000, 4000)])).toHaveLength(0);
+  });
+});
+
+describe("beams under sloped walls on the deliverables", () => {
+  const d = parseDxf(sampleVillaDxf());
+  const walls = detectWalls(d);
+  const vin = { ...TEST_INPUTS, buildingType: "villa" as const, floors: 3 };
+  const layout = proposeLayout(walls, detectDoors(d), vin);
+  const base = designStructure(layout, vin);
+  const c0 = layout.columns[0];
+  const sloped = designSlopedBeams(layout, base.slabThickness, vin, [piece(c0.at.x, c0.at.y, 4000)]);
+  const design = { ...base, slopedBeams: sloped };
+  const meta = { project: "T", date: "2026-12-22" };
+
+  it("get a sheet of their own with a schedule, only when there are any", () => {
+    expect(sloped.length).toBe(1);
+    const plain = buildDrawingSet(layout, base, walls, vin, meta);
+    const set = buildDrawingSet(layout, design, walls, vin, meta);
+    expect(set.sheets.length).toBe(plain.sheets.length + 1);
+    const sheet = set.sheets.find((s) => s.title.en.startsWith("BEAMS UNDER SLOPED WALLS"))!;
+    expect(sheet).toBeTruthy();
+    const texts = sheet.items.flatMap((i) => (i.k === "text" ? [i.en] : []));
+    expect(texts).toContain("SB1");
+    expect(texts).toContain(sloped[0].bottom.label);
+    expect(texts).toContain(`${sloped[0].b0 / 10}×${sloped[0].h / 10}`);
+    // sheet numbers stay in order with no gap
+    expect(set.sheets.map((s) => s.no)).toEqual(set.sheets.map((_, i) => `S-${String(i + 1).padStart(2, "0")}`));
+  });
+
+  it("are in the bar schedule, once per floor that has them, and add to the steel", () => {
+    const a = barSchedule(layout, base, vin, []), b = barSchedule(layout, design, vin, []);
+    const rows = b.rows.filter((r) => r.mark === "SB1");
+    expect(rows.map((r) => r.bar).sort()).toEqual(["bottom", "stirrup", "top"]);
+    expect(rows.every((r) => r.times === rows[0].times && (r.times ?? 0) >= 1)).toBe(true);
+    expect(b.totalKg).toBeGreaterThan(a.totalKg);
+    // the roof and other floors do not repeat them
+    expect(b.rows.filter((r) => r.mark.endsWith("SB1")).length).toBe(3);
+  });
+
+  it("are in the calculation report with their forces and supports", () => {
+    const notes = { warnings: [], assumptions: [] } as unknown as Parameters<typeof buildCalcReport>[3];
+    const html = buildCalcReport(design, vin, { project: "T", date: "2026-12-22" } as Parameters<typeof buildCalcReport>[2], notes, "ar");
+    expect(html).toContain("كمرات الحوائط المائلة");
+    expect(html).toContain("SB1");
+    expect(buildCalcReport(base, vin, { project: "T", date: "2026-12-22" } as Parameters<typeof buildCalcReport>[2], notes, "ar")).not.toContain("كمرات الحوائط المائلة");
   });
 });

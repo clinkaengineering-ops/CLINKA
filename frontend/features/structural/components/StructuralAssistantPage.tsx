@@ -597,12 +597,15 @@ export function StructuralAssistantPage() {
   const design = useMemo(() => {
     if (!layout || !layout.slabs.length) return null;
     try {
-      return designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })) });
+      const base = designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })) });
+      // a beam under every sloped wall, apart from the grid: on the sheets and in the bar schedule too
+      const sloped = loaded?.offAxis.length ? designSlopedBeams(layout, base.slabThickness, inputs, loaded.offAxis) : [];
+      return sloped.length ? { ...base, slopedBeams: sloped } : base;
     } catch (e) {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;
     }
-  }, [layout, inputs, otherFloors]);
+  }, [layout, inputs, otherFloors, loaded]);
   const edited = isEdited(edits);
 
   // The final sheets follow every edit of columns and axes.
@@ -626,11 +629,7 @@ export function StructuralAssistantPage() {
   const doubtBlocks = (doubt === "elevation" || doubt === "levels") && !planAck;
   // sloped walls, curved walls and round stairs: the platform does not read them, and says so
   const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);
-  // a beam under every sloped wall, apart from the grid
-  const slopedBeams = useMemo(
-    () => (loaded && layout && design && loaded.offAxis.length ? designSlopedBeams(layout, design.slabThickness, inputs, loaded.offAxis) : []),
-    [loaded, layout, design, inputs],
-  );
+  const slopedBeams = useMemo(() => design?.slopedBeams ?? [], [design]);
 
   const run = () => {
     if (!loaded) return;

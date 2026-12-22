@@ -2252,6 +2252,60 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
+/** Beams under sloped walls: where they lie on the plan, and their schedule. */
+function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], no: string, beams: NonNullable<DesignResult["slopedBeams"]>, part: number, total: number): DrawingSheet {
+  const pen = new Pen();
+  const suffix = total > 1 ? ` (${part}/${total})` : "";
+  const title = { en: `BEAMS UNDER SLOPED WALLS${suffix}`, ar: `كمرات الحوائط المائلة${suffix}` };
+  // left: the schedule; right: the key plan
+  const panelW = (AREA.x1 - AREA.x0) * 0.5;
+  const planArea = { ...AREA, x0: AREA.x0 + panelW + 8 };
+  const m = planMapping(layout, planArea);
+  frame(pen, meta, no, title, `1:${m.scale}`);
+  drawGrid(pen, layout, m);
+  drawColumns(pen, layout, design, walls, m, false);
+  for (const b of design.slopedBeams ?? []) {
+    // drawn to its width, like the grid's beams; the ones on this sheet's schedule are named
+    const len = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y) || 1;
+    const nx = (-(b.b.y - b.a.y) / len) * (b.b0 / 2), ny = ((b.b.x - b.a.x) / len) * (b.b0 / 2);
+    pen.line(m.P({ x: b.a.x + nx, y: b.a.y + ny }), m.P({ x: b.b.x + nx, y: b.b.y + ny }), "BEAM", true);
+    pen.line(m.P({ x: b.a.x - nx, y: b.a.y - ny }), m.P({ x: b.b.x - nx, y: b.b.y - ny }), "BEAM", true);
+    if (!beams.includes(b)) continue;
+    const mid = m.P({ x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 });
+    pen.label({ x: mid.x, y: mid.y + 2.2 }, 2.4, b.id, "BEAM", { bold: true });
+    // a support with nothing under it: the column to add
+    for (const s of b.supports) if (s.kind === "new") { const q = m.P(s.at); pen.rect(q.x - 1.2, q.y - 1.2, 2.4, 2.4, "COLUMN", { dash: true }); }
+  }
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `KEY PLAN  1:${m.scale}`, `مسقط مفتاحي  1:${m.scale}`, "TEXT", { bold: true });
+
+  const x = AREA.x0 + 4;
+  let y = AREA.y1 - 4;
+  const w = (en: string, ar: string) => ({ en, ar });
+  const rest = (b: (typeof beams)[number]) => {
+    const en: string[] = [], ar: string[] = [];
+    for (const s of b.supports) {
+      const ref = s.ref ?? "";
+      const t = s.kind === "column" ? w(ref, arLabel(ref))
+        : s.kind === "beam" || s.kind === "sloped" ? w(`${ref} (${s.reaction} kN)`, `${arLabel(ref)} (${s.reaction} ك.ن)`)
+        : s.kind === "shared" ? w(`=${ref}`, `=${arLabel(ref)}`)
+        : w(`NEW COL. (${s.reaction} kN)`, `عمود جديد (${s.reaction} ك.ن)`);
+      en.push(t.en); ar.push(t.ar);
+    }
+    return { en: en.join(", "), ar: ar.join("، ") };
+  };
+  y -= pen.table(x, y, [panelW * 0.08, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.42],
+    [w("BEAM", "الكمرة"), w("LENGTH m", "الطول م"), w("SIZE cm", "القطاع سم"), w("BOTTOM", "سفلي"), w("TOP", "علوي"), w("STIRRUPS", "كانات"), w("RESTS ON", "الارتكاز")],
+    beams.map((b) => [b.id, b.spans > 1 ? `${(b.length / 1000).toFixed(2)} / ${b.spans}` : (b.length / 1000).toFixed(2), `${b.b0 / 10}×${b.h / 10}`, b.bottom.label, b.top.label, b.stirrups, rest(b)]),
+    w("SCHEDULE OF BEAMS UNDER SLOPED WALLS", "جدول كمرات الحوائط المائلة"));
+  const notes = [
+    w("Each beam carries the wall on it and its own weight; top and bottom bars run its whole length. Length / number of spans.", "كل كمرة تحمل الحائط الذي فوقها ووزنها الذاتي، والتسليح العلوي والسفلي بطولها كله. الطول / عدد البحور."),
+    w("Where a beam rests on another beam, the point load (kN, ultimate, one floor) is given: the carrying beam is to be checked for it.", "حيث ترتكز الكمرة على كمرة أخرى ذُكر الحمل المركز (ك.ن، أقصى، لدور واحد): تُراجَع الكمرة الحاملة عليه."),
+    w("NEW COL.: no column or beam under this support — a column and its footing are to be added by the engineer (dashed square on the plan).", "عمود جديد: لا يوجد عمود ولا كمرة تحت هذه الركيزة — يضيف المهندس عموداً وقاعدته (المربع المتقطع على المسقط)."),
+  ];
+  notes.forEach((nt, i) => pen.text({ x, y: y - 3 - i * 6 }, 2.6, `${i + 1}. ${nt.en}`, `${i + 1}. ${nt.ar}`, "TEXT", { align: "l", arRight: x + panelW }));
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+}
+
 /**
  * Every sheet carries a boxed status in its title block. Until a registered
  * structural engineer approves the design (not possible on the platform yet),
@@ -2313,6 +2367,7 @@ export function otherFloorAsDesign(design: DesignResult, f: OtherFloorDesign): D
     quantities: f.quantities,
     stairs: [],
     cantilevers: [],
+    slopedBeams: undefined,
     roof: undefined,
     basement: undefined,
     otherFloors: undefined,
@@ -2379,6 +2434,9 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   for (let i = 0; i * 4 < Math.max(1, types.length); i++) {
     sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 4, i * 4 + 4)));
   }
+  // beams under sloped walls: a key plan and their schedule, 22 a sheet
+  const sloped = design.slopedBeams ?? [];
+  for (let i = 0; i < sloped.length; i += 22) sheets.push(slopedBeamSheet(meta, layout, design, walls, next(), sloped.slice(i, i + 22), Math.floor(i / 22) + 1, Math.ceil(sloped.length / 22)));
   // every floor that differs from the design floor: its own slab sheet and beam details
   for (const f of design.otherFloors ?? []) {
     const fd = otherFloorAsDesign(design, f);

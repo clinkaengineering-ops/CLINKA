@@ -362,6 +362,8 @@ export interface OtherFloorDesign {
 }
 
 export interface DesignResult {
+  /** beams under sloped walls, designed apart from the grid (the design floor) */
+  slopedBeams?: import("./slopedBeams").SlopedBeamDesign[];
   slabThickness: number; // uniform thickness used for the floor (a mixed floor: its deep zone)
   /** a mixed floor: the thin (solid, dropped-beam) zone's thickness */
   thinSlabThickness?: number;

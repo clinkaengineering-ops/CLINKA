@@ -199,6 +199,8 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
 
   ${notes.foundation ? foundationSection(notes.foundation, inputs, lang) : ""}
 
+  ${design.slopedBeams?.length ? slopedSection(design.slopedBeams, lang) : ""}
+
   ${design.special ? specialSection(design, tr) : ""}
 
   <h2>${Lat ? 6 : 5}. ${tr("Review notes", "ملاحظات المراجعة")}</h2>
@@ -278,6 +280,25 @@ function specialSection(design: DesignResult, tr: (en: string, ar: string) => st
     </tbody></table>`);
   }
   return `<h2>${tr("Special elements", "العناصر الخاصة")}</h2>${parts.join("")}`;
+}
+
+/** Beams under sloped walls: how each was designed, and what it rests on. */
+function slopedSection(beams: NonNullable<DesignResult["slopedBeams"]>, lang: Lang): string {
+  const tr = (en: string, ar: string) => (lang === "ar" ? ar : en);
+  const lab = (s: string) => esc(lang === "ar" ? arLabel(s) : s);
+  const on = (s: (typeof beams)[number]["supports"][number]) =>
+    s.kind === "column" ? `${lab(s.ref ?? "")}: ${s.reaction}`
+    : s.kind === "beam" || s.kind === "sloped" ? `${tr("beam", "كمرة")} ${lab(s.ref ?? "")}: ${s.reaction}`
+    : s.kind === "shared" ? `= ${lab(s.ref ?? "")}: ${s.reaction}`
+    : `${tr("NEW COLUMN", "عمود جديد")}: ${s.reaction}`;
+  return `<h2>${tr("Beams under sloped walls", "كمرات الحوائط المائلة")}</h2>
+  <p class="muted">${tr(
+    "The grid holds beams along X and Y only; each sloped wall gets a beam of its own. It carries the wall on it and its own weight (the slab spans between the grid's beams). Bending wL²/8 for one span and wL²/10 when continuous, for the longest span; shear, stirrups and long-term deflection as for the grid's beams. The wall's weight is also on the slab panel it stands on, which is how it reaches the columns and footings; the reactions below are for checking the beams that carry these.",
+    "شبكة المحاور تحمل كمرات في اتجاهي X و Y فقط؛ لكل حائط مائل كمرة خاصة به تحمل الحائط ووزنها الذاتي (البلاطة ترتكز على كمرات الشبكة). الانحناء wL²/8 للبحر الواحد و wL²/10 للمستمرة، لأطول بحر؛ والقص والكانات والترخيم طويل الأمد كما في كمرات الشبكة. وزن الحائط داخل أيضاً في حمل البلاطة التي يقف عليها، وبهذا يصل إلى الأعمدة والأساسات؛ ردود الأفعال أدناه لمراجعة الكمرات الحاملة لهذه الكمرات.",
+  )}</p>
+  <table><thead><tr><th>${tr("Beam", "الكمرة")}</th><th>${tr("Length / spans / longest (m)", "الطول / البحور / الأطول (م)")}</th><th>b × h (cm)</th><th>wu (kN/m)</th><th>M+ / M− (kN·m)</th><th>Vu (kN)</th><th>${tr("Bottom", "سفلي")}</th><th>${tr("Top", "علوي")}</th><th>${tr("Stirrups", "كانات")}</th><th>${tr("Deflection / allowed (mm)", "الترخيم / المسموح (مم)")}</th><th>${tr("Rests on: reaction (kN)", "الارتكاز: رد الفعل (كن)")}</th></tr></thead><tbody>
+  ${beams.map((b) => `<tr><td>${esc(b.id)}</td><td dir="ltr">${(b.length / 1000).toFixed(2)} / ${b.spans} / ${(b.span / 1000).toFixed(2)}</td><td dir="ltr">${b.b0 / 10} × ${b.h / 10}</td><td dir="ltr">${b.wu}</td><td dir="ltr">${b.mPos} / ${b.mNeg}</td><td dir="ltr">${b.vu}</td><td>${lab(b.bottom.label)}</td><td>${lab(b.top.label)}</td><td>${lab(b.stirrups)}</td><td dir="ltr" class="${b.deflection.ok ? "ok" : "bad"}">${b.deflection.total} / ${b.deflection.allowed}</td><td>${b.supports.map(on).join("<br>")}</td></tr>`).join("")}
+  </tbody></table>`;
 }
 
 /** The foundations: the system the platform proposed and why, the soil pressure, and the schedule. */

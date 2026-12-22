@@ -2718,7 +2718,7 @@
   "st.sb.on.new": "a new column is needed here: {r} kN",
   "st.sb.needColumns": "{n} support point(s) have neither a column nor a beam under them: each needs a column and a footing added — the engineer places it with the architect.",
   "st.sb.onBeams": "{n} support point(s) sit on grid beams: those beams were designed with the sloped wall spread over the slab, not as a point load — check them for the point load given.",
-  "st.sb.note": "The sloped wall's weight is also in the load of the slab it stands on, which is how it reaches the columns and footings in the main design. These beams are not yet drawn on the final sheets nor in the bar schedule.",
+  "st.sb.note": "The sloped wall's weight is also in the load of the slab it stands on, which is how it reaches the columns and footings in the main design. These beams are drawn on the sheet \"Beams under sloped walls\" of the final set, and are in the bar schedule and the calculation report.",
   "st.sb.on.shared": "on the same support as {ref}: {r} kN",
   "st.sb.on.sloped": "on sloped beam {ref}: point load {r} kN"
 }
