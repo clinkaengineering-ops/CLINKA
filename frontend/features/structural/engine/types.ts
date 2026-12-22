@@ -39,6 +39,8 @@ export interface ParsedDrawing {
   unitScale: number;
   unitSource: "header" | "guessed" | "content";
   bounds: { min: Pt; max: Pt };
+  /** the engineer named the wall layers (layerRoles.ts): walls are read from them only */
+  wallLayersSet?: boolean;
   /** the plan was drawn at this angle (degrees) and has been turned onto the axes (level.ts) */
   leveledBy?: number;
   /** filled shapes (SOLID / TRACE): architects often draw columns this way */

@@ -34,6 +34,8 @@ import { UnreadNotice } from "./UnreadNotice";
 import { SlopedBeamsCard } from "./SlopedBeamsCard";
 import { applySlabEdges } from "../engine/slabEdges";
 import { levelDrawing } from "../engine/level";
+import { applyLayerRoles, type LayerRole } from "../engine/layerRoles";
+import { LayersCard } from "./LayersCard";
 import { designSlopedBeams } from "../engine/slopedBeams";
 import { offAxisWalls, unreadGeometry, type OffAxisWall } from "../engine/unread";
 import { unitsText, validationDetail } from "../engine/validationText";
@@ -207,6 +209,15 @@ export function StructuralAssistantPage() {
   const areaBackRef = useRef<ParsedDrawing | null>(null);
   /** the engineer confirmed that a doubtful drawing (elevation / section?) is a floor plan */
   const [planAck, setPlanAck] = useState(false);
+  /** what the engineer said each layer holds (by layer name), and the plan as the file has it before that */
+  const [layerRoles, setLayerRoles] = useState<Record<string, LayerRole>>({});
+  const rolesRef = useRef<Record<string, LayerRole>>({});
+  const rawOrigRef = useRef<ParsedDrawing | null>(null);
+  const [base, setBase] = useState<{ name: string; whole: ParsedDrawing; title: string; auto: TypicalPick | null } | null>(null);
+  const forgetLayerRoles = () => {
+    rolesRef.current = {};
+    setLayerRoles({});
+  };
 
   // Plans: final downloads count one project; after a finished project, a new drawing asks for a rating.
   const finishedRef = useRef(false);
@@ -226,7 +237,8 @@ export function StructuralAssistantPage() {
   /** Reads one sheet (or the whole drawing) as the floor to design. */
   const pickSheet = (name: string, whole: ParsedDrawing, sheetTitle: string, auto: TypicalPick | null = null) => {
     // a plan drawn at an angle as a whole is turned onto the axes first
-    const drawing = levelDrawing(whole);
+    setBase({ name, whole, title: sheetTitle, auto });
+    const drawing = levelDrawing(applyLayerRoles(whole, rolesRef.current));
     setAutoPick(auto ? { reason: auto.reason, confident: auto.confident } : null);
     const walls = detectWalls(drawing);
     if (walls.length < 3) {
@@ -266,7 +278,8 @@ export function StructuralAssistantPage() {
   const [refPick, setRefPick] = useState<number | null>(null);
   const [pendingPick, setPendingPick] = useState<TypicalPick | null>(null);
   const openProjectSheets = (name: string, drawing: ParsedDrawing, sheets: Sheet[]) => {
-    setRaw({ name, drawing, sheets });
+    rawOrigRef.current = drawing;
+    setRaw({ name, drawing: applyLayerRoles(drawing, rolesRef.current), sheets });
     setRoleOverride({});
     setRefPick(null);
     setPendingPick(pickTypicalFloor(drawing, sheets));
@@ -276,7 +289,8 @@ export function StructuralAssistantPage() {
   };
 
   const load = (name: string, text: string, opts: { trustHeader?: boolean } = {}) => {
-    // a new building: forget the previous one's ground floor plan and picked area
+    // a new building: forget the previous one's ground floor plan, picked area and layer choices
+    forgetLayerRoles();
     setGroundFile(null);
     setGroundSheet(null);
     setFullDrawing(null);
@@ -388,6 +402,7 @@ export function StructuralAssistantPage() {
     setGroundSheet(null);
     setFullDrawing(null);
     setPicking(false);
+    forgetLayerRoles();
     const { drawing, sheets } = combineDrawings(list.map((x) => ({ title: fileTitle(x.name), drawing: x.drawing })));
     const name = list.map((x) => x.name).join(" + ");
     openProjectSheets(name, drawing, sheets);
@@ -637,6 +652,14 @@ export function StructuralAssistantPage() {
   // sloped walls, curved walls and round stairs: the platform does not read them, and says so
   const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);
   const slopedBeams = useMemo(() => design?.slopedBeams ?? [], [design]);
+
+  /** the engineer corrected what a layer holds: every sheet is read again with it */
+  const changeLayerRoles = (next: Record<string, LayerRole>) => {
+    rolesRef.current = next;
+    setLayerRoles(next);
+    if (raw && rawOrigRef.current) setRaw({ ...raw, drawing: applyLayerRoles(rawOrigRef.current, next) });
+    if (base) pickSheet(base.name, base.whole, base.title, base.auto);
+  };
 
   const run = () => {
     if (!loaded) return;
@@ -1316,6 +1339,7 @@ export function StructuralAssistantPage() {
             </p>
           )}
           <UnreadNotice unread={unread} className="mt-5" />
+          {base && <LayersCard drawing={base.whole} roles={layerRoles} onChange={changeLayerRoles} onReset={() => changeLayerRoles({})} />}
 
           {doubt && (
             <div

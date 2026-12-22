@@ -1,6 +1,7 @@
 // One DWG usually holds every floor plus elevations and sections. The engineer
 // designs the typical (repeated) floor first, so the platform picks it by
 // itself instead of asking — and says why, so the engineer can change it.
+import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
 import { cropToSheet, type Sheet } from "./sheets";
 import { detectDoors, detectWalls } from "./walls";
 import type { ParsedDrawing } from "./types";
@@ -52,9 +53,13 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
     .filter((s) => !NOT_FLOOR.test(s.title))
     .map((s) => {
       const crop = cropToSheet(d, s);
-      return { s, walls: detectWalls(crop).length, doors: detectDoors(crop).length };
+      return { s, walls: detectWalls(crop).length, doors: detectDoors(crop).length, rebar: rebarMarks(crop) };
     })
     .filter((c) => c.walls >= 20);
+  // a sheet covered in reinforcement marks is structural, not the architect's plan:
+  // designed on only when the file has nothing else
+  const architectural = cands.filter((c) => c.rebar < STRUCTURAL_MARKS);
+  if (architectural.length) cands = architectural;
   // An elevation or a section whose title cannot be read also "has walls", but
   // no door swings: when some sheets have doors, only those are floor plans.
   // A floor has several doors: one arc on a structural sheet is not a door

@@ -12,6 +12,7 @@
 //      (a set-back), or start in mid-air (a planted column on a transfer beam)?
 //
 // This file reads and checks. It designs nothing by itself.
+import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
 import { cropToSheet, type Sheet } from "./sheets";
 import { detectDoors, detectWalls, distToWall } from "./walls";
 import { alignByColumns, alignByWallLines, checkGroundFloor, type GroundCheck, type GroundStatus } from "./groundCheck";
@@ -167,7 +168,7 @@ function levelMarks(d: ParsedDrawing): number[] {
 export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
   const raw = sheets.map((s, i) => {
     const crop = cropToSheet(d, s);
-    return { i, title: s.title, walls: detectWalls(crop).length, doors: detectDoors(crop).length, levels: levelMarks(crop).length };
+    return { i, title: s.title, walls: detectWalls(crop).length, doors: detectDoors(crop).length, levels: levelMarks(crop).length, rebar: rebarMarks(crop) };
   });
   // a floor has several doors: one arc on a structural sheet is not a door
   const someDoors = raw.some((r) => r.walls >= 20 && r.doors >= 3);
@@ -180,6 +181,8 @@ export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
     if (ELEVATION_TITLE.test(t) && !PLAN_TITLE.test(t)) return { ...base, role: "elevation", sure: true };
     if (SECTION_TITLE.test(t) && !PLAN_TITLE.test(t)) return { ...base, role: "section", sure: true };
     if (NOT_A_FLOOR.test(t)) return { ...base, role: "other", sure: true };
+    // reinforcement marks all over it and no floor's name: a structural sheet, whatever "walls" its double lines make
+    if (r.rebar >= STRUCTURAL_MARKS && !named) return { ...base, role: "other", sure: false };
     if (r.walls < 20) return { ...base, role: "other", sure: !!t.trim() && !named };
     if (r.doors > 0) return { ...base, role: "plan", sure: named || r.doors >= 3 };
     // walls but not one door swing: an elevation or a section when it carries level marks

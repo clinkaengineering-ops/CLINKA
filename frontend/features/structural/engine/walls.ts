@@ -42,6 +42,8 @@ function classify(s: Segment): { axis: Axis; seg: AxSeg } | null {
 export function wallCandidateSegments(d: ParsedDrawing): Segment[] {
   const byWallLayer = d.segments.filter((s) => WALL_LAYER.test(s.layer) && !/curtain/i.test(s.layer));
   const others = d.segments.filter((s) => !IGNORE_LAYER.test(s.layer));
+  // the engineer said which layers are the walls: those, and nothing else
+  if (d.wallLayersSet && byWallLayer.length) return byWallLayer;
   if (byWallLayer.length < 8) return others;
   // A layer named "WALL" is usually right — but some architects keep the sheet
   // border or the plot line there and draw the real walls on a layer called "2".
@@ -49,7 +51,7 @@ export function wallCandidateSegments(d: ParsedDrawing): Segment[] {
   return pairedLength(byWallLayer) >= 0.3 * pairedLength(others) ? byWallLayer : others;
 }
 
-function pairedLength(segs: Segment[]): number {
+export function pairedLength(segs: Segment[]): number {
   const h: AxSeg[] = [], v: AxSeg[] = [];
   for (const s of segs) {
     const k = classify(s);
