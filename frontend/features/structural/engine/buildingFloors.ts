@@ -13,6 +13,7 @@
 //
 // This file reads and checks. It designs nothing by itself.
 import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
+import { sheetReading } from "./sheetReading";
 import { cropToSheet, type Sheet } from "./sheets";
 import { detectDoors, detectWalls, distToWall } from "./walls";
 import { alignByColumns, alignByWallLines, checkGroundFloor, type GroundCheck, type GroundStatus } from "./groundCheck";
@@ -146,10 +147,27 @@ const ELEVATION_TITLE = /واجه|elevation|facade|façade/i;
 const SECTION_TITLE = /قطاع|section|sec\.?\s*[a-z0-9]-/i;
 const PLAN_TITLE = /مسقط|مسق_ط|plan\b|floor/i;
 const DETAIL_TITLE = /جدول|جول|نماذج|نموذج|تسليح|تفاصيل|تفصيل|schedule|detail|reinforc/i;
+/**
+ * The name of a level line — "FINISH GROUND FLOOR LINE", "ROOFDECK LN.", "منسوب سطح الخرسانة" — taken for the
+ * sheet's title: such a label stands on an elevation or a section, though it names a floor.
+ */
+export const LEVEL_LINE_TITLE = /\bln\b\.?|\bline\b|منسوب/i;
 /** a level mark as elevations and sections carry them: +3.50, ±0.00, -1.20 (m) */
 const LEVEL_MARK = /^([+±-])\s?(\d{1,2}[.,]\d{1,2})\s*(م|m)?$/i;
 
-function levelMarks(d: ParsedDrawing): number[] {
+/** What a sheet's title alone says it is; null when the title does not settle it (or there is none). */
+export function roleFromTitle(title: string): SheetRole | null {
+  const t = title;
+  if (!t.trim()) return null;
+  if (DETAIL_TITLE.test(t)) return "other";
+  if (ELEVATION_TITLE.test(t) && !PLAN_TITLE.test(t)) return "elevation";
+  if (SECTION_TITLE.test(t) && !PLAN_TITLE.test(t)) return "section";
+  if (NOT_A_FLOOR.test(t) || LEVEL_LINE_TITLE.test(t)) return "other";
+  if (floorOfTitle(t).kind !== "unknown" || PLAN_TITLE.test(t)) return "plan";
+  return null;
+}
+
+export function levelMarks(d: ParsedDrawing): number[] {
   const kc = fileUsesKeyCodedArabic(d.texts);
   const out: number[] = [];
   for (const t of d.texts) {
@@ -168,7 +186,10 @@ function levelMarks(d: ParsedDrawing): number[] {
 export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
   const raw = sheets.map((s, i) => {
     const crop = cropToSheet(d, s);
-    return { i, title: s.title, walls: detectWalls(crop).length, doors: detectDoors(crop).length, levels: levelMarks(crop).length, rebar: rebarMarks(crop) };
+    const counts = { walls: detectWalls(crop).length, doors: detectDoors(crop).length, levels: levelMarks(crop).length, rebar: rebarMarks(crop) };
+    // the platform's own model reads the sheets whose titles do not say what they are
+    const model = sheetReading.judge && roleFromTitle(s.title) === null && crop.segments.length >= 30 ? sheetReading.judge(crop, counts) : null;
+    return { i, title: s.title, ...counts, model };
   });
   // a floor has several doors: one arc on a structural sheet is not a door
   const someDoors = raw.some((r) => r.walls >= 20 && r.doors >= 3);
@@ -181,6 +202,12 @@ export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
     if (ELEVATION_TITLE.test(t) && !PLAN_TITLE.test(t)) return { ...base, role: "elevation", sure: true };
     if (SECTION_TITLE.test(t) && !PLAN_TITLE.test(t)) return { ...base, role: "section", sure: true };
     if (NOT_A_FLOOR.test(t)) return { ...base, role: "other", sure: true };
+    // a level line's name is not a floor's: not a plan by its title, and left for the engineer to say what it is
+    if (LEVEL_LINE_TITLE.test(t)) return { ...base, role: r.levels >= 3 ? "elevation" : "other", sure: false };
+    // level marks and not one door swing: an elevation or a section (the model has seen too few of them to know one)
+    if (!named && r.walls >= 20 && r.doors === 0 && r.levels >= 3) return { ...base, role: "elevation", sure: false };
+    // no telling title: the model, when it is sure enough, before the rules of thumb below
+    if (r.model && r.model.sure >= sheetReading.from) return { ...base, role: r.model.role, sure: r.model.sure >= sheetReading.sureFrom };
     // reinforcement marks all over it and no floor's name: a structural sheet, whatever "walls" its double lines make
     if (r.rebar >= STRUCTURAL_MARKS && !named) return { ...base, role: "other", sure: false };
     // titled as a plan, with its doors: a floor plan though few of its walls are read (marked to check)

@@ -5,6 +5,8 @@ import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
 import { cropToSheet, type Sheet } from "./sheets";
 import { detectDoors, detectWalls } from "./walls";
 import { findArchColumns } from "./archColumns";
+import { sheetReading } from "./sheetReading";
+import { levelMarks, roleFromTitle } from "./buildingFloors";
 import type { ParsedDrawing } from "./types";
 
 export type PickReason = "typical-title" | "upper-floor" | "most-walls" | "only-plan";
@@ -54,7 +56,10 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
     .filter((s) => !NOT_FLOOR.test(s.title))
     .map((s) => {
       const crop = cropToSheet(d, s);
-      return { s, walls: detectWalls(crop).length, doors: detectDoors(crop).length, rebar: rebarMarks(crop), columns: findArchColumns(crop).length };
+      const counts = { walls: detectWalls(crop).length, doors: detectDoors(crop).length, rebar: rebarMarks(crop) };
+      // what the platform's sheet model takes an untitled sheet for
+      const model = sheetReading.judge && roleFromTitle(s.title) === null && crop.segments.length >= 30 ? sheetReading.judge(crop, { ...counts, levels: levelMarks(crop).length }) : null;
+      return { s, ...counts, columns: findArchColumns(crop).length, notPlan: !!model && model.role !== "plan" && model.sure >= 0.75 };
     })
     // A floor plan has walls to read — or, when its walls are drawn in a way the
     // platform reads poorly (a Saudi villa: 16 walls read on a 30 × 22 m plan), a
@@ -64,6 +69,9 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
   // designed on only when the file has nothing else
   const architectural = cands.filter((c) => c.rebar < STRUCTURAL_MARKS);
   if (architectural.length) cands = architectural;
+  // an untitled sheet the model is sure is not a floor plan: designed on only when there is nothing else
+  const plans = cands.filter((c) => !c.notPlan);
+  if (plans.length) cands = plans;
   // An elevation or a section whose title cannot be read also "has walls", but
   // no door swings: when some sheets have doors, only those are floor plans.
   // A floor has several doors: one arc on a structural sheet is not a door

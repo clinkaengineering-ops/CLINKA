@@ -1,0 +1,16 @@
+sheets with a stated kind: 2167; measured on files the model never saw (5 folds, copies of a file kept together)
+
+truth \ said      plan elevation   section     other   recall
+plan               933         0         0       212      81%
+elevation            0         0         0         0        -
+section              9         0         0         0       0%
+other              150         0         0       863      85%
+precision          85%         -         -       80%
+
+right overall: 1796 of 2167 (83%)
+when the model is at least 60% sure: it answers for 88% of the sheets and is right 87% of the time
+when the model is at least 80% sure: it answers for 51% of the sheets and is right 95% of the time
+when the model is at least 90% sure: it answers for 32% of the sheets and is right 96% of the time
+"plan" at 50% or more: 1083 sheets called so, 86% truly so; 81% of all of them found
+"plan" at 70% or more: 851 sheets called so, 93% truly so; 69% of all of them found
+"plan" at 85% or more: 564 sheets called so, 96% truly so; 47% of all of them found

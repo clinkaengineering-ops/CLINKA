@@ -1,7 +1,9 @@
-// Trains the platform's own layer model: a random forest that says what a layer holds from its numbers
-// (frontend/features/structural/engine/layerFeatures.ts). Truth: the layers whose NAMES state their role.
+// Trains the platform's own reading models: random forests that say what a layer holds, or what a sheet is, from
+// its numbers (frontend/features/structural/engine/layerFeatures.ts, sheetFeatures.ts). Truth: the layers whose
+// NAMES state their role; the sheets whose TITLES state what they are.
 //
-//   node train-layers.cjs [layers.jsonl] [out-dir]
+//   node train-forest.cjs layers.jsonl <out-dir>                                   (the layer model)
+//   node train-forest.cjs sheets.jsonl <out-dir> sheet plan,elevation,section,other  (the sheet model)
 //
 // 1. measures the model on files it never saw (5 folds; copies of one file always stay together);
 // 2. trains the final model on everything and writes it as JSON for the engine;
@@ -12,7 +14,8 @@ const path = require("path");
 
 const IN = process.argv[2] || path.join(__dirname, "layers.jsonl");
 const OUT = process.argv[3] || __dirname;
-const CLASSES = ["wall", "column", "axis", "opening", "stairs", "furniture", "annotation", "hatch", "ignore"];
+const NAME = process.argv[4] || "layer";
+const CLASSES = process.argv[5] ? process.argv[5].split(",") : ["wall", "column", "axis", "opening", "stairs", "furniture", "annotation", "hatch", "ignore"];
 const TREES = Number(process.env.TREES || 60), DEPTH = Number(process.env.DEPTH || 11), MIN_LEAF = Number(process.env.MIN_LEAF || 4), BINS = 24;
 
 // a small seeded generator: the same forest every run
@@ -23,7 +26,7 @@ const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h =
 const rows = fs.readFileSync(IN, "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
 const data = rows.filter((r) => r.y && CLASSES.includes(r.y)).map((r) => ({ x: r.x, y: CLASSES.indexOf(r.y), g: r.g }));
 const F = data[0].x.length, C = CLASSES.length;
-console.log(`layers ${rows.length}, with a named role ${data.length}, features ${F}`);
+console.log(`${NAME}s ${rows.length}, with a stated kind ${data.length}, features ${F}`);
 
 function trainTree(S, w) {
   const f = [], t = [], l = [], r = [], p = [];
@@ -108,7 +111,7 @@ for (let k = 0; k < FOLDS; k++) {
   }
   console.log(`fold ${k + 1}: trained on ${train.length}, tested on ${test.length}`);
 }
-const lines = [`layers with a named role: ${data.length}; measured on files the model never saw (${FOLDS} folds, copies of a file kept together)`, ""];
+const lines = [`${NAME}s with a stated kind: ${data.length}; measured on files the model never saw (${FOLDS} folds, copies of a file kept together)`, ""];
 let right = 0, all = 0;
 lines.push(`${"truth \\ said".padEnd(12)}${CLASSES.map((c) => c.slice(0, 9).padStart(10)).join("")}${"recall".padStart(9)}`);
 conf.forEach((row, y) => {
@@ -118,18 +121,18 @@ conf.forEach((row, y) => {
 });
 lines.push(`${"precision".padEnd(12)}${CLASSES.map((_, c) => { const n = conf.reduce((s, row) => s + row[c], 0); return (n ? Math.round((100 * conf[c][c]) / n) + "%" : "-").padStart(10); }).join("")}`);
 lines.push("", `right overall: ${right} of ${all} (${Math.round((100 * right) / all)}%)`);
-for (const th of Object.keys(sure)) lines.push(`when the model is at least ${Math.round(th * 100)}% sure: it answers for ${Math.round((100 * sure[th][0]) / sure[th][2])}% of the layers and is right ${Math.round((100 * sure[th][1]) / Math.max(1, sure[th][0]))}% of the time`);
-for (const th of Object.keys(wallAt)) lines.push(`"walls" at ${Math.round(th * 100)}% or more: ${wallAt[th][0]} layers called walls, ${Math.round((100 * wallAt[th][1]) / Math.max(1, wallAt[th][0]))}% truly walls; ${Math.round((100 * wallAt[th][1]) / Math.max(1, wallsTotal))}% of all wall layers found`);
-fs.writeFileSync(path.join(OUT, "layers-report.txt"), lines.join("\n"), "utf8");
+for (const th of Object.keys(sure)) lines.push(`when the model is at least ${Math.round(th * 100)}% sure: it answers for ${Math.round((100 * sure[th][0]) / sure[th][2])}% of the ${NAME}s and is right ${Math.round((100 * sure[th][1]) / Math.max(1, sure[th][0]))}% of the time`);
+for (const th of Object.keys(wallAt)) lines.push(`"${CLASSES[0]}" at ${Math.round(th * 100)}% or more: ${wallAt[th][0]} ${NAME}s called so, ${Math.round((100 * wallAt[th][1]) / Math.max(1, wallAt[th][0]))}% truly so; ${Math.round((100 * wallAt[th][1]) / Math.max(1, wallsTotal))}% of all of them found`);
+fs.writeFileSync(path.join(OUT, `${NAME}s-report.txt`), lines.join("\n"), "utf8");
 console.log(lines.join("\n"));
 
 // ---- 2 and 3. the models
 // leaves keep their shares; inner nodes carry 0 in place of the list (smaller file)
 const pack = (forest, note) => JSON.stringify({ note, classes: CLASSES, features: F, trees: forest.map((tr) => ({ f: tr.f, t: tr.t, l: tr.l, r: tr.r, p: tr.p.map((v) => v || 0) })) });
 const final = trainForest(data);
-fs.writeFileSync(path.join(OUT, "layer-model.json"), pack(final, `random forest, ${TREES} trees, trained on ${data.length} named layers of real drawings`), "utf8");
+fs.writeFileSync(path.join(OUT, `${NAME}-model.json`), pack(final, `random forest, ${TREES} trees, trained on ${data.length} ${NAME}s of real drawings`), "utf8");
 for (const half of [0, 1]) {
   const forest = trainForest(data.filter((d) => hash(d.g) % 2 === half));
-  fs.writeFileSync(path.join(OUT, `layer-model-half${half}.json`), pack(forest, `half ${half}: for files whose group hash is ${1 - half} (mod 2)`), "utf8");
+  fs.writeFileSync(path.join(OUT, `${NAME}-model-half${half}.json`), pack(forest, `half ${half}: for files whose group hash is ${1 - half} (mod 2)`), "utf8");
 }
-console.log(`model: ${(fs.statSync(path.join(OUT, "layer-model.json")).size / 1024).toFixed(0)} kB`);
+console.log(`model: ${(fs.statSync(path.join(OUT, `${NAME}-model.json`)).size / 1024).toFixed(0)} kB`);

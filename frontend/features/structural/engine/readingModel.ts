@@ -5,8 +5,11 @@
 import type { ParsedDrawing } from "./types";
 import { wallReading } from "./walls";
 import { drawingScale, layerStats } from "./layerFeatures";
-import { readLayer, type Forest, type LayerVerdict } from "./layerModel";
+import { forestVotes, readLayer, type Forest, type LayerVerdict } from "./layerModel";
+import { sheetFeatures } from "./sheetFeatures";
+import { sheetReading, type SheetVerdict } from "./sheetReading";
 import model from "./models/layerModel.json";
+import sheets from "./models/sheetModel.json";
 
 const CACHE = new WeakMap<ParsedDrawing, Map<string, LayerVerdict>>();
 
@@ -33,5 +36,23 @@ export function setLayerModel(forest: Forest | null) {
     : null;
 }
 
+/**
+ * Uses this forest to say what a sheet with no telling title is (null: the rules of thumb alone).
+ * The sheet's numbers include what its layers hold, by the layer model in use.
+ */
+export function setSheetModel(forest: Forest | null) {
+  sheetReading.judge = forest
+    ? (crop, counts): SheetVerdict => {
+        const verdicts = wallReading.judge ? wallReading.judge(crop) : null;
+        const votes = forestVotes(forest, sheetFeatures(crop, counts, (name) => { const v = verdicts?.get(name); return v && v.sure >= 0.5 ? v.role : undefined; }));
+        let top = 0;
+        for (let c = 1; c < votes.length; c++) if (votes[c] > votes[top]) top = c;
+        return { role: forest.classes[top] as SheetVerdict["role"], sure: votes[top] };
+      }
+    : null;
+}
+
 export const LAYER_MODEL = model as unknown as Forest;
+export const SHEET_MODEL = sheets as unknown as Forest;
 setLayerModel(LAYER_MODEL);
+setSheetModel(SHEET_MODEL);

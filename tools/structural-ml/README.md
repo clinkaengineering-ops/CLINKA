@@ -15,7 +15,7 @@ costs nothing to run. It reads the layers whose **names say nothing** ("0", "2",
    the layer's name states when it states one, to `layers.jsonl`.
    December 2026: 1,380 files, 4,482 sheets, 51,882 layers, 27,685 with a
    named role. The drawings themselves are not in the repository.
-2. `node train-layers.cjs layers.jsonl <out-dir>` trains the forest (60 trees,
+2. `node train-forest.cjs layers.jsonl <out-dir>` trains the forest (60 trees,
    depth 11), measures it on files it never saw (five folds; copies of one file
    always in the same fold), and writes `layer-model.json`, two half-models for
    the blind reading benchmark, and `layers-report.txt`.
@@ -42,3 +42,27 @@ that never saw the file: 84 % of the floors read within 15 % of the walls read
 from the named wall layer. The hand rules alone gave 60 %; before either, 15 %.
 `walls.ts` (`wallReading.model`) holds the three thresholds that measurement
 chose.
+
+# The sheet model
+
+`frontend/features/structural/engine/models/sheetModel.json` says what a sheet
+with **no telling title** is: a floor plan, or not one (a structural sheet,
+details, tables, a site plan).
+
+- Made the same way: `mlSheetsExtract.local.test.ts` writes 31 numbers a sheet
+  (`sheetFeatures.ts`; they include what the sheet's layers hold, read by the
+  layer half-model that never saw the file) with what the title says
+  (`roleFromTitle`), then
+  `node train-forest.cjs sheets.jsonl <out-dir> sheet plan,elevation,section,other`.
+- December 2026: 3,660 sheets of 545 files, 2,167 with a kind stated by the
+  title: 1,145 plans, 1,013 others, 9 sections and **no elevations** — the
+  offices' elevations carry no title the platform can read. So the model knows
+  plans from non-plans; the rule "level marks and no door swings" still names
+  elevations.
+- On files it never saw (`sheets-report.txt`): right on 83 %; 95 % when it is
+  at least 80 % sure.
+- In the reading: sheets with their titles hidden, each file read by
+  half-models that never saw it — 81 % classed as the title says, against 68 %
+  by the rules of thumb.
+- A level line's name taken for a title ("ROOFDECK LN.", "منسوب سطح الخرسانة")
+  no longer makes a sheet a floor plan.
