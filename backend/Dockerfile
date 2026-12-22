@@ -29,6 +29,13 @@ COPY package*.json ./
 COPY prisma ./prisma
 COPY prisma.config.ts ./prisma.config.ts
 
+# `prisma generate` (npm's postinstall, and the build) reads DATABASE_URL from
+# prisma.config.ts without connecting. The host may pass the real one as a
+# build argument; without it a placeholder lets the image build anywhere
+# (this stage only: the final image gets its DATABASE_URL at run time).
+ARG DATABASE_URL
+ENV DATABASE_URL=${DATABASE_URL:-postgresql://build:build@localhost:5432/build}
+
 RUN npm ci
 
 COPY . .
