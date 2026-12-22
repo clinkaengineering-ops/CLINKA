@@ -112,6 +112,7 @@ export function arLabel(s: string): string {
     .replace(/\bCF(\d+)/g, "ق م$1")
     .replace(/\bTB(\d+)/g, "م$1") // tie beam (ميدة)
     .replace(/ \+ top /g, " + علوي ")
+    .replace(/\b([CBFSW])(\d+)a\b/g, (_m, k: string, n: string) => code[k] + n + "أ") // C1a: the heavier columns of type C1
     .replace(/\b([CBFSW])(\d+)/g, (_m, k: string, n: string) => code[k] + n)
     .replace(/\/m''?/g, "/م")
     .replace(/\(2 layers\)/g, "(صفين)")

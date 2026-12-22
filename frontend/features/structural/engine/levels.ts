@@ -59,6 +59,8 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
     return total > 0 ? (c.pu * (above(carried) + (lowest ? baseOf(c.id) : 0))) / total : (c.pu * carried) / n;
   };
 
+  // the lowest storey's own height decides its slenderness (as in the design)
+  const lowInputs = inputs.groundHeight && inputs.groundHeight !== inputs.floorHeight ? { ...inputs, floorHeight: inputs.groundHeight } : inputs;
   const starts: number[] = [];
   for (let start = 1; start <= n; start += g) starts.push(start);
   // The top storey on its own: its columns carry one floor and the whole roof
@@ -73,7 +75,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
     const baseT = base[0].t;
     const archT = Math.max(...base.map((c) => {
       const col = layout.columns.find((k) => k.id === c.id);
-      return col?.arch ? Math.max(col.arch.w, col.arch.h) : PRACTICE_MIN_COLUMN_LENGTH;
+      return col?.arch ? up(Math.max(col.arch.w, col.arch.h), 50) : PRACTICE_MIN_COLUMN_LENGTH;
     }));
     // every storey group of this type: what it carries, and the steel a section of depth tv needs there
     const groups = starts.map((start, gi) => {
@@ -98,7 +100,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
           if (end === n && n > 1) checks.push([m.top, roof]);
           for (const [p, gm] of checks) {
             if (!gm.mX && !gm.mY) continue;
-            const d = gravityColumnSteel(col, b, tv, p, gm, 1, inputs).steel;
+            const d = gravityColumnSteel(col, b, tv, p, gm, 1, start === 1 ? lowInputs : inputs).steel;
             need = d === null || need === null ? null : Math.max(need, d);
           }
         }

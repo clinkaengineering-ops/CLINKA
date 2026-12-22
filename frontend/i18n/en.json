@@ -2669,5 +2669,8 @@
   "st.fnd.raft.pressure": "Soil pressure / allowable",
   "st.fnd.pile": "Pile reinforcement: {b} and a spiral {s}. Pile length, type and load tests per the soil report.",
   "st.fnd.note": "A preliminary foundation design for the soil pressure entered. Settlement, ground water, swelling or collapsible soil and the neighbours' foundations are for the soil report and the engineer to judge.",
-  "st.warn.pile-caps-combined": "Pile caps that would run into each other were cast as combined caps ({id}) under their columns — check them on the foundation sheet"
+  "st.warn.pile-caps-combined": "Pile caps that would run into each other were cast as combined caps ({id}) under their columns — check them on the foundation sheet",
+  "st.warn.column-types-split": "Column types were split in two with the same section ({id}): the few columns that need more steel became a type of their own (such as C1a), so the rest do not take their steel — see the column schedule",
+  "st.warn.column-top-storey": "The top storey's columns need more steel than the storeys below: the roof beams' unbalanced moment falls on the column alone with a small axial load (as ETABS shows). The engineer may reduce it by moment redistribution or by turning the column's long side along the longer beam — see the column schedule",
+  "st.warn.column-section-grown": "Columns whose section was lengthened ({id}) to keep their steel within 3 %: the 3-D check raised their load, and the moments would have needed more steel than a column should carry — see the column schedule"
 }

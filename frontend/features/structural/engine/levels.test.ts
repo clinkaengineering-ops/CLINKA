@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { designStructure } from "./design";
+import { columnBars, designStructure } from "./design";
 import { detectDoors, detectWalls } from "./walls";
 import { proposeLayout } from "./layout";
 import { parseDxf } from "./dxfParser";
@@ -9,6 +9,40 @@ import { columnLevels } from "./levels";
 
 const d = parseDxf(sampleVillaDxf());
 const walls = detectWalls(d);
+
+describe("column bars", () => {
+  it("are never more than 25 cm apart along a face", () => {
+    for (const [b, t] of [[250, 450], [300, 900], [350, 1400], [650, 1100], [250, 500], [400, 400]]) {
+      const bars = columnBars(0, b, t);
+      const perLong = Math.ceil((Math.max(b, t) - 80) / 250) + 1;
+      expect(bars.count, `${b}×${t}`).toBeGreaterThanOrEqual(2 * perLong);
+      expect(bars.area).toBeGreaterThanOrEqual(0.008 * b * t - 1);
+    }
+    expect(columnBars(0, 300, 900).count).toBeGreaterThanOrEqual(10);
+  });
+  it("take the diameter closest above the steel needed", () => {
+    const bars = columnBars(4500, 250, 500);
+    expect(bars.area).toBeGreaterThanOrEqual(4500);
+    expect(bars.area).toBeLessThan(0.04 * 250 * 500); // 12Φ22, not 16Φ20
+  });
+});
+
+describe("column types", () => {
+  it("one heavy column does not give its steel to the whole type", () => {
+    for (const system of ["solid", "hourdi"] as const) {
+      const inputs = { ...TEST_INPUTS, buildingType: "residential" as const, floors: 6, system };
+      const layout = proposeLayout(walls, detectDoors(d), inputs);
+      const design = designStructure(layout, inputs);
+      for (const type of new Set(design.columns.map((c) => c.type))) {
+        const members = design.columns.filter((c) => c.type === type);
+        // one section and one reinforcement per type
+        expect(new Set(members.map((c) => `${c.b}x${c.t} ${c.bars.label}`)).size).toBe(1);
+        expect(type).toMatch(/^C\d+a?$/);
+      }
+      expect(new Set(design.columns.map((c) => c.type)).size).toBeLessThanOrEqual(9);
+    }
+  });
+});
 
 describe("the column schedule, storey by storey", () => {
   for (const system of ["solid", "hourdi", "flat", "hidden"] as const) {

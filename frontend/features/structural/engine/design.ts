@@ -645,11 +645,19 @@ export function standardizeBeams(beams: BeamDesign[], maxTypes = 12, firstNumber
 /** Column bars for a section: ≥ required steel and ≥ 0.8 % of the concrete. */
 export function columnBars(asReq: number, b: number, t: number): BarSet {
   const as = Math.max(asReq, COLUMN_MIN_STEEL * b * t);
+  // Bars no more than 25 cm apart along each face (ECP 203): a 30×90 column
+  // cannot do with six bars. The count along the long and the short side:
+  const along = (side: number) => Math.max(2, Math.ceil((side - 80) / 250) + 1);
+  const minCount = Math.max(4, 2 * along(Math.max(b, t)) + 2 * (along(Math.min(b, t)) - 2));
+  // up to 16 bars of one diameter: the choice closest above the steel needed
+  // (the first that fitted gave 16Φ20 = 5027 mm² for 4500, past the 4 % limit of a 25×50; 12Φ22 = 4561 does it)
+  let best: BarSet | null = null;
   for (const dia of [16, 18, 20, 22, 25]) {
-    let n = Math.max(t >= 500 ? 6 : 4, Math.ceil(as / area(dia)));
+    let n = Math.max(minCount, Math.ceil(as / area(dia)));
     if (n % 2) n++;
-    if (n <= 16) return { count: n, dia, label: `${n}Φ${dia}`, area: n * area(dia) };
+    if (n <= Math.max(16, minCount) && (!best || n * area(dia) < best.area - 1)) best = { count: n, dia, label: `${n}Φ${dia}`, area: n * area(dia) };
   }
+  if (best) return best;
   let n = Math.ceil(as / area(25));
   if (n % 2) n++;
   return { count: n, dia: 25, label: `${n}Φ25`, area: n * area(25) };
@@ -958,15 +966,76 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
  * the top storey (a one-storey building), whose roof moments need more steel.
  */
 function scheduleSteel(layout: Layout, d: DesignResult, inputs: DesignInputs): DesignResult {
-  const low = new Map(columnLevels(layout, d, inputs).map((r) => [r.type, r.levels[0]]));
+  // One column must not decide the steel of twenty: when a few columns of a
+  // type need much more steel than the rest (a heavier bay, a long beam framing
+  // in), they become a type of their own — C1 and C1a, the same section — as an
+  // office would schedule them. (Real plan: one 25×50 column needing 3.6 % gave
+  // 16Φ20 to all 22 columns of its type, 21 of which needed the minimum.)
+  const minBars = (c: ColumnDesign) => columnBars(COLUMN_MIN_STEEL * c.b * c.t, c.b, c.t);
+  const solo = { ...d, columns: d.columns.map((c) => ({ ...c, type: c.id, bars: minBars(c) })) };
+  const own = new Map(columnLevels(layout, solo, inputs).map((r) => [r.type, r.levels[0].bars.area]));
+  const types = [...new Set(d.columns.map((c) => c.type))];
+  const splits = types
+    .map((type) => {
+      const members = d.columns.filter((c) => c.type === type).sort((p, q) => (own.get(p.id) ?? 0) - (own.get(q.id) ?? 0));
+      const n = members.length, heavy = own.get(members[n - 1].id) ?? 0;
+      let best = { k: 0, saving: 0 };
+      for (let k = 1; k < n; k++) {
+        const light = own.get(members[k - 1].id) ?? 0;
+        if (heavy < 1.25 * light) break;
+        const saving = k * (heavy - light);
+        if (saving > best.saving) best = { k, saving };
+      }
+      return { type, heavy: members.slice(best.k).map((c) => c.id), saving: best.saving, worth: best.k > 0 && best.saving >= 0.2 * n * heavy };
+    })
+    .filter((s) => s.worth)
+    .sort((p, q) => q.saving - p.saving)
+    .slice(0, Math.max(0, MAX_COLUMN_TYPES - types.length));
+  const heavyIds = new Set(splits.flatMap((s) => s.heavy));
+  const splitTypes = new Set(splits.map((s) => s.type));
+  const retyped = d.columns.map((c) =>
+    splitTypes.has(c.type) ? { ...c, type: heavyIds.has(c.id) ? `${c.type}a` : c.type, bars: minBars(c) } : c,
+  );
+  // The design's columns carry the steel of the lowest storeys in the schedule
+  // (levels.ts): what the plan tags, the tables and the report show is what the
+  // column schedule on the sheet says.
+  // A type whose lowest storeys would need more than 3 % steel gets a longer
+  // section instead (5 cm at a time, as an engineer would size it): the 3-D
+  // check raises a column's load after its section was chosen, and the moments
+  // then ask for more steel than a column should carry.
+  let sized = retyped;
+  const grown: string[] = [];
+  for (let pass = 0; pass < 8; pass++) {
+    const over = columnLevels(layout, { ...d, columns: sized }, inputs)
+      .filter((r) => r.levels[0].bars.area > PREFERRED_MAX_STEEL * r.levels[0].b * r.levels[0].t)
+      .map((r) => r.type);
+    if (!over.length) break;
+    sized = sized.map((c) => {
+      if (!over.includes(c.type)) return c;
+      const next = c.t >= c.b ? { ...c, t: c.t + 50 } : { ...c, b: c.b + 50 };
+      return { ...next, bars: minBars(next), notes: c.notes.includes("resized") ? c.notes : [...c.notes, "resized"] };
+    });
+    for (const k of over) if (!grown.includes(k)) grown.push(k);
+  }
+  const rows = columnLevels(layout, { ...d, columns: sized }, inputs);
+  const low = new Map(rows.map((r) => [r.type, r.levels[0]]));
+  // the top storey needs more steel than the storeys under it: the roof beams' unbalanced moment with one floor of load
+  const topHeavy = rows.some((r) => r.levels.length > 1 && r.levels[r.levels.length - 1].bars.area > 1.2 * r.levels[0].bars.area);
   return {
     ...d,
-    columns: d.columns.map((c) => {
+    columns: sized.map((c) => {
       const l = low.get(c.type);
-      return l && l.b === c.b && l.t === c.t && l.bars.area > c.bars.area ? { ...c, bars: l.bars, ties: l.ties } : c;
+      if (!l || l.b !== c.b || l.t !== c.t) return c;
+      // a type that was split takes the schedule's steel; the others never less than the design's
+      const split = splitTypes.has(c.type.replace(/a$/, "")) || grown.includes(c.type);
+      return split || l.bars.area > c.bars.area ? { ...c, bars: l.bars, ties: l.ties } : c;
     }),
+    warnings: [...d.warnings, ...(splits.length ? [`column-types-split:${splits.map((s) => s.type).join(",")}`] : []), ...(grown.length ? [`column-section-grown:${grown.join(",")}`] : []), ...(topHeavy ? ["column-top-storey"] : [])],
   };
 }
+
+/** no more column types than an office puts in one schedule */
+const MAX_COLUMN_TYPES = 9;
 /** Two per-column load maps added together (either may be missing). */
 export function mergeLoads(a?: Map<string, number>, b?: Record<string, number>): Map<string, number> | undefined {
   if (!a && !b) return undefined;
