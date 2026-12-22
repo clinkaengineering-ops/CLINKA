@@ -597,7 +597,7 @@ export function StructuralAssistantPage() {
   // bar bending schedule of the whole building (columns per group of floors, the foundations once)
   const bbs = useMemo(() => {
     if (!layout || !design) return null;
-    const foundation = drawingSet ? { footings: drawingSet.raft ? [] : drawingSet.footings, ties: drawingSet.ties } : undefined;
+    const foundation = drawingSet ? { footings: drawingSet.raft ? [] : drawingSet.footings, ties: drawingSet.ties, raft: drawingSet.raft } : undefined;
     return barSchedule(layout, design, inputs, drawingSet?.levels ?? columnLevels(layout, design, inputs), foundation);
   }, [layout, design, inputs, drawingSet]);
 

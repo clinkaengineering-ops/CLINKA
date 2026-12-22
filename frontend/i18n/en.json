@@ -2675,5 +2675,8 @@
   "st.warn.column-section-grown": "Columns whose section was lengthened ({id}) to keep their steel within 3 %: the 3-D check raised their load, and the moments would have needed more steel than a column should carry — see the column schedule",
   "st.warn.no-slabs": "No slab panels formed between the axes: the walls do not enclose rooms on this plan — check the axes or mark the building's area",
   "st.fnd.why.raftEccentric": "The average soil pressure under the raft, {a} kN/m², is within the allowable {q} kN/m², but the loads' resultant is off the raft's centre and the pressure at the heavier edge reaches {p} kN/m². Extend the raft on the heavier side until the resultant is at its centre, or use piles.",
-  "st.warn.raft-eccentric": "The raft is not centred under the loads: the soil pressure at the heavier edge is above the allowable ({id} kN/m²) although the average is within it — extend the raft on the heavier side or use piles (see the foundation sheet)"
+  "st.warn.raft-eccentric": "The raft is not centred under the loads: the soil pressure at the heavier edge is above the allowable ({id} kN/m²) although the average is within it — extend the raft on the heavier side or use piles (see the foundation sheet)",
+  "st.bbs.b.top-x": "Top, X way",
+  "st.bbs.b.top-y": "Top, Y way",
+  "st.bbs.b.chair": "Chairs of the top mesh"
 }

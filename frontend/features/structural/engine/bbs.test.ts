@@ -42,6 +42,28 @@ describe("bar bending schedule", () => {
     expect(s.floorKg).toBe(plain.floorKg); // the foundations are not part of a floor
   });
 
+  it("a raft's meshes are in the schedule: both faces, both ways, over its whole area", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const tall = { ...inputs, buildingType: "residential" as const, floors: 8 };
+    const layout = proposeLayout(detectWalls(d), detectDoors(d), tall);
+    const r = designStructure(layout, tall);
+    const set = buildDrawingSet(layout, r, detectWalls(d), tall, { project: "x", date: "-" });
+    expect(set.raft).not.toBeNull();
+    const raft = set.raft!;
+    const s = barSchedule(layout, r, tall, set.levels, { footings: [], ties: set.ties, raft });
+    const rows = s.rows.filter((k) => k.mark === "RAFT");
+    expect(rows.map((k) => k.bar).sort()).toEqual(["bottom-x", "bottom-y", "chair", "top-x", "top-y"]);
+    // by hand: bars per metre × area, in 12 m bars with a lap each
+    const one = rows.find((k) => k.bar === "bottom-x")!;
+    expect(one.length).toBe(12);
+    expect(one.perMember * 12).toBeGreaterThanOrEqual(raft.bottom.count * raft.area);
+    expect(one.perMember * 12).toBeLessThan(raft.bottom.count * raft.area * 1.25 + 12);
+    expect(rows.every((k) => k.times === 1)).toBe(true);
+    // far more steel than the same building without its raft
+    const without = barSchedule(layout, r, tall, set.levels, { footings: [], ties: set.ties });
+    expect(s.totalKg - without.totalKg).toBeGreaterThan(4 * raft.bottom.count * raft.area * kgPerM(raft.bottom.dia));
+  });
+
   it("a beam's bottom bars by hand: span + one lap + two hooks, × bars × members", () => {
     const { layout, r, levels } = villa();
     const s = barSchedule(layout, r, inputs, levels);

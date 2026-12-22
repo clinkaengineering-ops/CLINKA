@@ -14,7 +14,7 @@
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { withCode } from "./codes/active";
 import type { ColumnTypeLevels } from "./levels";
-import type { FootingDesign } from "./footings";
+import type { FootingDesign, RaftDesign } from "./footings";
 import type { TieBeamDesign } from "./tieBeams";
 import { lapDiameters } from "./drawings";
 
@@ -25,7 +25,7 @@ export interface BbsRow {
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
-  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-edges" | "rib";
+  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "rib";
   dia: number;
   shape: BarShape;
   /** bars of this row in one member, members of this mark */
@@ -66,14 +66,14 @@ const tieOf = (label: string) => {
 
 export function barSchedule(
   layout: Layout, design: DesignResult, inputs: DesignInputs, levels: ColumnTypeLevels[],
-  foundation?: { footings: FootingDesign[]; ties: TieBeamDesign[] },
+  foundation?: { footings: FootingDesign[]; ties: TieBeamDesign[]; raft?: RaftDesign | null },
 ) : BarSchedule {
   return withCode(inputs.profile, () => barScheduleImpl(layout, design, inputs, levels, foundation));
 }
 
 function barScheduleImpl(
   layout: Layout, design: DesignResult, inputs: DesignInputs, levels: ColumnTypeLevels[],
-  foundation?: { footings: FootingDesign[]; ties: TieBeamDesign[] },
+  foundation?: { footings: FootingDesign[]; ties: TieBeamDesign[]; raft?: RaftDesign | null },
 ): BarSchedule {
   const rows: BbsRow[] = [];
   const lap = lapDiameters(inputs); // in diameters
@@ -243,7 +243,16 @@ function barScheduleImpl(
         add({ element: "footing", mark: f.type, bar: "top", dia: f.meshB.dia, shape: "straight", perMember: Math.ceil(f.meshB.count * L) + 1, members: n, length: B - c });
       }
     }
-    const tgroups = new Map<string, { t: TieBeamDesign; n: number }>();
+    // a raft: its bottom and top meshes, both ways, over its whole area — in 12 m
+    // bars with a lap at every bar end (the largest steel quantity of the building)
+    if (foundation.raft) {
+      const r = foundation.raft;
+      const bars = (m: { count: number; dia: number }) => Math.ceil((m.count * r.area * (1 + (lap * m.dia) / 1000 / 12)) / 12);
+      for (const [bar, m] of [["bottom-x", r.bottom], ["bottom-y", r.bottom], ["top-x", r.top], ["top-y", r.top]] as const)
+        add({ element: "footing", mark: "RAFT", bar, dia: m.dia, shape: "straight", perMember: bars(m), members: 1, length: 12 });
+      // chairs holding the top mesh: Φ16, one per square metre, standing the raft's depth
+      add({ element: "footing", mark: "RAFT", bar: "chair", dia: 16, shape: "hooked", perMember: Math.ceil(r.area), members: 1, length: r.h / 1000 + 0.6 });
+    }    const tgroups = new Map<string, { t: TieBeamDesign; n: number }>();
     for (const t of foundation.ties) {
       const key = `${t.type}|${Math.round(t.length / 50)}`;
       const g = tgroups.get(key);
