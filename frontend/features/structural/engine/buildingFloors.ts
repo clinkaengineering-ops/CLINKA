@@ -183,6 +183,8 @@ export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
     if (NOT_A_FLOOR.test(t)) return { ...base, role: "other", sure: true };
     // reinforcement marks all over it and no floor's name: a structural sheet, whatever "walls" its double lines make
     if (r.rebar >= STRUCTURAL_MARKS && !named) return { ...base, role: "other", sure: false };
+    // titled as a plan, with its doors: a floor plan though few of its walls are read (marked to check)
+    if (r.walls < 20 && r.walls >= 10 && r.doors >= 3 && PLAN_TITLE.test(t)) return { ...base, role: "plan", sure: false };
     if (r.walls < 20) return { ...base, role: "other", sure: !!t.trim() && !named };
     if (r.doors > 0) return { ...base, role: "plan", sure: named || r.doors >= 3 };
     // walls but not one door swing: an elevation or a section when it carries level marks

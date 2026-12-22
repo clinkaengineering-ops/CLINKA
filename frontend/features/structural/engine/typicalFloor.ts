@@ -55,7 +55,10 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
       const crop = cropToSheet(d, s);
       return { s, walls: detectWalls(crop).length, doors: detectDoors(crop).length, rebar: rebarMarks(crop) };
     })
-    .filter((c) => c.walls >= 20);
+    // A floor plan has walls to read — or, when its walls are drawn in a way the
+    // platform reads poorly (a Saudi villa: 16 walls read on a 30 × 22 m plan), a
+    // title that says "plan" and the swings of its doors.
+    .filter((c) => c.walls >= 20 || (c.walls >= 10 && c.doors >= MIN_DOORS && PLAN_WORD.test(c.s.title)));
   // a sheet covered in reinforcement marks is structural, not the architect's plan:
   // designed on only when the file has nothing else
   const architectural = cands.filter((c) => c.rebar < STRUCTURAL_MARKS);

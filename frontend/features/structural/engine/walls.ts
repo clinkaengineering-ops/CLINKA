@@ -49,7 +49,18 @@ export function wallCandidateSegments(d: ParsedDrawing): Segment[] {
   // A layer named "WALL" is usually right — but some architects keep the sheet
   // border or the plot line there and draw the real walls on a layer called "2".
   // Trust the name only when it gives a fair share of the walls the drawing has.
-  if (byWallLayer.length >= 8 && pairedLength(byWallLayer) >= 0.3 * pairedLength(others)) return byWallLayer;
+  if (byWallLayer.length >= 8 && pairedLength(byWallLayer) >= 0.3 * pairedLength(others)) {
+    if (!wallReading.byContent || !wallReading.completeNamed) return byWallLayer;
+    // …and when the walls are split between the named layer and another ("WALLS"
+    // with a third of them, the rest on a layer named after the draughtsman), the
+    // other layers that hold walls complete it — taken only when they add a third
+    // or more to what the named layer pairs up by itself.
+    const names = new Set(byWallLayer.map((s) => s.layer));
+    const joined = wallLayersByContent(d, others, names);
+    const out = pairedLength(joined) >= 1.3 * pairedLength(byWallLayer) ? joined : byWallLayer;
+    BY_CONTENT.set(d, out);
+    return out;
+  }
   const picked = wallReading.byContent ? wallLayersByContent(d, others) : others;
   BY_CONTENT.set(d, picked);
   return picked;
@@ -61,7 +72,9 @@ const WALL_LAYER_SHARE = 0.2;
 /** a layer completes the walls when this share of its own length pairs up with them */
 const COMPLETES = 0.4;
 /** for measuring against the reading as it was: off = every layer not left out by its name */
-export const wallReading = { byContent: true, frameRule: true };
+export const wallReading = { byContent: true, frameRule: true, completeNamed: true };
+/** layers that are not walls by their name, whatever pairs they hold: never added to a named wall layer */
+const NOT_WALL_NAME = /col|عمود|اعمدة|أعمدة|stair|step|سلم|درج|beam|كمر|foot|قاعد|slab|بلاط|open/i;
 
 /** the share of the lines that sit in a pattern: four or more parallel lines beside them within a metre */
 export function patternShare(segs: Segment[]): number {
@@ -108,7 +121,7 @@ export function patternShare(segs: Segment[]): number {
  * curves — and of the rest, those holding a fair share of the best layer's
  * paired length are the walls. A drawing kept on one layer stays whole.
  */
-function wallLayersByContent(d: ParsedDrawing, segs: Segment[]): Segment[] {
+function wallLayersByContent(d: ParsedDrawing, segs: Segment[], named?: Set<string>): Segment[] {
   const by = new Map<string, Segment[]>();
   for (const s of segs) {
     const list = by.get(s.layer);
@@ -139,6 +152,7 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[]): Segment[] {
   const all = [...by].map(([name, list]) => ({ name, list, paired: pairedLength(list) }));
   const pairedAll = all.reduce((s, l) => s + l.paired, 0);
   const stats = all.filter((l) => {
+    if (named?.has(l.name)) return true;
     if (!wallReading.frameRule || l.paired <= 0 || !l.list.some(long)) return true;
     if (pairedLength(l.list.filter(long)) < 0.6 * l.paired) return true;
     if (pairedAll - l.paired < 0.1 * l.paired) return true; // nothing else pairs: these are the walls
@@ -162,6 +176,10 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[]): Segment[] {
   const keep: typeof stats = [];
   for (const l of stats) {
     const n = l.list.length;
+    if (named) {
+      if (named.has(l.name)) { keep.push(l); continue; }
+      if (NOT_WALL_NAME.test(l.name)) continue;
+    }
     // most of the drawing's walls are here: whatever else is on it, it stays. (A wall
     // layer drawn with its plaster lines looks like a pattern: leaving it out, as was
     // tried, cut the files read right from 60 % to 50 %.)
@@ -175,8 +193,9 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[]): Segment[] {
     if (n >= 40 && patternShare(l.list) >= 0.7) continue; // a hatch, tiles
     keep.push(l);
   }
-  const best = Math.max(0, ...keep.map((l) => l.paired));
-  const walls = keep.filter((l) => l.paired >= WALL_LAYER_SHARE * best && l.paired > 0);
+  // beside named wall layers, a layer is measured against what they pair up together
+  const best = named ? pairedLength(keep.filter((l) => named.has(l.name)).flatMap((l) => l.list)) : Math.max(0, ...keep.map((l) => l.paired));
+  const walls = keep.filter((l) => named?.has(l.name) || (l.paired >= WALL_LAYER_SHARE * best && l.paired > 0));
   if (!walls.length) return segs;
   let picked = walls.flatMap((l) => l.list);
   // A wall with one face on one layer and the other on a second ("wall" and

@@ -105,6 +105,23 @@ describe("walls are read from the layers that hold them, whatever the layers are
   });
 });
 
+describe("a named wall layer that holds only part of the walls", () => {
+  it("is completed by the layer that holds the rest, and not by furniture or columns", () => {
+    const wallLayer = guessLayerRoles(villa).find((l) => l.role === "wall")!.name;
+    const right = detectWalls(villa).length;
+    // the walls of the left half stay on the wall layer; the right half is on a layer named after the draughtsman
+    const midX = (villa.bounds.min.x + villa.bounds.max.x) / 2;
+    const split: ParsedDrawing = { ...villa, segments: villa.segments.map((s) => (s.layer === wallLayer && Math.min(s.a.x, s.b.x) > midX ? { ...s, layer: "AHMED" } : s)) };
+    const named = split.segments.filter((s) => s.layer === wallLayer);
+    expect(named.length).toBeGreaterThanOrEqual(8);
+    expect(detectWalls(split).length).toBeGreaterThanOrEqual(Math.round(0.9 * right));
+    // a wall layer that holds all the walls takes nothing from a furniture layer in double lines
+    const { d } = numbered();
+    const whole: ParsedDrawing = { ...d, segments: d.segments.map((s) => (s.layer === "7" ? { ...s, layer: wallLayer } : s)) };
+    expect(detectWalls(whole).length).toBe(right);
+  });
+});
+
 describe("reinforcement marks say a sheet is structural", () => {
   const sheet = (texts: string[]): ParsedDrawing => ({ ...villa, texts: texts.map((text, k) => ({ at: { x: k, y: 0 }, text, height: 200, layer: "T" })) });
   it("counts bar marks in the ways offices write them", () => {
