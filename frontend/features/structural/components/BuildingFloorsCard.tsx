@@ -3,7 +3,7 @@
 import { Button, Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
-import type { ColumnsThroughFloors, FloorPlan } from "../engine/buildingFloors";
+import { storeysShown, type ColumnsThroughFloors, type FloorPlan } from "../engine/buildingFloors";
 import type { OtherFloorDesign } from "../engine/types";
 
 /**
@@ -22,6 +22,7 @@ export function BuildingFloorsCard({
   designCount,
   onCount,
   results = [],
+  storeys,
 }: {
   floors: FloorPlan[];
   /** the floor being designed (index in `floors`), -1 when it is not one of them */
@@ -39,18 +40,27 @@ export function BuildingFloorsCard({
   onCount?: (sheet: number, count: number) => void;
   /** what the designer found for each of those floors */
   results?: OtherFloorDesign[];
+  /** the number of storeys the engineer entered */
+  storeys?: number;
 }) {
   const { t } = useI18n();
   if (floors.length < 2) return null;
   const designKind = designIndex >= 0 ? floors[designIndex].sameAs : -1;
   const checkOf = (title: string) => through?.floors.find((f) => f.title === title);
   const distinct = new Set(floors.map((f) => f.sameAs)).size;
+  // the storeys the file itself shows above the ground (an upper annex is a slab the columns carry too)
+  const shown = storeysShown(floors);
 
   return (
     <Card className="p-5">
       <h3 className="font-semibold">{t("st.floors.title")}</h3>
       <p className="mt-1 text-sm text-slate-500">{t("st.floors.hint", { n: floors.length, d: distinct })}</p>
 
+      {storeys !== undefined && shown > storeys && (
+        <p role="alert" className="mt-3 rounded-xl border border-amber-300/70 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+          ⚠️ {t("st.floors.moreStoreys", { n: shown, m: storeys })}
+        </p>
+      )}
       {through && through.planted.length > 0 && (
         <div role="alert" className="mt-3 rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-100">
           <p className="font-bold">⛔ {t("st.floors.planted.title", { n: through.planted.length })}</p>

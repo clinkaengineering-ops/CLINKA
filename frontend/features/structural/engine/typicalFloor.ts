@@ -16,7 +16,11 @@ export interface TypicalPick {
 
 const TYPICAL = /متكرر|المتكرر|نموذجي|typical|repeated|rfloor|typ\.?\s*floor/i;
 /** not a floor to design first: elevations, sections, site, roof, details, tables */
-const NOT_FLOOR = /واجه|قطاع|موقع عام|لوحة الموقع|تفاصيل|تفصيل|جدول|جول|سطح|السطح|تسليح|صحي|صحى|كهرب|أحمال|احمال|أساسات|اساسات|كمر|ملاحظات|elevation|section|site|roof|detail|schedule|title|reinforcement|electric|plumbing|sanitary|foundation|beam|notes/i;
+const NOT_FLOOR = /واجه|قطاع|موقع عام|لوحة الموقع|تفاصيل|تفصيل|جدول|جول|سطح|السطح|تسليح|صحي|صحى|كهرب|أحمال|احمال|أساسات|اساسات|القواعد|قاعدة|نموذج|نماذج|جسر|كمر|ملاحظات|elevation|section|site|roof|detail|schedule|title|reinforcement|electric|plumbing|sanitary|foundation|footing|beam|notes/i;
+/** door swings that make a sheet a floor plan (one arc is not a door) */
+const MIN_DOORS = 3;
+/** the longest side a single floor's sheet can have, mm */
+const MAX_SHEET_SPAN = 300_000;
 /**
  * the architect's axes-and-columns sheet, or a structural column sheet ("ملاحظات
  * الاعمدة", "PLANTED COLUMN" in Saudi office files): a floor, but not the one
@@ -53,7 +57,14 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
     .filter((c) => c.walls >= 20);
   // An elevation or a section whose title cannot be read also "has walls", but
   // no door swings: when some sheets have doors, only those are floor plans.
-  if (cands.some((c) => c.doors > 0)) cands = cands.filter((c) => c.doors > 0);
+  // A floor has several doors: one arc on a structural sheet is not a door
+  // (a Saudi villa file: the columns sheet, with one stray arc, was designed
+  // instead of the plan, because the plans themselves read without doors).
+  if (cands.some((c) => c.doors >= MIN_DOORS)) cands = cands.filter((c) => c.doors >= MIN_DOORS);
+  // A "sheet" hundreds of metres across is several drawings spread over the
+  // file, not one floor: used only when there is nothing else.
+  const oneBuilding = cands.filter((c) => Math.max(c.s.max.x - c.s.min.x, c.s.max.y - c.s.min.y) <= MAX_SHEET_SPAN);
+  if (oneBuilding.length) cands = oneBuilding;
   if (cands.length === 0) return null;
   if (cands.length === 1) return { sheet: cands[0].s, reason: "only-plan", confident: true };
   // a title with "plan" in it first, then the sheet with most walls

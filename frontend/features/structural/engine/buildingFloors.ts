@@ -169,7 +169,8 @@ export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
     const crop = cropToSheet(d, s);
     return { i, title: s.title, walls: detectWalls(crop).length, doors: detectDoors(crop).length, levels: levelMarks(crop).length };
   });
-  const someDoors = raw.some((r) => r.walls >= 20 && r.doors > 0);
+  // a floor has several doors: one arc on a structural sheet is not a door
+  const someDoors = raw.some((r) => r.walls >= 20 && r.doors >= 3);
   return raw.map((r): SheetInfo => {
     const base = { sheet: r.i, title: r.title, walls: r.walls, doors: r.doors, levels: r.levels };
     const t = r.title;
@@ -186,6 +187,24 @@ export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
     // when other sheets have doors, a door-less one is most likely not a floor plan
     return { ...base, role: someDoors && !named ? "other" : "plan", sure: false };
   });
+}
+
+/**
+ * The storeys the file's own floor plans show above the ground: the ground
+ * floor, every upper floor named (an upper annex — ملحق علوي — is one: its
+ * slab stands on the columns too) and a "typical" floor as one at least.
+ * Saudi villa files have ground + first + annex: designed as "two storeys"
+ * the footings came out a quarter smaller in side than the office's; with the
+ * three slabs they matched it.
+ */
+export function storeysShown(floors: FloorPlan[]): number {
+  const seen = new Set<string>();
+  for (const f of floors) {
+    if (f.kind === "ground") seen.add("ground");
+    else if (f.kind === "typical") seen.add("typical");
+    else if (f.kind === "upper") seen.add(`upper${f.level ?? ""}`);
+  }
+  return seen.size;
 }
 
 export interface StoreyLevels {

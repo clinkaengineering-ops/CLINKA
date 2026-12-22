@@ -1699,6 +1699,7 @@ export function StructuralAssistantPage() {
             designCount={otherFloors.length ? floorShare.design : undefined}
             onCount={(sheet, count) => setFloorCounts((c) => ({ ...c, [sheet]: count }))}
             results={design?.otherFloors}
+            storeys={inputs.floors}
             onView={(sheet) => {
               setGroundFile(null);
               setGroundSheet(sheet);

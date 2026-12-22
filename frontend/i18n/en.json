@@ -2678,5 +2678,6 @@
   "st.warn.raft-eccentric": "The raft is not centred under the loads: the soil pressure at the heavier edge is above the allowable ({id} kN/m²) although the average is within it — extend the raft on the heavier side or use piles (see the foundation sheet)",
   "st.bbs.b.top-x": "Top, X way",
   "st.bbs.b.top-y": "Top, Y way",
-  "st.bbs.b.chair": "Chairs of the top mesh"
+  "st.bbs.b.chair": "Chairs of the top mesh",
+  "st.floors.moreStoreys": "The file has plans of {n} storeys above the ground (an upper annex is a slab the columns carry too), and {m} storeys were entered. The columns and foundations are designed for {m} only — check the number in the design data, or the footings come out too small."
 }
