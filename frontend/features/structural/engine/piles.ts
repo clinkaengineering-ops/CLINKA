@@ -208,6 +208,7 @@ export function designPiles(
   const rect = (c: PileCap) => ({ x0: c.at.x - c.L / 2, x1: c.at.x + c.L / 2, y0: c.at.y - c.B / 2, y1: c.at.y + c.B / 2 });
   const groups: Stand[][] = stands.map((g) => [g]);
   const caps = groups.map(capFor);
+  let tooMany = false;
   for (let round = 0; round < stands.length; round++) {
     let hit: [number, number] | null = null;
     find: for (let i = 0; i < caps.length; i++)
@@ -217,6 +218,10 @@ export function designPiles(
       }
     if (!hit) break;
     const [i, j] = hit;
+    // More than six columns on one cap is a piled raft, not a cap: the joining
+    // stops there and the sheet says the piles are too many for caps (a plan
+    // on weak piles once grew a single cap of 900 piles, 14 m deep).
+    if (groups[i].length + groups[j].length > 6) { tooMany = true; break; }
     groups[i] = [...groups[i], ...groups[j]];
     groups.splice(j, 1);
     caps.splice(j, 1);
@@ -243,7 +248,7 @@ export function designPiles(
   if (joined) warnings.push(`pile-caps-combined:${joined}`);
   // most of the columns share caps: the piles are too many for caps — a piled raft, or a stronger pile
   const inJoined = caps.reduce((a, c) => a + (c.parts?.length ?? 0), 0);
-  if (inJoined > 0.6 * stands.length || caps.some((c) => (c.parts?.length ?? 1) > 6)) warnings.push(`pile-caps-overlap:${joined}`);
+  if (tooMany || inJoined > 0.6 * stands.length) warnings.push(`pile-caps-overlap:${joined}`);
   // the pile itself: at least 0.5 % of its section and six bars; a spiral
   const asPile = Math.max(0.005 * area(D), 6 * area(16));
   let pileBars = "";

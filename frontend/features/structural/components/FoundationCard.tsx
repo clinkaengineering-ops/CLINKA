@@ -143,14 +143,14 @@ export function FoundationCard({
       {set.raft && (
         <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-4">
           {[
-            ["thickness", `${set.raft.h / 10} cm`],
+            ["thickness", `${set.raft.h / 10} ${lang === "ar" ? "سم" : "cm"}`],
             ["mesh", `${lab(set.raft.bottom.label)} / ${lab(set.raft.top.label)}`],
-            ["area", `${Math.round(set.raft.area)} m²`],
+            ["area", `${Math.round(set.raft.area)} ${lang === "ar" ? "م²" : "m²"}`],
             ["pressure", `${Math.round(set.raft.qAverage)} – ${Math.round(set.raft.qWork)} / ${Math.round(q)} ${lang === "ar" ? "كن/م²" : "kN/m²"}`],
           ].map(([k, v]) => (
             <div key={k} className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-800/60">
               <dt className="text-xs text-slate-500">{t(`st.fnd.raft.${k}`)}</dt>
-              <dd className={cn("font-semibold", k === "pressure" && (raftFails || raftEccentric) && "text-rose-600")} dir="ltr">{v}</dd>
+              <dd className={cn("font-semibold", k === "pressure" && (raftFails || raftEccentric) && "text-rose-600")} dir="auto">{v}</dd>
             </div>
           ))}
         </dl>
