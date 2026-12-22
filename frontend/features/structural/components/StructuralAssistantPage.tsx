@@ -765,7 +765,8 @@ export function StructuralAssistantPage() {
       },
       {
         warnings: warnKinds.map(([k, ids]) => tOut(`st.warn.${k}`, { id: ids.join(outLang === "ar" ? "، " : ", ") })),
-        assumptions: assumptions.map((a) => tOut(`st.assume.${a.key}`, { v: a.value })),
+        assumptions: assumptions.map((a) => tOut(`st.assume.${a.key}`, { v: unitsText(String(a.value), outLang) })),
+        foundation: drawingSet ?? undefined,
       },
       outLang,
     );

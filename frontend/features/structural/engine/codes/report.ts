@@ -6,7 +6,9 @@ import type { DesignInputs, DesignResult } from "../types";
 import { withCode } from "./active";
 import { ALL_ASSUMPTIONS, PROFILES, ruleById, verificationSummary } from "./index";
 import type { CalcRecord, RuleInfo, RuleStatus } from "./types";
-import { editionLabel } from "../validationText";
+import { editionLabel, unitsText, validationDetail } from "../validationText";
+import type { DrawingSet } from "../drawings";
+import { arLabel } from "../drawings";
 
 type Lang = "ar" | "en";
 type T = { en: string; ar: string };
@@ -24,6 +26,8 @@ export interface ReportNotes {
   warnings: string[];
   /** assumptions to confirm, already in the report language */
   assumptions: string[];
+  /** the foundations of the drawing set (system, schedule, soil pressure) */
+  foundation?: Pick<DrawingSet, "foundation" | "footings" | "raft" | "piles" | "ties">;
 }
 
 const esc = (s: unknown) =>
@@ -159,7 +163,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
   </ul>
 
   <h2>2. ${tr("Design basis", "أساس التصميم")}</h2>
-  <table><tbody>${basisRows.map(([k, v]) => `<tr><th style="width:38%">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>
+  <table><tbody>${basisRows.map(([k, v]) => `<tr><th style="width:38%">${esc(k)}</th><td>${esc(unitsText(v, lang))}</td></tr>`).join("")}</tbody></table>
 
   <h2>3. ${tr("Assumptions", "الافتراضات")}</h2>
   <p class="muted">${tr("Values the engineer did not enter — the usual value was used and must be confirmed:", "قيم لم يُدخلها المهندس — استُخدمت القيمة المعتادة ويجب تأكيدها:")}</p>
@@ -189,9 +193,11 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
   )}</p>
   <table><thead><tr><th>${tr("Check", "الفحص")}</th><th>${tr("Result", "النتيجة")}</th><th>${tr("Details", "التفاصيل")}</th></tr></thead><tbody>
   ${design.validation.items
-    .map((v) => `<tr><td>${esc(L(lang, v.title))}</td><td class="${v.status === "pass" ? "ok" : "bad"}">${v.status === "pass" ? tr("✔ pass", "✔ سليم") : v.status === "review" ? tr("⚠ review", "⚠ يراجَع") : tr("✘ fail", "✘ غير سليم")}</td><td dir="ltr" class="vals">${esc(v.detail)}</td></tr>`)
+    .map((v) => `<tr><td>${esc(L(lang, v.title))}</td><td class="${v.status === "pass" ? "ok" : "bad"}">${v.status === "pass" ? tr("✔ pass", "✔ سليم") : v.status === "review" ? tr("⚠ review", "⚠ يراجَع") : tr("✘ fail", "✘ غير سليم")}</td><td dir="auto" class="vals">${esc(validationDetail(v.detail, lang))}</td></tr>`)
     .join("")}
   </tbody></table>` : ""}
+
+  ${notes.foundation ? foundationSection(notes.foundation, inputs, lang) : ""}
 
   ${design.special ? specialSection(design, tr) : ""}
 
@@ -272,4 +278,61 @@ function specialSection(design: DesignResult, tr: (en: string, ar: string) => st
     </tbody></table>`);
   }
   return `<h2>${tr("Special elements", "العناصر الخاصة")}</h2>${parts.join("")}`;
+}
+
+/** The foundations: the system the platform proposed and why, the soil pressure, and the schedule. */
+function foundationSection(f: NonNullable<ReportNotes["foundation"]>, inputs: DesignInputs, lang: Lang): string {
+  const tr = (en: string, ar: string) => (lang === "ar" ? ar : en);
+  const lab = (s: string) => esc(lang === "ar" ? arLabel(s) : s);
+  const m = (v: number) => (v / 1000).toFixed(2);
+  const q = inputs.soilBearing;
+  const kN = tr("kN/m²", "كن/م²");
+  const system = f.foundation === "piles" ? tr("Piles and caps", "خوازيق وهامات") : f.foundation === "raft" ? tr("Raft", "لبشة مسلحة") : tr("Isolated footings and tie beams", "قواعد منفصلة وميدات");
+  const why = f.foundation === "piles"
+    ? tr("The soil cannot carry the building on footings or a raft (or the engineer chose piles): piles for every column's working load + 10 % for the cap, at three diameters, with the pile data the engineer entered from the soil report.", "التربة لا تتحمل المبنى على قواعد أو لبشة (أو اختار المهندس الخوازيق): خوازيق لحمل التشغيل لكل عمود + 10% للهامة، على مسافة ثلاثة أقطار، ببيانات الخازوق التي أدخلها المهندس من تقرير التربة.")
+    : f.foundation === "raft"
+      ? tr("Isolated footings would need more than half of the building's area or most of them would run into each other, so a raft under the whole building (rigid raft, uniform pressure checked for the resultant's eccentricity).", "القواعد المنفصلة تحتاج إلى أكثر من نصف مساحة المبنى أو يتداخل معظمها، فاقتُرحت لبشة تحت المبنى كله (لبشة جاسئة، ضغط منتظم مع فحص لامركزية المحصلة).")
+      : tr("Each footing's area = 1.1 × working load ÷ allowable soil pressure; depth from punching and one-way shear; bottom steel from bending at the column faces. Footings that would overlap are joined into combined footings.", "مساحة كل قاعدة = 1.1 × حمل التشغيل ÷ جهد التربة المسموح؛ والعمق من القص الثاقب والقص في اتجاه واحد؛ والتسليح السفلي من الانحناء عند وجه العمود. القواعد التي تتداخل تُجمع في قواعد مشتركة.");
+  const head = `<h2>${tr("Foundations", "الأساسات")}</h2>
+  <table><tbody>
+    <tr><th style="width:38%">${tr("System", "النظام")}</th><td>${esc(system)}</td></tr>
+    <tr><th>${tr("Allowable soil pressure", "جهد التربة المسموح")}</th><td><span dir="ltr">${Math.round(q)}</span> ${kN} (<span dir="ltr">${(q / 100).toFixed(2)}</span> ${tr("kg/cm²", "كجم/سم²")})</td></tr>
+    <tr><th>${tr("Basis", "أساس الاختيار")}</th><td>${esc(why)}</td></tr>
+    ${f.ties.length ? `<tr><th>${tr("Tie beams", "الميدات")}</th><td>${f.ties.length}</td></tr>` : ""}
+  </tbody></table>`;
+  const types = <X extends { type: string }>(list: X[]) => [...new Map(list.map((x) => [x.type, x])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
+  if (f.piles) {
+    const p = f.piles;
+    return `${head}
+  <table><tbody>
+    <tr><th style="width:38%">${tr("Pile diameter / safe working load", "قطر الخازوق / الحمل الآمن")}</th><td><span dir="ltr">${p.diameter / 10} cm / ${Math.round(p.capacity)} kN</span> — ${tr("from the soil report, as entered by the engineer", "من تقرير التربة كما أدخله المهندس")}</td></tr>
+    <tr><th>${tr("Piles in the building / spacing", "عدد الخوازيق / المسافة بين المحاور")}</th><td><span dir="ltr">${p.total} / ${m(p.spacing)} m</span></td></tr>
+    <tr><th>${tr("Pile reinforcement", "تسليح الخازوق")}</th><td>${lab(p.pileBars)} — ${tr("spiral", "كانة حلزونية")} ${lab(p.pileSpiral)}</td></tr>
+  </tbody></table>
+  <table><thead><tr><th>${tr("Cap", "الهامة")}</th><th>${tr("No.", "العدد")}</th><th>${tr("Columns", "الأعمدة")}</th><th>${tr("Piles", "الخوازيق")}</th><th>L × B × h (m)</th><th>${tr("Working load (kN)", "حمل التشغيل (كن)")}</th><th>${tr("Ultimate load per pile (kN)", "الحمل النهائي للخازوق (كن)")}</th><th>${tr("Bottom steel X / Y", "التسليح السفلي X / Y")}</th><th>${tr("Top", "علوي")}</th></tr></thead><tbody>
+  ${types(p.caps).map((c) => `<tr><td>${lab(c.type)}</td><td class="num">${p.caps.filter((g) => g.type === c.type).length}</td><td class="num">${c.parts?.length ?? 1}</td><td class="num">${c.piles.length}</td><td dir="ltr">${m(c.L)} × ${m(c.B)} × ${m(c.h)}</td><td dir="ltr">${c.pWork}</td><td dir="ltr">${c.pileUlt}</td><td>${lab(c.bottomX.label)} / ${lab(c.bottomY.label)}</td><td>${c.top ? lab(c.top.label) : "—"}</td></tr>`).join("")}
+  </tbody></table>
+  <p class="muted">${tr("Pile length, type and load tests are per the soil report. Caps are checked for the 45° strut, punching round the column and wide-beam shear.", "طول الخازوق ونوعه واختبارات التحميل حسب تقرير التربة. الهامات محققة على ميل 45° للدعامة، والقص الثاقب حول العمود، والقص في اتجاه واحد.")}</p>`;
+  }
+  if (f.raft) {
+    const r = f.raft;
+    const bad = r.qAverage > q, edge = !bad && r.qWork > q;
+    return `${head}
+  <table><tbody>
+    <tr><th style="width:38%">${tr("Thickness / area", "السُمك / المساحة")}</th><td><span dir="ltr">${r.h / 10} cm / ${Math.round(r.area)} m²</span></td></tr>
+    <tr><th>${tr("Bottom / top mesh, each way", "الشبكة السفلية / العلوية في الاتجاهين")}</th><td>${lab(r.bottom.label)} / ${lab(r.top.label)}</td></tr>
+    <tr><th>${tr("Soil pressure: average / largest (edge) / allowable", "ضغط التربة: المتوسط / الأقصى عند الحرف / المسموح")}</th><td class="${bad || edge ? "bad" : "ok"}"><span dir="ltr">${Math.round(r.qAverage)} / ${Math.round(r.qWork)} / ${Math.round(q)}</span> ${kN}</td></tr>
+    <tr><th>${tr("Resultant of the loads from the raft's centre", "بُعد محصلة الأحمال عن مركز اللبشة")}</th><td><span dir="ltr">ex ${(Math.abs(r.eccentricity.x) / 1000).toFixed(2)} m, ey ${(Math.abs(r.eccentricity.y) / 1000).toFixed(2)} m — q = P/A · (1 + 6ex/Lx + 6ey/Ly)</span></td></tr>
+    <tr><th>${tr("Span used for bending and shear", "البحر المستخدم للانحناء والقص")}</th><td><span dir="ltr">${m(r.span)} m — M = q·L²/10</span></td></tr>
+  </tbody></table>
+  ${bad ? `<p class="bad">${tr("NOT ADEQUATE: the average soil pressure is above the allowable — piles are needed (enter the pile diameter and safe load from the soil report).", "غير كافية: متوسط ضغط التربة أكبر من المسموح — يلزم خوازيق (أدخل قطر الخازوق وحمله الآمن من تقرير التربة).")}</p>` : edge ? `<p class="bad">${tr("ECCENTRIC: the edge pressure is above the allowable — extend the raft on the heavier side until the resultant is at its centre, or use piles.", "لامركزية: الضغط عند الحرف أكبر من المسموح — مُدّ اللبشة ناحية الأحمال الأثقل حتى تقع المحصلة في مركزها، أو استخدم خوازيق.")}</p>` : ""}`;
+  }
+  return `${head}
+  <table><thead><tr><th>${tr("Type", "النموذج")}</th><th>${tr("No.", "العدد")}</th><th>L × B × h (m)</th><th>${tr("Working load (kN)", "حمل التشغيل (كن)")}</th><th>${tr("Soil pressure", "ضغط التربة")} (${kN})</th><th>${tr("Bottom steel L / B", "التسليح السفلي L / B")}</th><th>${tr("Top", "علوي")}</th></tr></thead><tbody>
+  ${types(f.footings).map((x) => {
+    const worst = Math.max(...f.footings.filter((g) => g.type === x.type).map((g) => g.pWork));
+    const p = (1.1 * worst) / ((x.L / 1000) * (x.B / 1000));
+    return `<tr><td>${lab(x.type)}</td><td class="num">${f.footings.filter((g) => g.type === x.type).length}</td><td dir="ltr">${m(x.L)} × ${m(x.B)} × ${m(x.h)}</td><td dir="ltr">${Math.round(worst)}</td><td dir="ltr" class="${p > q * 1.001 ? "bad" : "ok"}">${Math.round(p)} ≤ ${Math.round(q)}</td><td>${lab(x.meshL.label)} / ${lab(x.meshB.label)}</td><td>${x.top ? lab(x.top.label) : "—"}</td></tr>`;
+  }).join("")}
+  </tbody></table>`;
 }
