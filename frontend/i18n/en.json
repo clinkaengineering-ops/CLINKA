@@ -2266,7 +2266,7 @@
   "st.warn.3d-upgraded": "The 3-D analysis of the whole building (as ETABS) found forces more than 5% above the design in: {id} — their steel was raised automatically",
   "st.warn.3d-failed": "The 3-D analysis needs a bigger section for: {id} — enlarge the section",
   "st.warn.3d-skipped": "The 3-D analysis could not run on this building (part of a floor without columns) — check the model in ETABS",
-  "st.m3d.title": "The building in 3-D (analysis model)",
+  "st.m3d.title": "The 3-D analysis model (lines and movement)",
   "st.m3d.hint": "The same model that is analysed and exported to ETABS and SAP2000: columns, beams, slabs, and how the building moves under earthquake and wind.",
   "st.m3d.open": "Show the building in 3-D",
   "st.m3d.close": "Close the view",
@@ -2600,5 +2600,12 @@
   "st.floors.res.ended": "({n} columns do not reach it)",
   "st.floors.res.beamFail": "{n} to review",
   "st.floors.note3": "Each different floor's slabs and beams are designed from its own plan, and every column's load is the sum of the real floors (slabs × each plan's load + the roof). Enter how many floor slabs have each plan; the design floor takes the rest. Each different floor has its own slab sheet and beam detail sheets in the final set, and its steel in the bar schedule under marks F1, F2… — the earthquake analysis and the 3-D model still repeat the design floor.",
-  "st.warn.other-floors": "{id} different floors were designed from their own plans on the building's columns, and their loads went into the columns and footings — see the floors table"
+  "st.warn.other-floors": "{id} different floors were designed from their own plans on the building's columns, and their loads went into the columns and footings — see the floors table",
+  "st.c3d.title": "The building in concrete (3-D view)",
+  "st.c3d.hint": "The whole building as it will be cast: every column, beam, slab and footing at its real size, floor by floor, with the floors that differ in their places.",
+  "st.c3d.open": "Show the building in concrete",
+  "st.c3d.slabs": "Slabs",
+  "st.c3d.stats": "{c} columns · {b} beams · {s} slabs · {f} footings · {n} storeys",
+  "st.c3d.mouse": "Drag to turn the building · wheel to zoom · right-drag to move it · hide the slabs to see the beams and columns inside",
+  "st.c3d.noWebgl": "This device or browser does not support 3-D (WebGL). Try a recent browser."
 }

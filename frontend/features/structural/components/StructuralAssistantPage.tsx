@@ -27,6 +27,7 @@ import { buildCalcReport } from "../engine/codes/report";
 import { buildDrawingSet, otherFloorAsDesign } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
+import { ConcreteView3D } from "./ConcreteView3D";
 import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
@@ -1471,6 +1472,7 @@ export function StructuralAssistantPage() {
             </Button>
           </Card>
 
+          {layout && <ConcreteView3D layout={layout} design={design} inputs={inputs} footings={drawingSet?.footings} raft={drawingSet?.raft ?? null} />}
           {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
 
           <SpecialElements inputs={inputs} design={design} onChange={(sp) => setInputs((i) => ({ ...i, special: sp }))} />
