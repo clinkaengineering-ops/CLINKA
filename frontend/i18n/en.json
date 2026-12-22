@@ -2693,11 +2693,13 @@
   "st.designing.again": "Re-designing after your change…",
   "st.tool.system.flat": "Make the whole floor a flat slab",
   "st.tool.system.flatOn": "The floor is a flat slab — click to go back",
-  "st.unread.title": "This plan has elements the platform did not read",
-  "st.unread.sloped": "{n} sloped walls, about {m} m in all ({p}% of the plan's walls): not in the axes, the columns or the loads.",
+  "st.unread.title": "This plan has parts off the right-angle axes",
+  "st.unread.sloped": "{n} sloped walls, about {m} m in all ({p}% of the plan's walls): they get no axes, columns or beams; their weight is put on the slab they stand on.",
   "st.unread.rotated": "Most of the plan is drawn at {a}° — rotate the drawing in AutoCAD to make it level, then upload it again.",
-  "st.unread.curved": "{n} curved walls (two parallel arcs): not read.",
+  "st.unread.curved": "{n} curved wall(s) (two parallel arcs): no axes or beams; the weight is put on the slab it stands on.",
   "st.unread.roundStairs": "{n} round or spiral stairs: not designed. If it is a minaret's stair, design the minaret from \"Special elements\" on the result page.",
-  "st.unread.what": "The platform designs on axes at right angles only. The sloped and curved parts are for the structural engineer to design, with their columns and beams, and the rest is to be reviewed with that in mind.",
-  "st.warn.stairs-outside": "{id} stair(s) lie outside the building (entrance steps): they stand on the ground, so they were not designed as a stair between floors nor loaded on the slab — built on compacted fill or a ground slab as the architect shows"
+  "st.unread.what": "The platform designs on axes at right angles only. The weight of sloped and curved walls goes into the loads of the slabs, beams and columns; their own columns and beams, and a slab's sloped or curved edge, are for the structural engineer to design.",
+  "st.warn.stairs-outside": "{id} stair(s) lie outside the building (entrance steps): they stand on the ground, so they were not designed as a stair between floors nor loaded on the slab — built on compacted fill or a ground slab as the architect shows",
+  "st.warn.offaxis-loaded": "{id} m of sloped or curved walls lie on no axis: their weight was put on the slabs they stand on, with no beams under them — check whether they need a beam",
+  "st.warn.offaxis-outside": "{id} m of sloped or curved walls lie outside the designed slabs: neither their weight nor the part of the building they enclose is in this design — for the structural engineer"
 }

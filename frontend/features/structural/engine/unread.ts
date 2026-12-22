@@ -13,6 +13,10 @@ import type { ParsedDrawing, Segment } from "./types";
 const IGNORE_LAYER = /furn|fixt|equip|dim|text|txt|anno|hatch|pattern|door|grid|axis|axes|محور|tree|land|plant|title|frame|border|defpoints|car|sanit|elec|تكسي|فرش|ابعاد|أبعاد/i;
 const MIN_WALL = 60, MAX_WALL = 450; // mm, as in walls.ts
 const OFF_AXIS = (8 * Math.PI) / 180;
+const READ_TOL = (3 * Math.PI) / 180; // walls.ts reads a wall within this of X or Y
+
+/** a wall off the grid's axes: its centre line and thickness (mm) */
+export interface OffAxisWall { a: { x: number; y: number }; b: { x: number; y: number }; thickness: number }
 
 export interface UnreadGeometry {
   /** sloped walls: how many, their total length (m), and the angle most of them share (degrees from X, 0–90) */
@@ -30,9 +34,10 @@ export interface UnreadGeometry {
 interface Line { s: Segment; len: number; ang: number; nx: number; ny: number; off: number; lo: number; hi: number }
 
 /** pairs of parallel lines a wall's thickness apart, overlapping at least 30 cm: total length of the pairs */
-function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<number, number> } {
+function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<number, number>; pieces: OffAxisWall[] } {
   let count = 0, length = 0;
   const byAngle = new Map<number, number>();
+  const pieces: OffAxisWall[] = [];
   const used = new Set<number>();
   // by angle bucket (1°), so that only near-parallel lines are compared
   const buckets = new Map<number, number[]>();
@@ -58,14 +63,21 @@ function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<num
         used.add(i); used.add(j);
         count++; length += over;
         byAngle.set(k, (byAngle.get(k) ?? 0) + over);
+        {
+          // the wall's centre line: the overlap, midway between the two faces
+          const t0 = Math.max(A.lo, Math.min(b0, b1)), t1 = Math.min(A.hi, Math.max(b0, b1));
+          const mid = (A.off + (B.s.a.x * A.nx + B.s.a.y * A.ny)) / 2;
+          pieces.push({ a: { x: ux * t0 + A.nx * mid, y: uy * t0 + A.ny * mid }, b: { x: ux * t1 + A.nx * mid, y: uy * t1 + A.ny * mid }, thickness: gap });
+        }
         break;
       }
     }
   }
-  return { count, length, byAngle };
+  return { count, length, byAngle, pieces };
 }
 
-export function unreadGeometry(d: ParsedDrawing): UnreadGeometry {
+/** every line that could be a wall's face, with its direction */
+function wallLines(d: ParsedDrawing): Line[] {
   const lines: Line[] = [];
   for (const s of d.segments) {
     if (IGNORE_LAYER.test(s.layer)) continue;
@@ -80,9 +92,86 @@ export function unreadGeometry(d: ParsedDrawing): UnreadGeometry {
     const p0 = s.a.x * ux + s.a.y * uy, p1 = s.b.x * ux + s.b.y * uy;
     lines.push({ s, len, ang, nx, ny, off: s.a.x * nx + s.a.y * ny, lo: Math.min(p0, p1), hi: Math.max(p0, p1) });
   }
+  return lines;
+}
+
+/**
+ * Drops the lines of a pattern: a hatch, roof tiles, parking bays or a ramp's
+ * arrows are many parallel lines a wall's thickness apart, and every two of them
+ * would pass for a wall. A wall's face has its other face beside it, at most a
+ * plaster line or two more; a line with four or more parallel neighbours within
+ * a metre is part of a pattern.
+ */
+function dropPatterns(lines: Line[]): Line[] {
+  const buckets = new Map<number, number[]>();
+  lines.forEach((l, i) => {
+    const k = Math.round((l.ang * 180) / Math.PI);
+    buckets.set(k, [...(buckets.get(k) ?? []), i]);
+  });
+  const keep: Line[] = [];
+  for (const [k, idx] of buckets) {
+    const near = [...idx, ...(buckets.get(k + 1) ?? []), ...(buckets.get(k - 1) ?? [])];
+    for (const i of idx) {
+      const A = lines[i];
+      const ux = A.ny, uy = -A.nx;
+      let beside = 0;
+      for (const j of near) {
+        if (j === i) continue;
+        const B = lines[j];
+        const gap = Math.abs(A.off - (B.s.a.x * A.nx + B.s.a.y * A.ny));
+        if (gap < 20 || gap > 1000) continue;
+        const b0 = B.s.a.x * ux + B.s.a.y * uy, b1 = B.s.b.x * ux + B.s.b.y * uy;
+        if (Math.min(A.hi, Math.max(b0, b1)) - Math.max(A.lo, Math.min(b0, b1)) < 300) continue;
+        if (++beside >= 4) break;
+      }
+      if (beside < 4) keep.push(A);
+    }
+  }
+  return keep;
+}
+
+const offBy = (l: Line) => { const a = l.ang % (Math.PI / 2); return Math.min(a, Math.PI / 2 - a); };
+
+function curvedPairs(d: ParsedDrawing): { c: { x: number; y: number }; r: number; start: number; sweep: number; thickness: number }[] {
+  const sweepOf = (a: { start: number; end: number }) => { let sw = (a.end - a.start) % 360; if (sw <= 0) sw += 360; return sw; };
+  const big = d.arcs.filter((a) => !IGNORE_LAYER.test(a.layer) && a.r >= 1500 && sweepOf(a) >= 25);
+  const out: { c: { x: number; y: number }; r: number; start: number; sweep: number; thickness: number }[] = [];
+  const taken = new Set<number>();
+  for (let i = 0; i < big.length; i++) {
+    if (taken.has(i)) continue;
+    for (let j = i + 1; j < big.length; j++) {
+      if (taken.has(j)) continue;
+      const gap = Math.abs(big[i].r - big[j].r);
+      if (gap >= MIN_WALL && gap <= MAX_WALL && Math.hypot(big[i].c.x - big[j].c.x, big[i].c.y - big[j].c.y) < 100) {
+        taken.add(i); taken.add(j);
+        out.push({ c: big[i].c, r: (big[i].r + big[j].r) / 2, start: big[i].start, sweep: Math.min(sweepOf(big[i]), sweepOf(big[j])), thickness: gap });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The walls the grid does not hold — sloped ones (more than 3° off the axes, where
+ * walls.ts stops reading) and curved ones cut into short chords — as centre lines
+ * with a thickness. The layout puts their weight on the slab they stand on.
+ */
+export function offAxisWalls(d: ParsedDrawing): OffAxisWall[] {
+  const out = pairs(dropPatterns(wallLines(d).filter((l) => offBy(l) > READ_TOL))).pieces;
+  for (const a of curvedPairs(d)) {
+    const steps = Math.max(2, Math.ceil(a.sweep / 10));
+    const at = (k: number) => { const g = ((a.start + (a.sweep * k) / steps) * Math.PI) / 180; return { x: a.c.x + a.r * Math.cos(g), y: a.c.y + a.r * Math.sin(g) }; };
+    for (let k = 0; k < steps; k++) out.push({ a: at(k), b: at(k + 1), thickness: a.thickness });
+  }
+  return out;
+}
+
+export function unreadGeometry(d: ParsedDrawing): UnreadGeometry {
+  const lines = wallLines(d);
   // off the axes: more than 8° from both X and Y
-  const offAxis = (l: Line) => { const a = l.ang % (Math.PI / 2); return Math.min(a, Math.PI / 2 - a) > OFF_AXIS; };
-  const slopedPairs = pairs(lines.filter(offAxis));
+  const offAxis = (l: Line) => offBy(l) > OFF_AXIS;
+  const slopedPairs = pairs(dropPatterns(lines.filter(offAxis)));
   const straightPairs = pairs(lines.filter((l) => !offAxis(l)));
   // the angle most sloped walls share (folded to 0–90: a wall and the one square to it count together)
   const fold = new Map<number, number>();
@@ -96,25 +185,7 @@ export function unreadGeometry(d: ParsedDrawing): UnreadGeometry {
   const rotatedBy = angle !== null && total > 0 && best >= 0.6 * total && slopedPairs.length >= 20_000 ? angle : null;
 
   // curved walls: two arcs round one centre, a wall's thickness apart, radius ≥ 1.5 m, sweeping ≥ 25°
-  const big = d.arcs.filter((a) => {
-    if (IGNORE_LAYER.test(a.layer) || a.r < 1500) return false;
-    let sw = (a.end - a.start) % 360;
-    if (sw <= 0) sw += 360;
-    return sw >= 25;
-  });
-  let curved = 0;
-  const taken = new Set<number>();
-  for (let i = 0; i < big.length; i++) {
-    if (taken.has(i)) continue;
-    for (let j = i + 1; j < big.length; j++) {
-      if (taken.has(j)) continue;
-      const gap = Math.abs(big[i].r - big[j].r);
-      if (gap >= MIN_WALL && gap <= MAX_WALL && Math.hypot(big[i].c.x - big[j].c.x, big[i].c.y - big[j].c.y) < 100) {
-        taken.add(i); taken.add(j); curved++;
-        break;
-      }
-    }
-  }
+  const curved = curvedPairs(d).length;
 
   // round stairs: at least 8 treads (lines 0.6–2 m long) whose directions pass through one point and fan out
   let roundStairs = 0;

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { unreadGeometry } from "./unread";
+import { offAxisWalls, unreadGeometry } from "./unread";
+import { clippedLength, proposeLayout } from "./layout";
+import { detectDoors, detectWalls } from "./walls";
+import { TEST_INPUTS } from "./testInputs";
 import { splitOutsideStairs } from "./stairs";
 import { parseDxf } from "./dxfParser";
 import { sampleVillaDxf } from "./sampleVilla";
@@ -76,5 +79,62 @@ describe("stairs outside the building", () => {
     expect(r.inside.map((s) => s.id)).toEqual(["1000"]);
     // outside the grid, in a cell that is not floor, and beyond the last axis
     expect(r.outside.map((s) => s.id)).toEqual(["-4000", "6000", "11000"]);
+  });
+});
+
+describe("sloped and curved walls load the slab they stand on", () => {
+  it("gives each sloped wall as a centre line with its thickness; walls on the axes are not among them", () => {
+    const d = drawing([...wall(0, 0, 10000, 0), ...wall(0, 0, 8000, 90), ...wall(12000, 0, 6000, 30, 200)]);
+    const w = offAxisWalls(d);
+    expect(w).toHaveLength(1);
+    expect(Math.hypot(w[0].b.x - w[0].a.x, w[0].b.y - w[0].a.y)).toBeCloseTo(6000, -1);
+    expect(w[0].thickness).toBeCloseTo(200, 0);
+    // midway between the two faces
+    const a = (30 * Math.PI) / 180;
+    const off = Math.abs((w[0].a.x - 12000) * -Math.sin(a) + w[0].a.y * Math.cos(a));
+    expect(off).toBeCloseTo(100, 0);
+  });
+
+  it("does not take a hatch or parking bays (many parallel sloped lines) for walls", () => {
+    const hatch: Segment[] = [];
+    for (let i = 0; i < 12; i++) hatch.push(seg(i * 300, 0, i * 300 + 3000, 3000));
+    const d = drawing([...hatch, ...wall(20000, 0, 6000, 30)]);
+    expect(offAxisWalls(d)).toHaveLength(1);
+    expect(unreadGeometry(d).sloped.count).toBe(1);
+  });
+
+  it("cuts a curved wall into chords along its middle radius", () => {
+    const arc = (r: number): Arc => ({ c: { x: 5000, y: 5000 }, r, start: 0, end: 90, layer: "WALL" });
+    const w = offAxisWalls(drawing([], [arc(4000), arc(4250)]));
+    const len = w.reduce((s, x) => s + Math.hypot(x.b.x - x.a.x, x.b.y - x.a.y), 0);
+    expect(len).toBeGreaterThan(0.98 * (Math.PI / 2) * 4125);
+    expect(len).toBeLessThanOrEqual((Math.PI / 2) * 4125);
+    expect(w[0].thickness).toBe(250);
+  });
+
+  it("measures the part of a line inside a rectangle", () => {
+    expect(clippedLength({ x: -1000, y: 500 }, { x: 3000, y: 500 }, 0, 0, 2000, 1000)).toBeCloseTo(2000, 6);
+    expect(clippedLength({ x: 0, y: 0 }, { x: 1000, y: 1000 }, 0, 0, 2000, 500)).toBeCloseTo(Math.SQRT2 * 500, 6);
+    expect(clippedLength({ x: 0, y: 2000 }, { x: 1000, y: 3000 }, 0, 0, 2000, 500)).toBe(0);
+  });
+
+  it("puts a sloped wall's weight on the panel under it and says so", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const inputs = { ...TEST_INPUTS, buildingType: "villa" as const, floors: 2 };
+    const plain = proposeLayout(detectWalls(d), detectDoors(d), inputs);
+    const p = plain.slabs[0];
+    const cx = (p.min.x + p.max.x) / 2, cy = (p.min.y + p.max.y) / 2;
+    // 2 m of a 25 cm wall across the panel's middle, at 45°
+    const k = 1000 / Math.SQRT2;
+    const sloped = [{ a: { x: cx - k, y: cy - k }, b: { x: cx + k, y: cy + k }, thickness: 250 }];
+    const loaded = proposeLayout(detectWalls(d), detectDoors(d), inputs, { offAxisWalls: sloped });
+    const q = loaded.slabs.find((s) => s.id === p.id)!;
+    const wallH = (inputs.floorHeight - 150) / 1000;
+    expect((q.wallLoad ?? 0) - (p.wallLoad ?? 0)).toBeCloseTo(2 * 0.25 * wallH * inputs.wallUnitWeight, 0);
+    expect(loaded.warnings).toContain("offaxis-loaded:2");
+    expect(plain.warnings.some((w) => w.startsWith("offaxis"))).toBe(false);
+    // a wall far outside every panel is reported as not carried
+    const out = proposeLayout(detectWalls(d), detectDoors(d), inputs, { offAxisWalls: [{ a: { x: 900000, y: 900000 }, b: { x: 903000, y: 904000 }, thickness: 250 }] });
+    expect(out.warnings).toContain("offaxis-outside:5");
   });
 });

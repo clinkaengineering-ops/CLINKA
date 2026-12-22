@@ -31,7 +31,7 @@ import { ConcreteView3D } from "./ConcreteView3D";
 import { FoundationCard } from "./FoundationCard";
 import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
-import { unreadGeometry } from "../engine/unread";
+import { offAxisWalls, unreadGeometry, type OffAxisWall } from "../engine/unread";
 import { unitsText, validationDetail } from "../engine/validationText";
 import { arLabel } from "../engine/drawings";
 import { StructuralRating } from "./StructuralFeedback";
@@ -71,6 +71,8 @@ interface Loaded {
   archColumns: ArchColumn[];
   /** wall lines incl. slanted ones, to tell inside from outside */
   edges: ParsedDrawing["segments"];
+  /** sloped and curved walls: no axis for them, their weight goes on the slab */
+  offAxis: OffAxisWall[];
   /** elevator shafts / light wells drawn on the column layer */
   openings: { at: { x: number; y: number }; w: number; h: number }[];
   /** stairs found from their tread lines */
@@ -233,6 +235,7 @@ export function StructuralAssistantPage() {
       doors: detectDoors(drawing),
       archColumns,
       edges: outlineEdges(drawing),
+      offAxis: offAxisWalls(drawing),
       openings: findShafts(drawing),
       stairs: findStairs(drawing),
       rooms: roomNames(drawing),
@@ -484,6 +487,7 @@ export function StructuralAssistantPage() {
                 ? wallColumns
                 : undefined,
             edges: loaded.edges,
+            offAxisWalls: loaded.offAxis,
             archAxes: loaded.axes ?? undefined,
           }
         : {},

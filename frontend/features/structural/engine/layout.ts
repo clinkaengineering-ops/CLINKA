@@ -151,6 +151,21 @@ export interface LayoutOptions {
   edges?: Segment[];
   /** the architect's axes (mm): grid lines start from them when there are no columns */
   archAxes?: { x: number[]; y: number[] };
+  /** sloped and curved walls (centre lines, mm): they get no axis, their weight goes on the slab under them */
+  offAxisWalls?: { a: Pt; b: Pt; thickness: number }[];
+}
+
+/** the length of segment a–b inside a rectangle (Liang–Barsky) */
+export function clippedLength(a: Pt, b: Pt, x0: number, y0: number, x1: number, y1: number): number {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  let t0 = 0, t1 = 1;
+  for (const [p, q] of [[-dx, a.x - x0], [dx, x1 - a.x], [-dy, a.y - y0], [dy, y1 - a.y]]) {
+    if (p === 0) { if (q < 0) return 0; continue; }
+    const r = q / p;
+    if (p < 0) { if (r > t1) return 0; if (r > t0) t0 = r; }
+    else { if (r < t0) return 0; if (r < t1) t1 = r; }
+  }
+  return (t1 - t0) * Math.hypot(dx, dy);
 }
 
 const ARCH_SNAP = 450; // mm: an architect's column this close to an intersection sits on it
@@ -659,6 +674,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   // their length clipped to the panel less 20 cm from its edges, at a storey's height
   const inset = 200;
   const wallH = Math.max(0, inputs.floorHeight - 150) / 1000;
+  let offAxisOnSlab = 0;
   for (const p of slabs) {
     const x0 = p.min.x + inset, x1 = p.max.x - inset, y0 = p.min.y + inset, y1 = p.max.y - inset;
     if (x1 <= x0 || y1 <= y0) continue;
@@ -675,7 +691,21 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       if (onBeam) continue;
       kN += ((hi - lo) / 1000) * (w.thickness / 1000) * wallH * inputs.wallUnitWeight;
     }
+    // sloped and curved walls have no axis, so no beam: the length of each inside
+    // the panel (its whole rectangle: there is no beam under it at the edge) loads the slab
+    for (const w of opts.offAxisWalls ?? []) {
+      const len = clippedLength(w.a, w.b, p.min.x, p.min.y, p.max.x, p.max.y);
+      if (len < 300) continue;
+      kN += (len / 1000) * (w.thickness / 1000) * wallH * inputs.wallUnitWeight;
+      offAxisOnSlab += len;
+    }
     if (kN > 0) p.wallLoad = Math.round(kN * 10) / 10;
+  }
+  if (opts.offAxisWalls?.length) {
+    const all = opts.offAxisWalls.reduce((s, w) => s + Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), 0);
+    // metres whose weight is on the slabs, and metres standing outside every panel (not carried by this design)
+    if (offAxisOnSlab >= 1000) warnings.push(`offaxis-loaded:${Math.round(offAxisOnSlab / 1000)}`);
+    if (all - offAxisOnSlab >= 1000) warnings.push(`offaxis-outside:${Math.round((all - offAxisOnSlab) / 1000)}`);
   }
 
   return { grid, inside, columns, beams, slabs, warnings };
