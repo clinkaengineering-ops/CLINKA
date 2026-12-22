@@ -47,10 +47,42 @@ function run(bin: string, args: string[], cwd: string): Promise<{ code: number |
   });
 }
 
+/** The oldest LibreDWG whose output the structural assistant was tested on. */
+export const MIN_LIBREDWG = [0, 15];
+
+/**
+ * True when `dwg2dxf --version` names a release older than MIN_LIBREDWG.
+ * LibreDWG 0.13.3 (what a distribution's package manager installs) was tried on
+ * 116 real drawings: 21 came out empty and 24 with most of their lines missing —
+ * a plan read in part is worse than a refusal, so such a converter is not used.
+ * A build that prints no version (the Windows release) is accepted.
+ */
+export function converterTooOld(versionOutput: string): boolean {
+  const m = /(\d+)\.(\d+)(?:\.\d+)?/.exec(versionOutput);
+  if (!m) return false;
+  const major = Number(m[1]), minor = Number(m[2]);
+  return major < MIN_LIBREDWG[0] || (major === MIN_LIBREDWG[0] && minor < MIN_LIBREDWG[1]);
+}
+
+// asked once per converter path
+const tooOld = new Map<string, Promise<boolean>>();
+function isTooOld(bin: string): Promise<boolean> {
+  let p = tooOld.get(bin);
+  if (!p) {
+    p = new Promise<boolean>((resolve) => {
+      execFile(bin, ["--version"], { timeout: 15_000, windowsHide: true }, (_err, stdout, stderr) => resolve(converterTooOld(`${stdout ?? ""} ${stderr ?? ""}`)));
+    });
+    tooOld.set(bin, p);
+  }
+  return p;
+}
+
 export async function convertDwgToDxf(buf: Buffer, bin = process.env.DWG2DXF_PATH || "dwg2dxf"): Promise<Buffer> {
   if (!buf?.length) throw new ApiError(400, "No file received.");
   if (buf.length > DWG_MAX_BYTES) throw new ApiError(413, "The drawing is larger than 40 MB.");
   if (!dwgVersion(buf)) throw new ApiError(400, "This is not an AutoCAD DWG file (or its version is not supported).");
+  // an old converter reads real drawings in part: the same answer as no converter at all
+  if (await isTooOld(bin)) throw new ApiError(503, "DWG conversion is not available on this server yet.");
 
   const release = await slot();
   let dir: string | null = null;

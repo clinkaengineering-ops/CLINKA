@@ -13,7 +13,6 @@ on:
     branches: [main, master, feat/structural-assistant]
     paths:
       - "backend/Dockerfile"
-      - "backend/nixpacks.toml"
       - "backend/package*.json"
       - "backend/src/modules/cad/**"
       - ".github/workflows/server-image.yml"
@@ -21,7 +20,6 @@ on:
     branches: [main, master]
     paths:
       - "backend/Dockerfile"
-      - "backend/nixpacks.toml"
       - "backend/package*.json"
       - "backend/src/modules/cad/**"
       - ".github/workflows/server-image.yml"
@@ -35,48 +33,6 @@ permissions:
   contents: read
 
 jobs:
-  # The other way a host can build the backend: Nixpacks (Coolify's default
-  # build pack), which ignores the Dockerfile and reads backend/nixpacks.toml.
-  nixpacks:
-    name: Build the backend with Nixpacks and convert a DWG in it
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Nixpacks
-        run: |
-          curl -sSL https://nixpacks.com/install.sh | bash
-          nixpacks --version
-
-      - name: Build the backend (as Coolify's Nixpacks build pack does)
-        run: |
-          set -o pipefail
-          if ! nixpacks build backend --name clinka-backend-nix --env DATABASE_URL=postgresql://build:build@localhost:5432/build 2>&1 | tee build.log; then
-            tail -n 25 build.log | cut -c1-300 | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=Nixpacks build failed::"} {printf "%s%%0A", $0} END{print ""}'
-            exit 1
-          fi
-          echo "::notice title=Nixpacks image built::$(docker image inspect clinka-backend-nix --format '{{.Size}}' | awk '{printf "%.0f MB", $1/1e6}')"
-
-      - name: The DWG converter is on the PATH
-        run: |
-          out=$(docker run --rm --entrypoint sh clinka-backend-nix -c 'command -v dwg2dxf && dwg2dxf --version' 2>&1) || { echo "::error title=No DWG converter in the Nixpacks image::$(echo "$out" | tr '\n' ' ' | cut -c1-400)"; exit 1; }
-          echo "::notice title=Converter (Nixpacks)::$(echo "$out" | tr '\n' ' ' | cut -c1-300)"
-
-      - name: Convert the sample DWG through the app's own code
-        run: |
-          out=$(docker run --rm --entrypoint sh clinka-backend-nix -c 'cd /app && node -e "
-            const fs = require(\"fs\");
-            const { convertDwgToDxf } = require(\"./dist/modules/cad/cad.service\");
-            convertDwgToDxf(fs.readFileSync(\"src/modules/cad/fixtures/sample-villa.dwg\")).then((dxf) => {
-              const text = dxf.toString(\"latin1\");
-              if (!text.includes(\"ENTITIES\") || dxf.length < 2000) { console.log(\"unexpected DXF of \" + dxf.length + \" bytes\"); process.exit(1); }
-              console.log(\"the app converted the DWG: \" + dxf.length + \" bytes of DXF\");
-            }).catch((e) => { console.log(\"conversion failed: \" + e.statusCode + \" \" + e.message); process.exit(1); });
-          "' 2>&1) || { echo "::error title=The app could not convert the DWG (Nixpacks)::$(echo "$out" | tr '\n' ' ' | cut -c1-400)"; exit 1; }
-          echo "::notice title=App conversion (Nixpacks)::$out"
-
   image:
     name: Build the backend image and convert a DWG in it
     runs-on: ubuntu-latest

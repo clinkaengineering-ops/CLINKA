@@ -26,6 +26,24 @@ DATABASE_URL="postgresql://..." npm run db:migrate
 
 Both platforms deploy Node.js apps on your VPS **without you writing a Dockerfile**. They handle builds internally (Nixpacks/buildpacks).
 
+> **DWG upload in the structural assistant needs the Dockerfile build.**
+> `backend/Dockerfile` builds LibreDWG 0.15.9622 (`dwg2dxf`), the version the
+> assistant was tested with on 1,394 real drawings. In Coolify set the backend's
+> **Build Pack** to **Dockerfile** (base directory `backend`); in Dokploy choose
+> **Dockerfile** as the build type. The first build takes about 12 minutes
+> longer (LibreDWG is compiled); the image needs no build command or start
+> command of its own.
+>
+> With Nixpacks the site works, but there is no converter: a DWG upload answers
+> "save it as DXF". Do **not** add a distribution's `libredwg` package instead —
+> 0.13.3 read 45 of 116 real drawings empty or in part, and the app refuses a
+> converter older than 0.15 for that reason.
+>
+> The GitHub workflow **Server image (DWG converter)** builds the Dockerfile and
+> converts a DWG inside the image whenever the Dockerfile or the cad module
+> changes. After a deploy, check it yourself:
+> `curl -X POST --data-binary @backend/src/modules/cad/fixtures/sample-villa.dwg -H "Content-Type: application/octet-stream" https://<api>/api/cad/dwg-to-dxf -o out.dxf.gz -w "%{http_code}\n"` → `200`.
+
 ### Coolify
 
 1. Add your Git repo as a new **Application**.
