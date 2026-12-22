@@ -15,7 +15,7 @@
 //  · a corrected layer is renamed, inside the drawing only, to a name every
 //    reader of the engine already understands — so no reader changes.
 import type { Arc, ParsedDrawing, Segment } from "./types";
-import { pairedLength } from "./walls";
+import { pairedLength, patternShare } from "./walls";
 
 export type LayerRole = "wall" | "column" | "axis" | "opening" | "stairs" | "furniture" | "annotation" | "hatch" | "ignore" | "other";
 
@@ -35,14 +35,15 @@ const CANONICAL: Record<Exclude<LayerRole, "other">, string> = {
 };
 
 const NAME: [LayerRole, RegExp][] = [
-  ["annotation", /dim|text|txt|anno|note|title|frame|border|defpoints|tag|ابعاد|أبعاد|نص|كتاب/i],
-  ["hatch", /hatch|pattern|tile|fill|تهشير|تكسي|بلاط/i],
-  ["axis", /(^|[-_ .])(cen|center|centre|cl|axis|axes|axe|grid|grids)([-_ .]|$)|محاور|محور/i],
+  ["annotation", /dim|text|txt|anno|note|title|fram|border|defpoints|tag|symbol|paper|table|جداول|جدول|(^|[-_ .])i?tab([-_ .]|$)|ابعاد|أبعاد|نص|كتاب/i],
+  ["ignore", /rft|rebar|reinf|stirrup|كانات|تسليح/i],
+  ["hatch", /hatch|pattern|tile|fill|(^|[-_ .])hat([-_ .]|$)|تهشير|تكسي|بلاط/i],
+  ["axis", /(^|[-_ .])(cen|center|centre|cl|axis|axes|axe|ax\d*|grid|grids)([-_ .]|$)|محاور|محور/i],
   ["column", /(^|[-_ .])(col|cols|colm|column|columns|clmn)([-_ .]|$)|عمود|اعمدة|أعمدة/i],
   ["stairs", /stair|step|سلم|سلالم|درج/i],
   ["opening", /^(d|w|dr|win)$|door|window|wind|glaz|glass|opening|باب|ابواب|أبواب|شباك|شبابيك/i],
   ["furniture", /furn|fern|fixt|equip|sanit|kitchen|bath|toilet|tree|land|plant|car|elec|plumb|hvac|mech|light|ceil|اثاث|أثاث|فرش|صحي|كهرب/i],
-  ["wall", /wall|wal|mur|brick|block|جدار|حائط|حوائط|مباني|مبانى/i],
+  ["wall", /wall|wal|woll|mur|brick|block|جدار|حائط|حوائط|مباني|مبانى/i],
 ];
 
 /** the role a layer's name states, or null when the name says nothing ("0", "2", "Layer1", "A") */
@@ -64,39 +65,6 @@ export interface LayerInfo {
 }
 
 interface Stats { segs: Segment[]; arcs: Arc[]; texts: number; length: number }
-
-/** the share of the lines that sit in a pattern: four or more parallel lines beside them within a metre */
-function patternShare(segs: Segment[]): number {
-  const sample = segs.length > 1500 ? segs.filter((_, i) => i % Math.ceil(segs.length / 1500) === 0) : segs;
-  const lines = sample.map((s) => {
-    const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, len = Math.hypot(dx, dy) || 1;
-    let ang = Math.atan2(dy, dx);
-    if (ang < 0) ang += Math.PI;
-    const ux = dx / len, uy = dy / len, p0 = s.a.x * ux + s.a.y * uy, p1 = s.b.x * ux + s.b.y * uy;
-    return { k: Math.round((ang * 180) / Math.PI) % 180, nx: -uy, ny: ux, off: s.a.x * -uy + s.a.y * ux, lo: Math.min(p0, p1), hi: Math.max(p0, p1), ux, uy, s };
-  });
-  const buckets = new Map<number, number[]>();
-  lines.forEach((l, i) => buckets.set(l.k, [...(buckets.get(l.k) ?? []), i]));
-  let inPattern = 0;
-  for (const [k, idx] of buckets) {
-    const near = [...idx, ...(buckets.get((k + 1) % 180) ?? []), ...(buckets.get((k + 179) % 180) ?? [])];
-    for (const i of idx) {
-      const A = lines[i];
-      let beside = 0;
-      for (const j of near) {
-        if (j === i) continue;
-        const B = lines[j];
-        const gap = Math.abs(A.off - (B.s.a.x * A.nx + B.s.a.y * A.ny));
-        if (gap < 20 || gap > 1000) continue;
-        const b0 = B.s.a.x * A.ux + B.s.a.y * A.uy, b1 = B.s.b.x * A.ux + B.s.b.y * A.uy;
-        if (Math.min(A.hi, Math.max(b0, b1)) - Math.max(A.lo, Math.min(b0, b1)) < 100) continue;
-        if (++beside >= 4) break;
-      }
-      if (beside >= 4) inPattern++;
-    }
-  }
-  return lines.length ? inPattern / lines.length : 0;
-}
 
 /**
  * The role of a layer from what is drawn on it. Only the cases that can be

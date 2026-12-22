@@ -1,9 +1,9 @@
 // Finds walls (pairs of parallel lines) and doors (swing arcs) in a plan.
 import type { Arc, ParsedDrawing, Pt, Segment, Wall } from "./types";
 
-const WALL_LAYER = /wall|wal|mur|جدار|حائط|حوائط|a-wall|brick|block/i;
+const WALL_LAYER = /wall|wal|woll|mur|جدار|حائط|حوائط|a-wall|brick|block/i;
 const IGNORE_LAYER =
-  /furn|fixt|equip|dim|text|txt|anno|hatch|pattern|door|window|wind|glaz|grid|axis|axes|محور|tree|land|plant|stair|elev|section|title|frame|border|defpoints|car|sanit|kitchen|bath|toilet|ceil|light|elec|plumb|hvac|mech|furniture|اثاث|أثاث|ابعاد|أبعاد|نص/i;
+  /furn|fixt|equip|dim|text|txt|anno|hatch|pattern|fram|rft|rebar|reinf|stirrup|symbol|paper|table|جداول|جدول|كانات|تسليح|(^|[-_ .])(i?tab|hat|ax\d*)([-_ .]|$)|door|window|wind|glaz|grid|axis|axes|محور|tree|land|plant|stair|elev|section|title|frame|border|defpoints|car|sanit|kitchen|bath|toilet|ceil|light|elec|plumb|hvac|mech|furniture|اثاث|أثاث|ابعاد|أبعاد|نص/i;
 
 export interface Door {
   c: Pt;
@@ -41,14 +41,163 @@ function classify(s: Segment): { axis: Axis; seg: AxSeg } | null {
 /** Segments that are likely to be wall faces. */
 export function wallCandidateSegments(d: ParsedDrawing): Segment[] {
   const byWallLayer = d.segments.filter((s) => WALL_LAYER.test(s.layer) && !/curtain/i.test(s.layer));
-  const others = d.segments.filter((s) => !IGNORE_LAYER.test(s.layer));
   // the engineer said which layers are the walls: those, and nothing else
   if (d.wallLayersSet && byWallLayer.length) return byWallLayer;
-  if (byWallLayer.length < 8) return others;
+  const known = BY_CONTENT.get(d);
+  if (known) return known;
+  const others = d.segments.filter((s) => !IGNORE_LAYER.test(s.layer));
   // A layer named "WALL" is usually right — but some architects keep the sheet
   // border or the plot line there and draw the real walls on a layer called "2".
   // Trust the name only when it gives a fair share of the walls the drawing has.
-  return pairedLength(byWallLayer) >= 0.3 * pairedLength(others) ? byWallLayer : others;
+  if (byWallLayer.length >= 8 && pairedLength(byWallLayer) >= 0.3 * pairedLength(others)) return byWallLayer;
+  const picked = wallReading.byContent ? wallLayersByContent(d, others) : others;
+  BY_CONTENT.set(d, picked);
+  return picked;
+}
+
+const BY_CONTENT = new WeakMap<ParsedDrawing, Segment[]>();
+/** a layer with this share of the best wall layer's paired length holds walls too */
+const WALL_LAYER_SHARE = 0.2;
+/** a layer completes the walls when this share of its own length pairs up with them */
+const COMPLETES = 0.4;
+/** for measuring against the reading as it was: off = every layer not left out by its name */
+export const wallReading = { byContent: true, frameRule: true };
+
+/** the share of the lines that sit in a pattern: four or more parallel lines beside them within a metre */
+export function patternShare(segs: Segment[]): number {
+  const sample = segs.length > 1500 ? segs.filter((_, i) => i % Math.ceil(segs.length / 1500) === 0) : segs;
+  const lines = sample.map((s) => {
+    const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, len = Math.hypot(dx, dy) || 1;
+    let ang = Math.atan2(dy, dx);
+    if (ang < 0) ang += Math.PI;
+    const ux = dx / len, uy = dy / len, p0 = s.a.x * ux + s.a.y * uy, p1 = s.b.x * ux + s.b.y * uy;
+    return { k: Math.round((ang * 180) / Math.PI) % 180, nx: -uy, ny: ux, off: s.a.x * -uy + s.a.y * ux, lo: Math.min(p0, p1), hi: Math.max(p0, p1), ux, uy, s };
+  });
+  const buckets = new Map<number, number[]>();
+  lines.forEach((l, i) => buckets.set(l.k, [...(buckets.get(l.k) ?? []), i]));
+  let inPattern = 0;
+  for (const [k, idx] of buckets) {
+    const near = [...idx, ...(buckets.get((k + 1) % 180) ?? []), ...(buckets.get((k + 179) % 180) ?? [])];
+    for (const i of idx) {
+      const A = lines[i];
+      let beside = 0;
+      for (const j of near) {
+        if (j === i) continue;
+        const B = lines[j];
+        const gap = Math.abs(A.off - (B.s.a.x * A.nx + B.s.a.y * A.ny));
+        if (gap < 20 || gap > 1000) continue;
+        const b0 = B.s.a.x * A.ux + B.s.a.y * A.uy, b1 = B.s.b.x * A.ux + B.s.b.y * A.uy;
+        if (Math.min(A.hi, Math.max(b0, b1)) - Math.max(A.lo, Math.min(b0, b1)) < 100) continue;
+        if (++beside >= 4) break;
+      }
+      if (beside >= 4) inPattern++;
+    }
+  }
+  return lines.length ? inPattern / lines.length : 0;
+}
+
+/**
+ * The wall layers of a drawing whose layer names do not say which they are.
+ *
+ * Walls sit on one layer or a few, drawn as pairs of faces; the rest of a plan
+ * (furniture in double lines, dimension ticks, hatches, axes, stairs) pairs up
+ * here and there too, and read all together it gave nearly twice the walls the
+ * drawing has (measured on 275 real plans whose wall layer is named, with the
+ * names hidden). So: layers that are plainly something else are left out —
+ * mostly texts, a dense pattern, a few lone lines across the drawing, mostly
+ * curves — and of the rest, those holding a fair share of the best layer's
+ * paired length are the walls. A drawing kept on one layer stays whole.
+ */
+function wallLayersByContent(d: ParsedDrawing, segs: Segment[]): Segment[] {
+  const by = new Map<string, Segment[]>();
+  for (const s of segs) {
+    const list = by.get(s.layer);
+    if (list) list.push(s);
+    else by.set(s.layer, [s]);
+  }
+  if (by.size < 2) return segs;
+  const arcs = new Map<string, number>(), texts = new Map<string, number>();
+  for (const a of d.arcs) arcs.set(a.layer, (arcs.get(a.layer) ?? 0) + 1);
+  for (const t of d.texts) texts.set(t.layer, (texts.get(t.layer) ?? 0) + 1);
+  const extent = Math.max(d.bounds.max.x - d.bounds.min.x, d.bounds.max.y - d.bounds.min.y);
+  // The sheet's frame is drawn as a double border: on its own layer it pairs up
+  // into more "wall" than the building has (240 m against 40 m on a real plan).
+  // The frame is the layer whose pairs are mostly lines half the drawing long,
+  // which encloses everything else drawn — dimensions and texts too, which stand
+  // outside a building's outer walls — and beside which other layers pair up as well.
+  const long = (s: Segment) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) >= 0.5 * extent;
+  const box = (list: Segment[]) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s of list) for (const p of [s.a, s.b]) {
+      if (p.x < x0) x0 = p.x;
+      if (p.x > x1) x1 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.y > y1) y1 = p.y;
+    }
+    return { x0, y0, x1, y1 };
+  };
+  const all = [...by].map(([name, list]) => ({ name, list, paired: pairedLength(list) }));
+  const pairedAll = all.reduce((s, l) => s + l.paired, 0);
+  const stats = all.filter((l) => {
+    if (!wallReading.frameRule || l.paired <= 0 || !l.list.some(long)) return true;
+    if (pairedLength(l.list.filter(long)) < 0.6 * l.paired) return true;
+    if (pairedAll - l.paired < 0.1 * l.paired) return true; // nothing else pairs: these are the walls
+    const b = box(l.list), tol = 0.01 * extent;
+    const inside = (x: number, y: number) => x >= b.x0 - tol && x <= b.x1 + tol && y >= b.y0 - tol && y <= b.y1 + tol;
+    // (a few stray lines outside the frame are usual: 2 % of the drawing may lie out)
+    let out = 0, count = 0;
+    for (const s of d.segments) {
+      if (s.layer === l.name) continue;
+      count++;
+      if (!inside(s.a.x, s.a.y) || !inside(s.b.x, s.b.y)) out++;
+    }
+    for (const t of d.texts) {
+      count++;
+      if (!inside(t.at.x, t.at.y)) out++;
+    }
+    return out > 0.02 * count; // not enclosing: not the frame
+  });
+  const total = stats.reduce((s, l) => s + l.paired, 0);
+  if (total <= 0) return segs;
+  const keep: typeof stats = [];
+  for (const l of stats) {
+    const n = l.list.length;
+    // most of the drawing's walls are here: whatever else is on it, it stays. (A wall
+    // layer drawn with its plaster lines looks like a pattern: leaving it out, as was
+    // tried, cut the files read right from 60 % to 50 %.)
+    if (l.paired >= 0.5 * total) { keep.push(l); continue; }
+    const tx = texts.get(l.name) ?? 0, ar = arcs.get(l.name) ?? 0;
+    if (tx >= 3 && n <= tx * 3) continue; // texts with their leaders
+    if (ar >= 4 && ar >= 0.25 * n) continue; // furniture, door swings
+    const lens = l.list.map((s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y)).sort((a, b) => a - b);
+    const length = lens.reduce((s, v) => s + v, 0);
+    if (n <= 80 && lens[lens.length >> 1] >= 0.45 * extent && l.paired * 2 < 0.45 * length) continue; // axes
+    if (n >= 40 && patternShare(l.list) >= 0.7) continue; // a hatch, tiles
+    keep.push(l);
+  }
+  const best = Math.max(0, ...keep.map((l) => l.paired));
+  const walls = keep.filter((l) => l.paired >= WALL_LAYER_SHARE * best && l.paired > 0);
+  if (!walls.length) return segs;
+  let picked = walls.flatMap((l) => l.list);
+  // A wall with one face on one layer and the other on a second ("wall" and
+  // "xl wall"): a layer that pairs up with the walls found, far more than with
+  // itself, completes them.
+  let pairedNow = pairedLength(picked);
+  // only a layer long enough to matter can complete them: the few longest are tried
+  const rest = keep
+    .filter((l) => !walls.includes(l))
+    .map((l) => ({ l, length: l.list.reduce((s, g) => s + Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y), 0) }))
+    .filter((c) => c.length >= 0.1 * pairedNow)
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 6);
+  for (const { l, length } of rest) {
+    const gain = pairedLength([...picked, ...l.list]) - pairedNow - l.paired;
+    if (gain >= COMPLETES * length && gain >= 0.1 * pairedNow) {
+      picked = [...picked, ...l.list];
+      pairedNow = pairedLength(picked);
+    }
+  }
+  return picked;
 }
 
 export function pairedLength(segs: Segment[]): number {

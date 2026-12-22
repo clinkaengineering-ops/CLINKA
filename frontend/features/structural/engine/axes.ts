@@ -4,7 +4,7 @@
 // even 5.2 m grid instead.
 import type { ParsedDrawing } from "./types";
 
-const AXIS_LAYER = /(^|[-_ .])(cen|center|centre|cl|axis|axes|axe|grid|grids)([-_ .]|$)|محاور|محور/i;
+const AXIS_LAYER = /(^|[-_ .])(cen|center|centre|cl|axis|axes|axe|ax\d*|grid|grids)([-_ .]|$)|محاور|محور/i;
 const NOT_AXIS = /text|txt|dim|tag|bubble|نص/i;
 
 export function axisLayers(d: ParsedDrawing): string[] {

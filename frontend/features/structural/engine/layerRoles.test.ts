@@ -9,12 +9,12 @@ import type { ParsedDrawing, Segment } from "./types";
 const villa = parseDxf(sampleVillaDxf());
 const seg = (x1: number, y1: number, x2: number, y2: number, layer: string): Segment => ({ a: { x: x1, y: y1 }, b: { x: x2, y: y2 }, layer });
 /** the villa as an architect who names layers by numbers would have drawn it, with furniture drawn in double lines */
-function numbered(): { d: ParsedDrawing; wallLayer: string } {
+function numbered(pairs = 12, long = 1600, apart = 700): { d: ParsedDrawing; wallLayer: string } {
   const wallLayer = guessLayerRoles(villa).find((l) => l.role === "wall")!.name;
   const sofa: Segment[] = [];
-  for (let k = 0; k < 12; k++) {
-    const x = 2000 + k * 700;
-    sofa.push(seg(x, 2000, x, 3600, "9"), seg(x + 200, 2000, x + 200, 3600, "9"));
+  for (let k = 0; k < pairs; k++) {
+    const x = 2000 + k * apart;
+    sofa.push(seg(x, 2000, x, 2000 + long, "9"), seg(x + 200, 2000, x + 200, 2000 + long, "9"));
   }
   return { wallLayer, d: { ...villa, segments: [...villa.segments.map((s) => (s.layer === wallLayer ? { ...s, layer: "7" } : s)), ...sofa] } };
 }
@@ -53,9 +53,9 @@ describe("what each layer holds", () => {
   });
 
   it("reads the walls the engineer's layers say, and leaves a layer alone when no role is set", () => {
-    const { d } = numbered();
+    // built-in cabinets in double lines, as long as the walls themselves, on a numbered layer: they read as walls
+    const { d } = numbered(15, 9000, 2000);
     const asDrawn = detectWalls(d).length, right = detectWalls(villa).length;
-    // furniture in double lines on a numbered layer reads as walls
     expect(asDrawn).toBeGreaterThan(right);
     const fixed = applyLayerRoles(d, { "7": "wall", "9": "furniture" });
     expect(detectWalls(fixed).length).toBe(right);
@@ -67,6 +67,41 @@ describe("what each layer holds", () => {
     expect(applyLayerRoles(d, { "9": "other" })).toBe(d);
     // the drawing given is not changed
     expect(d.segments.some((s) => s.layer === "7")).toBe(true);
+  });
+});
+
+describe("walls are read from the layers that hold them, whatever the layers are called", () => {
+  /** every layer renamed to a number, as many architects draw */
+  const anonymous = (d: ParsedDrawing): ParsedDrawing => {
+    const ids = new Map<string, string>();
+    const id = (l: string) => ids.get(l) ?? (ids.set(l, String(ids.size + 1)), ids.get(l)!);
+    return { ...d, segments: d.segments.map((s) => ({ ...s, layer: id(s.layer) })), arcs: d.arcs.map((a) => ({ ...a, layer: id(a.layer) })), texts: d.texts.map((x) => ({ ...x, layer: id(x.layer) })) };
+  };
+  const right = detectWalls(villa).length;
+
+  it("reads the same walls with every layer name hidden", () => {
+    expect(detectWalls(anonymous(villa)).length).toBe(right);
+  });
+
+  it("leaves out furniture in double lines, a hatch and axis lines drawn on numbered layers", () => {
+    const { d } = numbered();
+    const hatch = Array.from({ length: 44 }, (_, k) => seg(1000 + k * 150, 1000, 1000 + k * 150, 1700, "41"));
+    const axes = Array.from({ length: 6 }, (_, k) => seg(d.bounds.min.x - 3000, 1000 + k * 2500, d.bounds.max.x + 3000, 1000 + k * 2500, "42"));
+    const busy = anonymous({ ...d, segments: [...d.segments, ...hatch, ...axes] });
+    expect(detectWalls(busy).length).toBe(right);
+  });
+
+  it("keeps a drawing kept on one layer whole", () => {
+    const one: ParsedDrawing = { ...villa, segments: villa.segments.map((s) => ({ ...s, layer: "0" })) };
+    expect(detectWalls(one).length).toBeGreaterThanOrEqual(right);
+  });
+
+  it("takes a wall whose two faces are on two layers", () => {
+    const wallLayer = guessLayerRoles(villa).find((l) => l.role === "wall")!.name;
+    // the faces of every wall split between two numbered layers by direction and position
+    let k = 0;
+    const split: ParsedDrawing = { ...anonymous(villa), segments: villa.segments.map((s) => (s.layer === wallLayer ? { ...s, layer: k++ % 2 ? "71" : "72" } : { ...s, layer: "5" })) };
+    expect(detectWalls(split).length).toBeGreaterThanOrEqual(Math.round(0.9 * right));
   });
 });
 
