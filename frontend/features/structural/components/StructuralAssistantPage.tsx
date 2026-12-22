@@ -31,6 +31,8 @@ import { ConcreteView3D } from "./ConcreteView3D";
 import { FoundationCard } from "./FoundationCard";
 import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
+import { SlopedBeamsCard } from "./SlopedBeamsCard";
+import { designSlopedBeams } from "../engine/slopedBeams";
 import { offAxisWalls, unreadGeometry, type OffAxisWall } from "../engine/unread";
 import { unitsText, validationDetail } from "../engine/validationText";
 import { arLabel } from "../engine/drawings";
@@ -624,6 +626,11 @@ export function StructuralAssistantPage() {
   const doubtBlocks = (doubt === "elevation" || doubt === "levels") && !planAck;
   // sloped walls, curved walls and round stairs: the platform does not read them, and says so
   const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);
+  // a beam under every sloped wall, apart from the grid
+  const slopedBeams = useMemo(
+    () => (loaded && layout && design && loaded.offAxis.length ? designSlopedBeams(layout, design.slabThickness, inputs, loaded.offAxis) : []),
+    [loaded, layout, design, inputs],
+  );
 
   const run = () => {
     if (!loaded) return;
@@ -1581,6 +1588,7 @@ export function StructuralAssistantPage() {
                 tool={tool}
                 onToggleBeam={toggleBeam}
                 onCycleSystem={cycleSystem}
+                slopedBeams={slopedBeams}
                 onAddAxis={(axis, pos) => {
                   placeAxis(axis, pos);
                   setTool("select");
@@ -1643,6 +1651,8 @@ export function StructuralAssistantPage() {
               {t("st.report.open")}
             </Button>
           </Card>
+
+          <SlopedBeamsCard beams={slopedBeams} />
 
           {drawingSet && <FoundationCard set={drawingSet} layout={layout} inputs={inputs} setInputs={setInputs} />}
 

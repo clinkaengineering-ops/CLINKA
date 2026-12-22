@@ -16,7 +16,7 @@ const OFF_AXIS = (8 * Math.PI) / 180;
 const READ_TOL = (3 * Math.PI) / 180; // walls.ts reads a wall within this of X or Y
 
 /** a wall off the grid's axes: its centre line and thickness (mm) */
-export interface OffAxisWall { a: { x: number; y: number }; b: { x: number; y: number }; thickness: number }
+export interface OffAxisWall { a: { x: number; y: number }; b: { x: number; y: number }; thickness: number; /** a chord of a curved wall */ curved?: boolean }
 
 export interface UnreadGeometry {
   /** sloped walls: how many, their total length (m), and the angle most of them share (degrees from X, 0–90) */
@@ -162,7 +162,7 @@ export function offAxisWalls(d: ParsedDrawing): OffAxisWall[] {
   for (const a of curvedPairs(d)) {
     const steps = Math.max(2, Math.ceil(a.sweep / 10));
     const at = (k: number) => { const g = ((a.start + (a.sweep * k) / steps) * Math.PI) / 180; return { x: a.c.x + a.r * Math.cos(g), y: a.c.y + a.r * Math.sin(g) }; };
-    for (let k = 0; k < steps; k++) out.push({ a: at(k), b: at(k + 1), thickness: a.thickness });
+    for (let k = 0; k < steps; k++) out.push({ a: at(k), b: at(k + 1), thickness: a.thickness, curved: true });
   }
   return out;
 }

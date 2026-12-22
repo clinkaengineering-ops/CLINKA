@@ -37,6 +37,8 @@ interface Props {
   onDeleteAxis?: (axis: "X" | "Y", index: number) => void;
   /** a slab clicked with the "system" tool: its key and its system now */
   onCycleSystem?: (key: string, current: PanelSystem | undefined) => void;
+  /** beams designed under sloped walls, apart from the grid */
+  slopedBeams?: import("../engine/slopedBeams").SlopedBeamDesign[];
 }
 
 type Drag =
@@ -44,7 +46,7 @@ type Drag =
   | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [] }: Props) {
   const { t } = useI18n();
   const svgRef = useRef<SVGSVGElement>(null);
   const xs = layout.grid.x.map((g) => g.pos);
@@ -244,6 +246,23 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             />
           );
         })}
+
+        {/* beams under sloped walls: the beam, its name, and what each end rests on */}
+        {mode === "layout" && slopedBeams.map((b) => (
+          <g key={b.id} pointerEvents="none">
+            <line x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke="#7c3aed" strokeWidth={u * 0.45} strokeLinecap="round" opacity={0.85} />
+            {b.supports.map((s, i) =>
+              s.kind === "new" ? (
+                <rect key={i} x={s.at.x - u * 0.45} y={-s.at.y - u * 0.45} width={u * 0.9} height={u * 0.9} fill="#fff" stroke="#dc2626" strokeWidth={u * 0.18} />
+              ) : (
+                <circle key={i} cx={s.at.x} cy={-s.at.y} r={u * 0.3} fill={s.kind === "column" ? "#7c3aed" : "#fff"} stroke="#7c3aed" strokeWidth={u * 0.15} />
+              ),
+            )}
+            <text x={(b.a.x + b.b.x) / 2} y={-(b.a.y + b.b.y) / 2 - u * 0.5} fontSize={textH * 0.85} textAnchor="middle" fill="#6d28d9" fontWeight={700}>
+              {b.id}
+            </text>
+          </g>
+        ))}
 
         {/* balconies (cantilever slabs) */}
         {(layout.cantilevers ?? []).map((c) => (

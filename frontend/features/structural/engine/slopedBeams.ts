@@ -1,0 +1,243 @@
+// A beam under every sloped wall.
+//
+// The grid holds beams along X and Y only. A wall drawn at an angle (a
+// chamfered corner, an angled bay, a qibla wall) still needs a beam under it:
+// this designs one, apart from the grid.
+//
+//  · the sloped wall pieces are joined into runs (same line, gaps of doors closed);
+//  · each run's beam rests, at its ends, on the column there, else on the grid
+//    beam it meets, else on a column that has to be added (said to the engineer);
+//    a run longer than the allowed span gets supports in between;
+//  · the beam carries the wall on it and its own weight. The slab is designed
+//    spanning between the grid's beams, so no slab load is put on it;
+//  · bending wL²/8 for one span, wL²/10 when continuous; shear, stirrups and
+//    long-term deflection as for the grid's beams.
+//
+// The wall's weight also stays on the slab panel (layout.ts), which is how it
+// reaches the columns and footings in the main design. The reactions listed
+// here are for checking the beams this one rests on: a point load the main
+// design took as a spread one.
+import type { BarSet, DesignInputs, Layout, Pt } from "./types";
+import type { OffAxisWall } from "./unread";
+import { CONCRETE_UNIT, DEAD_FACTOR, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, family, shearQcuCracked, shearQmax, stirrupFyd, withCode } from "./codes/active";
+import { beamBars, flexureSteel } from "./design";
+import { beamDeflection } from "./deflection";
+import { PRACTICE_MIN_BEAM_DEPTH } from "./codes/assumptions";
+
+export interface SlopedRun { a: Pt; b: Pt; thickness: number; length: number }
+
+export interface SlopedSupport {
+  at: Pt;
+  /**
+   * what holds the beam here: a column of the layout, a grid beam, a column to add,
+   * the support another sloped beam already has at this point ("shared"), or another sloped beam itself
+   */
+  kind: "column" | "beam" | "new" | "shared" | "sloped";
+  /** the column's or the beam's id */
+  ref?: string;
+  /** ultimate reaction of one floor, kN */
+  reaction: number;
+}
+
+export interface SlopedBeamDesign {
+  id: string; // SB1, SB2 …
+  a: Pt;
+  b: Pt;
+  /** whole length and one span, mm */
+  length: number;
+  span: number;
+  spans: number;
+  /** angle from the X axis, degrees (0–180) */
+  angle: number;
+  b0: number; // width, mm
+  h: number;
+  wu: number; // kN/m
+  mPos: number;
+  mNeg: number;
+  vu: number;
+  bottom: BarSet;
+  top: BarSet;
+  stirrups: string;
+  deflection: { total: number; allowed: number; ok: boolean };
+  supports: SlopedSupport[];
+  ok: boolean;
+}
+
+const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
+const area = (d: number) => (Math.PI * d * d) / 4;
+const stirrupGrade = () => (family === "ACI" ? 420 : family === "EC" ? 500 : 240);
+const dist = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y);
+
+/** Joins sloped wall pieces lying on one line (within 2° and 10 cm) with gaps up to a door's width. */
+export function slopedRuns(walls: OffAxisWall[], maxGap = 1500): SlopedRun[] {
+  interface P { ux: number; uy: number; off: number; lo: number; hi: number; t: number; len: number }
+  const ps: P[] = [];
+  for (const w of walls) {
+    if (w.curved) continue;
+    let dx = w.b.x - w.a.x, dy = w.b.y - w.a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 300) continue;
+    if (dx < 0 || (dx === 0 && dy < 0)) { dx = -dx; dy = -dy; }
+    const ux = dx / len, uy = dy / len;
+    const t0 = w.a.x * ux + w.a.y * uy, t1 = w.b.x * ux + w.b.y * uy;
+    ps.push({ ux, uy, off: w.a.x * -uy + w.a.y * ux, lo: Math.min(t0, t1), hi: Math.max(t0, t1), t: w.thickness, len });
+  }
+  ps.sort((p, q) => q.len - p.len);
+  const used = new Set<number>();
+  const runs: SlopedRun[] = [];
+  for (let i = 0; i < ps.length; i++) {
+    if (used.has(i)) continue;
+    used.add(i);
+    const A = ps[i];
+    let lo = A.lo, hi = A.hi, tw = A.t * A.len, wsum = A.len;
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (let j = 0; j < ps.length; j++) {
+        if (used.has(j)) continue;
+        const B = ps[j];
+        if (Math.abs(A.ux * B.uy - A.uy * B.ux) > 0.035) continue; // 2°
+        // B's ends measured on A's line
+        const mid = (B.lo + B.hi) / 2, bx = B.ux * mid + -B.uy * B.off, by = B.uy * mid + B.ux * B.off;
+        if (Math.abs(bx * -A.uy + by * A.ux - A.off) > 100) continue;
+        const c = bx * A.ux + by * A.uy, b0 = c - B.len / 2, b1 = c + B.len / 2;
+        if (b0 > hi + maxGap || b1 < lo - maxGap) continue;
+        lo = Math.min(lo, b0); hi = Math.max(hi, b1);
+        tw += B.t * B.len; wsum += B.len;
+        used.add(j); grew = true;
+      }
+    }
+    const at = (t: number): Pt => ({ x: A.ux * t - A.uy * A.off, y: A.uy * t + A.ux * A.off });
+    runs.push({ a: at(lo), b: at(hi), thickness: Math.round(tw / wsum), length: hi - lo });
+  }
+  return runs;
+}
+
+function distToSeg(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+const COLUMN_REACH = 800; // mm: a column this near the beam's end holds it
+const BEAM_REACH = 500; // mm: a grid beam this near holds it
+const MIN_RUN = 1500; // mm: a shorter sloped piece is a splay, carried by the slab
+
+export function designSlopedBeams(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[]): SlopedBeamDesign[] {
+  return withCode(inputs.profile, () => impl(layout, slabT, inputs, walls));
+}
+
+function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[]): SlopedBeamDesign[] {
+  const out: SlopedBeamDesign[] = [];
+  if (!layout.slabs.length) return out;
+  // the building's box, a little wider: a run outside it is not this floor's
+  const x0 = Math.min(...layout.slabs.map((p) => p.min.x)) - 600, x1 = Math.max(...layout.slabs.map((p) => p.max.x)) + 600;
+  const y0 = Math.min(...layout.slabs.map((p) => p.min.y)) - 600, y1 = Math.max(...layout.slabs.map((p) => p.max.y)) + 600;
+  const inBox = (p: Pt) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+  const runs = slopedRuns(walls)
+    .filter((r) => r.length >= MIN_RUN && inBox(r.a) && inBox(r.b))
+    .sort((p, q) => q.length - p.length);
+  for (const r of runs) {
+    // where it can rest along its way: the two ends, every column standing on its
+    // line and every grid beam it crosses; a stretch still longer than the
+    // allowed span is divided equally
+    const ux = (r.b.x - r.a.x) / r.length, uy = (r.b.y - r.a.y) / r.length;
+    const stops: number[] = [0, r.length];
+    const addStop = (s: number) => { if (s > 400 && s < r.length - 400 && stops.every((q) => Math.abs(q - s) > 800)) stops.push(s); };
+    for (const c of layout.columns) {
+      const s = (c.at.x - r.a.x) * ux + (c.at.y - r.a.y) * uy;
+      if (Math.abs((c.at.x - r.a.x) * -uy + (c.at.y - r.a.y) * ux) <= 400) addStop(s);
+    }
+    for (const bm of layout.beams) {
+      const s = crossing(r.a, r.b, bm.a, bm.b);
+      if (s !== null) addStop(s * r.length);
+    }
+    stops.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const gap = stops[k + 1] - stops[k];
+      const parts = Math.ceil(gap / (inputs.maxSpan * 1.05));
+      for (let j = 1; j < parts; j++) stops.splice(k + j, 0, stops[k] + (gap * j) / parts);
+      k += parts - 1;
+    }
+    const n = stops.length - 1;
+    // designed for its longest span
+    const span = Math.max(...stops.slice(1).map((s, k) => s - stops[k])), L = span / 1000;
+    const b0 = span > 7000 ? 300 : 250;
+    const div = n > 1 ? 10 : 8;
+    const wallKn = (h: number) => (r.thickness / 1000) * (Math.max(0, inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight;
+    let res: Omit<SlopedBeamDesign, "id" | "supports" | "a" | "b" | "length" | "span" | "spans" | "angle"> | null = null;
+    for (let h = Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50)); h <= 1200; h += 50) {
+      const wd = wallKn(h) + (b0 / 1000) * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT; // service, kN/m
+      const wu = DEAD_FACTOR * wd;
+      const mPos = (wu * L * L) / div, mNeg = n > 1 ? (wu * L * L) / 10 : 0;
+      const vu = ((wu * L) / 2) * (n > 1 ? 1.15 : 1);
+      const d = h - 25 - 8 - 10;
+      const asPos = flexureSteel(mPos, b0, d, inputs.fcu, inputs.fy);
+      const asNeg = flexureSteel(mNeg, b0, d, inputs.fcu, inputs.fy);
+      const qu = (vu * 1000) / (b0 * d);
+      if (asPos === null || asNeg === null || qu > shearQmax(inputs.fcu)) continue;
+      const asMin = beamMinSteel(inputs.fcu, inputs.fy, b0, d), floor = beamFloorSteel(inputs.fcu, inputs.fy, b0, h);
+      const pick = (as: number) => Math.max(as, Math.min(asMin, 1.3 * as), floor, area(12) * 2);
+      const bottom = beamBars(pick(asPos), b0);
+      const top = beamBars(Math.max(mNeg > 0 ? pick(asNeg) : area(12) * 2, BEAM_TOP_SHARE * bottom.area), b0);
+      const qsu = Math.max(0, qu - shearQcuCracked(inputs.fcu));
+      let stirrups = "5Φ8/m'";
+      if (qsu > 0) {
+        for (const dia of [8, 10, 12]) {
+          const s = (2 * area(dia) * stirrupFyd(stirrupGrade())) / (qsu * b0);
+          const spacing = Math.min(200, Math.floor(s / 25) * 25);
+          if (spacing >= 100) { stirrups = `${Math.ceil(1000 / spacing)}Φ${dia}/m'`; break; }
+        }
+      }
+      const fixedEnd = (wd * L * L) / 12;
+      const endM = n > 1 ? Math.min(fixedEnd, mNeg / DEAD_FACTOR) : 0;
+      // the middle spans of a continuous run are held at both ends, the end spans at one: the end span governs
+      const defl = beamDeflection({ b: b0, h, d, as: bottom.area, L: span, wd, wl: 0, m1: endM, m2: 0, fcu: inputs.fcu });
+      res = {
+        b0, h, wu: Math.round(wu * 10) / 10, mPos: Math.round(mPos * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, vu: Math.round(vu * 10) / 10,
+        bottom, top, stirrups, ok: true,
+        deflection: { total: Math.round(defl.total * 10) / 10, allowed: Math.round(defl.allowed * 10) / 10, ok: defl.ok },
+      };
+      if (defl.ok) break;
+    }
+    if (!res) continue;
+    if (!res.deflection.ok) res.ok = false;
+    // supports: the two ends and every span's end between them
+    const supports: SlopedSupport[] = [];
+    for (let k = 0; k <= n; k++) {
+      const at: Pt = { x: r.a.x + ux * stops[k], y: r.a.y + uy * stops[k] };
+      const inner = k > 0 && k < n;
+      // half of each span beside it, more at an inner support of a continuous beam
+      const share = ((k > 0 ? stops[k] - stops[k - 1] : 0) + (k < n ? stops[k + 1] - stops[k] : 0)) / 2000;
+      const reaction = Math.round(res.wu * share * (inner ? (n === 2 ? 1.25 : 1.1) : n > 1 ? 0.9 : 1));
+      const col = layout.columns.map((c) => ({ c, d: dist(c.at, at) })).sort((p, q) => p.d - q.d)[0];
+      if (col && col.d <= COLUMN_REACH) { supports.push({ at, kind: "column", ref: col.c.id, reaction }); continue; }
+      const bm = layout.beams.map((b) => ({ b, d: distToSeg(at, b.a, b.b) })).sort((p, q) => p.d - q.d)[0];
+      if (bm && bm.d <= BEAM_REACH) { supports.push({ at, kind: "beam", ref: bm.b.id, reaction }); continue; }
+      supports.push({ at, kind: "new", reaction });
+    }
+    let angle = (Math.atan2(r.b.y - r.a.y, r.b.x - r.a.x) * 180) / Math.PI;
+    if (angle < 0) angle += 180;
+    out.push({ id: `SB${out.length + 1}`, a: r.a, b: r.b, length: Math.round(r.length), span: Math.round(span), spans: n, angle: Math.round(angle), ...res, supports });
+  }
+  // sloped beams that meet: the later one shares the support the earlier has there,
+  // or rests on the earlier beam itself
+  for (let i = 0; i < out.length; i++) {
+    for (const s of out[i].supports) {
+      if (s.kind !== "new") continue;
+      const shared = out.slice(0, i).find((o) => o.supports.some((q) => dist(q.at, s.at) <= 600));
+      if (shared) { s.kind = "shared"; s.ref = shared.id; continue; }
+      const on = out.find((o, j) => j !== i && distToSeg(s.at, o.a, o.b) <= 400 && !o.supports.some((q) => dist(q.at, s.at) <= 600));
+      if (on) { s.kind = "sloped"; s.ref = on.id; }
+    }
+  }
+  return out;
+}
+
+/** where segment a–b is crossed by c–d: the share of a–b's length (0…1), or null */
+function crossing(a: Pt, b: Pt, c: Pt, d: Pt): number | null {
+  const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y;
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((c.x - a.x) * sy - (c.y - a.y) * sx) / den, v = ((c.x - a.x) * ry - (c.y - a.y) * rx) / den;
+  return t >= 0 && t <= 1 && v >= 0 && v <= 1 ? t : null;
+}
