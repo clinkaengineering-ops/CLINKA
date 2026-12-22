@@ -16,6 +16,7 @@ import { cropToSheet, type Sheet } from "./sheets";
 import { detectDoors, detectWalls, distToWall } from "./walls";
 import { alignByColumns, checkGroundFloor, type GroundCheck, type GroundStatus } from "./groundCheck";
 import { findArchColumns } from "./archColumns";
+import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 import type { Layout, ParsedDrawing, Pt, Wall } from "./types";
 
 export type FloorKind = "basement" | "ground" | "mezzanine" | "upper" | "typical" | "roof" | "unknown";
@@ -116,6 +117,111 @@ export function floorLikeness(a: Wall[], b: Wall[], colsA: Pt[] = [], colsB: Pt[
   return best;
 }
 
+// ─── what every sheet of the file is ───────────────────────────────────────
+
+/** What a sheet of the project is to the structural design. */
+export type SheetRole = "plan" | "elevation" | "section" | "other";
+
+export interface SheetInfo {
+  /** index of the sheet in the file */
+  sheet: number;
+  title: string;
+  role: SheetRole;
+  /** false: the platform is not sure — the engineer should look at this one */
+  sure: boolean;
+  walls: number;
+  doors: number;
+  /** level marks found on it (+3.20, ±0.00 …) */
+  levels: number;
+}
+
+const ELEVATION_TITLE = /واجه|elevation|facade|façade/i;
+const SECTION_TITLE = /قطاع|section|sec\.?\s*[a-z0-9]-/i;
+const PLAN_TITLE = /مسقط|مسق_ط|plan\b|floor/i;
+const DETAIL_TITLE = /جدول|جول|نماذج|نموذج|تسليح|تفاصيل|تفصيل|schedule|detail|reinforc/i;
+/** a level mark as elevations and sections carry them: +3.50, ±0.00, -1.20 (m) */
+const LEVEL_MARK = /^([+±-])\s?(\d{1,2}[.,]\d{1,2})\s*(م|m)?$/i;
+
+function levelMarks(d: ParsedDrawing): number[] {
+  const kc = fileUsesKeyCodedArabic(d.texts);
+  const out: number[] = [];
+  for (const t of d.texts) {
+    const m = LEVEL_MARK.exec(decodeArabic(t.text, kc).trim());
+    if (m) out.push((m[1] === "-" ? -1 : 1) * Number(m[2].replace(",", ".")));
+  }
+  return out;
+}
+
+/**
+ * Every sheet of the file with what the platform takes it for: a floor plan,
+ * an elevation, a section, or a sheet it does not use (details, tables, other
+ * trades). Titles decide first; an untitled sheet is judged by its walls, door
+ * swings and level marks, and marked "not sure" for the engineer to confirm.
+ */
+export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
+  const raw = sheets.map((s, i) => {
+    const crop = cropToSheet(d, s);
+    return { i, title: s.title, walls: detectWalls(crop).length, doors: detectDoors(crop).length, levels: levelMarks(crop).length };
+  });
+  const someDoors = raw.some((r) => r.walls >= 20 && r.doors > 0);
+  return raw.map((r): SheetInfo => {
+    const base = { sheet: r.i, title: r.title, walls: r.walls, doors: r.doors, levels: r.levels };
+    const t = r.title;
+    const named = floorOfTitle(t).kind !== "unknown" || PLAN_TITLE.test(t);
+    // "جدول نماذج قطاعات وتسليح…": a sheet of details or tables, whatever else its title mentions
+    if (DETAIL_TITLE.test(t)) return { ...base, role: "other", sure: true };
+    if (ELEVATION_TITLE.test(t) && !PLAN_TITLE.test(t)) return { ...base, role: "elevation", sure: true };
+    if (SECTION_TITLE.test(t) && !PLAN_TITLE.test(t)) return { ...base, role: "section", sure: true };
+    if (NOT_A_FLOOR.test(t)) return { ...base, role: "other", sure: true };
+    if (r.walls < 20) return { ...base, role: "other", sure: !!t.trim() && !named };
+    if (r.doors > 0) return { ...base, role: "plan", sure: named || r.doors >= 3 };
+    // walls but not one door swing: an elevation or a section when it carries level marks
+    if (r.levels >= 3) return { ...base, role: "elevation", sure: false };
+    // when other sheets have doors, a door-less one is most likely not a floor plan
+    return { ...base, role: someDoors && !named ? "other" : "plan", sure: false };
+  });
+}
+
+export interface StoreyLevels {
+  /** the floor levels read, metres, bottom to top */
+  levels: number[];
+  /** storeys above the ground: the number of levels above ±0.00 */
+  storeys: number;
+  /** the usual storey height, metres (the median of the gaps) */
+  height: number;
+  /** the ground storey's height when it differs, metres */
+  groundHeight: number;
+}
+
+/**
+ * Storey heights from the level marks of the elevations and sections
+ * (+3.20, +6.40 …). Only a suggestion for the engineer: null unless at least
+ * two floor levels a storey apart are found.
+ */
+export function storeyLevels(d: ParsedDrawing, sheets: Sheet[], indices: number[]): StoreyLevels | null {
+  const all = indices.flatMap((i) => (sheets[i] ? levelMarks(cropToSheet(d, sheets[i])) : []));
+  // a level that shows on the sheets more than once is a floor level, not a sill or a parapet
+  const count = new Map<number, number>();
+  for (const v of all) {
+    const k = Math.round(v * 20) / 20;
+    count.set(k, (count.get(k) ?? 0) + 1);
+  }
+  const marks = [...count.entries()].filter(([, n]) => n >= 2 || indices.length === 1).map(([v]) => v).sort((a, b) => a - b);
+  // walk up from the ground: each next level a storey (2.4–6 m) above the last one kept
+  const base = marks.filter((v) => Math.abs(v) <= 1.5).sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+  if (base === undefined) return null;
+  const levels = [base];
+  for (const v of marks) {
+    const gap = v - levels[levels.length - 1];
+    if (gap >= 2.4 && gap <= 6) levels.push(v);
+  }
+  if (levels.length < 2) return null;
+  const gaps = levels.slice(1).map((v, k) => Math.round((v - levels[k]) * 100) / 100);
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const height = sorted[Math.floor((sorted.length - 1) / 2)];
+  return { levels, storeys: levels.length - 1, height, groundHeight: gaps[0] };
+}
+
 /** two floors with this share of common walls are built the same (a tenth of the walls differing changes the wall loads) */
 export const SAME_FLOOR = 0.9;
 
@@ -124,17 +230,19 @@ export const SAME_FLOOR = 0.9;
  * it is the same as. Sheets without a readable storey keep the file's order,
  * after the ground floor and before the roof.
  */
-export function listFloors(d: ParsedDrawing, sheets: Sheet[]): FloorPlan[] {
+export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: number[]): FloorPlan[] {
+  // the engineer confirmed which sheets are floor plans: exactly those
+  const chosen = planSheets ? new Set(planSheets) : null;
   let cands = sheets
     .map((s, i) => ({ s, i }))
-    .filter(({ s }) => !NOT_A_FLOOR.test(s.title))
+    .filter(({ s, i }) => (chosen ? chosen.has(i) : !NOT_A_FLOOR.test(s.title)))
     .map(({ s, i }) => {
       const crop = cropToSheet(d, s);
       return { i, title: s.title, walls: detectWalls(crop), doors: detectDoors(crop).length, cols: findArchColumns(crop).map((c) => c.at) };
     })
-    .filter((c) => c.walls.length >= 20);
+    .filter((c) => c.walls.length >= (chosen ? 3 : 20));
   // an elevation with an unreadable title has "walls" but no door swings
-  if (cands.some((c) => c.doors > 0)) cands = cands.filter((c) => c.doors > 0);
+  if (!chosen && cands.some((c) => c.doors > 0)) cands = cands.filter((c) => c.doors > 0);
 
   const rank = (c: (typeof cands)[number], n: number) => {
     const f = floorOfTitle(c.title);

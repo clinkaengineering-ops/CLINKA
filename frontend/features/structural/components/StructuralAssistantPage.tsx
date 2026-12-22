@@ -33,7 +33,7 @@ import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { projectKeyOfFile } from "../plans/plans";
 import { planDoubt } from "../engine/planCheck";
-import { columnsThroughFloors, listFloors } from "../engine/buildingFloors";
+import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
 import { layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
 import { buildPackage } from "./deliverable";
@@ -232,6 +232,25 @@ export function StructuralAssistantPage() {
     setStage("inputs");
   };
 
+  /**
+   * The project's sheets step: a file (or several files) with more than one
+   * sheet. The platform says what it takes each sheet for — floor plan,
+   * elevation, section, not used — and which plan the columns start from; the
+   * engineer confirms or corrects, then every floor is designed.
+   */
+  const [roleOverride, setRoleOverride] = useState<Record<number, SheetRole>>({});
+  const [refPick, setRefPick] = useState<number | null>(null);
+  const [pendingPick, setPendingPick] = useState<TypicalPick | null>(null);
+  const openProjectSheets = (name: string, drawing: ParsedDrawing, sheets: Sheet[]) => {
+    setRaw({ name, drawing, sheets });
+    setRoleOverride({});
+    setRefPick(null);
+    setPendingPick(pickTypicalFloor(drawing, sheets));
+    setLoaded(null);
+    setError(null);
+    setStage("sheet");
+  };
+
   const load = (name: string, text: string, opts: { trustHeader?: boolean } = {}) => {
     // a new building: forget the previous one's ground floor plan and picked area
     setGroundFile(null);
@@ -242,16 +261,8 @@ export function StructuralAssistantPage() {
       const drawing = parseDxf(text, opts);
       const sheets = findSheets(drawing);
       if (sheets.length > 1) {
-        setRaw({ name, drawing, sheets });
-        // the engineer designs the typical floor first: pick it, and let them change it
-        const pick = pickTypicalFloor(drawing, sheets);
-        if (pick) {
-          pickSheet(name, cropToSheet(drawing, pick.sheet), pick.sheet.title, pick);
-          return;
-        }
-        setLoaded(null);
-        setError(null);
-        setStage("sheet");
+        // every sheet of the project: the engineer confirms what each one is before anything is designed
+        openProjectSheets(name, drawing, sheets);
         return;
       }
       setRaw(null);
@@ -355,15 +366,7 @@ export function StructuralAssistantPage() {
     setPicking(false);
     const { drawing, sheets } = combineDrawings(list.map((x) => ({ title: fileTitle(x.name), drawing: x.drawing })));
     const name = list.map((x) => x.name).join(" + ");
-    setRaw({ name, drawing, sheets });
-    const pick = pickTypicalFloor(drawing, sheets);
-    if (pick) {
-      pickSheet(name, cropToSheet(drawing, pick.sheet), pick.sheet.title, pick);
-      return;
-    }
-    setLoaded(null);
-    setError(null);
-    setStage("sheet");
+    openProjectSheets(name, drawing, sheets);
   };
   const onFiles = async (list: File[]) => {
     if (list.length) askRatingIfDone();
@@ -499,8 +502,34 @@ export function StructuralAssistantPage() {
     // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
     return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
   }, [loaded, auto, edits, inputs, baseOpts]);
+  // What every sheet of the file is (the platform's reading, corrected by the engineer).
+  const sheetInfos = useMemo(() => (raw && raw.sheets.length > 1 ? classifySheets(raw.drawing, raw.sheets) : []), [raw]);
+  const roleOf = (i: number): SheetRole => roleOverride[i] ?? sheetInfos[i]?.role ?? "other";
+  const roleKey = sheetInfos.map((s) => roleOverride[s.sheet] ?? s.role).join(",");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const planSheets = useMemo(() => sheetInfos.filter((s) => roleOf(s.sheet) === "plan").map((s) => s.sheet), [roleKey]);
+  /** the plan the columns start from: the engineer's choice, else the platform's pick, else the first plan */
+  const refSheet = useMemo(() => {
+    if (!raw) return null;
+    if (refPick !== null && planSheets.includes(refPick)) return refPick;
+    const auto = pendingPick ? raw.sheets.indexOf(pendingPick.sheet) : -1;
+    return planSheets.includes(auto) ? auto : planSheets[0] ?? null;
+  }, [raw, refPick, pendingPick, planSheets]);
+  /** storey heights read from the level marks of the elevations and sections (a suggestion only) */
+  const levelHint = useMemo(
+    () => (raw ? storeyLevels(raw.drawing, raw.sheets, sheetInfos.filter((s) => ["elevation", "section"].includes(roleOf(s.sheet))).map((s) => s.sheet)) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [raw, roleKey],
+  );
+  const confirmSheets = () => {
+    if (!raw || refSheet === null) return;
+    const s = raw.sheets[refSheet];
+    setFullDrawing(null);
+    pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title, pendingPick && pendingPick.sheet === s && refPick === null ? pendingPick : null);
+  };
+
   // Every floor of the building: which are the same, and each column on each floor.
-  const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets) : []), [raw]);
+  const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets, planSheets) : []), [raw, planSheets]);
   const designFloor = useMemo(
     () => (raw && loaded ? floors.findIndex((f) => raw.sheets[f.sheet]?.title === loaded.sheetTitle) : -1),
     [floors, raw, loaded],
@@ -981,35 +1010,110 @@ export function StructuralAssistantPage() {
       {stage === "sheet" && raw && (
         <Card className="p-6">
           <h2 className="text-xl font-bold">{t("st.sheet.title")}</h2>
-          <p className="text-sm text-slate-500">{t("st.sheet.subtitle", { n: raw.sheets.length })}</p>
-          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {raw.sheets.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => {
-                  setFullDrawing(null);
-                  pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title);
-                }}
-                className="group overflow-hidden rounded-xl border border-slate-200 text-start transition hover:border-[#c97a51] hover:shadow-md dark:border-slate-700"
-              >
-                <SheetThumb drawing={raw.drawing} sheet={s} />
-                <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-3 py-2.5 dark:border-slate-700">
-                  <span className="truncate text-sm font-semibold" dir="auto">
-                    {s.title || t("st.sheet.untitled", { n: s.id + 1 })}
+          <p className="mt-1 text-sm text-slate-500">{t("st.sheet.subtitle", { n: raw.sheets.length })}</p>
+          {(() => {
+            const n = (r: SheetRole) => sheetInfos.filter((s) => roleOf(s.sheet) === r).length;
+            const unsure = sheetInfos.filter((s) => !s.sure && roleOverride[s.sheet] === undefined).length;
+            return (
+              <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+                {(["plan", "elevation", "section", "other"] as const).map((r) => (
+                  <span key={r} className="rounded-full bg-slate-100 px-3 py-1 dark:bg-slate-800">
+                    {t(`st.sheet.role.${r}`)}: <b>{n(r)}</b>
                   </span>
-                  {s.plan && (
-                    <span className="shrink-0 rounded-full bg-brand-teal/10 px-2 py-0.5 text-[11px] font-medium text-brand-teal dark:text-electric-300">
-                      {t("st.sheet.plan")}
-                    </span>
+                ))}
+                {unsure > 0 && (
+                  <span className="rounded-full bg-amber-100 px-3 py-1 font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
+                    ⚠️ {t("st.sheet.unsure", { n: unsure })}
+                  </span>
+                )}
+              </div>
+            );
+          })()}
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {raw.sheets.map((s, i) => {
+              const info = sheetInfos[i];
+              const role = roleOf(i);
+              const doubt = info && !info.sure && roleOverride[i] === undefined;
+              const isRef = refSheet === i;
+              return (
+                <div
+                  key={s.id}
+                  className={cn(
+                    "overflow-hidden rounded-xl border text-start transition",
+                    isRef ? "border-brand-teal ring-2 ring-brand-teal/30" : doubt ? "border-amber-400" : "border-slate-200 dark:border-slate-700",
+                    role === "other" && "opacity-70",
                   )}
+                >
+                  <SheetThumb drawing={raw.drawing} sheet={s} />
+                  <div className="space-y-2 border-t border-slate-200 px-3 py-2.5 dark:border-slate-700">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-semibold" dir="auto">
+                        {s.title || t("st.sheet.untitled", { n: s.id + 1 })}
+                      </span>
+                      {doubt && <span className="shrink-0 text-[11px] font-semibold text-amber-700 dark:text-amber-300">{t("st.sheet.check")}</span>}
+                    </div>
+                    <div className="flex flex-wrap gap-1" role="group" aria-label={t("st.sheet.roleLabel")}>
+                      {(["plan", "elevation", "section", "other"] as const).map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          aria-pressed={role === r}
+                          onClick={() => setRoleOverride((o) => ({ ...o, [i]: r }))}
+                          className={cn(
+                            "rounded-md border px-2 py-1 text-xs font-medium",
+                            role === r
+                              ? "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950"
+                              : "border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800",
+                          )}
+                        >
+                          {t(`st.sheet.role.${r}`)}
+                        </button>
+                      ))}
+                    </div>
+                    {role === "plan" && (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                        <input type="radio" name="ref-floor" checked={isRef} onChange={() => setRefPick(i)} />
+                        <span>{t("st.sheet.ref")}</span>
+                      </label>
+                    )}
+                  </div>
                 </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
-          <div className="mt-6">
+
+          {levelHint && (
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-teal/30 bg-brand-teal/5 p-4 text-sm">
+              <span>
+                <span className="block font-semibold">{t("st.sheet.levels.title", { n: levelHint.storeys, h: levelHint.height.toFixed(2) })}</span>
+                <span className="block text-xs text-slate-500" dir="ltr">{levelHint.levels.map((v) => (v >= 0 ? "+" : "") + v.toFixed(2)).join("  ·  ")}</span>
+                <span className="block text-xs text-slate-500">{t("st.sheet.levels.note")}</span>
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  setInputs((s) => ({
+                    ...s,
+                    floors: levelHint.storeys,
+                    floorHeight: Math.round(levelHint.height * 1000),
+                    groundHeight: Math.round(levelHint.groundHeight * 1000),
+                  }))
+                }
+              >
+                {inputs.floors === levelHint.storeys && inputs.floorHeight === Math.round(levelHint.height * 1000) ? `✓ ${t("st.sheet.levels.used")}` : t("st.sheet.levels.use")}
+              </Button>
+            </div>
+          )}
+
+          <p className="mt-4 text-xs text-slate-500">{t("st.sheet.how")}</p>
+          {planSheets.length === 0 && <p className="mt-3 text-sm font-semibold text-rose-600">{t("st.sheet.noPlan")}</p>}
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
             <Button variant="ghost" onClick={() => { setStage("upload"); setRaw(null); }}>
               {t("st.back")}
+            </Button>
+            <Button size="lg" onClick={confirmSheets} disabled={refSheet === null}>
+              {t("st.sheet.continue", { n: planSheets.length })}
             </Button>
           </div>
         </Card>
@@ -1040,19 +1144,19 @@ export function StructuralAssistantPage() {
             </div>
           )}
 
-          {autoPick && raw && (
+          {raw && raw.sheets.length > 1 && (
             <div
               className={`mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${
-                autoPick.confident
+                !autoPick || autoPick.confident
                   ? "border-brand-teal/30 bg-brand-teal/5"
                   : "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30"
               }`}
             >
               <span className="text-sm">
                 <span className="block font-semibold" dir="auto">
-                  {t("st.auto.picked", { title: loaded.sheetTitle || t("st.auto.untitled"), n: raw.sheets.length })}
+                  {t("st.auto.picked", { title: loaded.sheetTitle || t("st.auto.untitled"), n: raw.sheets.length, p: planSheets.length })}
                 </span>
-                <span className="block text-xs text-slate-500">{t(`st.auto.why.${autoPick.reason}`)}</span>
+                <span className="block text-xs text-slate-500">{t(autoPick ? `st.auto.why.${autoPick.reason}` : "st.auto.why.engineer")}</span>
               </span>
               <Button variant="ghost" onClick={() => setStage("sheet")}>
                 {t("st.auto.change")}

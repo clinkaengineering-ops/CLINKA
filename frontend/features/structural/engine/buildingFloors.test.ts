@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Layout, ParsedDrawing, Segment, Wall } from "./types";
 import { detectWalls } from "./walls";
-import { columnsThroughFloors, floorLikeness, floorOfTitle, SAME_FLOOR } from "./buildingFloors";
+import { classifySheets, columnsThroughFloors, floorLikeness, floorOfTitle, listFloors, SAME_FLOOR, storeyLevels } from "./buildingFloors";
+import type { Sheet } from "./sheets";
 
 const seg = (ax: number, ay: number, bx: number, by: number, layer: string): Segment => ({ a: { x: ax, y: ay }, b: { x: bx, y: by }, layer });
 const square = (cx: number, cy: number, s: number): Segment[] => [
@@ -46,6 +47,57 @@ describe("what a sheet title says about the floor", () => {
     expect(floorOfTitle("المسقط افقي للدور الملحق")).toEqual({ kind: "upper", level: 98 });
     expect(floorOfTitle("ROOF DECK & ADD. FLOOR PLAN")).toEqual({ kind: "upper", level: 98 });
     expect(floorOfTitle("A-101")).toEqual({ kind: "unknown", level: null });
+  });
+});
+
+describe("what every sheet of the file is", () => {
+  // three sheets side by side, 20 m apart: a plan-like box each, the second one with level marks
+  const sheetAt = (id: number, title: string): Sheet => ({ id, min: { x: id * 20000 - 1000, y: -1000 }, max: { x: id * 20000 + 11000, y: 7000 }, title, segments: 0, plan: true });
+  const rooms = (ox: number): Segment[] => {
+    // a box with enough inner walls to count as a drawing of a building (≥ 20 walls)
+    const s = [...floor(ox, 0).segments];
+    for (let k = 1; k <= 20; k++) {
+      const x = ox + k * 450;
+      s.push(seg(x, 300 + (k % 3) * 1800, x, 1500 + (k % 3) * 1800, "WALL"), seg(x + 120, 300 + (k % 3) * 1800, x + 120, 1500 + (k % 3) * 1800, "WALL"));
+    }
+    return s;
+  };
+  const file = (titles: string[], marks: Record<number, string[]> = {}) => {
+    const sheets = titles.map((t, i) => sheetAt(i, t));
+    const d: ParsedDrawing = {
+      segments: titles.flatMap((_, i) => rooms(i * 20000)), arcs: [], layers: ["WALL", "COLUMN"], unitScale: 1, unitSource: "header",
+      texts: Object.entries(marks).flatMap(([i, list]) => list.map((text, k) => ({ text, at: { x: Number(i) * 20000 + 500, y: 500 + k * 400 }, h: 200, layer: "TEXT" }))),
+      bounds: { min: { x: -1000, y: -1000 }, max: { x: titles.length * 20000, y: 7000 } },
+    } as ParsedDrawing;
+    return { d, sheets };
+  };
+
+  it("titles decide: elevations and sections are not floor plans, and are known for what they are", () => {
+    const { d, sheets } = file(["مسقط الدور الأول", "الواجهة الرئيسية", "قطاع أ-أ", "جدول الأعمدة"]);
+    expect(classifySheets(d, sheets).map((s) => [s.role, s.sure])).toEqual([["plan", false], ["elevation", true], ["section", true], ["other", true]]);
+  });
+
+  it("an untitled sheet with level marks and no door is taken for an elevation — and marked not sure", () => {
+    const { d, sheets } = file(["", ""], { 1: ["+3.20", "+6.40", "±0.00", "+9.60"] });
+    const r = classifySheets(d, sheets);
+    expect(r[1]).toMatchObject({ role: "elevation", sure: false, levels: 4 });
+    expect(r[0].sure).toBe(false);
+  });
+
+  it("the engineer's choice of plans is what gets designed, whatever the titles say", () => {
+    const { d, sheets } = file(["الواجهة الرئيسية", "A-101", "A-102"]);
+    expect(listFloors(d, sheets, [0, 2]).map((f) => f.sheet).sort()).toEqual([0, 2]);
+  });
+
+  it("storey heights are read from the level marks of the elevations and sections", () => {
+    const marks = ["±0.00", "+3.50", "+6.70", "+9.90", "+13.10", "+1.10", "+14.20"];
+    const { d, sheets } = file(["واجهة", "قطاع"], { 0: marks, 1: marks });
+    const r = storeyLevels(d, sheets, [0, 1])!;
+    expect(r.levels).toEqual([0, 3.5, 6.7, 9.9, 13.1]); // the sill (+1.10) and the parapet (+14.20) are not floors
+    expect(r).toMatchObject({ storeys: 4, height: 3.2, groundHeight: 3.5 });
+    // nothing to go by: no suggestion at all
+    expect(storeyLevels(d, sheets, [])).toBeNull();
+    expect(storeyLevels(file(["واجهة"], { 0: ["+0.15"] }).d, sheets, [0])).toBeNull();
   });
 });
 
