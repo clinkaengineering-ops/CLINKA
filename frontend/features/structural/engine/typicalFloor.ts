@@ -4,6 +4,7 @@
 import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
 import { cropToSheet, type Sheet } from "./sheets";
 import { detectDoors, detectWalls } from "./walls";
+import { findArchColumns } from "./archColumns";
 import type { ParsedDrawing } from "./types";
 
 export type PickReason = "typical-title" | "upper-floor" | "most-walls" | "only-plan";
@@ -53,7 +54,7 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
     .filter((s) => !NOT_FLOOR.test(s.title))
     .map((s) => {
       const crop = cropToSheet(d, s);
-      return { s, walls: detectWalls(crop).length, doors: detectDoors(crop).length, rebar: rebarMarks(crop) };
+      return { s, walls: detectWalls(crop).length, doors: detectDoors(crop).length, rebar: rebarMarks(crop), columns: findArchColumns(crop).length };
     })
     // A floor plan has walls to read — or, when its walls are drawn in a way the
     // platform reads poorly (a Saudi villa: 16 walls read on a 30 × 22 m plan), a
@@ -76,8 +77,15 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
   if (cands.length === 0) return null;
   if (cands.length === 1) return { sheet: cands[0].s, reason: "only-plan", confident: true };
   // a title with "plan" in it first, then the sheet with most walls
-  const most = (list: typeof cands) =>
-    [...list].sort((a, b) => Number(PLAN_WORD.test(b.s.title)) - Number(PLAN_WORD.test(a.s.title)) || b.walls - a.walls)[0];
+  // …and, of two copies of the same plan, the one the architect's columns are drawn
+  // on (a Saudi villa file holds each floor twice: the platform took the copy
+  // without columns for its few more walls, and placed 37 columns where the
+  // office's 28 stand). Not a copy with far fewer walls: that one is partial.
+  const most = (list: typeof cands) => {
+    const top = Math.max(...list.map((c) => c.walls));
+    const drawn = (c: (typeof cands)[number]) => Number(c.columns >= 4 && c.walls >= 0.6 * top);
+    return [...list].sort((a, b) => Number(PLAN_WORD.test(b.s.title)) - Number(PLAN_WORD.test(a.s.title)) || drawn(b) - drawn(a) || b.walls - a.walls)[0];
+  };
   const typical = cands.filter((c) => TYPICAL.test(c.s.title));
   if (typical.length) return { sheet: most(typical).s, reason: "typical-title", confident: true };
   const upper = cands.filter((c) => UPPER.test(c.s.title) && !SPECIAL.test(c.s.title) && !AXES_SHEET.test(c.s.title));
