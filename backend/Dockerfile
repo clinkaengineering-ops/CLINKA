@@ -6,7 +6,8 @@ ARG LIBREDWG_VERSION=0.15.9622
 ARG LIBREDWG_SHA256=f0c30ee09ab512675afed15bd0e01b544ecc668ab1ce693a175bdca905340534
 # If this build ever fails, the site still deploys: /out stays empty and the
 # app answers DWG uploads with "save it as DXF" (HTTP 503) instead.
-RUN apk add --no-cache build-base curl xz
+# pkgconf: LibreDWG's configure stops without pkg-config (found by the "Server image" check)
+RUN apk add --no-cache build-base curl xz pkgconf
 WORKDIR /src
 RUN mkdir -p /out && ( \
     curl -fsSL -o libredwg.tar.xz "https://github.com/LibreDWG/libredwg/releases/download/${LIBREDWG_VERSION}/libredwg-${LIBREDWG_VERSION}.tar.xz" \
