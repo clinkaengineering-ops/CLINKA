@@ -527,13 +527,14 @@ export function StructuralAssistantPage() {
   const otherFloors = useMemo(() => {
     if (!through || !layout || designFloor < 0) return [];
     const kind = floors[designFloor].sameAs;
-    const out: { sheet: number; title: string; count: number; lay: ReturnType<typeof layoutOnFloor> }[] = [];
+    const out: { sheet: number; title: string; count: number; below: boolean; lay: ReturnType<typeof layoutOnFloor> }[] = [];
     checkedFloors.forEach((f, k) => {
       const index = floors.indexOf(f);
       const check = through.floors[k]?.check;
       if (f.sameAs !== index || f.sameAs === kind || f.kind === "ground" || f.kind === "basement" || !check) return;
       const members = floors.filter((o) => o.sameAs === index).length;
-      out.push({ sheet: f.sheet, title: f.title, count: floorCounts[f.sheet] ?? members, lay: layoutOnFloor(layout, check, inputs) });
+      // the floors are listed bottom to top: before the design floor means below it
+      out.push({ sheet: f.sheet, title: f.title, count: floorCounts[f.sheet] ?? members, below: index < designFloor, lay: layoutOnFloor(layout, check, inputs) });
     });
     return out;
   }, [through, layout, floors, checkedFloors, designFloor, floorCounts, inputs]);
@@ -541,7 +542,7 @@ export function StructuralAssistantPage() {
   const design = useMemo(() => {
     if (!layout || !layout.slabs.length) return null;
     try {
-      return designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, ...o.lay })) });
+      return designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })) });
     } catch (e) {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;

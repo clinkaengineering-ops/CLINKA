@@ -323,6 +323,8 @@ export interface OtherFloorDesign {
   title: string;
   /** how many floor slabs of the building have this plan */
   count: number;
+  /** this floor sits below the design floor in the building (else above it) */
+  below?: boolean;
   slabThickness: number;
   thinSlabThickness?: number;
   system?: SlabSystem;

@@ -21,6 +21,8 @@ export interface OtherFloorLayout {
   title: string;
   /** how many floor slabs of the building have this plan */
   count: number;
+  /** this floor sits below the design floor in the building (else above it) */
+  below?: boolean;
   layout: Layout;
   /** this floor's column id → the building's (design floor's) column id */
   ids: Record<string, string>;
@@ -38,7 +40,7 @@ function roomNames(d: ParsedDrawing) {
  * `check`: that floor laid over the design floor (columnsThroughFloors), with
  * each column's status on it; a column the floor does not reach is left out.
  */
-export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: DesignInputs): Omit<OtherFloorLayout, "title" | "count"> {
+export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: DesignInputs): Omit<OtherFloorLayout, "title" | "count" | "below"> {
   const gridX = design.grid.x.map((g) => g.pos), gridY = design.grid.y.map((g) => g.pos);
   const status = new Map(check.columns.map((c) => [c.id, c.status]));
   const at = new Map(design.columns.map((c) => [`${c.xi},${c.yi}`, c]));

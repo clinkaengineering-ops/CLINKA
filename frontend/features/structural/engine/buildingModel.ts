@@ -24,7 +24,10 @@ export const PATTERNS: Pattern[] = ["DEAD", "SDL", "LIVE", "EQX", "EQY", "WX", "
 
 export interface ModelStorey {
   name: string; // "GF", "F1" … "ROOF"
-  kind: "ground" | "typical" | "roof";
+  /** "other": a floor that differs from the design floor (design.otherFloors[floor]) */
+  kind: "ground" | "typical" | "roof" | "other";
+  /** the different floor whose plan this slab has (a roof over such a floor follows its plan too) */
+  floor?: number;
   z: number; // m, slab level
   height: number; // m, storey below this slab
   slabThickness: number; // mm
@@ -105,16 +108,30 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     z += bm.height / 1000;
     storeys.push({ name: "GF", kind: "ground", z, height: bm.height / 1000, slabThickness: design.basement?.slabThickness ?? design.slabThickness, live: Math.max(bm.groundLive, BASEMENT.groundLiveMin), cover: inputs.floorCover });
   }
+  // The floor slabs F1 … F(n−1), bottom to top: the different floors that sit
+  // below the design floor, the design floor's own slabs, then the ones above.
+  const others = n > 1 ? design.otherFloors ?? [] : [];
+  const seq: (number | null)[] = [];
+  {
+    const total = others.reduce((a, f) => a + f.count, 0);
+    others.forEach((f, k) => { if (f.below) for (let q = 0; q < f.count; q++) seq.push(k); });
+    for (let q = 0; q < n - 1 - total; q++) seq.push(null);
+    others.forEach((f, k) => { if (!f.below) for (let q = 0; q < f.count; q++) seq.push(k); });
+    seq.length = Math.min(seq.length, Math.max(0, n - 1));
+  }
   for (let k = 1; k <= n; k++) {
     const h = (k === 1 ? inputs.groundHeight ?? inputs.floorHeight : inputs.floorHeight) / 1000;
     z += h;
     const roof = k === n;
+    // a roof stands on the top floor: over a different floor it has that floor's plan
+    const of = roof ? seq[n - 2] ?? null : seq[k - 1] ?? null;
     storeys.push({
       name: roof ? "ROOF" : `F${k}`,
-      kind: roof ? "roof" : "typical",
+      kind: roof ? "roof" : of === null ? "typical" : "other",
+      ...(of !== null ? { floor: of } : {}),
       z,
       height: h,
-      slabThickness: roof && n > 1 ? design.roof?.slabThickness ?? design.slabThickness : design.slabThickness,
+      slabThickness: of !== null ? others[of].slabThickness : roof && n > 1 ? design.roof?.slabThickness ?? design.slabThickness : design.slabThickness,
       live: roof ? (inputs.roofAccessible === false ? ROOF.liveInaccessible : ROOF.liveAccessible) : inputs.liveLoad,
       cover: roof ? ROOF.finishes : inputs.floorCover,
     });
@@ -124,7 +141,23 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   // --- plan points: columns, beam ends, and where a beam lands on another
   const plan = new Map<string, { x: number; y: number; column?: string }>();
   for (const c of layout.columns) plan.set(key(c.at.x, c.at.y), { x: c.at.x, y: c.at.y, column: c.id });
-  for (const b of layout.beams) for (const p of [b.a, b.b]) if (!plan.has(key(p.x, p.y))) plan.set(key(p.x, p.y), { x: p.x, y: p.y });
+  for (const lay of [layout, ...others.map((f) => f.layout)])
+    for (const b of lay.beams) for (const p of [b.a, b.b]) if (!plan.has(key(p.x, p.y))) plan.set(key(p.x, p.y), { x: p.x, y: p.y });
+  const roofLay = roofLayoutOf(layout);
+  /** what a storey's slab is made of: its plan, the designed beams and slabs, the walls on it, the columns under it */
+  const variant = (st: ModelStorey) => {
+    const f = st.floor !== undefined ? others[st.floor] : undefined;
+    if (f)
+      return {
+        lay: f.layout, beams: f.beams, slabs: f.slabs, exact: true,
+        walls: st.kind === "roof" ? roofLayoutOf(f.layout) : f.layout,
+        cols: new Set(Object.values(f.ids)) as Set<string> | null,
+        t: f.slabThickness,
+      };
+    const beams = (st.kind === "roof" && n > 1 ? design.roof?.beams : st.kind === "ground" ? design.basement?.beams : undefined) ?? design.beams;
+    const slabs = (st.kind === "roof" && n > 1 ? design.roof?.slabs : st.kind === "ground" ? design.basement?.slabs : undefined) ?? design.slabs;
+    return { lay: layout, beams, slabs, exact: false, walls: st.kind === "roof" ? roofLay : layout, cols: null as Set<string> | null, t: design.slabThickness };
+  };
   const pts = [...plan.entries()];
   /** the points along a beam, in order from a to b */
   const along = (b: Beam) => {
@@ -175,6 +208,9 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     const xIsLong = d.gravity?.xIsLong ?? (c.arch && !c.arch.round ? c.arch.w > c.arch.h : false);
     storeys.forEach((st, si) => {
       // floor numbering of the schedule: 1 = the lowest storey above the foundation (a basement storey shares it)
+      // a set-back: the floor does not reach this column, so there is no column under its slab
+      const reach = variant(st).cols;
+      if (reach && !reach.has(c.id)) return;
       const floor = Math.max(1, bm ? si : si + 1);
       const l = lv?.levels.find((v) => v.fromFloor <= floor && floor <= v.toFloor) ?? { b: d.b, t: d.t };
       const lo = Math.min(l.b, l.t), hi = Math.max(l.b, l.t);
@@ -186,7 +222,6 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   }
 
   // --- beams of every floor
-  const beamsOf = (st: ModelStorey) => (st.kind === "roof" && n > 1 ? design.roof?.beams : st.kind === "ground" ? design.basement?.beams : undefined) ?? design.beams;
   const typical = new Map(design.beams.map((b) => [b.id, b]));
   const gridX = layout.grid.x.map((g) => g.pos), gridY = layout.grid.y.map((g) => g.pos);
   const tributary = (b: Beam) => {
@@ -196,9 +231,11 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   };
   const beamMembers: { m: number; beam: Beam; from: number; to: number }[][] = storeys.map(() => []); // plan mm along the beam
   storeys.forEach((st, si) => {
-    const sizes = new Map(beamsOf(st).map((b) => [b.id, b]));
-    for (const b of layout.beams) {
-      const d = sizes.get(b.id) ?? typical.get(b.id);
+    const v = variant(st);
+    const sizes = new Map(v.beams.map((b) => [b.id, b]));
+    for (const b of v.lay.beams) {
+      // a different floor's beams are its own: never the design floor's beam of the same name
+      const d = sizes.get(b.id) ?? (v.exact ? undefined : typical.get(b.id));
       // a flat slab has no beams: its strips are modelled as wide shallow members (equivalent frame)
       const bw = d ? d.b : tributary(b);
       const bh = d ? d.h : st.slabThickness;
@@ -273,11 +310,10 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   members.forEach((m) => delete m.wz); // the loads live in the patterns only
 
   const panels: BuildingModel["panels"] = [];
-  const roofLay = roofLayoutOf(layout);
   storeys.forEach((st, si) => {
-    const slabs = st.kind === "roof" && n > 1 ? design.roof?.slabs : st.kind === "ground" ? design.basement?.slabs : design.slabs;
-    const byId = new Map((slabs ?? design.slabs).map((s) => [s.id, s]));
-    for (const p of layout.slabs) {
+    const v = variant(st);
+    const byId = new Map(v.slabs.map((s) => [s.id, s]));
+    for (const p of v.lay.slabs) {
       const sd = byId.get(p.id);
       const dead = slabDead(sd, st.live, (st.slabThickness / 1000) * CONCRETE_UNIT + st.cover);
       const self = Math.max(0, dead - st.cover);
@@ -338,8 +374,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       }
     }
     // walls on the beams (the roof: the parapet on the outline)
-    const lay = st.kind === "roof" ? roofLay : layout;
-    const wallBy = new Map(lay.beams.map((b) => [b.id, b]));
+    const wallBy = new Map(v.walls.beams.map((b) => [b.id, b]));
     const above = storeys[si + 1]?.height ?? st.height;
     for (const bmm of beamMembers[si]) {
       const b = wallBy.get(bmm.beam.id);
@@ -350,8 +385,8 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w, wb: w });
     }
     // balconies on the typical floors (their ultimate line load, as a superimposed dead load)
-    if (st.kind === "typical") {
-      const cant = cantileverBeamLoads(layout, design.slabThickness, inputs);
+    if (st.kind === "typical" || st.kind === "other") {
+      const cant = cantileverBeamLoads(v.lay, v.t, inputs);
       for (const bmm of beamMembers[si]) {
         const w = cant.get(bmm.beam.id);
         if (w) addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w / DEAD_FACTOR, wb: w / DEAD_FACTOR });
@@ -502,8 +537,19 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
   };
   const typ = model.storeys.map((s, i) => (s.kind === "typical" ? i : -1)).filter((i) => i >= 0);
   const roofIdx = model.storeys.length - 1;
-  const t = typ.length ? beamChecks(typ, design.beams) : beamChecks([roofIdx], design.beams);
-  const r = typ.length && design.roof ? beamChecks([roofIdx], design.roof.beams) : { pos: [], neg: [] };
+  const hasOther = model.storeys.some((s) => s.kind === "other");
+  // a roof over a different floor has that floor's beams: the design's roof beams are not in the model
+  const ownRoof = model.storeys[roofIdx].floor === undefined;
+  const none = { pos: [] as ForceCheck[], neg: [] as ForceCheck[] };
+  const t = typ.length ? beamChecks(typ, design.beams) : hasOther ? none : beamChecks([roofIdx], design.beams);
+  const r = (typ.length || hasOther) && design.roof && ownRoof ? beamChecks([roofIdx], design.roof.beams) : none;
+  // each different floor against its own beams (tag O1, O2 …: never mixed with the design floor's beams)
+  const o = (design.otherFloors ?? []).map((f, k) => {
+    const si = model.storeys.map((st, i) => (st.kind === "other" && st.floor === k ? i : -1)).filter((i) => i >= 0);
+    const c = si.length ? beamChecks(si, f.beams) : none;
+    const tag = (x: ForceCheck): ForceCheck => ({ ...x, id: `${x.id.split(" ")[0]} O${k + 1}` });
+    return { pos: c.pos.map(tag), neg: c.neg.map(tag) };
+  });
   // drift: storey by storey at the masters
   const drift = { x: 0, y: 0 };
   for (const [p, d] of [["EQX", 0], ["EQY", 1]] as const) {
@@ -525,8 +571,8 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
   const reacted = (["DEAD", "SDL", "LIVE"] as Pattern[]).reduce((s, p) => s + res.byPattern[p].reactions.reduce((a, v) => a + v[2], 0), 0);
   return {
     columns,
-    beamsPos: [...t.pos, ...r.pos],
-    beamsNeg: [...t.neg, ...r.neg],
+    beamsPos: [...t.pos, ...r.pos, ...o.flatMap((x) => x.pos)],
+    beamsNeg: [...t.neg, ...r.neg, ...o.flatMap((x) => x.neg)],
     drift: { x: Math.round(drift.x * 1e5) / 1e5, y: Math.round(drift.y * 1e5) / 1e5 },
     equilibrium: applied > 0 ? Math.round((reacted / applied) * 10000) / 10000 : 1,
     dof: model.nodes.length * 6,
@@ -617,7 +663,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     const pass = (cur: DesignResult, model: BuildingModel, cmp: ModelComparison) => {
       failed = [];
       let resized = false;
-      const raiseBeams = (beams: DesignResult["beams"], tagOk: (id: string) => boolean) => {
+      const raiseBeams = (beams: DesignResult["beams"], tagOk: (id: string) => boolean, prefix = "") => {
         const need = new Map<string, { pos: number; neg: number }>(); // per type
         const typeOf = new Map(beams.map((b) => [b.id, b.type]));
         for (const [list, key] of [[cmp.beamsPos, "pos"], [cmp.beamsNeg, "neg"]] as const)
@@ -643,13 +689,13 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
           }
           if (b.hidden && !hidden) {
             if (!notes.includes("3d-dropped")) notes.push("3d-dropped");
-            if (!dropped.includes(b.type)) dropped.push(b.type);
+            if (!dropped.includes(prefix + b.type)) dropped.push(prefix + b.type);
           }
           for (const [m, which] of [[nd.pos, "bottom"], [nd.neg, "top"]] as const) {
             if (m <= 0) continue;
             const as = helpers.flexureSteel(m, bw, d, inputs.fcu, inputs.fy);
             if (as === null) {
-              if (!failed.includes(b.type)) failed.push(b.type);
+              if (!failed.includes(prefix + b.type)) failed.push(prefix + b.type);
               continue;
             }
             const cur2 = which === "bottom" ? bottom : top;
@@ -660,14 +706,17 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
             }
           }
           if (!notes.includes("3d")) notes.push("3d");
-          if (!upBeams.includes(b.type)) upBeams.push(b.type);
-          return { ...b, b: bw, h: bh, hidden, bottom, top, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && !failed.includes(b.type) };
+          if (!upBeams.includes(prefix + b.type)) upBeams.push(prefix + b.type);
+          return { ...b, b: bw, h: bh, hidden, bottom, top, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && !failed.includes(prefix + b.type) };
         });
       };
       const roofTag = model.storeys[model.storeys.length - 1].name;
       const hasTyp = model.storeys.some((s) => s.kind === "typical");
-      const beams = raiseBeams(cur.beams, (id) => (hasTyp ? !id.endsWith(" " + roofTag) : true));
+      const isOther = (id: string) => / O\d+$/.test(id);
+      const beams = raiseBeams(cur.beams, (id) => !isOther(id) && (hasTyp ? !id.endsWith(" " + roofTag) : true));
       const roof = cur.roof && hasTyp ? { ...cur.roof, beams: raiseBeams(cur.roof.beams, (id) => id.endsWith(" " + roofTag)) } : cur.roof;
+      // each different floor's beams from its own storeys of the 3-D model
+      const otherFloors = cur.otherFloors?.map((f, k) => ({ ...f, beams: raiseBeams(f.beams, (id) => id.endsWith(` O${k + 1}`), `F${k + 1}-`) }));
       // columns: the axial load of the 3-D analysis at the foot, by type
       const colNeed = new Map<string, number>();
       const typeOfCol = new Map(cur.columns.map((k) => [k.id, k.type]));
@@ -727,7 +776,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       const heaviest = new Map<string, (typeof columns)[number]["bars"]>();
       for (const k of columns) if (!heaviest.has(k.type) || heaviest.get(k.type)!.area < k.bars.area) heaviest.set(k.type, k.bars);
       for (const k of columns) k.bars = heaviest.get(k.type) ?? k.bars;
-      return { next: { ...cur, beams, columns, ...(roof ? { roof } : {}) } as DesignResult, resized };
+      return { next: { ...cur, beams, columns, ...(roof ? { roof } : {}), ...(otherFloors ? { otherFloors } : {}) } as DesignResult, resized };
     };
 
     let model: BuildingModel, cmp: ModelComparison;

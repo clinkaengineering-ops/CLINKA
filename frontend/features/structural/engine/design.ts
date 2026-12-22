@@ -758,6 +758,7 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
     floors.push({
       title: o.title,
       count: counts[k],
+      below: !!o.below,
       slabThickness: g.slabThickness,
       thinSlabThickness: g.thinSlabThickness,
       system: g.system,

@@ -202,7 +202,16 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     plan.area * inputs.floorCover +
     wallLoad +
     (aci ? 0 : ec ? EC8.LIVE_MASS : ECP201.liveMass[inputs.buildingType]) * inputs.liveLoad * plan.area;
-  const W = wFloor * n;
+  // floors that differ from the design floor weigh what their own plan weighs
+  const liveMass = aci ? 0 : ec ? EC8.LIVE_MASS : ECP201.liveMass[inputs.buildingType];
+  const others = n > 1 ? design.otherFloors ?? [] : [];
+  const otherSlabs = Math.min(n - 1, others.reduce((s, f) => s + f.count, 0));
+  const wOthers = others.reduce((s, f) => {
+    const a = f.slabs.reduce((q, p) => q + (p.la / 1000) * (p.lb / 1000), 0);
+    const wallsF = f.beamWalls.reduce((q, w) => q + (w.len / 1000) * (w.t / 1000) * Math.max(0, h - 0.5) * inputs.wallUnitWeight, 0);
+    return s + f.count * (f.quantities.concrete * CONCRETE_UNIT + a * inputs.floorCover + wallsF + liveMass * inputs.liveLoad * a);
+  }, 0);
+  const W = wFloor * (n - otherSlabs) + wOthers;
 
   // Period and design spectrum.
   const walls0 = coreWalls(layout, 250);

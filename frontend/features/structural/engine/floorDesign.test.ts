@@ -10,6 +10,7 @@ import { layoutOnFloor, shareFloorSlabs } from "./floorDesign";
 import type { ParsedDrawing } from "./types";
 import { buildDrawingSet } from "./drawings";
 import { barSchedule } from "./bbs";
+import { buildModel } from "./buildingModel";
 
 const inputs = { ...TEST_INPUTS, buildingType: "villa" as const, floors: 5 };
 const villa = () => parseDxf(sampleVillaDxf());
@@ -100,6 +101,28 @@ describe("a floor that differs from the design floor, on the same columns", () =
     const typical = (s: typeof sa) => s.rows.find((r) => r.element === "beam" && !/^(R|F\d+|BS)-/.test(r.mark))!.times;
     expect(typical(sa)).toBe(4);
     expect(typical(sb)).toBe(2);
+  });
+
+  it("the 3-D analysis model has the real floors: the different floor's slabs where they are, in equilibrium", () => {
+    const { layout, walls } = base();
+    const open = layoutOnFloor(layout, checkGroundFloor(shiftDrawing(openFloor(villa()), 60000, 0), layout, walls)!, inputs);
+    // 5 storeys: 4 floor slabs + the roof. Two slabs of the open floor ABOVE the design floor.
+    const above = designStructure(layout, inputs, { otherFloors: [{ ...open, title: "open", count: 2 }] });
+    expect(buildModel(layout, above, inputs).storeys.map((s) => s.kind)).toEqual(["typical", "typical", "other", "other", "roof"]);
+    // the same floor BELOW the design floor
+    const below = designStructure(layout, inputs, { otherFloors: [{ ...open, title: "open", count: 1, below: true }] });
+    const m = buildModel(layout, below, inputs);
+    expect(m.storeys.map((s) => s.kind)).toEqual(["other", "typical", "typical", "typical", "roof"]);
+    // that storey's beams are the open floor's own beams
+    const own = new Set(open.layout.beams.map((b) => b.id));
+    expect(m.members.filter((x) => x.kind === "beam" && x.storey === 0).every((x) => own.has(x.ref))).toBe(true);
+    // the whole building was analysed in 3-D (not skipped) and what goes in comes out at the supports
+    for (const d of [above, below]) {
+      expect(d.warnings).not.toContain("3d-skipped");
+      expect(Math.abs(d.model3d!.equilibrium - 1)).toBeLessThan(0.002);
+    }
+    // a roof over a different top floor follows that floor's plan
+    expect(buildModel(layout, above, inputs).storeys.at(-1)).toMatchObject({ kind: "roof", floor: 0 });
   });
 
   it("a count of zero, or a one-storey building, designs nothing more", () => {
