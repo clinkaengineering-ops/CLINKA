@@ -102,9 +102,10 @@ jobs:
             tail -n 25 build.log | cut -c1-300 | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=Image build failed::"} {printf "%s%%0A", $0} END{print ""}'
             exit 1
           fi
-          if grep -q "WARNING: LibreDWG build failed" build.log; then
+          # the warning as OUTPUT of the step ("#17 5.38 WARNING…"), not the command's own text echoed by the builder
+          if grep -Eq "^#[0-9]+ [0-9.]+ WARNING: LibreDWG build failed" build.log; then
             # the last lines of the LibreDWG step itself (other stages build at the same time and interleave)
-            step=$(grep "WARNING: LibreDWG build failed" build.log | tail -n 1 | cut -d' ' -f1)
+            step=$(grep -E "^#[0-9]+ [0-9.]+ WARNING: LibreDWG build failed" build.log | tail -n 1 | cut -d' ' -f1)
             grep -F "$step " build.log | grep -v "RUN mkdir" | tail -n 14 | cut -c1-220 | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=LibreDWG did not build::"} {printf "%s%%0A", $0} END{print ""}'
             exit 1
           fi
