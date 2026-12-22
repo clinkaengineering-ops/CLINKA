@@ -103,7 +103,9 @@ jobs:
             exit 1
           fi
           if grep -q "WARNING: LibreDWG build failed" build.log; then
-            grep -n -B 12 "WARNING: LibreDWG build failed" build.log | cut -c1-300 | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=LibreDWG did not build::"} {printf "%s%%0A", $0} END{print ""}'
+            # the last lines of the LibreDWG step itself (other stages build at the same time and interleave)
+            step=$(grep "WARNING: LibreDWG build failed" build.log | tail -n 1 | cut -d' ' -f1)
+            grep -F "$step " build.log | grep -v "RUN mkdir" | tail -n 14 | cut -c1-220 | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=LibreDWG did not build::"} {printf "%s%%0A", $0} END{print ""}'
             exit 1
           fi
           echo "::notice title=Image built::$(docker image inspect clinka-backend --format '{{.Size}}' | awk '{printf "%.0f MB", $1/1e6}')"
