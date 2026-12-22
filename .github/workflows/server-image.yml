@@ -1,0 +1,77 @@
+name: Server image (DWG converter)
+
+# Builds the backend image exactly as the server does and converts a DWG inside
+# it. The Dockerfile lets the site deploy even when LibreDWG fails to build —
+# DWG upload then answers "save it as DXF" — so without this check that failure
+# would only be seen by an engineer on the live site.
+
+on:
+  push:
+    branches: [main, master, feat/structural-assistant]
+    paths:
+      - "backend/Dockerfile"
+      - "backend/package*.json"
+      - "backend/src/modules/cad/**"
+      - ".github/workflows/server-image.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "backend/Dockerfile"
+      - "backend/package*.json"
+      - "backend/src/modules/cad/**"
+      - ".github/workflows/server-image.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build the backend image and convert a DWG in it
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # The same official images from AWS's public mirror: Docker Hub pulls
+      # have failed on the runners (see ci.yml).
+      - name: Base images
+        run: |
+          for image in alpine:3.21 node:22-alpine; do
+            docker pull "public.ecr.aws/docker/library/$image"
+            docker tag "public.ecr.aws/docker/library/$image" "$image"
+          done
+
+      - name: Build the backend image (as the server does)
+        run: DOCKER_BUILDKIT=0 docker build -t clinka-backend backend
+
+      - name: The DWG converter is in the image
+        run: |
+          docker run --rm clinka-backend sh -c 'ls -l "$DWG2DXF_PATH" && "$DWG2DXF_PATH" --version'
+
+      - name: Convert the sample DWG with the converter
+        run: |
+          docker run --rm -v "$PWD/backend/src/modules/cad/fixtures:/fixtures:ro" clinka-backend sh -c '
+            "$DWG2DXF_PATH" -y -o /tmp/out.dxf /fixtures/sample-villa.dwg
+            test -s /tmp/out.dxf
+            lines=$(grep -c "^LINE" /tmp/out.dxf)
+            echo "DXF bytes: $(wc -c < /tmp/out.dxf), LINE entities: $lines"
+            test "$lines" -ge 18
+          '
+
+      - name: Convert it through the app's own code (what the site calls)
+        run: |
+          docker run --rm -v "$PWD/backend/src/modules/cad/fixtures:/fixtures:ro" clinka-backend node -e '
+            const fs = require("fs");
+            const { convertDwgToDxf } = require("./dist/modules/cad/cad.service");
+            convertDwgToDxf(fs.readFileSync("/fixtures/sample-villa.dwg")).then((dxf) => {
+              const text = dxf.toString("latin1");
+              if (!text.includes("ENTITIES") || dxf.length < 2000) { console.error("unexpected DXF", dxf.length); process.exit(1); }
+              console.log("converted by the app:", dxf.length, "bytes");
+            }).catch((e) => { console.error("conversion failed:", e.statusCode, e.message); process.exit(1); });
+          '

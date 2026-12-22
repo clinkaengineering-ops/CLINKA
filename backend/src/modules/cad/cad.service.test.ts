@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { convertDwgToDxf, dwgVersion } from "./cad.service";
 
 const dwgHeader = (v: string) => Buffer.concat([Buffer.from(v, "latin1"), Buffer.alloc(200)]);
@@ -22,7 +23,8 @@ describe("DWG → DXF", () => {
 
   // Runs only where LibreDWG and a sample drawing are available (developer machine).
   const bin = process.env.DWG2DXF_TEST_BIN;
-  const sample = process.env.DWG2DXF_TEST_FILE;
+  // the small sample villa in fixtures/ (made from the platform's own sample plan) unless another file is given
+  const sample = process.env.DWG2DXF_TEST_FILE ?? path.join(__dirname, "fixtures", "sample-villa.dwg");
   (bin && sample && existsSync(bin) && existsSync(sample) ? it : it.skip)("converts a real drawing", async () => {
     const dxf = await convertDwgToDxf(readFileSync(sample!), bin);
     const text = dxf.toString("latin1");
