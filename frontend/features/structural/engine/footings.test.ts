@@ -102,6 +102,23 @@ describe("isolated footings, combined footings, or a raft", () => {
     }
   });
 
+  it("the engineer asks for isolated footings: no raft, every column on a footing, and a note when they crowd the floor", () => {
+    const inputs = { ...base, floors: 10, soilBearing: 100 };
+    const design = designStructure(layout, inputs);
+    expect(designFootings(layout, design, inputs, () => "X").warnings).toContain("raft-recommended");
+    const kept = designFootings(layout, design, inputs, () => "X", { keepIsolated: true });
+    expect(kept.warnings).not.toContain("raft-recommended");
+    expect(kept.warnings.some((w) => /^isolated-crowded:\d+$/.test(w))).toBe(true);
+    const ids = kept.footings.flatMap((f) => (f.parts ? f.parts.map((p) => p.id) : [f.id]));
+    expect(ids.sort()).toEqual(design.columns.map((c) => c.id).sort());
+    expect(overlaps(kept.footings)).toBe(0);
+    for (const f of kept.footings) expect((f.L / 1000) * (f.B / 1000) * 100).toBeGreaterThanOrEqual(1.1 * f.pWork - 1);
+    // where a raft was not needed anyway, asking changes nothing
+    const low = { ...base, floors: 2, soilBearing: 250 };
+    const d2 = designStructure(layout, low);
+    expect(designFootings(layout, d2, low, () => "X", { keepIsolated: true }).warnings).toEqual(designFootings(layout, d2, low, () => "X").warnings);
+  });
+
   it("no more than eight footing types, and none much larger than its load needs", () => {
     for (const r of results) {
       if (r.warnings.includes("raft-recommended")) continue;

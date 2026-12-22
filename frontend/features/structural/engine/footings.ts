@@ -229,6 +229,8 @@ export function designFootings(
   design: DesignResult,
   inputs: DesignInputs,
   orient: (c: Column) => "X" | "Y",
+  /** the engineer asked for isolated footings: never answer "a raft suits better" (it is said as a note) */
+  opts: { keepIsolated?: boolean } = {},
 ): { footings: FootingDesign[]; warnings: string[] } {
   const q = Math.max(50, inputs.soilBearing); // kN/m²
   const byId = new Map(layout.columns.map((c) => [c.id, c]));
@@ -358,10 +360,13 @@ export function designFootings(
     for (let j = 0; j + 1 < ys.length; j++) if (layout.inside[i]?.[j]) floorArea += ((xs[i + 1] - xs[i]) / 1000) * ((ys[j + 1] - ys[j]) / 1000);
   // the area the loads need (before the footing types round the sizes up)
   const needArea = out.reduce((s, f) => s + (1.1 * f.pWork) / q, 0);
-  if (floorArea > 0 && needArea > 0.5 * floorArea) {
+  const crowded = floorArea > 0 && needArea > 0.5 * floorArea;
+  if (crowded && !opts.keepIsolated) {
     warnings.push("raft-recommended");
     return { footings: out, warnings };
   }
+  // isolated footings by the engineer's choice although they need most of the floor: said, not refused
+  if (crowded) warnings.push(`isolated-crowded:${Math.round((100 * needArea) / floorArea)}`);
 
   // Join the footings that run into each other, and again while a joined
   // footing runs into a neighbour. A joined footing is the rectangle around
@@ -398,7 +403,9 @@ export function designFootings(
   if (sets.every((s) => s.length === 1)) return { footings: out, warnings };
   const joinedArea = sets.map(around).reduce((s, r) => s + ((r.x1 - r.x0) / 1000) * ((r.y1 - r.y0) / 1000), 0);
   const inJoined = sets.filter((s) => s.length > 1).reduce((s, m) => s + m.length, 0);
-  if ((floorArea > 0 && joinedArea > 0.55 * floorArea) || sets.some((s) => s.length > 6) || inJoined > 0.6 * out.length) {
+  const tooJoined = (floorArea > 0 && joinedArea > 0.55 * floorArea) || sets.some((s) => s.length > 6) || inJoined > 0.6 * out.length;
+  if (tooJoined && opts.keepIsolated && !crowded) warnings.push(`isolated-crowded:${Math.round((100 * joinedArea) / Math.max(1, floorArea))}`);
+  if (tooJoined && !opts.keepIsolated) {
     warnings.push("raft-recommended");
     return { footings: out, warnings };
   }

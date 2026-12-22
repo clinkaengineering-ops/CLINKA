@@ -2325,7 +2325,7 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
 
 function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[], inputs: DesignInputs, meta: SheetMeta): DrawingSet {
   const levels = columnLevels(layout, design, inputs);
-  const isolated = designFootings(layout, design, inputs, (c) => columnOrientation(c, walls));
+  const isolated = designFootings(layout, design, inputs, (c) => columnOrientation(c, walls), { keepIsolated: inputs.foundation === "isolated" });
   const warnings = [...isolated.warnings];
   // The foundation system, as an engineer decides it: isolated footings; a raft
   // when they would cover half the building (or the engineer asks for one);

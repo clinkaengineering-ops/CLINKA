@@ -35,6 +35,8 @@ export function FoundationCard({
   const raftFails = !!set.raft && set.raft.qAverage > q;
   const raftEccentric = !!set.raft && !raftFails && set.raft.qWork > q;
   const want = inputs.foundation ?? "auto";
+  // isolated footings by the engineer's choice although they need most of the floor (% of it)
+  const crowded = set.warnings.find((w) => w.startsWith("isolated-crowded:"))?.split(":")[1];
   const m = (v: number) => (v / 1000).toFixed(2);
 
   const types = <T extends { type: string }>(list: T[]) => [...new Map(list.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
@@ -49,7 +51,7 @@ export function FoundationCard({
           <p className="mt-1 text-sm text-slate-500">{t("st.fnd.hint", { q: (q / 100).toFixed(2) })}</p>
         </div>
         <div className="flex flex-wrap gap-1" role="group" aria-label={t("st.q.foundation")}>
-          {(["auto", "raft", "piles"] as const).map((k) => (
+          {(["auto", "isolated", "raft", "piles"] as const).map((k) => (
             <button
               key={k}
               type="button"
@@ -86,7 +88,9 @@ export function FoundationCard({
                 : raftEccentric
                   ? t("st.fnd.why.raftEccentric", { a: Math.round(set.raft!.qAverage), p: Math.round(set.raft!.qWork), q: Math.round(q) })
                   : t(want === "raft" ? "st.fnd.why.raftAsked" : "st.fnd.why.raft", { p: Math.round(set.raft!.qAverage), q: Math.round(q) })
-              : t("st.fnd.why.isolated", { s: share })}
+              : crowded
+                ? t("st.fnd.why.isolatedCrowded", { s: crowded })
+                : t(want === "isolated" ? "st.fnd.why.isolatedAsked" : "st.fnd.why.isolated", { s: share })}
         </p>
         {set.warnings.includes("pile-data-missing") && <p className="mt-1 font-semibold">{t("st.fnd.pileDataMissing")}</p>}
       </div>

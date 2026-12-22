@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card } from "@/components/UI";
 import { IconUpload, IconLayers, IconFile } from "@/components/Icons";
 import { translate, useI18n } from "@/i18n";
@@ -18,7 +18,7 @@ import { AreaPicker } from "./AreaPicker";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
 import { removeVoidPanels } from "../engine/openings";
 import { findAxes } from "../engine/axes";
-import { findStairs, type Stair } from "../engine/stairs";
+import { findStairs, splitOutsideStairs, type Stair } from "../engine/stairs";
 import { findCantilevers } from "../engine/cantilevers";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
@@ -29,6 +29,9 @@ import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { FoundationCard } from "./FoundationCard";
+import { DesigningOverlay } from "./DesigningOverlay";
+import { UnreadNotice } from "./UnreadNotice";
+import { unreadGeometry } from "../engine/unread";
 import { unitsText, validationDetail } from "../engine/validationText";
 import { arLabel } from "../engine/drawings";
 import { StructuralRating } from "./StructuralFeedback";
@@ -98,7 +101,10 @@ function roomNames(drawing: ParsedDrawing) {
 
 /** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
 function finishLayout(l: Layout, ld: Loaded): Layout {
-  return removeVoidPanels(markWetPanels({ ...l, openings: ld.openings, stairs: ld.stairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
+  // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
+  const st = splitOutsideStairs(ld.stairs, l);
+  const warnings = st.outside.length ? [...l.warnings, `stairs-outside:${st.outside.length}`] : l.warnings;
+  return removeVoidPanels(markWetPanels({ ...l, warnings, openings: ld.openings, stairs: st.inside, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
 }
 
 function download(name: string, content: string, mime: string) {
@@ -132,6 +138,8 @@ export function StructuralAssistantPage() {
   const [engineer, setEngineer] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // the design keeps the page busy for a few seconds: an overlay says so (first design, and every re-design)
+  const [designing, setDesigning] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [inputs, setInputs] = useState<DesignInputs>({
     ...DEFAULT_INPUTS,
@@ -485,7 +493,13 @@ export function StructuralAssistantPage() {
     () => (loaded && stage === "result" ? finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, baseOpts), loaded) : null),
     [loaded, inputs, stage, baseOpts],
   );
+  // An edit (a column, a beam, a panel's system) re-designs the whole building. The click itself shows at
+  // once; the design follows, with a note that it is being re-done.
+  const editsNow = edits;
+  const deferredEdits = useDeferredValue(editsNow);
+  const redesigning = deferredEdits !== editsNow;
   const layout = useMemo<Layout | null>(() => {
+    const edits = deferredEdits;
     if (!loaded || !auto) return null;
     if (!isEdited(edits)) return auto;
     const editedLayout = finishLayout(
@@ -506,7 +520,7 @@ export function StructuralAssistantPage() {
     );
     // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
     return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
-  }, [loaded, auto, edits, inputs, baseOpts]);
+  }, [loaded, auto, deferredEdits, inputs, baseOpts]);
   // What every sheet of the file is (the platform's reading, corrected by the engineer).
   const sheetInfos = useMemo(() => (raw && raw.sheets.length > 1 ? classifySheets(raw.drawing, raw.sheets) : []), [raw]);
   const roleOf = (i: number): SheetRole => roleOverride[i] ?? sheetInfos[i]?.role ?? "other";
@@ -604,6 +618,8 @@ export function StructuralAssistantPage() {
   // an elevation or a section "has walls" too: doubt it before designing
   const doubt = useMemo(() => (loaded ? planDoubt(loaded.rooms, loaded.doors.length) : null), [loaded]);
   const doubtBlocks = (doubt === "elevation" || doubt === "levels") && !planAck;
+  // sloped walls, curved walls and round stairs: the platform does not read them, and says so
+  const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);
 
   const run = () => {
     if (!loaded) return;
@@ -638,10 +654,14 @@ export function StructuralAssistantPage() {
     } catch {
       /* storage blocked or bad data: start clean */
     }
-    setEditsRaw(saved);
-    setHistory([]);
-    setTool("select");
-    setStage("result");
+    setDesigning(true);
+    // let the overlay paint and start moving before the calculation holds the page
+    window.setTimeout(() => {
+      setEditsRaw(saved);
+      setHistory([]);
+      setTool("select");
+      setStage("result");
+    }, 350);
   };
 
   const toggleColumn = (xi: number, yi: number) => {
@@ -862,8 +882,22 @@ export function StructuralAssistantPage() {
   ];
   const stageIndex = steps.findIndex((s) => s.id === stage);
 
+  // the overlay goes once the result is on the page (a short moment more, so that it does not flash)
+  useEffect(() => {
+    if (!designing || stage !== "result") return;
+    const id = window.setTimeout(() => setDesigning(false), 500);
+    return () => window.clearTimeout(id);
+  }, [designing, stage]);
+
   return (
     <div className="mx-auto max-w-7xl space-y-5">
+      {designing && <DesigningOverlay />}
+      {redesigning && !designing && (
+        <div role="status" className="fixed bottom-6 start-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-full bg-[#0b3b3c] px-4 py-2 text-sm font-medium text-white shadow-xl rtl:translate-x-1/2">
+          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-[#f0a35e]" />
+          {t("st.designing.again")}
+        </div>
+      )}
       {/* hero */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#062a2b] via-[#0b3b3c] to-[#12595a] px-6 py-7 text-white shadow-xl sm:px-8">
         <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.12] [background-image:linear-gradient(rgba(255,255,255,.5)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.5)_1px,transparent_1px)] [background-size:32px_32px]" />
@@ -1259,6 +1293,8 @@ export function StructuralAssistantPage() {
             </div>
           )}
 
+          <UnreadNotice unread={unread} className="mt-5" />
+
           {doubt && (
             <div
               id="plan-doubt"
@@ -1511,6 +1547,21 @@ export function StructuralAssistantPage() {
                   ↶ {t("st.tool.undo")}
                 </button>
                 <span className="text-xs text-slate-500">{t(`st.tool.${tool}.hint`)}</span>
+                {/* a flat slab is the whole floor, not one panel: chosen here for all of it */}
+                {tool === "system" && (
+                  <button
+                    type="button"
+                    onClick={() => setInputs((s) => ({ ...s, system: s.system === "flat" ? suggestedSystem(s.buildingType) === "flat" ? "solid" : suggestedSystem(s.buildingType) : "flat" }))}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1 text-sm",
+                      inputs.system === "flat"
+                        ? "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950"
+                        : "border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800",
+                    )}
+                  >
+                    {t(inputs.system === "flat" ? "st.tool.system.flatOn" : "st.tool.system.flat")}
+                  </button>
+                )}
               </div>
             )}
             <div className="h-[62vh] min-h-[420px]">
@@ -1624,6 +1675,8 @@ export function StructuralAssistantPage() {
         )}
         {drawingSet && !blocked && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} outLang={outLang} onOutLang={setOutLang} />}
         {drawingSet && blocked && <p className="text-sm text-red-700 dark:text-red-300">{t("st.anom.blocked")}</p>}
+
+          <UnreadNotice unread={unread} />
 
           {assumptions.length > 0 && (
             <Card className="border-amber-300 p-5 dark:border-amber-900">

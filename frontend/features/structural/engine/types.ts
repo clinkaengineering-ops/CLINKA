@@ -90,7 +90,7 @@ export interface DesignInputs {
    * they would cover half the building, piles when the raft's pressure is above
    * the allowable one), or the engineer's choice
    */
-  foundation?: "auto" | "raft" | "piles";
+  foundation?: "auto" | "isolated" | "raft" | "piles";
   /** the pile from the soil report: diameter (mm) and safe working load (kN) — never assumed */
   pile?: import("./piles").PileInputs;
   /** Egyptian seismic zone (ECP 201): 1, 2, 3, 4, 5A, 5B */

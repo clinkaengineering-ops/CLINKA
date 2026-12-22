@@ -183,6 +183,9 @@ interface Props {
   extra?: ReactNode; // project / engineer names
 }
 
+/** ECP 201: design ground acceleration ag of each seismic zone, as a fraction of g */
+const ZONE_AG: Record<string, string> = { "1": "0.10", "2": "0.125", "3": "0.15", "4": "0.20", "5A": "0.25", "5B": "0.30" };
+
 /**
  * The engineer's questions, one card each. Essential data (code, materials,
  * soil, seismic zone) starts empty and is marked "required"; secondary values
@@ -451,7 +454,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
           <p className="text-sm font-semibold">{t("st.q.foundation")}</p>
           <p className="mt-0.5 text-xs text-slate-500">{t("st.q.foundationHint")}</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            {(["auto", "raft", "piles"] as const).map((k) => (
+            {(["auto", "isolated", "raft", "piles"] as const).map((k) => (
               <Choice key={k} on={(inputs.foundation ?? "auto") === k} onClick={() => setInputs((s) => ({ ...s, foundation: k }))}>
                 {t(`st.found.${k}`)}
               </Choice>
@@ -548,6 +551,8 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
           {([1, 2, 3, 4, "5A", "5B"] as const).map((z) => (
             <Choice key={z} on={inputs.seismicZone === z} onClick={() => set("seismicZone", z)}>
               {t("st.q.zone", { z })}
+              {/* the design ground acceleration of the zone (ECP 201) */}
+              <span className="ms-1 text-[11px] font-normal opacity-70" dir="ltr">{ZONE_AG[String(z)]}g</span>
             </Choice>
           ))}
         </div>

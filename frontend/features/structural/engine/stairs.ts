@@ -202,3 +202,20 @@ export function findStairs(d: ParsedDrawing): Stair[] {
   }
   return stairs;
 }
+
+/**
+ * Stairs inside the building, and those outside its floor: steps up to an
+ * entrance (a mosque's, a villa's) stand on the ground, not between two floors.
+ * They are not designed as a flight nor loaded on the slab — and are counted,
+ * so that the engineer is told.
+ */
+export function splitOutsideStairs<T extends { min: Pt; max: Pt }>(stairs: T[], layout: { grid: { x: { pos: number }[]; y: { pos: number }[] }; inside: boolean[][] }): { inside: T[]; outside: T[] } {
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const cell = (v: number, axis: number[]) => { for (let k = 0; k + 1 < axis.length; k++) if (v >= axis[k] && v <= axis[k + 1]) return k; return -1; };
+  const inside: T[] = [], outside: T[] = [];
+  for (const s of stairs) {
+    const i = cell((s.min.x + s.max.x) / 2, xs), j = cell((s.min.y + s.max.y) / 2, ys);
+    (i >= 0 && j >= 0 && layout.inside[i]?.[j] ? inside : outside).push(s);
+  }
+  return { inside, outside };
+}
