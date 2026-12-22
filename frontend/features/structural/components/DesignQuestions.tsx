@@ -444,6 +444,42 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
         )}
         {soil && soil !== "report" && <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">{t("st.q.soilUsed", { q: (inputs.soilBearing / 100).toFixed(1) })}</p>}
         {soil === "fill" && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{t("st.soil.fillWarn")}</p>}
+
+        {/* the foundation system: the platform's choice, or the engineer's */}
+        <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800" id="q-foundation">
+          <p className="text-sm font-semibold">{t("st.q.foundation")}</p>
+          <p className="mt-0.5 text-xs text-slate-500">{t("st.q.foundationHint")}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {(["auto", "raft", "piles"] as const).map((k) => (
+              <Choice key={k} on={(inputs.foundation ?? "auto") === k} onClick={() => setInputs((s) => ({ ...s, foundation: k }))}>
+                {t(`st.found.${k}`)}
+              </Choice>
+            ))}
+          </div>
+          {inputs.foundation === "piles" && (
+            <div className="mt-3 grid max-w-xl gap-3 sm:grid-cols-2">
+              <Num
+                label={t("st.q.pileDia")}
+                value={inputs.pile?.diameter ? inputs.pile.diameter / 10 : undefined}
+                step={10}
+                min={30}
+                max={150}
+                onChange={(v) => setInputs((s) => ({ ...s, pile: { diameter: Math.round(v * 10), capacity: s.pile?.capacity ?? 0 } }))}
+                suffix={t("st.unit.cm")}
+              />
+              <Num
+                label={t("st.q.pileLoad")}
+                value={inputs.pile?.capacity ? inputs.pile.capacity / 10 : undefined}
+                step={5}
+                min={10}
+                max={1000}
+                onChange={(v) => setInputs((s) => ({ ...s, pile: { diameter: s.pile?.diameter ?? 0, capacity: Math.round(v * 10) } }))}
+                suffix={t("st.unit.t")}
+              />
+              <p className="text-xs text-amber-700 dark:text-amber-400 sm:col-span-2">{t("st.q.pileNote")}</p>
+            </div>
+          )}
+        </div>
       </Question>
 
       {ec ? (

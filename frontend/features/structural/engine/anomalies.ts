@@ -15,6 +15,7 @@ import type { DesignInputs, DesignResult, Layout } from "./types";
 export type AnomalyKind =
   | "long-span" // a slab or beam span the platform's systems are not meant for (mosques, halls)
   | "few-columns" // far more floor per column than any building of this kind
+  | "many-columns" // far more columns than the floor needs: several buildings read as one, a wrong scale, lines taken for walls
   | "column-trib" // one column carrying a huge area
   | "column-huge" // a column far bigger than the building's height explains
   | "beam-huge"; // a beam deeper or wider than ordinary floors ever need
@@ -38,6 +39,10 @@ export const ANOMALY = {
   maxGridDepth: 1400,
   /** floor area per column above this: columns missing, m² */
   maxAreaPerColumn: 45,
+  /** floor area per column below this (bays under about 2.5 m both ways): the plan was misread, m² */
+  minAreaPerColumn: 6,
+  /** more columns than any single building the platform designs has */
+  maxColumns: 400,
   /** one column's floor area, m² per floor */
   maxTribArea: 55,
   /** column section per storey it carries, m² (a 12-storey tower: ~0.04) */
@@ -65,6 +70,11 @@ export function findAnomalies(layout: Layout, design: DesignResult, inputs: Desi
   const area = layout.slabs.reduce((s, p) => s + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
   if (design.columns.length && area / design.columns.length > ANOMALY.maxAreaPerColumn)
     out.push({ kind: "few-columns", ids: [], value: Math.round(area / design.columns.length) });
+  // a forest of columns: not a building an engineer would draw
+  // (columns the architect drew that close — Saudi villas have one at every wall corner — are their choice)
+  const archShare = layout.columns.length ? layout.columns.filter((c) => c.arch).length / layout.columns.length : 0;
+  if (design.columns.length > ANOMALY.maxColumns || (archShare < 0.5 && design.columns.length >= 12 && area > 0 && area / design.columns.length < ANOMALY.minAreaPerColumn))
+    out.push({ kind: "many-columns", ids: [], value: design.columns.length });
   const bigTrib = design.columns.filter((c) => c.tribArea > ANOMALY.maxTribArea);
   if (bigTrib.length) out.push({ kind: "column-trib", ids: bigTrib.map((c) => c.id).slice(0, 12), value: Math.round(Math.max(...bigTrib.map((c) => c.tribArea))) });
   // a column the architect drew that big (a wall-column, 50 × 200) is the architect's

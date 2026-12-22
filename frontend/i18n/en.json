@@ -2623,5 +2623,22 @@
   "st.sheet.levels.note": "A suggestion from the level marks on the sheets. Check it before using it; you confirm the storeys and the height in the design data.",
   "st.sheet.levels.use": "Use these values",
   "st.sheet.levels.used": "In use",
-  "st.auto.why.engineer": "You chose the base floor. Every other different plan is designed from its own plan on the same columns."
+  "st.auto.why.engineer": "You chose the base floor. Every other different plan is designed from its own plan on the same columns.",
+  "st.q.foundation": "Foundation system",
+  "st.q.foundationHint": "Automatic: isolated footings, then a raft when the footings would cover half the building, then piles when the raft's pressure is above the allowable soil pressure. You can also set the system yourself.",
+  "st.found.auto": "Automatic — what suits the loads and the soil",
+  "st.found.raft": "Raft",
+  "st.found.piles": "Piles and caps",
+  "st.q.pileDia": "Pile diameter",
+  "st.q.pileLoad": "Safe working load of one pile",
+  "st.q.pileNote": "The pile's diameter, safe load and length come from the soil report — the platform does not assume them. Without the two numbers no piles are designed.",
+  "st.warn.piles-needed": "The raft is not adequate: the soil pressure under it is above the allowable ({id} kN/m²). Piles are needed — choose “Piles and caps” in the soil question and enter the pile diameter and safe load from the soil report",
+  "st.warn.pile-data-missing": "You chose piles without the pile diameter and safe load: no piles were designed and the sheet shows isolated footings only — enter the data from the soil report",
+  "st.warn.piles-designed": "The foundations are designed on {id} piles with caps under the columns — see the foundation sheet; pile length per the soil report",
+  "st.warn.pile-group-large": "{id} columns need more than 9 piles: the load is large for piles of this capacity — use a bigger pile or a piled raft designed by the engineer",
+  "st.warn.pile-caps-overlap": "Pile caps running into each other ({id}): a combined cap or a piled raft suits better — check them",
+  "st.warn.pile-cap-failed": "Some pile caps do not pass shear or bending even 3 m deep — check the number and diameter of the piles",
+  "st.anom.many-columns": "{v} columns — far more than one building needs. Most likely several buildings or the site plan were read as one building, or the drawing scale is wrong, or lines that are not walls were read as walls. Box the single building in the project sheets.",
+  "st.warn.3d-too-large": "The model is too large ({id} columns a floor): the building was not analysed in 3-D and the design is by the simplified calculations only. Check how the plan was read — it most likely holds more than one building",
+  "st.err.tooManyColumns": "The platform read {n} columns on this plan — far more than one building needs. The plan most likely holds several buildings or the site plan, or the drawing scale is wrong. Box the single building, or choose the right plan in the project sheets."
 }

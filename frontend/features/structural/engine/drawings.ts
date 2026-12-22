@@ -5,6 +5,7 @@
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
 import type { DesignInputs, DesignResult, Layout, OtherFloorDesign, Pt, SlabDesign, Wall } from "./types";
 import { columnOrientation, columnRect } from "./orientation";
+import { capsAsFootings, designPiles, type PileFoundation } from "./piles";
 import { columnLevels, floorRange, type ColumnTypeLevels } from "./levels";
 import { designFootings, designRaft, PC_PROJECTION, PC_THICKNESS, type FootingDesign, type RaftDesign } from "./footings";
 import { beamSchedule } from "./schedules";
@@ -461,8 +462,9 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   return { no: "S-01", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
-function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], footings: FootingDesign[], raft: RaftDesign | null, warnings: string[], inputs: DesignInputs, ties: TieBeamDesign[] = []): DrawingSheet {
+function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], footings: FootingDesign[], raft: RaftDesign | null, warnings: string[], inputs: DesignInputs, ties: TieBeamDesign[] = [], piles: PileFoundation | null = null): DrawingSheet {
   const pen = new Pen();
+  const capOf = new Map((piles?.caps ?? []).map((c) => [c.id, c]));
   const footingTypes = new Set(footings.map((f) => f.type)).size;
   const { planArea, m, box } = arrange(layout, ((raft ? 5 : footingTypes) + 1) * 8 + 55);
   const title = { en: "FOUNDATION PLAN", ar: "لوحة الأساسات" };
@@ -500,7 +502,9 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     );
     notes.push({ en: "Isolated footings would overlap under these loads, so a raft is proposed.", ar: "القواعد المنفصلة تتداخل تحت هذه الأحمال، لذلك اقتُرحت لبشة مسلحة." });
     if (raft.qWork > inputs.soilBearing) {
-      notes.push({ en: `Soil pressure under the raft (${Math.round(raft.qWork)} kN/m²) exceeds the allowable — deep foundations (piles) needed.`, ar: `ضغط التربة أسفل اللبشة (${Math.round(raft.qWork)} كن/م²) أكبر من المسموح — يلزم أساسات عميقة (خوازيق).` });
+      // first of the notes, and across the plan: this raft is not a foundation to build
+      notes.unshift({ en: `NOT ADEQUATE: the soil pressure under the raft (${Math.round(raft.qWork)} kN/m²) exceeds the allowable ${Math.round(inputs.soilBearing)} kN/m². Piles are needed: enter the pile diameter and safe load from the soil report to get the pile layout.`, ar: `غير كافية: ضغط التربة أسفل اللبشة (${Math.round(raft.qWork)} كن/م²) أكبر من المسموح (${Math.round(inputs.soilBearing)} كن/م²). يلزم خوازيق: أدخل قطر الخازوق وحمله الآمن من تقرير التربة لتحصل على توزيع الخوازيق.` });
+      pen.text({ x: (c.x + d.x) / 2, y: c.y + 9 }, 3.4, "RAFT NOT ADEQUATE — PILES NEEDED", "اللبشة غير كافية — يلزم خوازيق", "STEEL", { bold: true });
     }
     notes.push({ en: "Add extra top/bottom bars under heavy columns after a full analysis.", ar: "يُضاف حديد إضافي علوي وسفلي تحت الأعمدة الثقيلة بعد التحليل الكامل." });
   } else {
@@ -512,6 +516,12 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       const c = m.P({ x: f.at.x - hx, y: f.at.y - hy }), d = m.P({ x: f.at.x + hx, y: f.at.y + hy });
       pen.rect(c.x, c.y, d.x - c.x, d.y - c.y, "FOOTING");
       pen.label({ x: (c.x + d.x) / 2, y: c.y + 1.2 }, 2.6, f.type, "FOOTING", { bold: true });
+      // a pile cap: its piles, to scale
+      const cap = capOf.get(f.id);
+      if (cap && piles) {
+        const r = Math.abs(m.P({ x: piles.diameter / 2, y: 0 }).x - m.P({ x: 0, y: 0 }).x);
+        for (const p of cap.piles) pen.circle(m.P({ x: f.at.x + p.dx, y: f.at.y + p.dy }), r, "FOOTING");
+      }
       // setting out from the axes, as the engineers dimension every footing: its
       // edges from the column axis both ways (m), under it and beside it
       {
@@ -569,6 +579,40 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     // along the long and the short side (m, 2 decimals, as on site)
     const mm = (v: number) => (v / 1000).toFixed(2);
     const v2 = (en: string, ar: string) => ({ en, ar });
+    if (piles) {
+      // pile caps: piles per cap, plan and depth, bottom steel each way; then the pile itself
+      const caps = [...new Map(piles.caps.map((c) => [c.type, c])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
+      y -= pen.table(
+        x, y,
+        [W * 0.1, W * 0.08, W * 0.1, W * 0.1, W * 0.1, W * 0.1, W * 0.21, W * 0.21],
+        [v2("CAP", "الهامة"), v2("No.", "العدد"), v2("PILES", "الخوازيق"), v2("L", "الطول"), v2("B", "العرض"), v2("t", "الارتفاع"), v2("BOTTOM // L", "سفلي في الطول"), v2("BOTTOM // B", "سفلي في العرض")],
+        caps.map((c) => [c.type, String(piles.caps.filter((g) => g.type === c.type).length), String(c.piles.length), mm(c.L), mm(c.B), mm(c.h), c.bottomX.label, c.bottomY.label]),
+        v2("PILE CAPS SCHEDULE (m)", "جدول هامات الخوازيق (م)"),
+      );
+      y -= 4;
+      y -= pen.table(
+        x, y,
+        [W * 0.4, W * 0.6],
+        [v2("PILE", "الخازوق"), v2("VALUE", "القيمة")],
+        [
+          [v2("Diameter", "القطر"), v2(`${piles.diameter / 10} cm`, `${piles.diameter / 10} سم`)],
+          [v2("Safe working load (soil report)", "الحمل الآمن (من تقرير التربة)"), `${Math.round(piles.capacity)} kN`],
+          [v2("Number of piles", "عدد الخوازيق"), String(piles.total)],
+          [v2("Centre to centre", "المسافة بين المحاور"), v2(`${(piles.spacing / 1000).toFixed(2)} m (3 diameters)`, `${(piles.spacing / 1000).toFixed(2)} م (3 أقطار)`)],
+          [v2("Longitudinal bars", "التسليح الطولي"), piles.pileBars],
+          [v2("Spiral", "الكانة الحلزونية"), piles.pileSpiral],
+          [v2("Length", "الطول"), v2("from the soil report", "حسب تقرير التربة")],
+        ],
+        v2("PILE DATA", "بيانات الخازوق"),
+      );
+      notes.splice(0, notes.length,
+        v2(`Piles ${piles.diameter / 10} cm, safe working load ${Math.round(piles.capacity)} kN each, as given by the engineer from the soil report. Pile length, type and testing per the soil report.`, `خوازيق قطر ${piles.diameter / 10} سم بحمل آمن ${Math.round(piles.capacity)} كن للخازوق، كما أدخله المهندس من تقرير التربة. طول الخازوق ونوعه واختبارات التحميل حسب تقرير التربة.`),
+        v2("Piles are cut 7.5 cm into the cap and their bars anchored in it a full development length.", "يدخل الخازوق 7.5 سم داخل الهامة ويمتد تسليحه داخلها بطول تماسك كامل."),
+        v2("Cap bottom mesh both ways with the bars bent up at the edges; side bars Φ12 every 20 cm round the cap; plain concrete 10 cm under the caps.", "شبكة سفلية للهامة في الاتجاهين تُكسَّح أطرافها لأعلى، وحديد جانبي Φ12 كل 20 سم حول الهامة، وخرسانة عادية 10 سم أسفل الهامات."),
+        v2("A cap on one pile or two is tied both ways by the tie beams shown.", "الهامة على خازوق واحد أو اثنين تُربط في الاتجاهين بالميدات المبيّنة."),
+        v2("Column starter bars to be anchored in the cap with standard hooks.", "تُثبَّت قضبان انتظار الأعمدة داخل الهامات بجنشات قياسية."),
+      );
+    } else
     y -= pen.table(
       x, y,
       [W * 0.08, W * 0.07, W * 0.085, W * 0.085, W * 0.08, W * 0.085, W * 0.085, W * 0.08, W * 0.175, W * 0.175],
@@ -2205,6 +2249,10 @@ export interface DrawingSet {
   /** tie beams between the footings (none under a raft) */
   ties: TieBeamDesign[];
   warnings: string[];
+  /** pile foundations (then `footings` are the pile caps) */
+  piles: PileFoundation | null;
+  /** the foundation system on the sheets */
+  foundation: "isolated" | "raft" | "piles";
 }
 
 /**
@@ -2240,8 +2288,31 @@ export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wal
 
 function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[], inputs: DesignInputs, meta: SheetMeta): DrawingSet {
   const levels = columnLevels(layout, design, inputs);
-  const { footings, warnings } = designFootings(layout, design, inputs, (c) => columnOrientation(c, walls));
-  const raft = warnings.includes("raft-recommended") ? designRaft(layout, design, inputs) : null;
+  const isolated = designFootings(layout, design, inputs, (c) => columnOrientation(c, walls));
+  const warnings = [...isolated.warnings];
+  // The foundation system, as an engineer decides it: isolated footings; a raft
+  // when they would cover half the building (or the engineer asks for one);
+  // piles when even the raft's pressure is above what the soil allows (or the
+  // engineer asks for them). Piles need the pile's diameter and safe load from
+  // the soil report: without them the platform says so and designs none.
+  const want = inputs.foundation ?? "auto";
+  let raft = want !== "piles" && (want === "raft" || warnings.includes("raft-recommended")) ? designRaft(layout, design, inputs) : null;
+  const raftFails = !!raft && raft.qWork > inputs.soilBearing;
+  let piles: PileFoundation | null = null;
+  if (want === "piles" || raftFails) {
+    const pile = inputs.pile && inputs.pile.diameter > 0 && inputs.pile.capacity > 0 ? inputs.pile : null;
+    if (pile) {
+      piles = designPiles(layout, design, inputs, pile, (c) => columnOrientation(c, walls));
+      raft = null;
+      // the building stands on piles: the note about a raft no longer applies
+      warnings.splice(0, warnings.length, ...warnings.filter((w) => w !== "raft-recommended"));
+      warnings.push(`piles-designed:${piles.total}`, ...piles.warnings);
+    } else {
+      // no pile data: the raft (if any) stays on the sheet, marked as not enough
+      warnings.push(raftFails && raft ? `piles-needed:${Math.round(raft.qWork)}/${Math.round(inputs.soilBearing)}` : "pile-data-missing");
+    }
+  }
+  const footings = piles ? capsAsFootings(piles) : isolated.footings;
   const types = beamSchedule(design);
   // no tie beam between two columns standing on the same combined footing
   const gxs = layout.grid.x.map((g) => g.pos), gys = layout.grid.y.map((g) => g.pos);
@@ -2256,10 +2327,10 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
       });
   const sheets: DrawingSheet[] = [
     axesColumnsSheet(meta, layout, design, walls, levels, inputs),
-    foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs, ties),
+    foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs, ties, piles),
   ];
   const next = () => `S-${String(sheets.length + 1).padStart(2, "0")}`;
-  if (!raft && footings.length) sheets.push(footingDetailSheet(meta, design, inputs, footings, ties, next()));
+  if (!raft && !piles && footings.length) sheets.push(footingDetailSheet(meta, design, inputs, footings, ties, next()));
   // column details, six types a sheet
   const colPages = Math.ceil(levels.length / 6);
   for (let p = 0; p < colPages; p++) sheets.push(columnDetailSheet(meta, levels.slice(p * 6, p * 6 + 6), inputs, next(), p + 1, colPages));
@@ -2292,5 +2363,5 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic));
-  return { sheets, levels, footings, raft, ties, warnings };
+  return { sheets, levels, footings, raft, ties, warnings, piles, foundation: piles ? "piles" : raft ? "raft" : "isolated" };
 }

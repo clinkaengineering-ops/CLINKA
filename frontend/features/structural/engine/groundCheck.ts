@@ -89,6 +89,37 @@ function wallOverlap(typical: Wall[], ground: Wall[], dx: number, dy: number): n
   return hit / typical.length;
 }
 
+/**
+ * Shifts that put many wall lines of the lower plan on wall lines of the upper
+ * one: every pair of vertical walls votes for the dx between them, every pair
+ * of horizontal walls for the dy (longer walls count more). Floors of one
+ * building share most of their wall lines even when their outlines differ
+ * (an entrance, a set-back, a shop front), so the true shift gets the votes.
+ */
+export function alignByWallLines(upper: Wall[], lower: Wall[], take = 4): { dx: number; dy: number }[] {
+  const len = (w: Wall) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+  const vote = (o: "H" | "V", pos: (w: Wall) => number) => {
+    const a = upper.filter((w) => w.orientation === o && len(w) >= 800), b = lower.filter((w) => w.orientation === o && len(w) >= 800);
+    const bins = new Map<number, { w: number; sum: number }>();
+    for (const u of a)
+      for (const l of b) {
+        const d = pos(u) - pos(l), k = Math.round(d / BIN);
+        const wt = Math.min(len(u), len(l));
+        const v = bins.get(k) ?? { w: 0, sum: 0 };
+        v.w += wt;
+        v.sum += d * wt;
+        bins.set(k, v);
+      }
+    // a true shift's votes spread over two neighbouring bins: count the pair
+    const score = (k: number) => (bins.get(k)?.w ?? 0) + Math.max(bins.get(k - 1)?.w ?? 0, bins.get(k + 1)?.w ?? 0) / 2;
+    return [...bins.keys()].sort((p, q) => score(q) - score(p)).slice(0, take).map((k) => bins.get(k)!.sum / bins.get(k)!.w);
+  };
+  const dxs = vote("V", (w) => w.a.x), dys = vote("H", (w) => w.a.y);
+  const out: { dx: number; dy: number }[] = [];
+  for (const dx of dxs) for (const dy of dys) out.push({ dx, dy });
+  return out;
+}
+
 /** Below this share of matching walls the plans could not be lined up with confidence. */
 const MIN_OVERLAP = 0.3;
 
@@ -113,6 +144,8 @@ export function checkGroundFloor(ground: ParsedDrawing, layout: Layout, typicalW
       { dx: a.max.x - b.max.x, dy: a.min.y - b.min.y },
       { dx: (a.min.x + a.max.x - b.min.x - b.max.x) / 2, dy: (a.min.y + a.max.y - b.min.y - b.max.y) / 2 },
       ...(byCols ? [{ dx: byCols.dx, dy: byCols.dy }] : []),
+      // and the shifts that put the most wall lines on each other
+      ...alignByWallLines(typicalWalls, gWalls0),
     ].map((c) => ({ ...c, score: wallOverlap(typicalWalls, gWalls0, c.dx, c.dy) }));
     const best = cands.sort((p, q) => q.score - p.score)[0];
     if (best.score < MIN_OVERLAP) return null; // cannot tell how the two plans sit: say so, do not guess

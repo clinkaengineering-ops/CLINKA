@@ -799,6 +799,9 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     // the final design against the analysis of its own sections
     const afterCmp = compareWithDesign(analyzeModel(model), cur);
     const worst = [...first.columns, ...first.beamsPos, ...first.beamsNeg].sort((a, b) => a.ratio - b.ratio).slice(0, 8);
+    // the load each column brings to its foundation: never less than the 3-D analysis found at its foot
+    const foot = new Map(afterCmp.columns.map((x) => [x.id, x.model]));
+    cur = { ...cur, columns: cur.columns.map((k) => ({ ...k, axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0) })) };
     return {
       design: cur,
       check: {

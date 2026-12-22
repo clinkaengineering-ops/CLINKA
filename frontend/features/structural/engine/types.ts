@@ -85,6 +85,14 @@ export interface DesignInputs {
   system?: SlabSystem;
   /** where the soil pressure comes from */
   soilSource?: "report" | "sand" | "clay" | "fill" | "rock";
+  /**
+   * the foundation system: left to the platform (isolated footings, a raft when
+   * they would cover half the building, piles when the raft's pressure is above
+   * the allowable one), or the engineer's choice
+   */
+  foundation?: "auto" | "raft" | "piles";
+  /** the pile from the soil report: diameter (mm) and safe working load (kN) — never assumed */
+  pile?: import("./piles").PileInputs;
   /** Egyptian seismic zone (ECP 201): 1, 2, 3, 4, 5A, 5B */
   seismicZone?: 1 | 2 | 3 | 4 | "5A" | "5B";
   /** ECP 201 soil class A (rock) … D (loose / soft); from the soil type when missing */
@@ -289,6 +297,13 @@ export interface ColumnDesign {
   b: number;
   t: number;
   pu: number; // kN (total, all floors)
+  /**
+   * the ultimate axial load that reaches the foundation, kN: the loads the
+   * column carries, WITHOUT the 10 % the column's own design adds for
+   * eccentricity (that allowance is for the column section, not a load), and
+   * not less than the 3-D analysis found. Footings, rafts and piles use it.
+   */
+  axial?: number;
   tribArea: number; // m² per floor
   bars: BarSet;
   ties: string;

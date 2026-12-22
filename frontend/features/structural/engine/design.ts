@@ -547,6 +547,8 @@ export function designColumns(
       b,
       t: tt,
       pu,
+      // what goes down to the foundation: the loads themselves, without the 10 % design allowance
+      axial: Math.round((pu / 1.1) * 10) / 10,
       tribArea: trib,
       bars,
       ties: `Φ8 @ ${Math.floor(tieSpacing / 25) * 25}`,
@@ -726,6 +728,9 @@ export function withGravity(
 export function designStructure(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}) : DesignResult {
   return withCode(inputs.profile, () => designStructureImpl(layout, inputs, building));
 }
+
+/** columns × storeys above which the building is not run in 3-D (a 200-column tower of 12 storeys still is) */
+export const MAX_3D_COLUMN_STOREYS = 2600;
 
 /** The floors of the building that differ from the design floor (floorDesign.ts). */
 export interface BuildingFloors {
@@ -916,7 +921,12 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
   const pre = { ...r, columns, lateral, warnings, stairs, cantilevers };
   // the whole building in 3-D (as in ETABS): the design is raised wherever the analysis needs more
-  const c3 = check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel });
+  // A plan read as hundreds of columns (a site plan, several buildings on one sheet, a wrong scale)
+  // would keep the 3-D solver busy for many minutes and freeze the engineer's browser: such a
+  // model is not analysed, the design says so, and the sanity check stops the drawings.
+  const tooLarge = layout.columns.length * n > MAX_3D_COLUMN_STOREYS;
+  const c3 = tooLarge ? null : check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel });
+  if (tooLarge) return { ...pre, warnings: [...warnings, `3d-too-large:${layout.columns.length}`], records: traceDesign(pre, inputs), validation: validateDesign(layout, pre, inputs) };
   const result: DesignResult = c3
     ? {
         ...c3.design,

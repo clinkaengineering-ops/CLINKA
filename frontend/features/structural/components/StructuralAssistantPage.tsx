@@ -46,7 +46,7 @@ import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { SpecialElements } from "./SpecialElements";
 import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
 import { buildLearningRecord, learningRecordProblem } from "../engine/learning";
-import { columnSizeOf, findAnomalies } from "../engine/anomalies";
+import { ANOMALY, columnSizeOf, findAnomalies } from "../engine/anomalies";
 import { applySystemChoices, proposeWithSystems } from "../engine/systemChoice";
 import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine/pdfReader";
 import { loadPdfPages } from "./pdfLoad";
@@ -615,6 +615,13 @@ export function StructuralAssistantPage() {
     const test = proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts);
     if (test.warnings.includes("no-grid") || test.slabs.length === 0) {
       setError(t("st.err.noGrid"));
+      return;
+    }
+    // hundreds of columns: several buildings or a site plan read as one building.
+    // Designing it would keep the browser busy for a long time and mean nothing.
+    if (test.columns.length > ANOMALY.maxColumns) {
+      setError(t("st.err.tooManyColumns", { n: test.columns.length }));
+      window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
     setError(null);

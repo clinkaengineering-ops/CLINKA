@@ -14,7 +14,7 @@
 // This file reads and checks. It designs nothing by itself.
 import { cropToSheet, type Sheet } from "./sheets";
 import { detectDoors, detectWalls, distToWall } from "./walls";
-import { alignByColumns, checkGroundFloor, type GroundCheck, type GroundStatus } from "./groundCheck";
+import { alignByColumns, alignByWallLines, checkGroundFloor, type GroundCheck, type GroundStatus } from "./groundCheck";
 import { findArchColumns } from "./archColumns";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 import type { Layout, ParsedDrawing, Pt, Wall } from "./types";
@@ -107,13 +107,19 @@ export function floorLikeness(a: Wall[], b: Wall[], colsA: Pt[] = [], colsB: Pt[
   const byCols = alignByColumns(colsA, colsB);
   if (byCols) shifts.push({ dx: byCols.dx, dy: byCols.dy });
   let best = 0;
-  for (const s of shifts) {
-    const ab = overlap(a, b, s.dx, s.dy);
-    if (ab <= best) continue;
-    // b's walls against a, with a moved the other way
-    const ba = overlap(b, a, -s.dx, -s.dy);
-    best = Math.max(best, Math.min(ab, ba));
-  }
+  const tryShifts = (list: { dx: number; dy: number }[]) => {
+    for (const s of list) {
+      const ab = overlap(a, b, s.dx, s.dy);
+      if (ab <= best) continue;
+      // b's walls against a, with a moved the other way
+      const ba = overlap(b, a, -s.dx, -s.dy);
+      best = Math.max(best, Math.min(ab, ba));
+    }
+  };
+  tryShifts(shifts);
+  // outlines that differ (an entrance, a shop front) hide a floor that is otherwise the same:
+  // the shifts that put the most wall lines on each other settle it
+  if (best < SAME_FLOOR && a.length * b.length <= 400_000) tryShifts(alignByWallLines(a, b));
   return best;
 }
 
@@ -243,6 +249,25 @@ export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: numbe
     .filter((c) => c.walls.length >= (chosen ? 3 : 20));
   // an elevation with an unreadable title has "walls" but no door swings
   if (!chosen && cands.some((c) => c.doors > 0)) cands = cands.filter((c) => c.doors > 0);
+  // One storey, one slab: a file often shows the same floor several times (the
+  // plan, the furniture layout, the finishes, the electrical layout — all
+  // titled "ground floor"). Only one of them is the floor: the one titled as a
+  // plan, else the one with the most door swings (the architectural plan).
+  {
+    const best = new Map<string, (typeof cands)[number]>();
+    const score = (c: (typeof cands)[number]) => (PLAN_TITLE.test(c.title) ? 1e6 : 0) + c.doors * 100 + c.walls.length;
+    for (const c of cands) {
+      const f = floorOfTitle(c.title);
+      if (f.level === null) continue;
+      const k = `${f.kind}:${f.level}`;
+      const b = best.get(k);
+      if (!b || score(c) > score(b)) best.set(k, c);
+    }
+    cands = cands.filter((c) => {
+      const f = floorOfTitle(c.title);
+      return f.level === null || best.get(`${f.kind}:${f.level}`) === c;
+    });
+  }
 
   const rank = (c: (typeof cands)[number], n: number) => {
     const f = floorOfTitle(c.title);

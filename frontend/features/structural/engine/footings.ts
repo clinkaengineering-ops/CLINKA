@@ -27,6 +27,8 @@ export interface FootingDesign {
 export const PC_PROJECTION = 200; // plain concrete beyond the footing, each side (mm)
 export const PC_THICKNESS = 300;
 
+/** the ultimate load a column brings to its foundation: without the 10 % its own design adds for eccentricity */
+export const load = (c: { pu: number; axial?: number }) => c.axial ?? c.pu;
 const area = (d: number) => (Math.PI * d * d) / 4;
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
 
@@ -141,7 +143,7 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
   along("yi", "x");
   along("xi", "y");
   span = Math.min(span || 5000, 9000);
-  const sumPu = design.columns.reduce((s, c) => s + c.pu, 0);
+  const sumPu = design.columns.reduce((s, c) => s + load(c), 0);
   const maxHalf = Math.max(0, ...design.columns.map((c) => Math.max(c.b, c.t) / 2));
   const minSide = Math.min(...design.columns.map((c) => Math.min(c.b, c.t)), 1000);
   const depthFor = (qu: number) => {
@@ -150,7 +152,7 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
       const d = h - 80;
       const punch = design.columns.every((c) => {
         const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
-        const qp = ((c.pu - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d);
+        const qp = ((load(c) - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d);
         return qp <= punchingQcupFooting(inputs.fcu, c.b, c.t, d);
       });
       // wide beam: a 1 m strip, at d from the face of the column, half the span loaded
@@ -175,7 +177,7 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
   }
   const A = u.area;
   const qu = sumPu / A;
-  const qWork = (1.1 * sumPu) / 1.45 / A;
+  const qWork = (1.1 * sumPu) / 1.45 / A; // + 10 % for the raft itself
   const d = h - 80;
   const M = (qu * (span / 1000) ** 2) / 10; // kN·m per m, both faces
   const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
@@ -206,14 +208,15 @@ export function designFootings(
     const col = byId.get(cd.id);
     if (!col) continue;
     const b0 = cd.b / 1000, t0 = cd.t / 1000; // m
-    const pWork = cd.pu / 1.45;
+    const pu = load(cd);
+    const pWork = pu / 1.45;
     const A = (1.1 * pWork) / q;
     // equal projections from the column faces: (t0+2e)(b0+2e) = A
     const s = b0 + t0;
     const e = Math.max(0.3, (-s + Math.sqrt(s * s - 4 * (b0 * t0 - A))) / 4);
     const L = Math.max(1000, up((t0 + 2 * e) * 1000, 50));
     const B = Math.max(1000, up((b0 + 2 * e) * 1000, 50));
-    const qu = (cd.pu / ((L / 1000) * (B / 1000))); // kN/m²
+    const qu = (pu / ((L / 1000) * (B / 1000))); // kN/m²
 
     // punching shear at d/2 from the column faces, and one-way (wide beam)
     // shear at d from the faces in both directions — concrete only, no stirrups
@@ -221,7 +224,7 @@ export function designFootings(
     for (; h <= 2000; h += 50) {
       const d = h - 70;
       const pa = (cd.t + d) / 1000, pb = (cd.b + d) / 1000;
-      const Qp = cd.pu - qu * pa * pb;
+      const Qp = pu - qu * pa * pb;
       const qp = (Qp * 1000) / (2 * (pa + pb) * 1000 * d);
       const lim = punchingQcupFooting(inputs.fcu, cd.b, cd.t, d);
       const reachL = Math.max(0, (L - cd.t) / 2 - d) / 1000, reachB = Math.max(0, (B - cd.b) / 2 - d) / 1000; // m
