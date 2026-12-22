@@ -123,7 +123,7 @@ export function buildContent(req: AiReadingRequest): Block[] {
  * layers that were not sent are dropped, and one the model skipped is simply
  * absent (the page then keeps the platform's own reading for it).
  */
-export async function readDrawingWithAi(req: AiReadingRequest): Promise<AiReading & { model: string }> {
+export async function readDrawingWithAi(req: AiReadingRequest): Promise<AiReading & { model: string; usage: { input: number; output: number } }> {
   if (!client && !aiReadingConfigured()) throw new ApiError(503, "AI reading is not set up on this server yet.");
   const api = client ?? (client = new Anthropic());
   const model = process.env.STRUCTURAL_AI_MODEL || "claude-opus-5-6";
@@ -157,5 +157,7 @@ export async function readDrawingWithAi(req: AiReadingRequest): Promise<AiReadin
       .map((l) => ({ ...l, name: layerNames.get(l.name)! })),
     remarks: out.remarks.slice(0, 8).map((r) => r.slice(0, 300)),
     model: response.model,
+    // tokens billed for this reading (pictures and question in, answer and thinking out): what the cost is counted from
+    usage: { input: response.usage?.input_tokens ?? 0, output: response.usage?.output_tokens ?? 0 },
   };
 }
