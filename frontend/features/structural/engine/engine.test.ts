@@ -278,9 +278,11 @@ describe("final drawing set", () => {
     const r3 = designStructure(layout, tall);
     const s3 = buildDrawingSet(layout, r3, walls, tall, { project: "x", date: "-" });
     for (const row of s3.levels) {
-      expect(row.levels).toHaveLength(3);
+      // three ranges of four storeys — and the top storey on its own when its roof moments need other steel
+      expect([3, 4]).toContain(row.levels.length);
+      if (row.levels.length === 4) expect([row.levels[3].fromFloor, row.levels[3].toFloor]).toEqual([12, 12]);
       const areas = row.levels.map((l) => l.b * l.t);
-      expect(areas[0]).toBeGreaterThanOrEqual(areas[2]);
+      for (let k = 1; k < areas.length; k++) expect(areas[k]).toBeLessThanOrEqual(areas[k - 1]);
     }
     expect(lapDiameters(inputs)).toBe(65); // matches Egyptian practice (fcu 25, fy 360)
   });

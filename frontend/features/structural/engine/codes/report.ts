@@ -6,6 +6,7 @@ import type { DesignInputs, DesignResult } from "../types";
 import { withCode } from "./active";
 import { ALL_ASSUMPTIONS, PROFILES, ruleById, verificationSummary } from "./index";
 import type { CalcRecord, RuleInfo, RuleStatus } from "./types";
+import { editionLabel } from "../validationText";
 
 type Lang = "ar" | "en";
 type T = { en: string; ar: string };
@@ -68,7 +69,7 @@ function recordRow(rec: CalcRecord, lang: Lang, n: number) {
     <td class="num">${n}</td>
     <td>${esc(L(lang, rec.subject))}</td>
     <td>${rule ? esc(L(lang, rule.title)) : esc(rec.rule)}<div class="eq" dir="ltr">${rule ? esc(rule.equation) : ""}</div>
-      <div class="ref">${rule ? `${esc(rule.ref.code)} — ${esc(rule.ref.edition)} — ${lang === "ar" ? "البند" : "clause"}: ${esc(rule.ref.clause ?? (lang === "ar" ? "لم يُحدد بعد" : "not yet recorded"))}` : ""}</div></td>
+      <div class="ref">${rule ? `${esc(rule.ref.code)} — ${esc(editionLabel(rule.ref.edition, lang))} — ${lang === "ar" ? "البند" : "clause"}: ${esc(rule.ref.clause ?? (lang === "ar" ? "لم يُحدد بعد" : "not yet recorded"))}` : ""}</div></td>
     <td dir="ltr" class="vals">${kv(rec.inputs)}</td>
     <td dir="ltr" class="vals">${kv(rec.output)}</td>
     <td dir="ltr">${verdict}</td>
@@ -89,7 +90,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
   const tr = (en: string, ar: string) => (lang === "ar" ? ar : en);
 
   const basisRows: [string, string][] = [
-    [tr("Design codes", "أكواد التصميم"), profile ? profile.codes.filter((c, i, a) => a.findIndex((x) => x.code === c.code) === i).map((c) => `${c.code} (${c.edition})`).join(" + ") : "—"],
+    [tr("Design codes", "أكواد التصميم"), profile ? profile.codes.filter((c, i, a) => a.findIndex((x) => x.code === c.code) === i).map((c) => `${c.code} (${editionLabel(c.edition, lang)})`).join(" + ") : "—"],
     [tr("Building use", "استخدام المبنى"), L(lang, USE[inputs.buildingType])],
     [tr("Structural system", "النظام الإنشائي"), L(lang, SYSTEM[inputs.system ?? "solid"])],
     [tr("Floors × floor height", "عدد الأدوار × ارتفاع الدور"), `${inputs.floors} × ${inputs.floorHeight / 1000} m`],
@@ -203,7 +204,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
     <tbody>${used
       .map(
         (r) => `<tr><td>${esc(L(lang, r.title))}<div class="eq" dir="ltr">${esc(r.equation)}</div>${r.note ? `<div class="muted">${esc(L(lang, r.note))}</div>` : ""}</td>
-        <td dir="ltr">${esc(r.ref.code)} — ${esc(r.ref.edition)} — ${esc(r.ref.clause ?? "—")}</td>
+        <td dir="ltr">${esc(r.ref.code)} — ${esc(editionLabel(r.ref.edition, lang))} — ${esc(r.ref.clause ?? "—")}</td>
         <td class="${r.status === "draft" ? "bad" : "ok"}">${esc(L(lang, STATUS[r.status]))}</td></tr>`,
       )
       .join("")}</tbody>

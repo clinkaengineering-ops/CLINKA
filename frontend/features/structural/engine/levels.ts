@@ -2,10 +2,11 @@
 // floor above, the top ones only a few, so each column type gets smaller
 // sections every `floorsPerGroup` floors (keeping its width for formwork).
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
-import { columnBars, designColumns, mergeLoads, withGravity } from "./design";
+import { columnBars, withGravity } from "./design";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel } from "./gravityMoments";
-import { columnAxialSteel, withCode } from "./codes/active";
+import { PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
+import { columnAreaFor, columnAxialSteel, withCode } from "./codes/active";
 
 export interface ColumnLevel {
   fromFloor: number; // 1 = lowest floor
@@ -31,7 +32,6 @@ export function columnLevels(layout: Layout, design: DesignResult, inputs: Desig
 function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignInputs): ColumnTypeLevels[] {
   const n = Math.max(1, inputs.floors);
   const g = Math.max(1, Math.min(n, Math.round(inputs.floorsPerGroup || n)));
-  const typeOf = new Map(design.columns.map((c) => [c.id, c]));
   const colById = new Map(layout.columns.map((c) => [c.id, c]));
   const types = [...new Set(design.columns.map((c) => c.type))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 
@@ -41,44 +41,61 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
     levels: [],
   }));
 
-  for (let start = 1; start <= n; start += g) {
-    const end = Math.min(n, start + g - 1);
-    const carried = n - start + 1; // floors this level's columns hold up
-    // the floors above this group: typical ones and, on top, the roof
-    const roofLoad = design.roof ? new Map(Object.entries(design.roof.columnLoads)) : undefined;
-    // the lowest group also carries the ground floor slab over a basement
-    // and every group carries the stair room and tanks on the roof
-    const extraLoad = mergeLoads(start === 1 && design.basement ? new Map(Object.entries(design.basement.columnLoads)) : undefined, design.roofRoom?.perColumn);
-    const atLevel = designColumns(layout, design.beams, design.slabThickness, { ...inputs, floors: carried }, undefined, undefined, {
-      roofLoad,
-      extraLoad,
-      extraHeight: start === 1 ? inputs.basement?.height : undefined,
-    });
-    for (const row of rows) {
-      const base = design.columns.filter((c) => c.type === row.type);
-      const members = atLevel.filter((c) => typeOf.get(c.id)?.type === row.type);
-      const b = base[0].b;
-      const baseT = base[0].t;
+  // The load each column carries at a storey: its own design load (the slab
+  // system's real weight, the frame analysis, the 3-D check — whatever the
+  // design used) shared out floor by floor. The schedule never re-computes the
+  // loads its own way: it used to assume a solid slab of the same thickness,
+  // which put 15–20 % more load — and more steel — in the schedule of a ribbed
+  // or flat-slab building than in its design.
+  const roofOf = (id: string, typical: number) => design.roof?.columnLoads[id] ?? typical;
+  const roomOf = (id: string) => design.roofRoom?.perColumn[id] ?? 0;
+  const baseOf = (id: string) => design.basement?.columnLoads[id] ?? 0;
+  /** the column's ultimate load under the top `carried` floors (with the basement's ground slab at the lowest storey) */
+  const puAt = (c: (typeof design.columns)[number], carried: number, lowest: boolean): number => {
+    const per = c.perFloor ?? 0;
+    if (!(per > 0)) return (c.pu * carried) / n;
+    const above = (k: number) => (k - 1) * per + roofOf(c.id, per) + roomOf(c.id);
+    const total = above(n) + baseOf(c.id);
+    return total > 0 ? (c.pu * (above(carried) + (lowest ? baseOf(c.id) : 0))) / total : (c.pu * carried) / n;
+  };
+
+  const starts: number[] = [];
+  for (let start = 1; start <= n; start += g) starts.push(start);
+  // The top storey on its own: its columns carry one floor and the whole roof
+  // moment, so they may need more steel than the storeys below — which keep
+  // their own (lighter) steel instead of taking the top storey's.
+  if (n > 1 && starts[starts.length - 1] < n) starts.push(n);
+  const endOf = (k: number) => (k + 1 < starts.length ? starts[k + 1] - 1 : n);
+
+  for (const row of rows) {
+    const base = design.columns.filter((c) => c.type === row.type);
+    const b = base[0].b;
+    const baseT = base[0].t;
+    const archT = Math.max(...base.map((c) => {
+      const col = layout.columns.find((k) => k.id === c.id);
+      return col?.arch ? Math.max(col.arch.w, col.arch.h) : PRACTICE_MIN_COLUMN_LENGTH;
+    }));
+    // every storey group of this type: what it carries, and the steel a section of depth tv needs there
+    const groups = starts.map((start, gi) => {
+      const end = endOf(gi);
+      const carried = n - start + 1; // floors this level's columns hold up
+      // the same columns, with the load of this storey
+      const members = base.map((c) => ({ ...c, pu: puAt(c, carried, start === 1), top: puAt(c, 1, false) }));
       const pu = Math.max(...members.map((c) => c.pu));
-      const needT = Math.max(...members.map((c) => up((c.b * c.t) / b, 50)));
-      const archT = Math.max(...base.map((c) => {
-        const col = layout.columns.find((k) => k.id === c.id);
-        return col?.arch ? Math.max(col.arch.w, col.arch.h) : 400;
-      }));
+      const needT = Math.max(...members.map((c) => up(columnAreaFor(c.pu, inputs.fcu, inputs.fy) / b, 50)));
       // gravity moments of edge / corner columns (they do not shrink going up;
       // the top storey takes the whole floor moment with the load of one floor)
       const gravitySteel = (tv: number) => {
         let need: number | null = 0;
         for (const m of members) {
           const col = colById.get(m.id);
-          // the column moments of the design (frame analysis), not of this re-run
-          const g = typeOf.get(m.id)?.gravity ?? m.gravity;
-          if (!g) continue;
-          const pos = g.position;
-          const typ = { id: m.id, mX: g.mX, mY: g.mY, position: pos };
-          const roof = { id: m.id, mX: g.mXTop, mY: g.mYTop, position: pos };
+          const gr = m.gravity;
+          if (!gr) continue;
+          const pos = gr.position;
+          const typ = { id: m.id, mX: gr.mX, mY: gr.mY, position: pos };
+          const roof = { id: m.id, mX: gr.mXTop, mY: gr.mYTop, position: pos };
           const checks: [number, typeof typ][] = [[m.pu, n > 1 ? typ : roof]];
-          if (end === n && n > 1) checks.push([m.pu / carried, roof]);
+          if (end === n && n > 1) checks.push([m.top, roof]);
           for (const [p, gm] of checks) {
             if (!gm.mX && !gm.mY) continue;
             const d = gravityColumnSteel(col, b, tv, p, gm, 1, inputs).steel;
@@ -87,37 +104,58 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
         }
         return need;
       };
-      // a smaller section up the building only while it needs no more than 3 % steel
-      // never shallower than the width (the drift widening can make b > 400)
-      let t = Math.max(b, Math.min(baseT, Math.max(400, archT, needT)));
-      let gSteel = gravitySteel(t);
-      while (t < baseT && (gSteel === null || gSteel > PREFERRED_MAX_STEEL * b * t)) {
-        t = Math.min(baseT, t + 50);
-        gSteel = gravitySteel(t);
-      }
-      let asReq = Math.max(0, columnAxialSteel(pu, inputs.fcu, inputs.fy, b * t), gSteel ?? 0.04 * b * t);
-      // earthquake / wind moments of the frames at this storey (they shrink going up)
-      const L = design.lateral;
-      if (L) {
-        const ratio = L.shearRatio[start - 1] ?? 1;
-        const ms = L.columnMoments.filter((m) => base.some((c) => c.id === m.id));
-        for (const mm of ms) {
-          const member = members.find((k) => k.id === mm.id);
-          const seismic = { strong: mm.strong * ratio, weak: mm.weak * ratio };
-          if (seismic.strong <= 0 && seismic.weak <= 0) continue;
-          const g = member ? withGravity(seismic, { b, t, gravity: member.gravity }, colById.get(mm.id)) : seismic;
-          const pm = columnSteelWithMoments(b, t, member?.pu ?? pu, g.strong, g.weak, inputs.fcu, inputs.fy);
-          asReq = Math.max(asReq, pm ?? 0.04 * b * t);
+      // axial load, gravity moments, and the earthquake / wind moments of the frames (they shrink going up)
+      const steelFor = (tv: number): number => {
+        let as = Math.max(0, columnAxialSteel(pu, inputs.fcu, inputs.fy, b * tv), gravitySteel(tv) ?? 0.04 * b * tv);
+        const L = design.lateral;
+        if (L) {
+          const ratio = L.shearRatio[start - 1] ?? 1;
+          for (const mm of L.columnMoments) {
+            const member = members.find((k) => k.id === mm.id);
+            if (!member) continue;
+            const seismic = { strong: mm.strong * ratio, weak: mm.weak * ratio };
+            if (seismic.strong <= 0 && seismic.weak <= 0) continue;
+            const wg = withGravity(seismic, { b, t: tv, gravity: member.gravity }, colById.get(mm.id));
+            as = Math.max(as, columnSteelWithMoments(b, tv, member.pu, wg.strong, wg.weak, inputs.fcu, inputs.fy) ?? 0.04 * b * tv);
+          }
         }
+        return as;
+      };
+      // the smallest section this group could have: its axial load, the practice
+      // minimum (or the architect's column), no more than 3 % steel, and never
+      // shallower than the width (the drift widening can make b > 400)
+      let t = start === 1 ? baseT : Math.max(b, Math.min(baseT, Math.max(PRACTICE_MIN_COLUMN_LENGTH, archT, needT)));
+      while (t < baseT && steelFor(t) > PREFERRED_MAX_STEEL * b * t) t = Math.min(baseT, t + 50);
+      return { start, end, steelFor, t };
+    });
+    // Going up a column never grows: a storey is at least as deep as every storey above it.
+    for (let k = groups.length - 2; k >= 0; k--) groups[k].t = Math.max(groups[k].t, groups[k + 1].t);
+    // And it shrinks only when that costs no more steel than the storeys below:
+    // an engineer keeps the section rather than cut 10 cm of concrete and double the bars.
+    let below: ColumnLevel | null = null;
+    for (const gr of groups) {
+      let t = gr.t;
+      let bars = columnBars(gr.steelFor(t), b, t);
+      while (below && t < below.t && bars.area > below.bars.area) {
+        t = Math.min(below.t, t + 50);
+        bars = columnBars(gr.steelFor(t), b, t);
       }
-      const bars = columnBars(asReq, b, t);
+      // the lowest storeys are the design's own columns: never less than its steel (the plan tags show it)
+      if (gr.start === 1 && bars.area < base[0].bars.area) bars = base[0].bars;
       const ties = `Φ8 @ ${Math.floor(Math.min(200, 15 * bars.dia, b) / 25) * 25}`;
       // every type gets the same floor ranges so the schedule lines up
-      row.levels.push({ fromFloor: start, toFloor: end, b, t, bars, ties });
+      below = { fromFloor: gr.start, toFloor: gr.end, b, t, bars, ties };
+      row.levels.push(below);
     }
   }
+  // the top storey came out like the storeys under it in every type: one range, as before
+  const same = (a: ColumnLevel, c: ColumnLevel) => a.b === c.b && a.t === c.t && a.bars.label === c.bars.label && a.ties === c.ties;
+  if (starts.length > Math.ceil(n / g) && rows.every((r) => same(r.levels[r.levels.length - 1], r.levels[r.levels.length - 2])))
+    for (const r of rows) {
+      const top = r.levels.pop()!;
+      r.levels[r.levels.length - 1].toFloor = top.toFloor;
+    }
   return rows;
 }
-
 /** "1–4" style floor range label. */
 export const floorRange = (l: ColumnLevel) => (l.fromFloor === l.toFloor ? `${l.fromFloor}` : `${l.fromFloor}–${l.toFloor}`);

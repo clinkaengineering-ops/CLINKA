@@ -1121,19 +1121,22 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
  * mesh, the column with its starter bars hooked on the mesh, the tie beam
  * meeting it), then the tie beam schedule and a typical tie beam section.
  */
-function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, footings: FootingDesign[], ties: TieBeamDesign[], no: string): DrawingSheet {
+function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, footings: FootingDesign[], ties: TieBeamDesign[], no: string, piles: PileFoundation | null = null): DrawingSheet {
   const pen = new Pen();
-  const title = { en: "FOOTINGS & TIE BEAMS DETAILS", ar: "تفاصيل تسليح القواعد والميدات" };
+  const title = piles ? { en: "PILE CAPS & TIE BEAMS DETAILS", ar: "تفاصيل هامات الخوازيق والميدات" } : { en: "FOOTINGS & TIE BEAMS DETAILS", ar: "تفاصيل تسليح القواعد والميدات" };
+  // under a pile cap: 10 cm of blinding instead of the plain-concrete footing
+  const PCP = piles ? 100 : PC_PROJECTION, PCT = piles ? 100 : PC_THICKNESS;
+  const capOf = new Map((piles?.caps ?? []).map((c) => [c.id, c]));
   const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true })).slice(0, 6);
   const colOf = new Map(design.columns.map((c) => [c.id, c]));
   const W = AREA.x1 - AREA.x0, H = AREA.y1 - AREA.y0;
   const tieW = ties.length ? W * 0.3 : 0;
   const cols = 3, rows = 2;
   const cw = (W - tieW - 10) / cols, ch = (H - 10) / rows;
-  const largest = Math.max(...types.map((f) => Math.max(f.L, f.B) + 2 * PC_PROJECTION), 1000);
+  const largest = Math.max(...types.map((f) => Math.max(f.L, f.B) + 2 * PCP), 1000);
   // plan on top of the section in each cell: both get almost the whole cell width
-  const tallest = Math.max(...types.map((f) => Math.min(f.L, f.B) + 2 * PC_PROJECTION + PC_THICKNESS + f.h + 900), 1000);
-  const sc = [20, 25, 30, 40, 50].find((s) => largest / s <= cw * 0.85 && tallest / s <= ch - 40) ?? 50;
+  const tallest = Math.max(...types.map((f) => f.B + 2 * PCP + PCT + f.h + (piles ? 1500 : 900)), 1000);
+  const sc = [20, 25, 30, 40, 50, 75, 100, 150].find((s) => largest / s <= cw * 0.85 && tallest / s <= ch - 40) ?? 200;
   frame(pen, meta, no, title, `1:${sc}`);
   const k = 1 / sc;
   types.forEach((f, idx) => {
@@ -1141,8 +1144,10 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     const cyTop = AREA.y1 - Math.floor(idx / cols) * ch; // cell top
     const col = colOf.get(f.id);
     const cL = (col ? Math.max(col.b, col.t) : 300) * k;
-    const L = f.L * k, B = f.B * k, h = f.h * k, pc = PC_PROJECTION * k, pcT = PC_THICKNESS * k;
-    pen.text({ x: cx0 + cw / 2, y: cyTop - 6 }, 4, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} cm (${footings.filter((g) => g.type === f.type).length})`, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} سم (عدد ${footings.filter((g) => g.type === f.type).length})`, "TEXT", { bold: true });
+    const L = f.L * k, B = f.B * k, h = f.h * k, pc = PCP * k, pcT = PCT * k;
+    const cap = capOf.get(f.id);
+    const nPiles = cap ? ` — ${cap.piles.length} ${cap.piles.length === 1 ? "pile" : "piles"}` : "", nPilesAr = cap ? ` — ${cap.piles.length} خازوق` : "";
+    pen.text({ x: cx0 + cw / 2, y: cyTop - 6 }, 4, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} cm (${footings.filter((g) => g.type === f.type).length})${nPiles}`, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} سم (عدد ${footings.filter((g) => g.type === f.type).length})${nPilesAr}`, "TEXT", { bold: true });
     // plan (left half of the cell)
     const px = cx0 + cw / 2, py = cyTop - 14 - (B + 2 * pc) / 2;
     pen.rect(px - L / 2 - pc, py - B / 2 - pc, L + 2 * pc, B + 2 * pc, "PC", { dash: true });
@@ -1152,6 +1157,8 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     const colB = (col ? Math.min(col.b, col.t) : 300);
     const parts = f.parts ?? [{ id: f.id, dx: 0, dy: 0, w: cL / k, d: colB }];
     for (const q of parts) pen.rect(px + q.dx * k - (q.w * k) / 2, py + q.dy * k - (q.d * k) / 2, q.w * k, q.d * k, "COLUMN", { fill: true });
+    // the piles under the cap, to scale
+    if (cap && piles) for (const q of cap.piles) pen.circle({ x: px + q.dx * k, y: py + q.dy * k }, (piles.diameter / 2) * k, "PC");
     const c = 50 * k;
     for (let i = 1; i <= 5; i++) {
       const yy = py - B / 2 + (i * B) / 6;
@@ -1163,14 +1170,17 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     pen.text({ x: px, y: py - B / 2 - pc - 4 }, 2.4, `∥B ${f.meshB.label}`, `في اتجاه B ${arLabel(f.meshB.label)}`, "TEXT");
     pen.text({ x: px, y: py - B / 2 - pc - 8 }, 2.6, "PLAN", "مسقط", "TEXT", { bold: true });
     // section (right half): plain concrete, footing, column stub with starter bars
+    // cut along the longer side: that is where the columns of a combined footing and the piles of a cap show
+    const alongY = f.B > f.L, SL = alongY ? B : L;
+    const sAt = (q: { dx: number; dy: number }) => (alongY ? q.dy : q.dx), sW = (q: { w: number; d: number }) => (alongY ? q.d : q.w);
     const sx = cx0 + cw / 2, sy = py - B / 2 - pc - 22 - pcT - h - 25; // bottom of plain concrete, under the plan
-    pen.rect(sx - L / 2 - pc, sy, L + 2 * pc, pcT, "PC");
-    pen.rect(sx - L / 2, sy + pcT, L, h, "FOOTING");
-    pen.solidRect(sx - L / 2, sy + pcT, L, h);
+    pen.rect(sx - SL / 2 - pc, sy, SL + 2 * pc, pcT, "PC");
+    pen.rect(sx - SL / 2, sy + pcT, SL, h, "FOOTING");
+    pen.solidRect(sx - SL / 2, sy + pcT, SL, h);
     const stub = 25;
     // column stubs: the column, or every column of a combined footing at its place along L
     for (const q of parts) {
-      const qL = q.w * k, qx = sx + q.dx * k;
+      const qL = sW(q) * k, qx = sx + sAt(q) * k;
       pen.rect(qx - qL / 2, sy + pcT + h, qL, stub, "COLUMN");
       pen.solidRect(qx - qL / 2, sy + pcT + h, qL, stub);
       pen.line({ x: qx - qL / 2, y: sy + pcT + h + stub }, { x: qx - qL / 2 + 3, y: sy + pcT + h + stub + 2 }, "COLUMN");
@@ -1178,34 +1188,49 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     if (f.top) {
       // top mesh of a combined footing, between the columns
       const yt = sy + pcT + h - c;
-      pen.line({ x: sx - L / 2 + c, y: yt - 1.2 }, { x: sx + L / 2 - c, y: yt - 1.2 }, "STEEL");
+      pen.line({ x: sx - SL / 2 + c, y: yt - 1.2 }, { x: sx + SL / 2 - c, y: yt - 1.2 }, "STEEL");
       pen.text({ x: sx, y: sy + pcT + h - c - 4 }, 2.2, `top ${f.top.label}`, `علوي ${arLabel(f.top.label)}`, "TEXT");
     }
     // bottom mesh: bars along L as a line, bars along B as dots
     const yb = sy + pcT + c;
-    pen.line({ x: sx - L / 2 + c, y: yb + 1.2 }, { x: sx + L / 2 - c, y: yb + 1.2 }, "STEEL");
-    pen.line({ x: sx - L / 2 + c, y: yb + 1.2 }, { x: sx - L / 2 + c, y: yb + h * 0.5 }, "STEEL");
-    pen.line({ x: sx + L / 2 - c, y: yb + 1.2 }, { x: sx + L / 2 - c, y: yb + h * 0.5 }, "STEEL");
-    for (let x = sx - L / 2 + c + 2; x < sx + L / 2 - c - 1; x += Math.max(2.5, L / 12)) pen.circle({ x, y: yb + 0.4 }, 0.45, "STEEL", true);
+    pen.line({ x: sx - SL / 2 + c, y: yb + 1.2 }, { x: sx + SL / 2 - c, y: yb + 1.2 }, "STEEL");
+    pen.line({ x: sx - SL / 2 + c, y: yb + 1.2 }, { x: sx - SL / 2 + c, y: yb + h * 0.5 }, "STEEL");
+    pen.line({ x: sx + SL / 2 - c, y: yb + 1.2 }, { x: sx + SL / 2 - c, y: yb + h * 0.5 }, "STEEL");
+    for (let x = sx - SL / 2 + c + 2; x < sx + SL / 2 - c - 1; x += Math.max(2.5, SL / 12)) pen.circle({ x, y: yb + 0.4 }, 0.45, "STEEL", true);
+    if (cap && piles) {
+      // the piles: cut 7.5 cm into the cap, their bars anchored in it; broken off below
+      const pr = (piles.diameter / 2) * k, stubP = Math.min(22, Math.max(12, piles.diameter * k));
+      const xsP = [...new Set(cap.piles.map((q) => Math.round(sAt(q))))];
+      for (const dx of xsP) {
+        const x = sx + dx * k;
+        pen.rect(x - pr, sy - stubP, 2 * pr, stubP + pcT + 75 * k, "FOOTING", { dash: true });
+        pen.solidRect(x - pr, sy - stubP, 2 * pr, stubP + pcT + 75 * k);
+        // break line at the bottom
+        pen.line({ x: x - pr - 1, y: sy - stubP }, { x: x + pr + 1, y: sy - stubP }, "DIM");
+        // pile bars up into the cap
+        for (const s of [-1, 1]) pen.line({ x: x + s * (pr - 60 * k), y: sy - stubP + 1 }, { x: x + s * (pr - 60 * k), y: sy + pcT + Math.min(h - c - 2, Math.max(8, h * 0.6)) }, "STEEL");
+      }
+      pen.text({ x: sx, y: sy - stubP - 3.5 }, 2.2, `pile Ø${piles.diameter / 10} cm — ${piles.pileBars}, spiral ${piles.pileSpiral}; bars anchored in the cap`, `خازوق قطر ${piles.diameter / 10} سم — ${arLabel(piles.pileBars)}، كانة حلزونية ${arLabel(piles.pileSpiral)}؛ يمتد تسليحه داخل الهامة`, "TEXT");
+    }
     // starter bars (أشاير) of every column: down to the mesh, hooked outward along it
     for (const q of parts) {
-      const qL = q.w * k, qx = sx + q.dx * k;
+      const qL = sW(q) * k, qx = sx + sAt(q) * k;
       for (const s of [-1, 1]) {
         const xb = qx + s * (qL / 2 - 25 * k);
         pen.line({ x: xb, y: sy + pcT + h + stub }, { x: xb, y: yb + 2.2 }, "STEEL");
         // the hook runs outward along the mesh, never past the footing's edge (cover kept)
-        const room = s > 0 ? sx + L / 2 - c - xb : xb - (sx - L / 2 + c);
-        pen.line({ x: xb, y: yb + 2.2 }, { x: xb + s * Math.max(0, Math.min(L / 4, 12, qL, room - 0.5)), y: yb + 2.2 }, "STEEL");
+        const room = s > 0 ? sx + SL / 2 - c - xb : xb - (sx - SL / 2 + c);
+        pen.line({ x: xb, y: yb + 2.2 }, { x: xb + s * Math.max(0, Math.min(SL / 4, 12, qL, room - 0.5)), y: yb + 2.2 }, "STEEL");
       }
       // ties inside the footing hold the starter bars
       for (let yy = yb + 6; yy < sy + pcT + h - 1; yy += 6) pen.line({ x: qx - qL / 2 + 25 * k, y: yy }, { x: qx + qL / 2 - 25 * k, y: yy }, "STEEL");
     }
     // dimensions
-    pen.text({ x: sx + L / 2 + pc + 1.5, y: sy + pcT + h / 2 }, 2.2, `${f.h / 10}`, `${f.h / 10}`, "DIM", { align: "l" });
-    pen.text({ x: sx + L / 2 + pc + 1.5, y: sy + pcT / 2 }, 2.2, `${PC_THICKNESS / 10} PC`, `${PC_THICKNESS / 10} ع`, "DIM", { align: "l" });
-    pen.text({ x: sx, y: sy - 4 }, 2.4, `${f.L / 10}`, `${f.L / 10}`, "DIM");
+    pen.text({ x: sx + SL / 2 + pc + 1.5, y: sy + pcT + h / 2 }, 2.2, `${f.h / 10}`, `${f.h / 10}`, "DIM", { align: "l" });
+    pen.text({ x: sx + SL / 2 + pc + 1.5, y: sy + pcT / 2 }, 2.2, `${PCT / 10} PC`, `${PCT / 10} ع`, "DIM", { align: "l" });
+    pen.text({ x: sx + SL / 2 + pc + 1.5, y: sy - 3 }, 2.4, `${alongY ? "B" : "L"} = ${(alongY ? f.B : f.L) / 10}`, `${alongY ? "B" : "L"} = ${(alongY ? f.B : f.L) / 10}`, "DIM", { align: "l" });
     pen.text({ x: sx, y: sy + pcT + h + stub + 4 }, 2.4, `starters as column ${col?.bars.label ?? ""}`, `قضبان انتظار كتسليح العمود ${col ? arLabel(col.bars.label) : ""}`, "TEXT");
-    pen.text({ x: sx, y: sy - 8 }, 2.6, "SECTION", "قطاع", "TEXT", { bold: true });
+    pen.text({ x: sx, y: sy - (cap && piles ? Math.min(22, Math.max(12, piles.diameter * k)) + 8 : 8) }, 2.6, alongY ? "SECTION ALONG B" : "SECTION ALONG L", alongY ? "قطاع في اتجاه B" : "قطاع في اتجاه L", "TEXT", { bold: true });
   });
   // tie beams: schedule and a typical section on the left
   if (ties.length) {
@@ -2330,7 +2355,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs, ties, piles),
   ];
   const next = () => `S-${String(sheets.length + 1).padStart(2, "0")}`;
-  if (!raft && !piles && footings.length) sheets.push(footingDetailSheet(meta, design, inputs, footings, ties, next()));
+  if (!raft && footings.length) sheets.push(footingDetailSheet(meta, design, inputs, footings, ties, next(), piles));
   // column details, six types a sheet
   const colPages = Math.ceil(levels.length / 6);
   for (let p = 0; p < colPages; p++) sheets.push(columnDetailSheet(meta, levels.slice(p * 6, p * 6 + 6), inputs, next(), p + 1, colPages));

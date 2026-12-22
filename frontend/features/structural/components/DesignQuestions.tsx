@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
+import { editionLabel } from "../engine/validationText";
 import { cn } from "@/utils/cn";
 import { PRESETS } from "../engine/design";
 import type { DesignInputs, SlabSystem } from "../engine/types";
@@ -242,7 +243,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
         <p className="mt-2 text-[11px] text-slate-500">{t("st.q.codeAuthority")}</p>
         {inputs.profile && (
           <p className="mt-3 text-xs text-slate-500">
-            {PROFILES.find((p) => p.id === inputs.profile)!.codes.filter((c, i, all) => all.findIndex((x) => x.code === c.code) === i).map((c) => `${c.code} (${c.edition})`).join(" + ")}
+            {PROFILES.find((p) => p.id === inputs.profile)!.codes.filter((c, i, all) => all.findIndex((x) => x.code === c.code) === i).map((c) => `${c.code} (${editionLabel(c.edition, lang)})`).join(" + ")}
           </p>
         )}
       </Question>

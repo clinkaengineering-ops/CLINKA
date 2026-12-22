@@ -33,6 +33,7 @@ import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
 
 import { check3d } from "./buildingModel";
+import { columnLevels } from "./levels";
 import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
@@ -106,6 +107,8 @@ export function beamBars(as: number, b: number): BarSet {
     const n = Math.max(2, Math.ceil(as / area(dia)));
     const gap = Math.max(25, dia);
     const perLayer = Math.max(2, Math.floor((clear + gap) / (dia + gap)));
+    // a wide (hidden) beam: no rows of more than eight Φ12 — an office uses Φ16 there (18Φ12 → 11Φ16)
+    if (dia === 12 && n > 8) continue;
     if (n <= perLayer) return { count: n, dia, label: `${n}Φ${dia}`, area: n * area(dia) };
     if (n <= 2 * perLayer && dia >= 16) return { count: n, dia, label: `${n}Φ${dia} (2 layers)`, area: n * area(dia) };
   }
@@ -926,8 +929,11 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // model is not analysed, the design says so, and the sanity check stops the drawings.
   const tooLarge = layout.columns.length * n > MAX_3D_COLUMN_STOREYS;
   const c3 = tooLarge ? null : check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel });
-  if (tooLarge) return { ...pre, warnings: [...warnings, `3d-too-large:${layout.columns.length}`], records: traceDesign(pre, inputs), validation: validateDesign(layout, pre, inputs) };
-  const result: DesignResult = c3
+  if (tooLarge) {
+    const big = scheduleSteel(layout, { ...pre, warnings: [...warnings, `3d-too-large:${layout.columns.length}`] }, inputs);
+    return { ...big, records: traceDesign(big, inputs), validation: validateDesign(layout, big, inputs) };
+  }
+  const checked: DesignResult = c3
     ? {
         ...c3.design,
         model3d: c3.check,
@@ -941,9 +947,26 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
         ],
       }
     : { ...pre, warnings: [...warnings, "3d-skipped"] };
+  const result = scheduleSteel(layout, checked, inputs);
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs) };
 }
 
+/**
+ * The design's columns carry the steel of the lowest storeys in the schedule
+ * (levels.ts): what the plan tags, the tables and the report show is what the
+ * column schedule on the sheet says. They differ when the lowest range reaches
+ * the top storey (a one-storey building), whose roof moments need more steel.
+ */
+function scheduleSteel(layout: Layout, d: DesignResult, inputs: DesignInputs): DesignResult {
+  const low = new Map(columnLevels(layout, d, inputs).map((r) => [r.type, r.levels[0]]));
+  return {
+    ...d,
+    columns: d.columns.map((c) => {
+      const l = low.get(c.type);
+      return l && l.b === c.b && l.t === c.t && l.bars.area > c.bars.area ? { ...c, bars: l.bars, ties: l.ties } : c;
+    }),
+  };
+}
 /** Two per-column load maps added together (either may be missing). */
 export function mergeLoads(a?: Map<string, number>, b?: Record<string, number>): Map<string, number> | undefined {
   if (!a && !b) return undefined;

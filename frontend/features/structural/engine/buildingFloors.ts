@@ -236,7 +236,7 @@ export const SAME_FLOOR = 0.9;
  * it is the same as. Sheets without a readable storey keep the file's order,
  * after the ground floor and before the roof.
  */
-export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: number[]): FloorPlan[] {
+export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: number[], base?: number | null): FloorPlan[] {
   // the engineer confirmed which sheets are floor plans: exactly those
   const chosen = planSheets ? new Set(planSheets) : null;
   let cands = sheets
@@ -255,7 +255,8 @@ export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: numbe
   // plan, else the one with the most door swings (the architectural plan).
   {
     const best = new Map<string, (typeof cands)[number]>();
-    const score = (c: (typeof cands)[number]) => (PLAN_TITLE.test(c.title) ? 1e6 : 0) + c.doors * 100 + c.walls.length;
+    // (the base floor — the plan the columns start from — is always the one kept for its storey)
+    const score = (c: (typeof cands)[number]) => (c.i === base ? 1e9 : 0) + (PLAN_TITLE.test(c.title) ? 1e6 : 0) + c.doors * 100 + c.walls.length;
     for (const c of cands) {
       const f = floorOfTitle(c.title);
       if (f.level === null) continue;

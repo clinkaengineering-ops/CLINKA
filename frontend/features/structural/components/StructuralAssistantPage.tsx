@@ -28,6 +28,9 @@ import { buildDrawingSet, otherFloorAsDesign } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
 import { ConcreteView3D } from "./ConcreteView3D";
+import { FoundationCard } from "./FoundationCard";
+import { unitsText, validationDetail } from "../engine/validationText";
+import { arLabel } from "../engine/drawings";
 import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
@@ -111,6 +114,8 @@ function download(name: string, content: string, mime: string) {
 
 export function StructuralAssistantPage() {
   const { t, lang } = useI18n();
+  // reinforcement labels as the sheets write them in Arabic (/م، صفين، عدل، مكسح)
+  const lab = (s: string) => (lang === "ar" ? arLabel(s) : s);
   const [stage, setStage] = useState<Stage>("upload");
   /** progress of the one-click package (null when idle) */
   const [packing, setPacking] = useState<number | null>(null);
@@ -529,7 +534,7 @@ export function StructuralAssistantPage() {
   };
 
   // Every floor of the building: which are the same, and each column on each floor.
-  const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets, planSheets) : []), [raw, planSheets]);
+  const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets, planSheets, refSheet) : []), [raw, planSheets, refSheet]);
   const designFloor = useMemo(
     () => (raw && loaded ? floors.findIndex((f) => raw.sheets[f.sheet]?.title === loaded.sheetTitle) : -1),
     [floors, raw, loaded],
@@ -1566,7 +1571,7 @@ export function StructuralAssistantPage() {
                       {v.status === "pass" ? "✔" : v.status === "review" ? "⚠" : "✘"}
                     </span>
                     <span>{lang === "ar" ? v.title.ar : v.title.en}</span>
-                    <span dir="ltr" className="text-xs text-slate-500">{v.detail}</span>
+                    <span dir="auto" className="text-xs text-slate-500">{validationDetail(v.detail, lang)}</span>
                   </li>
                 ))}
               </ul>
@@ -1582,6 +1587,8 @@ export function StructuralAssistantPage() {
               {t("st.report.open")}
             </Button>
           </Card>
+
+          {drawingSet && <FoundationCard set={drawingSet} layout={layout} inputs={inputs} setInputs={setInputs} />}
 
           {layout && <ConcreteView3D layout={layout} design={design} inputs={inputs} footings={drawingSet?.footings} raft={drawingSet?.raft ?? null} />}
           {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
@@ -1623,7 +1630,7 @@ export function StructuralAssistantPage() {
               <p className="mt-1 text-xs text-slate-500">{t("st.assume.hint")}</p>
               <ul className="mt-2 list-disc space-y-1 ps-5 text-sm">
                 {assumptions.map((a) => (
-                  <li key={a.key}>{t(`st.assume.${a.key}`, { v: a.value })}</li>
+                  <li key={a.key}>{t(`st.assume.${a.key}`, { v: unitsText(String(a.value), lang) })}</li>
                 ))}
               </ul>
             </Card>
@@ -1645,7 +1652,7 @@ export function StructuralAssistantPage() {
               <h3 className="mb-3 font-semibold">{t("st.sch.columns")}</h3>
               <Table
                 head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.load"), t("st.col.bars"), t("st.col.ties")]}
-                rows={columnSchedule(design).map((c) => [c.type, `${c.b}×${c.t}`, c.count, Math.round(c.maxPu), c.bars.label, c.ties])}
+                rows={columnSchedule(design).map((c) => [c.type, `${c.b}×${c.t}`, c.count, Math.round(c.maxPu), lab(c.bars.label), c.ties])}
               />
             </Card>
             <Card className="overflow-x-auto p-5">
@@ -1657,8 +1664,8 @@ export function StructuralAssistantPage() {
                   `${b.b}×${b.h}`,
                   b.count,
                   (b.maxLength / 1000).toFixed(2),
-                  b.bottom.label,
-                  b.top.label,
+                  lab(b.bottom.label),
+                  lab(b.top.label),
                   b.stirrups,
                 ])}
               />
@@ -1673,9 +1680,9 @@ export function StructuralAssistantPage() {
                   s.id,
                   `${(s.la / 1000).toFixed(2)} × ${(s.lb / 1000).toFixed(2)}`,
                   t(`st.slab.${s.type}`),
-                  s.bottomShort.label,
-                  s.bottomLong.label,
-                  s.top.label,
+                  lab(s.bottomShort.label),
+                  lab(s.bottomLong.label),
+                  lab(s.top.label),
                 ])}
               />
             </Card>
@@ -1762,8 +1769,8 @@ export function StructuralAssistantPage() {
                   `${b.b}×${b.h}`,
                   b.count,
                   (b.maxLength / 1000).toFixed(2),
-                  b.bottom.label,
-                  b.top.label,
+                  lab(b.bottom.label),
+                  lab(b.top.label),
                   b.stirrups,
                 ])}
               />
@@ -1802,8 +1809,8 @@ export function StructuralAssistantPage() {
                   `${b.b}×${b.h}`,
                   b.count,
                   (b.maxLength / 1000).toFixed(2),
-                  b.bottom.label,
-                  b.top.label,
+                  lab(b.bottom.label),
+                  lab(b.top.label),
                   b.stirrups,
                 ])}
               />
@@ -1813,9 +1820,9 @@ export function StructuralAssistantPage() {
                   rows={design.roof.slabs.map((s) => [
                     s.id,
                     `${(s.la / 1000).toFixed(2)} × ${(s.lb / 1000).toFixed(2)}`,
-                    s.bottomShort.label,
-                    s.bottomLong.label,
-                    s.top.label,
+                    lab(s.bottomShort.label),
+                    lab(s.bottomLong.label),
+                    lab(s.top.label),
                   ])}
                 />
               </div>
@@ -1835,7 +1842,7 @@ export function StructuralAssistantPage() {
                   `${s.risers} × ${s.riser}/${s.going}`,
                   s.main.label,
                   s.distribution.label,
-                  s.top.label,
+                  lab(s.top.label),
                 ])}
               />
             </Card>
@@ -1852,8 +1859,8 @@ export function StructuralAssistantPage() {
                   c.beamId,
                   `${(c.projection / 1000).toFixed(2)} × ${(c.length / 1000).toFixed(2)}`,
                   c.t,
-                  c.top.label,
-                  c.bottom.label,
+                  lab(c.top.label),
+                  lab(c.bottom.label),
                   (c.anchorBack / 1000).toFixed(2),
                 ])}
               />
