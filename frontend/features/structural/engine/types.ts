@@ -221,6 +221,8 @@ export interface Layout {
   stairs?: Stair[];
   /** cantilever slabs (balconies) beyond the outer beams */
   cantilevers?: Cantilever[];
+  /** grid cells a sloped or curved edge runs through: slab pieces outside the grid, and panels cut by the edge */
+  edgeCells?: import("./slabEdges").EdgeCell[];
   /** halls divided by a beam grid ("auto" system): their rectangles and the grid's column / beam settings */
   halls?: { rects: { min: Pt; max: Pt }[]; columns: Record<string, boolean>; beams: Record<string, boolean> };
 }

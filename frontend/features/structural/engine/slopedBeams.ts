@@ -19,9 +19,10 @@
 // design took as a spread one.
 import type { BarSet, DesignInputs, Layout, Pt } from "./types";
 import type { OffAxisWall } from "./unread";
-import { CONCRETE_UNIT, DEAD_FACTOR, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, family, shearQcuCracked, shearQmax, stirrupFyd, withCode } from "./codes/active";
+import { CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, family, shearQcuCracked, shearQmax, stirrupFyd, withCode } from "./codes/active";
 import { beamBars, flexureSteel } from "./design";
 import { beamDeflection } from "./deflection";
+import { clippedLength } from "./layout";
 import { PRACTICE_MIN_BEAM_DEPTH } from "./codes/assumptions";
 
 export interface SlopedRun { a: Pt; b: Pt; thickness: number; length: number }
@@ -52,6 +53,8 @@ export interface SlopedBeamDesign {
   b0: number; // width, mm
   h: number;
   wu: number; // kN/m
+  /** slab it carries where the wall is the slab's edge, m² (0 inside the floor) */
+  slab: number;
   mPos: number;
   mNeg: number;
   vu: number;
@@ -132,6 +135,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
   // the building's box, a little wider: a run outside it is not this floor's
   const x0 = Math.min(...layout.slabs.map((p) => p.min.x)) - 600, x1 = Math.max(...layout.slabs.map((p) => p.max.x)) + 600;
   const y0 = Math.min(...layout.slabs.map((p) => p.min.y)) - 600, y1 = Math.max(...layout.slabs.map((p) => p.max.y)) + 600;
+  const gx = layout.grid.x.map((g) => g.pos), gy = layout.grid.y.map((g) => g.pos);
   const inBox = (p: Pt) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
   const runs = slopedRuns(walls)
     .filter((r) => r.length >= MIN_RUN && inBox(r.a) && inBox(r.b))
@@ -161,13 +165,25 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     const n = stops.length - 1;
     // designed for its longest span
     const span = Math.max(...stops.slice(1).map((s, k) => s - stops[k])), L = span / 1000;
+    // where the wall is the slab's edge the beam takes its share of the slab: in every
+    // cell the edge runs through, half of the real slab there (no more than a strip
+    // half the cell's short side deep)
+    let trib = 0; // m²
+    for (const c of layout.edgeCells ?? []) {
+      const cx0 = gx[c.xi], cx1 = gx[c.xi + 1], cy0 = gy[c.yi], cy1 = gy[c.yi + 1];
+      const len = clippedLength(r.a, r.b, cx0, cy0, cx1, cy1);
+      if (len < 300) continue;
+      trib += Math.min(c.area, (len / 1000) * (Math.min(cx1 - cx0, cy1 - cy0) / 1000)) / 2;
+    }
+    const perM = trib / (r.length / 1000); // m² of slab on a metre of beam
+    const slabDead = perM * ((slabT / 1000) * CONCRETE_UNIT + inputs.floorCover), slabLive = perM * inputs.liveLoad;
     const b0 = span > 7000 ? 300 : 250;
     const div = n > 1 ? 10 : 8;
     const wallKn = (h: number) => (r.thickness / 1000) * (Math.max(0, inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight;
     let res: Omit<SlopedBeamDesign, "id" | "supports" | "a" | "b" | "length" | "span" | "spans" | "angle"> | null = null;
     for (let h = Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50)); h <= 1200; h += 50) {
-      const wd = wallKn(h) + (b0 / 1000) * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT; // service, kN/m
-      const wu = DEAD_FACTOR * wd;
+      const wd = wallKn(h) + (b0 / 1000) * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + slabDead; // service, kN/m
+      const wu = DEAD_FACTOR * wd + LIVE_FACTOR * slabLive;
       const mPos = (wu * L * L) / div, mNeg = n > 1 ? (wu * L * L) / 10 : 0;
       const vu = ((wu * L) / 2) * (n > 1 ? 1.15 : 1);
       const d = h - 25 - 8 - 10;
@@ -188,13 +204,13 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
           if (spacing >= 100) { stirrups = `${Math.ceil(1000 / spacing)}Φ${dia}/m'`; break; }
         }
       }
-      const fixedEnd = (wd * L * L) / 12;
-      const endM = n > 1 ? Math.min(fixedEnd, mNeg / DEAD_FACTOR) : 0;
+      const fixedEnd = ((wd + slabLive) * L * L) / 12;
+      const endM = n > 1 ? Math.min(fixedEnd, (mNeg * (wd + slabLive)) / wu) : 0;
       // the middle spans of a continuous run are held at both ends, the end spans at one: the end span governs
-      const defl = beamDeflection({ b: b0, h, d, as: bottom.area, L: span, wd, wl: 0, m1: endM, m2: 0, fcu: inputs.fcu });
+      const defl = beamDeflection({ b: b0, h, d, as: bottom.area, L: span, wd, wl: slabLive, m1: endM, m2: 0, fcu: inputs.fcu });
       res = {
         b0, h, wu: Math.round(wu * 10) / 10, mPos: Math.round(mPos * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, vu: Math.round(vu * 10) / 10,
-        bottom, top, stirrups, ok: true,
+        bottom, top, stirrups, ok: true, slab: Math.round(trib * 10) / 10,
         deflection: { total: Math.round(defl.total * 10) / 10, allowed: Math.round(defl.allowed * 10) / 10, ok: defl.ok },
       };
       if (defl.ok) break;

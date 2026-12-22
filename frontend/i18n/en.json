@@ -2720,5 +2720,8 @@
   "st.sb.onBeams": "{n} support point(s) sit on grid beams: those beams were designed with the sloped wall spread over the slab, not as a point load — check them for the point load given.",
   "st.sb.note": "The sloped wall's weight is also in the load of the slab it stands on, which is how it reaches the columns and footings in the main design. These beams are drawn on the sheet \"Beams under sloped walls\" of the final set, and are in the bar schedule and the calculation report.",
   "st.sb.on.shared": "on the same support as {ref}: {r} kN",
-  "st.sb.on.sloped": "on sloped beam {ref}: point load {r} kN"
+  "st.sb.on.sloped": "on sloped beam {ref}: point load {r} kN",
+  "st.warn.edge-pieces": "{id} m² of slab lies outside the grid at a sloped edge (coloured on the plan): its weight was put on the panel beside it, and its steel is the neighbour's bars carried on to the sloped beam — for the engineer to check",
+  "st.warn.edge-cut": "Panels were designed as full rectangles though {id} m² of them is beyond the sloped wall (grey on the plan): the design is on the safe side; the real concrete and steel are less by that area",
+  "st.sb.slab": "carries {a} m² of slab"
 }

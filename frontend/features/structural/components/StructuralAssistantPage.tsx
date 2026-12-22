@@ -32,6 +32,7 @@ import { FoundationCard } from "./FoundationCard";
 import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
 import { SlopedBeamsCard } from "./SlopedBeamsCard";
+import { applySlabEdges } from "../engine/slabEdges";
 import { designSlopedBeams } from "../engine/slopedBeams";
 import { offAxisWalls, unreadGeometry, type OffAxisWall } from "../engine/unread";
 import { unitsText, validationDetail } from "../engine/validationText";
@@ -104,11 +105,13 @@ function roomNames(drawing: ParsedDrawing) {
 }
 
 /** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
-function finishLayout(l: Layout, ld: Loaded): Layout {
+function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs): Layout {
   // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
   const st = splitOutsideStairs(ld.stairs, l);
   const warnings = st.outside.length ? [...l.warnings, `stairs-outside:${st.outside.length}`] : l.warnings;
-  return removeVoidPanels(markWetPanels({ ...l, warnings, openings: ld.openings, stairs: st.inside, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
+  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: ld.openings, stairs: st.inside, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
+  // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
+  return applySlabEdges(done, ld.offAxis, ld.edges, inputs);
 }
 
 function download(name: string, content: string, mime: string) {
@@ -496,7 +499,7 @@ export function StructuralAssistantPage() {
     [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed],
   );
   const auto = useMemo<Layout | null>(
-    () => (loaded && stage === "result" ? finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, baseOpts), loaded) : null),
+    () => (loaded && stage === "result" ? finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, baseOpts), loaded, inputs) : null),
     [loaded, inputs, stage, baseOpts],
   );
   // An edit (a column, a beam, a panel's system) re-designs the whole building. The click itself shows at
@@ -523,6 +526,7 @@ export function StructuralAssistantPage() {
         auto,
       ),
       loaded,
+      inputs,
     );
     // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
     return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);

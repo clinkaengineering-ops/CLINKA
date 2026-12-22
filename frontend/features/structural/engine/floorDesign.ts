@@ -9,6 +9,7 @@ import type { DesignInputs, Layout, ParsedDrawing } from "./types";
 import type { GroundCheck } from "./groundCheck";
 import { detectDoors, outlineEdges } from "./walls";
 import { offAxisWalls } from "./unread";
+import { applySlabEdges } from "./slabEdges";
 import { proposeWithSystems } from "./systemChoice";
 import { markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
@@ -63,9 +64,11 @@ export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: Design
   const archColumns = archMode
     ? design.columns.filter((c) => status.get(c.id) !== "outside").map((c) => ({ at: c.at, w: c.arch?.w ?? 300, h: c.arch?.h ?? 300 }))
     : undefined;
-  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, columnOverrides, edges: outlineEdges(d), archColumns, offAxisWalls: offAxisWalls(d) });
-  const layout = removeVoidPanels(
-    markWetPanels({ ...base, openings: findShafts(d), stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d)),
+  const edges = outlineEdges(d), offAxis = offAxisWalls(d);
+  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, columnOverrides, edges, archColumns, offAxisWalls: offAxis });
+  const layout = applySlabEdges(
+    removeVoidPanels(markWetPanels({ ...base, openings: findShafts(d), stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d))),
+    offAxis, edges, inputs,
   );
   const ids: Record<string, string> = {};
   for (const c of layout.columns) {

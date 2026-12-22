@@ -1,0 +1,147 @@
+// A slab whose edge is a sloped (or curved) wall.
+//
+// Slab panels are rectangles between grid lines, and a grid cell is wholly in
+// the building or wholly out of it, by its centre. Where the building's edge
+// runs at an angle through a cell, that is wrong on both sides of the grid:
+//
+//  · a cell counted OUT still holds a piece of real slab (the triangle between
+//    the sloped wall and the grid's beams) — till now no slab, no load;
+//  · a cell counted IN is drawn and loaded as a full rectangle though part of
+//    it is beyond the wall, outside the building.
+//
+// This finds both, by geometry: the wall's line cuts the cell's rectangle in
+// two, and the part that is enclosed by the building's outline is the real slab.
+//
+//  · a piece outside the grid: its weight goes on the panel beside it (so the
+//    beams, columns and footings carry it), taken 20 cm thick with the floor
+//    cover and the live load; its steel is the neighbour's bars carried on;
+//  · a cut panel stays designed as the full rectangle (on the safe side); the
+//    area beyond the wall is reported;
+//  · both are kept on the layout so the beam under the sloped wall takes its
+//    share of the slab (slopedBeams.ts) and the plan shows the real edge.
+import type { DesignInputs, Layout, Pt, Segment } from "./types";
+import type { OffAxisWall } from "./unread";
+import { clippedLength, rayHits } from "./layout";
+
+export interface EdgeCell {
+  xi: number;
+  yi: number;
+  /** the cell is one of the layout's slab cells (then part of it is cut away), else a piece outside the grid */
+  inside: boolean;
+  /** the real slab in the cell: its outline (mm) and area (m²) */
+  poly: Pt[];
+  area: number;
+  /** the part of the cell beyond the wall: outline and area (m²) */
+  cutPoly: Pt[];
+  cut: number;
+  /** a piece outside the grid: the panel that carries it */
+  panel?: string;
+}
+
+const PIECE_THICKNESS = 0.2; // m: the piece's own weight, on the safe side for a solid slab
+const CONCRETE = 25; // kN/m³
+const LIVE_AS_DEAD = 1.35; // the live load carried in a dead-load field: its factor over the dead load's
+const MIN_AREA = 0.5; // m²: smaller is drawing noise
+
+const polyArea = (p: Pt[]) => Math.abs(p.reduce((s, q, i) => s + q.x * p[(i + 1) % p.length].y - p[(i + 1) % p.length].x * q.y, 0)) / 2;
+const centroid = (p: Pt[]): Pt => ({ x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length });
+
+/** the part of a convex polygon on one side of the line through a with normal n (side > 0 or < 0) */
+function halfPlane(poly: Pt[], a: Pt, nx: number, ny: number, side: 1 | -1): Pt[] {
+  const out: Pt[] = [];
+  const d = (p: Pt) => side * ((p.x - a.x) * nx + (p.y - a.y) * ny);
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length];
+    const dp = d(p), dq = d(q);
+    if (dp >= 0) out.push(p);
+    if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) {
+      const t = dp / (dp - dq);
+      out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+    }
+  }
+  return out;
+}
+
+/** enclosed by the outline: a line of it lies in each of the four directions (a narrow fan of rays, for a window drawn as ticks) */
+function enclosedStrict(p: Pt, edges: Segment[]): boolean {
+  const look = (dx: number, dy: number) =>
+    [0, 150, -150].some((o) => {
+      const q = dx !== 0 ? { x: p.x, y: p.y + o } : { x: p.x + o, y: p.y };
+      return edges.some((s) => rayHits(q, dx, dy, s));
+    });
+  return look(1, 0) && look(-1, 0) && look(0, 1) && look(0, -1);
+}
+
+export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Segment[]): EdgeCell[] {
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const out: EdgeCell[] = [];
+  if (!offAxis.length || !edges.length || xs.length < 2 || ys.length < 2) return out;
+  const inside = (i: number, j: number) => !!layout.inside[i]?.[j];
+  const blocked = (c: Pt) =>
+    (layout.cantilevers ?? []).some((k) => c.x > k.min.x && c.x < k.max.x && c.y > k.min.y && c.y < k.max.y) ||
+    (layout.openings ?? []).some((o) => Math.abs(c.x - o.at.x) < o.w / 2 && Math.abs(c.y - o.at.y) < o.h / 2);
+  for (let i = 0; i + 1 < xs.length; i++) {
+    for (let j = 0; j + 1 < ys.length; j++) {
+      const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
+      const isIn = inside(i, j);
+      // an outside cell matters only beside the building
+      const nb = [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]].filter(([a, b]) => inside(a, b));
+      if (!isIn && !nb.length) continue;
+      // the wall that crosses most of the cell
+      let best: OffAxisWall | null = null, bestLen = 500;
+      for (const w of offAxis) {
+        const len = clippedLength(w.a, w.b, x0, y0, x1, y1);
+        if (len > bestLen) { bestLen = len; best = w; }
+      }
+      if (!best) continue;
+      const wl = Math.hypot(best.b.x - best.a.x, best.b.y - best.a.y);
+      const ux = (best.b.x - best.a.x) / wl, uy = (best.b.y - best.a.y) / wl;
+      // its line must run most of the way across the cell, else the edge here is not one line
+      const far = 1e7;
+      const chord = clippedLength({ x: best.a.x - ux * far, y: best.a.y - uy * far }, { x: best.a.x + ux * far, y: best.a.y + uy * far }, x0, y0, x1, y1);
+      if (bestLen < 0.6 * chord) continue;
+      const rect: Pt[] = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+      const A = halfPlane(rect, best.a, -uy, ux, 1), B = halfPlane(rect, best.a, -uy, ux, -1);
+      if (A.length < 3 || B.length < 3) continue;
+      const encA = enclosedStrict(centroid(A), edges), encB = enclosedStrict(centroid(B), edges);
+      if (encA === encB) continue; // an inner partition, or an outline the rays cannot read
+      const real = encA ? A : B, cut = encA ? B : A;
+      const area = polyArea(real) / 1e6, cutArea = polyArea(cut) / 1e6;
+      if (blocked(centroid(real))) continue;
+      if (isIn) {
+        if (cutArea < MIN_AREA) continue;
+        out.push({ xi: i, yi: j, inside: true, poly: real, area: Math.round(area * 100) / 100, cutPoly: cut, cut: Math.round(cutArea * 100) / 100 });
+      } else {
+        if (area < MIN_AREA) continue;
+        // the panel beside it, across a grid line the real piece touches
+        const c = centroid(real);
+        const side = nb
+          .map(([a, b]) => ({ a, b, d: Math.hypot((xs[a] + xs[a + 1]) / 2 - c.x, (ys[b] + ys[b + 1]) / 2 - c.y) }))
+          .sort((p, q) => p.d - q.d)[0];
+        const panel = layout.slabs.find((p) => side.a >= p.xi && side.a < p.xi2 && side.b >= p.yi && side.b < p.yi2);
+        if (!panel) continue;
+        out.push({ xi: i, yi: j, inside: false, poly: real, area: Math.round(area * 100) / 100, cutPoly: cut, cut: Math.round(cutArea * 100) / 100, panel: panel.id });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Marks the cells a sloped edge cuts, and puts the weight of every piece of
+ * slab outside the grid on the panel beside it.
+ */
+export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], inputs: DesignInputs): Layout {
+  const cells = findEdgeCells(layout, offAxis, edges);
+  if (!cells.length) return layout;
+  const perM2 = PIECE_THICKNESS * CONCRETE + inputs.floorCover + LIVE_AS_DEAD * inputs.liveLoad; // kN/m², as a dead load
+  const extra = new Map<string, number>();
+  for (const c of cells) if (!c.inside && c.panel) extra.set(c.panel, (extra.get(c.panel) ?? 0) + c.area * perM2);
+  const slabs = layout.slabs.map((p) => (extra.has(p.id) ? { ...p, wallLoad: Math.round(((p.wallLoad ?? 0) + extra.get(p.id)!) * 10) / 10 } : p));
+  const pieces = cells.filter((c) => !c.inside), cuts = cells.filter((c) => c.inside);
+  const sum = (list: EdgeCell[], f: (c: EdgeCell) => number) => Math.round(list.reduce((s, c) => s + f(c), 0) * 10) / 10;
+  const warnings = [...layout.warnings];
+  if (pieces.length) warnings.push(`edge-pieces:${sum(pieces, (c) => c.area)}`);
+  if (cuts.length) warnings.push(`edge-cut:${sum(cuts, (c) => c.cut)}`);
+  return { ...layout, slabs, warnings, edgeCells: cells };
+}

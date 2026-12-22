@@ -68,7 +68,7 @@ const letters = (i: number): string =>
   i < 26 ? String.fromCharCode(65 + i) : letters(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26));
 
 /** Does a ray from p (direction dx,dy — axis aligned) cross segment s? */
-function rayHits(p: Pt, dx: number, dy: number, s: Segment): boolean {
+export function rayHits(p: Pt, dx: number, dy: number, s: Segment): boolean {
   if (dx !== 0) {
     if ((s.a.y - p.y) * (s.b.y - p.y) > 0 || s.a.y === s.b.y) return false;
     const x = s.a.x + ((p.y - s.a.y) * (s.b.x - s.a.x)) / (s.b.y - s.a.y);

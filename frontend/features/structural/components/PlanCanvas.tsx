@@ -247,6 +247,22 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           );
         })}
 
+        {/* where a sloped wall is the slab's edge: the piece of slab outside the grid, and the part of a panel beyond the wall */}
+        {(layout.edgeCells ?? []).map((c) => {
+          const pts = (c.inside ? c.cutPoly : c.poly).map((p) => `${p.x},${-p.y}`).join(" ");
+          return (
+            <polygon
+              key={`${c.xi},${c.yi}`}
+              points={pts}
+              pointerEvents="none"
+              fill={c.inside ? "rgba(148,163,184,0.45)" : "rgba(13,148,136,0.22)"}
+              stroke={c.inside ? "#64748b" : "#0f766e"}
+              strokeWidth={u * 0.14}
+              strokeDasharray={`${u * 0.5} ${u * 0.3}`}
+            />
+          );
+        })}
+
         {/* beams under sloped walls: the beam, its name, and what each end rests on */}
         {mode === "layout" && slopedBeams.map((b) => (
           <g key={b.id} pointerEvents="none">

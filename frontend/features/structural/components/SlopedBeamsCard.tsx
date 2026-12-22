@@ -40,6 +40,7 @@ export function SlopedBeamsCard({ beams }: { beams: SlopedBeamDesign[] }) {
                 </td>
                 <td className="px-2 py-1.5">
                   {b.b0 / 10} × {b.h / 10}
+                  {b.slab > 0 && <div className="text-xs text-teal-700 dark:text-teal-400">{t("st.sb.slab", { a: b.slab })}</div>}
                   {!b.ok && <div className="text-xs font-semibold text-red-600">{t("st.sb.deflection")}</div>}
                 </td>
                 <td className="px-2 py-1.5">{lab(b.bottom.label)}</td>
