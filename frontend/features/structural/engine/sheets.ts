@@ -1,6 +1,7 @@
 // One DWG often holds every floor (and elevations, details…) as separate
 // sheets side by side. Splits the drawing into sheets by the empty gaps between
 // them, names each from its title text, and crops the drawing to one sheet.
+import { levelAngle, rotateDrawing } from "./level";
 import type { ParsedDrawing, Pt, Segment } from "./types";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
@@ -297,7 +298,7 @@ export function cropToSheet(d: ParsedDrawing, s: Pick<Sheet, "min" | "max">): Pa
   const tol = 1;
   const inside = (p: Pt) => p.x >= s.min.x - tol && p.x <= s.max.x + tol && p.y >= s.min.y - tol && p.y <= s.max.y + tol;
   const segments = dropSheetFrame(d.segments.filter((g) => inside(g.a) && inside(g.b)), s);
-  return {
+  const crop: ParsedDrawing = {
     ...d,
     segments,
     arcs: d.arcs.filter((a) => inside(a.c)),
@@ -305,4 +306,13 @@ export function cropToSheet(d: ParsedDrawing, s: Pick<Sheet, "min" | "max">): Pa
     fills: d.fills?.filter((f) => f.pts.every(inside)),
     bounds: { min: { ...s.min }, max: { ...s.max } },
   };
+  // a plan drawn at an angle as a whole is turned onto the axes; the angle is found once a sheet
+  const key = `${s.min.x},${s.min.y},${s.max.x},${s.max.y}`;
+  let known = LEVELS.get(d);
+  if (!known) LEVELS.set(d, (known = new Map()));
+  if (!known.has(key)) known.set(key, levelAngle(crop));
+  const angle = known.get(key);
+  return angle === null || angle === undefined ? crop : rotateDrawing(crop, angle);
 }
+
+const LEVELS = new WeakMap<ParsedDrawing, Map<string, number | null>>();

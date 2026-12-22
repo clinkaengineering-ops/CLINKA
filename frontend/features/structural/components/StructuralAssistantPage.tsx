@@ -33,6 +33,7 @@ import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
 import { SlopedBeamsCard } from "./SlopedBeamsCard";
 import { applySlabEdges } from "../engine/slabEdges";
+import { levelDrawing } from "../engine/level";
 import { designSlopedBeams } from "../engine/slopedBeams";
 import { offAxisWalls, unreadGeometry, type OffAxisWall } from "../engine/unread";
 import { unitsText, validationDetail } from "../engine/validationText";
@@ -108,7 +109,7 @@ function roomNames(drawing: ParsedDrawing) {
 function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs): Layout {
   // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
   const st = splitOutsideStairs(ld.stairs, l);
-  const warnings = st.outside.length ? [...l.warnings, `stairs-outside:${st.outside.length}`] : l.warnings;
+  const warnings = [...l.warnings, ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: ld.openings, stairs: st.inside, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   return applySlabEdges(done, ld.offAxis, ld.edges, inputs);
@@ -223,7 +224,9 @@ export function StructuralAssistantPage() {
   };
 
   /** Reads one sheet (or the whole drawing) as the floor to design. */
-  const pickSheet = (name: string, drawing: ParsedDrawing, sheetTitle: string, auto: TypicalPick | null = null) => {
+  const pickSheet = (name: string, whole: ParsedDrawing, sheetTitle: string, auto: TypicalPick | null = null) => {
+    // a plan drawn at an angle as a whole is turned onto the axes first
+    const drawing = levelDrawing(whole);
     setAutoPick(auto ? { reason: auto.reason, confident: auto.confident } : null);
     const walls = detectWalls(drawing);
     if (walls.length < 3) {
@@ -1307,6 +1310,11 @@ export function StructuralAssistantPage() {
             </div>
           )}
 
+          {loaded?.drawing.leveledBy !== undefined && (
+            <p role="status" className="mt-5 rounded-xl border border-sky-300 bg-sky-50 p-4 text-sm text-sky-950 dark:border-sky-700/60 dark:bg-sky-500/10 dark:text-sky-100">
+              {t("st.leveled", { a: loaded?.drawing.leveledBy ?? 0 })}
+            </p>
+          )}
           <UnreadNotice unread={unread} className="mt-5" />
 
           {doubt && (

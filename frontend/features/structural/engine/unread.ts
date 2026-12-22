@@ -181,8 +181,23 @@ export function unreadGeometry(d: ParsedDrawing): UnreadGeometry {
     const sum = (fold.get(k) ?? 0) + (fold.get((k + 1) % 90) ?? 0) + (fold.get((k + 89) % 90) ?? 0);
     if (sum > best) { best = sum; angle = k; }
   }
-  const total = slopedPairs.length + straightPairs.length;
-  const rotatedBy = angle !== null && total > 0 && best >= 0.6 * total && slopedPairs.length >= 20_000 ? angle : null;
+  // A plan turned as a whole: most of ALL its wall lines share one angle, in both
+  // directions square to each other. Counted before the pattern filter — in a
+  // turned plan every wall, window and step is "sloped", and the filter that
+  // drops a hatch would drop its walls too. A hatch runs one way only.
+  const raw = pairs(lines.filter(offAxis));
+  const rawFold = new Map<number, number>();
+  for (const [k, len] of raw.byAngle) rawFold.set(k % 90, (rawFold.get(k % 90) ?? 0) + len);
+  let turn: number | null = null, most = 0;
+  for (const [k] of rawFold) {
+    const sum = (rawFold.get(k) ?? 0) + (rawFold.get((k + 1) % 90) ?? 0) + (rawFold.get((k + 89) % 90) ?? 0);
+    if (sum > most) { most = sum; turn = k; }
+  }
+  let rotatedBy: number | null = null;
+  if (turn !== null && raw.length >= 20_000 && most >= 0.6 * (raw.length + straightPairs.length)) {
+    const near = (c: number) => [-1, 0, 1].reduce((s, o) => s + (raw.byAngle.get((c + o + 180) % 180) ?? 0), 0);
+    if (Math.min(near(turn), near(turn + 90)) >= 0.15 * most) rotatedBy = turn;
+  }
 
   // curved walls: two arcs round one centre, a wall's thickness apart, radius ≥ 1.5 m, sweeping ≥ 25°
   const curved = curvedPairs(d).length;
