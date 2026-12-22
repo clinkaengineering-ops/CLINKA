@@ -2728,7 +2728,7 @@
   "st.warn.plan-leveled": "The plan is drawn at {id}° and was turned onto right-angle axes: the final sheets are in the turned position, to be turned back by the same angle when set out on the site plan",
   "st.layers.title": "Drawing layers ({n}): what does each one hold?",
   "st.layers.unknown": "{p}% of the lines are on layers whose names say nothing — check them",
-  "st.layers.intro": "The platform reads walls, columns and axes from the drawing's layers. This is what it took each layer for; where it is wrong, pick what the layer holds and the sheet is read again at once. Hover a layer to see it on the plan.",
+  "st.layers.intro": "The platform reads walls, columns and axes from the drawing's layers. This is what it took each layer for: from its name, or by the platform's own model, which learned from thousands of layers of real projects and runs on your computer without sending anything. Where it is wrong, pick what the layer holds and the sheet is read again at once. Hover a layer to see it on the plan.",
   "st.layers.size": "{m} m · {n} lines",
   "st.layers.roleOf": "What layer {name} holds",
   "st.layers.role.wall": "Walls",
@@ -2747,7 +2747,7 @@
   "st.layers.by.you": "set by you",
   "st.layers.more": "Show the other layers ({n})",
   "st.layers.less": "Show fewer",
-  "st.layers.accept": "Apply the platform's guesses ({n})",
+  "st.layers.accept": "Fix the platform's reading of the unnamed layers ({n})",
   "st.layers.reset": "Clear my choices",
   "st.layers.preview": "The plan coloured by what the layers hold",
   "st.layers.previewHint": "Black: walls · red: columns · orange: axes · blue: doors and windows · light grey: left out of the reading.",
@@ -2781,5 +2781,6 @@
   "st.ai.err.signin": "Sign in first to use the AI reading.",
   "st.ai.err.limit": "You have asked for the reading many times this hour. Try again later.",
   "st.ai.err.unavailable": "The AI reading is not turned on at the server right now.",
-  "st.ai.err.failed": "The reading did not work this time. Try again."
+  "st.ai.err.failed": "The reading did not work this time. Try again.",
+  "st.layers.by.model": "read by the platform's model ({p}%)"
 }

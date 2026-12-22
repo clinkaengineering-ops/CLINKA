@@ -72,7 +72,25 @@ const WALL_LAYER_SHARE = 0.2;
 /** a layer completes the walls when this share of its own length pairs up with them */
 const COMPLETES = 0.4;
 /** for measuring against the reading as it was: off = every layer not left out by its name */
-export const wallReading = { byContent: true, frameRule: true, completeNamed: true };
+export const wallReading: {
+  byContent: boolean;
+  frameRule: boolean;
+  completeNamed: boolean;
+  /**
+   * The platform's own layer model (readingModel.ts sets it): what it takes every
+   * layer of a drawing for. Null: the hand rules alone, as before the model.
+   */
+  judge: ((d: ParsedDrawing) => Map<string, { role: string; sure: number; wall: number }>) | null;
+  /**
+   * wall: the model calls a layer walls from this share of its votes; notWall: and
+   * "not walls" when this sure of another role; shareNeeds: a layer the model does
+   * not call walls is still taken for its share of the pairs only with this much
+   * of the votes for walls.
+   */
+  model: { wall: number; notWall: number; shareNeeds: number };
+} = { byContent: true, frameRule: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 } };
+// (measured with every layer name hidden, each file read by a model that never saw it: these three give 84 %
+// of the floors within 15 % of the walls read from the named layer; 0.5 / 0.6 / 0 gave 67 %, the hand rules 60 %)
 /** layers that are not walls by their name, whatever pairs they hold: never added to a named wall layer */
 const NOT_WALL_NAME = /col|عمود|اعمدة|أعمدة|stair|step|سلم|درج|beam|كمر|foot|قاعد|slab|بلاط|open/i;
 
@@ -173,9 +191,16 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[], named?: Set<stri
   });
   const total = stats.reduce((s, l) => s + l.paired, 0);
   if (total <= 0) return segs;
+  // the model's reading of every layer, where there is a model
+  const verdicts = wallReading.judge ? wallReading.judge(d) : null;
+  const M = wallReading.model;
+  const saysWall = (name: string) => (verdicts?.get(name)?.wall ?? 0) >= M.wall;
+  /** without a verdict (no model, or a scrap of a layer) the share of the pairs decides alone */
+  const mayBeWall = (name: string) => { const x = verdicts?.get(name); return !x || x.wall >= M.shareNeeds; };
   const keep: typeof stats = [];
   for (const l of stats) {
     const n = l.list.length;
+    const v = verdicts?.get(l.name);
     if (named) {
       if (named.has(l.name)) { keep.push(l); continue; }
       if (NOT_WALL_NAME.test(l.name)) continue;
@@ -184,6 +209,9 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[], named?: Set<stri
     // layer drawn with its plaster lines looks like a pattern: leaving it out, as was
     // tried, cut the files read right from 60 % to 50 %.)
     if (l.paired >= 0.5 * total) { keep.push(l); continue; }
+    // the model has seen thousands of real layers: sure it is walls, it stays; sure it is something else, it goes
+    if (v && v.wall >= M.wall) { keep.push(l); continue; }
+    if (v && v.role !== "wall" && v.sure >= M.notWall && v.wall < 0.2) continue;
     const tx = texts.get(l.name) ?? 0, ar = arcs.get(l.name) ?? 0;
     if (tx >= 3 && n <= tx * 3) continue; // texts with their leaders
     if (ar >= 4 && ar >= 0.25 * n) continue; // furniture, door swings
@@ -195,7 +223,7 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[], named?: Set<stri
   }
   // beside named wall layers, a layer is measured against what they pair up together
   const best = named ? pairedLength(keep.filter((l) => named.has(l.name)).flatMap((l) => l.list)) : Math.max(0, ...keep.map((l) => l.paired));
-  const walls = keep.filter((l) => named?.has(l.name) || (l.paired >= WALL_LAYER_SHARE * best && l.paired > 0));
+  const walls = keep.filter((l) => named?.has(l.name) || (l.paired > 0 && (saysWall(l.name) || (l.paired >= WALL_LAYER_SHARE * best && mayBeWall(l.name)))));
   if (!walls.length) return segs;
   let picked = walls.flatMap((l) => l.list);
   // A wall with one face on one layer and the other on a second ("wall" and

@@ -1,0 +1,21 @@
+layers with a named role: 27685; measured on files the model never saw (5 folds, copies of a file kept together)
+
+truth \ said      wall    column      axis   opening    stairs furniture annotatio     hatch    ignore   recall
+wall              2313       135        88       157        88        46       167        52        70      74%
+column             161      1842        21        69        12         3        35        44        37      83%
+axis                70        45      2064        42        18        15       272         5        53      80%
+opening            180        79        77      2441       247        87        92        79        83      73%
+stairs              62        17        18       100      1157        17        20        11        53      80%
+furniture           27        41        29       111        27      1042        32        52        32      75%
+annotation         229       143       328       319       171       157      7904       407       242      80%
+hatch               44       107        55       124        91        76        61      2294        40      79%
+ignore              94         3        30        43        50        19        42         2       473      63%
+precision          73%       76%       76%       72%       62%       71%       92%       78%       44%
+
+right overall: 21530 of 27685 (78%)
+when the model is at least 60% sure: it answers for 60% of the layers and is right 94% of the time
+when the model is at least 80% sure: it answers for 31% of the layers and is right 96% of the time
+when the model is at least 90% sure: it answers for 15% of the layers and is right 99% of the time
+"walls" at 50% or more: 1740 layers called walls, 93% truly walls; 52% of all wall layers found
+"walls" at 70% or more: 1101 layers called walls, 98% truly walls; 35% of all wall layers found
+"walls" at 85% or more: 569 layers called walls, 100% truly walls; 18% of all wall layers found

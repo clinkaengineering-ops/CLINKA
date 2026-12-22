@@ -15,7 +15,7 @@
 //  · a corrected layer is renamed, inside the drawing only, to a name every
 //    reader of the engine already understands — so no reader changes.
 import type { Arc, ParsedDrawing, Segment } from "./types";
-import { pairedLength, patternShare } from "./walls";
+import { pairedLength, patternShare, wallReading } from "./walls";
 
 export type LayerRole = "wall" | "column" | "axis" | "opening" | "stairs" | "furniture" | "annotation" | "hatch" | "ignore" | "other";
 
@@ -61,7 +61,9 @@ export interface LayerInfo {
   length: number;
   role: LayerRole;
   /** where the role comes from: the layer's name, what is drawn on it, or nothing to go by */
-  by: "name" | "content" | "none";
+  by: "name" | "model" | "content" | "none";
+  /** the model's confidence in the role, 0…1 (when the role is the model's) */
+  sure?: number;
 }
 
 interface Stats { segs: Segment[]; arcs: Arc[]; texts: number; length: number }
@@ -112,12 +114,17 @@ function statsByLayer(d: ParsedDrawing): Map<string, Stats> {
 export function guessLayerRoles(d: ParsedDrawing): LayerInfo[] {
   const extent = Math.max(d.bounds.max.x - d.bounds.min.x, d.bounds.max.y - d.bounds.min.y);
   const out: LayerInfo[] = [];
+  // the platform's own model reads the layers whose names say nothing; the hand rules where it is not sure
+  const verdicts = wallReading.judge ? wallReading.judge(d) : null;
   for (const [name, st] of statsByLayer(d)) {
     const named = roleFromName(name);
-    const seen = named ? null : roleFromContent(st, extent);
+    const v = named ? undefined : verdicts?.get(name);
+    const model = v && v.sure >= 0.5 ? v : undefined;
+    const seen = named || model ? null : roleFromContent(st, extent);
     out.push({
       name, segments: st.segs.length, arcs: st.arcs.length, texts: st.texts, length: Math.round(st.length / 100) / 10,
-      role: named ?? seen ?? "other", by: named ? "name" : seen ? "content" : "none",
+      role: named ?? (model?.role as LayerRole | undefined) ?? seen ?? "other", by: named ? "name" : model ? "model" : seen ? "content" : "none",
+      ...(model ? { sure: Math.round(model.sure * 100) / 100 } : {}),
     });
   }
   return out.sort((a, b) => b.length - a.length || b.segments - a.segments);

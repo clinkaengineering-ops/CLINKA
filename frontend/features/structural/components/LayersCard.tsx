@@ -48,9 +48,10 @@ export function LayersCard({
   /** opened by itself when much of the drawing is on layers with no telling name; then as the engineer leaves it */
   const [open, setOpen] = useState<boolean | null>(null);
   const total = infos.reduce((s, l) => s + l.length, 0) || 1;
-  const unknown = infos.filter((l) => l.by !== "name" && !roles[l.name]).reduce((s, l) => s + l.length, 0);
+  // not known from the name, nor read by the model with confidence
+  const unknown = infos.filter((l) => (l.by === "none" || l.by === "content") && !roles[l.name]).reduce((s, l) => s + l.length, 0);
   const share = Math.round((100 * unknown) / total);
-  const guesses = infos.filter((l) => l.by === "content" && !roles[l.name]);
+  const guesses = infos.filter((l) => (l.by === "content" || l.by === "model") && !roles[l.name]);
   const roleOf = (name: string, guess: LayerRole) => roles[name] ?? guess;
   const shown = all ? infos : infos.slice(0, 10);
 
@@ -112,7 +113,7 @@ export function LayersCard({
                       {roles[l.name] ? (
                         <span className="font-semibold text-teal-700 dark:text-teal-400">{t("st.layers.by.you")}</span>
                       ) : (
-                        <span className={l.by === "name" ? "text-slate-400" : "font-semibold text-amber-700 dark:text-amber-400"}>{t(`st.layers.by.${l.by}`)}</span>
+                        <span className={l.by === "name" ? "text-slate-400" : l.by === "model" ? "font-semibold text-violet-700 dark:text-violet-300" : "font-semibold text-amber-700 dark:text-amber-400"}>{t(`st.layers.by.${l.by}`, { p: Math.round((l.sure ?? 0) * 100) })}</span>
                       )}
                     </td>
                   </tr>

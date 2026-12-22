@@ -2,6 +2,7 @@
 // Reads LINE, LWPOLYLINE, POLYLINE/VERTEX, ARC, CIRCLE, TEXT/MTEXT, SOLID/TRACE, HATCH (extent) and expands
 // INSERT block references (doors, windows, furniture) with their transform.
 // Everything is converted to millimetres.
+import "./readingModel"; // the platform's own layer model: on wherever a drawing is read
 import type { Arc, DrawingText, Fill, ParsedDrawing, Pt, Segment } from "./types";
 
 type Pair = { code: number; value: string };

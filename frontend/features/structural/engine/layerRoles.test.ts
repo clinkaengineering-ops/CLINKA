@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { LAYER_MODEL, setLayerModel } from "./readingModel";
 import { applyLayerRoles, guessLayerRoles, roleFromName } from "./layerRoles";
 import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
 import { detectWalls } from "./walls";
 import { parseDxf } from "./dxfParser";
 import { sampleVillaDxf } from "./sampleVilla";
 import type { ParsedDrawing, Segment } from "./types";
+
+// These are the tests of the hand rules (names, and content where there is no model): the model is off here.
+// The model itself is tested in layerModel.test.ts.
+beforeAll(() => setLayerModel(null));
+afterAll(() => setLayerModel(LAYER_MODEL));
 
 const villa = parseDxf(sampleVillaDxf());
 const seg = (x1: number, y1: number, x2: number, y2: number, layer: string): Segment => ({ a: { x: x1, y: y1 }, b: { x: x2, y: y2 }, layer });
