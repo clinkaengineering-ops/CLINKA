@@ -1,4 +1,4 @@
-import { Router, Response, NextFunction, Request } from "express";
+import express, { Router, Response, NextFunction, Request } from "express";
 import { authenticate, authorize, AuthRequest } from "../../middlewares/auth.middleware";
 import { adminRateLimit, adminReadRateLimit } from "../../middlewares/adminRateLimit";
 import { t2Limiters, t3IpRateLimiter, t4AccountRateLimit } from "../../middlewares/rateLimit";
@@ -16,6 +16,9 @@ import {
   setPromoActive,
 } from "./structural.service";
 import { STRUCTURAL_PLANS, YEARLY_DISCOUNT_PCT } from "./structural.plans";
+import { AiReadingRequest, aiReadingConfigured, readDrawingWithAi } from "./aiReading.service";
+import { createUserIdRateLimit } from "../../middlewares/rateLimit";
+import ApiError from "../../utils/ApiError";
 
 /** Structural assistant plans — mounted at /api/structural. */
 const router = Router();
@@ -75,5 +78,42 @@ router.post("/admin/promos", authenticate, authorize("ADMIN"), adminRateLimit, w
 router.patch("/admin/promos/:code", authenticate, authorize("ADMIN"), adminRateLimit, wrap(async (req, res) => {
   res.status(200).json(ApiResponse(200, "Promo code updated", await setPromoActive(req.params.code, !!req.body?.active)));
 }));
+
+/**
+ * The AI's reading of a drawing (what each sheet is, what each doubtful layer
+ * holds). It costs money on every call, so: signed-in engineers only, a dozen
+ * calls an hour each, and only when the engineer presses the button.
+ */
+const aiReadingLimit = createUserIdRateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 12,
+  message: "You have asked for the AI reading many times this hour. Please try again later.",
+  name: "structural.ai-reading",
+  audit: false,
+});
+
+/** GET /api/structural/ai-reading — is the AI reading set up on this server? (the page hides the button when it is not) */
+router.get("/ai-reading", t4AccountRateLimit, wrap(async (_req, res) => {
+  res.status(200).json(ApiResponse(200, "AI reading", { available: aiReadingConfigured() }));
+}));
+
+/**
+ * POST /api/structural/ai-reading — pictures of the sheets and of the doubtful
+ * layers. Sent as "application/vnd.clinka.reading+json": the app's own JSON
+ * parser stops at 100 kB, and these are images.
+ */
+router.post(
+  "/ai-reading",
+  authenticate,
+  aiReadingLimit,
+  express.json({ limit: "32mb", type: "application/vnd.clinka.reading+json" }),
+  wrap(async (req, res) => {
+    const parsed = AiReadingRequest.safeParse(req.body);
+    if (!parsed.success) throw new ApiError(400, "The drawing pictures sent are not valid.");
+    const data = await readDrawingWithAi(parsed.data);
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).json(ApiResponse(200, "AI reading", data));
+  }),
+);
 
 export default router;

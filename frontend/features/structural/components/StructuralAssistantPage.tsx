@@ -34,7 +34,10 @@ import { UnreadNotice } from "./UnreadNotice";
 import { SlopedBeamsCard } from "./SlopedBeamsCard";
 import { applySlabEdges } from "../engine/slabEdges";
 import { levelDrawing } from "../engine/level";
-import { applyLayerRoles, type LayerRole } from "../engine/layerRoles";
+import { applyLayerRoles, guessLayerRoles, type LayerRole } from "../engine/layerRoles";
+import { AI_MAX_LAYERS, AI_MAX_SHEETS, aiReadingAvailable, askAiReading, type AiSheetKind } from "../aiReading.api";
+import { AiReadingPanel, aiErrorReason, type AiState } from "./AiReadingPanel";
+import { drawingPng } from "./sheetImage";
 import { LayersCard } from "./LayersCard";
 import { designSlopedBeams } from "../engine/slopedBeams";
 import { offAxisWalls, unreadGeometry, type OffAxisWall } from "../engine/unread";
@@ -214,9 +217,24 @@ export function StructuralAssistantPage() {
   const rolesRef = useRef<Record<string, LayerRole>>({});
   const rawOrigRef = useRef<ParsedDrawing | null>(null);
   const [base, setBase] = useState<{ name: string; whole: ParsedDrawing; title: string; auto: TypicalPick | null } | null>(null);
+  /** the AI's reading: offered only when the server has it set up; asked only when the engineer presses the button */
+  const [aiOn, setAiOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void aiReadingAvailable().then((v) => { if (live) setAiOn(v); });
+    return () => { live = false; };
+  }, []);
+  const [aiSheets, setAiSheets] = useState<AiState>({ status: "idle" });
+  const [aiLayers, setAiLayers] = useState<AiState>({ status: "idle" });
+  const [aiSheetsApplied, setAiSheetsApplied] = useState(false);
+  const [aiLayersApplied, setAiLayersApplied] = useState(false);
   const forgetLayerRoles = () => {
     rolesRef.current = {};
     setLayerRoles({});
+    setAiSheets({ status: "idle" });
+    setAiLayers({ status: "idle" });
+    setAiSheetsApplied(false);
+    setAiLayersApplied(false);
   };
 
   // Plans: final downloads count one project; after a finished project, a new drawing asks for a rating.
@@ -652,6 +670,63 @@ export function StructuralAssistantPage() {
   // sloped walls, curved walls and round stairs: the platform does not read them, and says so
   const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);
   const slopedBeams = useMemo(() => design?.slopedBeams ?? [], [design]);
+
+  // ---- the AI's reading of the sheets: what each one is
+  const sheetRoleOfKind = (k: AiSheetKind): SheetRole => (k === "plan" || k === "elevation" || k === "section" ? k : "other");
+  const aiSheetAnswers = aiSheets.status === "done" ? aiSheets.reading.sheets : [];
+  /** answers the AI is fairly sure of that differ from what the page shows now */
+  const aiSheetDiffers = aiSheetAnswers.filter((a) => a.confidence !== "low" && sheetRoleOfKind(a.kind) !== roleOf(a.id));
+  const askAiSheets = async () => {
+    if (!raw) return;
+    setAiSheets({ status: "busy" });
+    try {
+      // the sheets the platform is unsure of first: the server takes a dozen
+      const order = raw.sheets.map((s, i) => ({ s, i })).sort((a, b) => Number(sheetInfos[a.i]?.sure ?? false) - Number(sheetInfos[b.i]?.sure ?? false)).slice(0, AI_MAX_SHEETS);
+      const sheets = order.flatMap(({ s, i }) => {
+        const image = drawingPng(cropToSheet(raw.drawing, s));
+        return image ? [{ id: i, title: s.title, walls: sheetInfos[i]?.walls ?? 0, doors: sheetInfos[i]?.doors ?? 0, image }] : [];
+      });
+      if (!sheets.length) throw new Error("no pictures");
+      const reading = await askAiReading({ sheets });
+      setAiSheetsApplied(false);
+      setAiSheets({ status: "done", reading });
+    } catch (e) {
+      setAiSheets({ status: "error", reason: aiErrorReason(e) });
+    }
+  };
+  const applyAiSheets = () => {
+    setRoleOverride((o) => ({ ...o, ...Object.fromEntries(aiSheetDiffers.map((a) => [a.id, sheetRoleOfKind(a.kind)])) }));
+    setAiSheetsApplied(true);
+  };
+
+  // ---- the AI's reading of the layers whose names say nothing
+  const doubtLayers = useMemo(
+    () => (base ? guessLayerRoles(base.whole).filter((l) => l.by !== "name" && l.segments >= 6 && !layerRoles[l.name]).slice(0, AI_MAX_LAYERS) : []),
+    [base, layerRoles],
+  );
+  const aiLayerAnswers = aiLayers.status === "done" ? aiLayers.reading.layers : [];
+  const aiLayerDiffers = aiLayerAnswers.filter((a) => a.confidence !== "low" && a.role !== "other" && layerRoles[a.name] !== a.role);
+  const askAiLayers = async () => {
+    if (!base) return;
+    setAiLayers({ status: "busy" });
+    try {
+      const plan = drawingPng(base.whole);
+      const layers = doubtLayers.flatMap((l) => {
+        const image = drawingPng(base.whole, { highlight: l.name, longEdge: 1000 });
+        return image ? [{ name: l.name, lines: l.segments, length: l.length, guess: l.role, image }] : [];
+      });
+      if (!plan || !layers.length) throw new Error("no pictures");
+      const reading = await askAiReading({ sheets: [{ id: 0, title: base.title, walls: loaded?.walls.length ?? 0, doors: loaded?.doors.length ?? 0, image: plan }], layers });
+      setAiLayersApplied(false);
+      setAiLayers({ status: "done", reading });
+    } catch (e) {
+      setAiLayers({ status: "error", reason: aiErrorReason(e) });
+    }
+  };
+  const applyAiLayers = () => {
+    setAiLayersApplied(true);
+    changeLayerRoles({ ...layerRoles, ...Object.fromEntries(aiLayerDiffers.map((a) => [a.name, a.role])) });
+  };
 
   /** the engineer corrected what a layer holds: every sheet is read again with it */
   const changeLayerRoles = (next: Record<string, LayerRole>) => {
@@ -1116,6 +1191,9 @@ export function StructuralAssistantPage() {
               </div>
             );
           })()}
+          {aiOn && (
+            <AiReadingPanel what="sheets" className="mt-5" state={aiSheets} count={aiSheetDiffers.length} onAsk={askAiSheets} onApply={applyAiSheets} applied={aiSheetsApplied} />
+          )}
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {raw.sheets.map((s, i) => {
               const info = sheetInfos[i];
@@ -1157,6 +1235,14 @@ export function StructuralAssistantPage() {
                         </button>
                       ))}
                     </div>
+                    {(() => {
+                      const a = aiSheetAnswers.find((x) => x.id === i);
+                      return a ? (
+                        <p className="text-[11px] text-violet-700 dark:text-violet-300">
+                          {t("st.ai.says")} <b>{t(`st.ai.kind.${a.kind}`)}</b> · {t(`st.ai.conf.${a.confidence}`)} — <span dir="auto">{a.why}</span>
+                        </p>
+                      ) : null;
+                    })()}
                     {role === "plan" && (
                       <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                         <input type="radio" name="ref-floor" checked={isRef} onChange={() => setRefPick(i)} />
@@ -1340,6 +1426,18 @@ export function StructuralAssistantPage() {
           )}
           <UnreadNotice unread={unread} className="mt-5" />
           {base && <LayersCard drawing={base.whole} roles={layerRoles} onChange={changeLayerRoles} onReset={() => changeLayerRoles({})} />}
+          {aiOn && base && (doubtLayers.length > 0 || aiLayers.status === "done") && (
+            <AiReadingPanel
+              what="layers"
+              className="mt-3"
+              state={aiLayers}
+              count={aiLayerDiffers.length}
+              onAsk={askAiLayers}
+              onApply={applyAiLayers}
+              applied={aiLayersApplied}
+              details={aiLayerAnswers.map((a) => `${a.name}: ${t(`st.layers.role.${a.role}`)} · ${t(`st.ai.conf.${a.confidence}`)} — ${a.why}`)}
+            />
+          )}
 
           {doubt && (
             <div

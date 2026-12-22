@@ -44,6 +44,17 @@ Both platforms deploy Node.js apps on your VPS **without you writing a Dockerfil
 > changes. After a deploy, check it yourself:
 > `curl -X POST --data-binary @backend/src/modules/cad/fixtures/sample-villa.dwg -H "Content-Type: application/octet-stream" https://<api>/api/cad/dwg-to-dxf -o out.dxf.gz -w "%{http_code}\n"` → `200`.
 
+> **AI reading in the structural assistant (optional).** The assistant can ask
+> an AI model what each sheet of a drawing is and what its unclear layers hold.
+> It is off until the backend has the key: add `ANTHROPIC_API_KEY` (a key from
+> the Claude Console, kept in the platform's secrets, never in the repository)
+> to the backend's environment variables and redeploy. Optional:
+> `STRUCTURAL_AI_MODEL` (default `claude-opus-5-6`; `claude-sonnet-5-6` and
+> `claude-haiku-5-5` cost less). Every reading is billed to that key's
+> organisation; the page shows the button only after a consent line, to
+> signed-in engineers, at most twelve readings an hour each. Without the key
+> the page shows nothing of it and everything else works as before.
+
 ### Coolify
 
 1. Add your Git repo as a new **Application**.
