@@ -4,6 +4,9 @@ name: Server image (DWG converter)
 # it. The Dockerfile lets the site deploy even when LibreDWG fails to build —
 # DWG upload then answers "save it as DXF" — so without this check that failure
 # would only be seen by an engineer on the live site.
+#
+# Each step writes its result as an annotation (::notice:: / ::error::), so the
+# outcome can be read on the run's summary page without opening the logs.
 
 on:
   push:
@@ -48,30 +51,45 @@ jobs:
           done
 
       - name: Build the backend image (as the server does)
-        run: DOCKER_BUILDKIT=0 docker build -t clinka-backend backend
+        run: |
+          set -o pipefail
+          if ! docker build --progress=plain -t clinka-backend backend 2>&1 | tee build.log; then
+            # the end of the build output, as one annotation
+            tail -n 25 build.log | cut -c1-300 | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=Image build failed::"} {printf "%s%%0A", $0} END{print ""}'
+            exit 1
+          fi
+          if grep -q "WARNING: LibreDWG build failed" build.log; then
+            grep -n -B 12 "WARNING: LibreDWG build failed" build.log | cut -c1-300 | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=LibreDWG did not build::"} {printf "%s%%0A", $0} END{print ""}'
+            exit 1
+          fi
+          echo "::notice title=Image built::$(docker image inspect clinka-backend --format '{{.Size}}' | awk '{printf "%.0f MB", $1/1e6}')"
 
       - name: The DWG converter is in the image
         run: |
-          docker run --rm clinka-backend sh -c 'ls -l "$DWG2DXF_PATH" && "$DWG2DXF_PATH" --version'
+          out=$(docker run --rm clinka-backend sh -c 'ls -l "$DWG2DXF_PATH" && "$DWG2DXF_PATH" --version' 2>&1) || { echo "::error title=No DWG converter in the image::$(echo "$out" | tr '\n' ' ' | cut -c1-400)"; exit 1; }
+          echo "$out"
+          echo "::notice title=Converter::$(echo "$out" | tr '\n' ' ' | cut -c1-300)"
 
       - name: Convert the sample DWG with the converter
         run: |
-          docker run --rm -v "$PWD/backend/src/modules/cad/fixtures:/fixtures:ro" clinka-backend sh -c '
-            "$DWG2DXF_PATH" -y -o /tmp/out.dxf /fixtures/sample-villa.dwg
-            test -s /tmp/out.dxf
+          out=$(docker run --rm -v "$PWD/backend/src/modules/cad/fixtures:/fixtures:ro" clinka-backend sh -c '
+            "$DWG2DXF_PATH" -y -o /tmp/out.dxf /fixtures/sample-villa.dwg >/tmp/log 2>&1
+            test -s /tmp/out.dxf || { echo "no DXF written: $(tail -n 3 /tmp/log)"; exit 1; }
             lines=$(grep -c "^LINE" /tmp/out.dxf)
-            echo "DXF bytes: $(wc -c < /tmp/out.dxf), LINE entities: $lines"
+            echo "DXF $(wc -c < /tmp/out.dxf) bytes, $lines LINE entities"
             test "$lines" -ge 18
-          '
+          ' 2>&1) || { echo "::error title=Sample DWG not converted::$(echo "$out" | tr '\n' ' ' | cut -c1-400)"; exit 1; }
+          echo "::notice title=Sample DWG converted::$out"
 
       - name: Convert it through the app's own code (what the site calls)
         run: |
-          docker run --rm -v "$PWD/backend/src/modules/cad/fixtures:/fixtures:ro" clinka-backend node -e '
+          out=$(docker run --rm -v "$PWD/backend/src/modules/cad/fixtures:/fixtures:ro" clinka-backend node -e '
             const fs = require("fs");
             const { convertDwgToDxf } = require("./dist/modules/cad/cad.service");
             convertDwgToDxf(fs.readFileSync("/fixtures/sample-villa.dwg")).then((dxf) => {
               const text = dxf.toString("latin1");
-              if (!text.includes("ENTITIES") || dxf.length < 2000) { console.error("unexpected DXF", dxf.length); process.exit(1); }
-              console.log("converted by the app:", dxf.length, "bytes");
-            }).catch((e) => { console.error("conversion failed:", e.statusCode, e.message); process.exit(1); });
-          '
+              if (!text.includes("ENTITIES") || dxf.length < 2000) { console.log("unexpected DXF of " + dxf.length + " bytes"); process.exit(1); }
+              console.log("the app converted the DWG: " + dxf.length + " bytes of DXF");
+            }).catch((e) => { console.log("conversion failed: " + e.statusCode + " " + e.message); process.exit(1); });
+          ' 2>&1) || { echo "::error title=The app could not convert the DWG::$(echo "$out" | tr '\n' ' ' | cut -c1-400)"; exit 1; }
+          echo "::notice title=App conversion::$out"
