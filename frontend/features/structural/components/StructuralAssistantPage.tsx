@@ -24,7 +24,7 @@ import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
 import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine/codes/basis";
 import { buildCalcReport } from "../engine/codes/report";
-import { buildDrawingSet } from "../engine/drawings";
+import { buildDrawingSet, otherFloorAsDesign } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
 import { StructuralRating } from "./StructuralFeedback";
@@ -762,6 +762,8 @@ export function StructuralAssistantPage() {
     setPacking(0);
     try {
       const csv = [{ name: `${baseName}-schedules.csv`, text: schedulesCsv(design, (k) => tOut(k)) }];
+      // each different floor: its own beams and slabs schedules
+      (design.otherFloors ?? []).forEach((f, k) => csv.push({ name: `${baseName}-schedules-floor-F${k + 1}.csv`, text: schedulesCsv(otherFloorAsDesign(design, f), (key) => tOut(key)) }));
       if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: barScheduleCsv(bbs, (k) => tOut(k), inputs.floors) });
       const blob = await buildPackage({
         set: drawingSet,

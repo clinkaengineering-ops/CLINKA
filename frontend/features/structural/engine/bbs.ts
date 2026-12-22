@@ -192,14 +192,27 @@ function barScheduleImpl(
   // balconies on every floor but the roof; stairs on every storey; columns are
   // already per group of floors; the roof once.
   const roof = design.roof && floors > 1;
-  for (const r of rows) r.times = r.element === "column" ? 1 : r.element === "stair" ? floors : roof ? floors - 1 : floors;
+  // floors that differ from the design floor take their share of the floor slabs
+  const others = roof ? design.otherFloors ?? [] : [];
+  const otherSlabs = others.reduce((s, f) => s + f.count, 0);
+  for (const r of rows) r.times = r.element === "column" ? 1 : r.element === "stair" ? floors : roof ? Math.max(0, floors - 1 - otherSlabs) : floors;
   if (roof) {
-    const rs = barSchedule(layout, { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, stairs: [], cantilevers: [], roof: undefined }, { ...inputs, floors: 1 }, []);
+    const rs = barSchedule(layout, { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, stairs: [], cantilevers: [], roof: undefined, otherFloors: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of rs.rows) rows.push({ ...r, mark: `R-${r.mark}`, times: 1 });
   }
+  // each different floor: its own slabs and beams, on as many slabs as it has (marks F1-…, F2-…)
+  others.forEach((f, k) => {
+    const fs = barSchedule(
+      f.layout,
+      { ...design, slabs: f.slabs, beams: f.beams, slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, stairs: [], cantilevers: [], roof: undefined, basement: undefined, otherFloors: undefined },
+      { ...inputs, floors: 1 },
+      [],
+    );
+    for (const r of fs.rows) rows.push({ ...r, mark: `F${k + 1}-${r.mark}`, times: f.count });
+  });
   // the basement: its roof (the ground floor slab) once, and the retaining walls all round
   if (design.basement) {
-    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, stairs: [], cantilevers: [], roof: undefined, basement: undefined }, { ...inputs, floors: 1 }, []);
+    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, stairs: [], cantilevers: [], roof: undefined, basement: undefined, otherFloors: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of bs.rows) rows.push({ ...r, mark: `BS-${r.mark}`, times: 1 });
     const w = design.basement.wall;
     const P = w.perimeter, H = w.H / 1000;

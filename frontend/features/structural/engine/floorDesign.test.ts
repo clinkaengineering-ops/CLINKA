@@ -8,6 +8,8 @@ import { TEST_INPUTS } from "./testInputs";
 import { checkGroundFloor, shiftDrawing } from "./groundCheck";
 import { layoutOnFloor, shareFloorSlabs } from "./floorDesign";
 import type { ParsedDrawing } from "./types";
+import { buildDrawingSet } from "./drawings";
+import { barSchedule } from "./bbs";
 
 const inputs = { ...TEST_INPUTS, buildingType: "villa" as const, floors: 5 };
 const villa = () => parseDxf(sampleVillaDxf());
@@ -74,6 +76,30 @@ describe("a floor that differs from the design floor, on the same columns", () =
     // its load is what the columns got: the design floor's on 2 slabs was replaced
     expect(mixed.validation!.items.find((c) => c.id === "load-balance")!.status).toBe("pass");
     expect(mixed.warnings).toContain("other-floors:1");
+  });
+
+  it("the different floor gets its own slab sheet and beam details, and its steel in the bar schedule", () => {
+    const { layout, walls } = base();
+    const open = layoutOnFloor(layout, checkGroundFloor(shiftDrawing(openFloor(villa()), 60000, 0), layout, walls)!, inputs);
+    const plain = designStructure(layout, inputs);
+    const mixed = designStructure(layout, inputs, { otherFloors: [{ ...open, title: "الدور الأخير", count: 2 }] });
+    const meta = { project: "t", date: "-" };
+    const a = buildDrawingSet(layout, plain, walls, inputs, meta), b = buildDrawingSet(layout, mixed, walls, inputs, meta);
+    const extra = b.sheets.filter((s) => s.title.ar.includes("الدور الأخير"));
+    expect(b.sheets.length).toBeGreaterThanOrEqual(a.sheets.length + 2);
+    expect(extra.some((s) => s.title.ar.startsWith("تسليح بلاطة"))).toBe(true);
+    expect(extra.some((s) => s.title.ar.startsWith("تفاصيل الكمرات"))).toBe(true);
+    // sheet numbers stay unique and in order
+    expect(new Set(b.sheets.map((s) => s.no)).size).toBe(b.sheets.length);
+
+    const sa = barSchedule(layout, plain, inputs, a.levels), sb = barSchedule(layout, mixed, inputs, b.levels);
+    const own = sb.rows.filter((r) => r.mark.startsWith("F1-"));
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.every((r) => r.times === 2)).toBe(true);
+    // the design floor's rows are built on two slabs fewer (5 storeys: 4 floor slabs → 2)
+    const typical = (s: typeof sa) => s.rows.find((r) => r.element === "beam" && !/^(R|F\d+|BS)-/.test(r.mark))!.times;
+    expect(typical(sa)).toBe(4);
+    expect(typical(sb)).toBe(2);
   });
 
   it("a count of zero, or a one-storey building, designs nothing more", () => {

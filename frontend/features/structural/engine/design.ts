@@ -767,6 +767,8 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       floorLoad: Math.round(g.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
       columnLoads,
       ended: o.ended,
+      layout: o.layout,
+      ids: o.ids,
       beamWalls: o.layout.beams.filter((b) => b.carriesWall).map((b) => ({ t: b.wallThickness, len: b.length })),
       warnings: g.warnings,
     });

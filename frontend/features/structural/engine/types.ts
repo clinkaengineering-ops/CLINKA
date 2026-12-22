@@ -335,6 +335,10 @@ export interface OtherFloorDesign {
   columnLoads: Record<string, number>;
   /** columns of the building this floor does not reach (a set-back) */
   ended: string[];
+  /** this floor's own layout (on the building's axes and columns): for its sheets, bar schedule and model */
+  layout: Layout;
+  /** this floor's column id → the building's column id */
+  ids: Record<string, string>;
   /** the brick walls standing on its beams: thickness and length, mm (for the independent check) */
   beamWalls: { t: number; len: number }[];
   warnings: string[];

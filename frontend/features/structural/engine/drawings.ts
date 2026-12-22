@@ -3,7 +3,7 @@
 // foundations (+ footing schedule), slab reinforcement, beam details
 // (+ beam schedule), general notes. Everything is built in paper millimetres
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
-import type { DesignInputs, DesignResult, Layout, Pt, SlabDesign, Wall } from "./types";
+import type { DesignInputs, DesignResult, Layout, OtherFloorDesign, Pt, SlabDesign, Wall } from "./types";
 import { columnOrientation, columnRect } from "./orientation";
 import { columnLevels, floorRange, type ColumnTypeLevels } from "./levels";
 import { designFootings, designRaft, PC_PROJECTION, PC_THICKNESS, type FootingDesign, type RaftDesign } from "./footings";
@@ -1869,9 +1869,10 @@ function punchingTable(pen: Pen, design: DesignResult, x: number, top: number, w
   return top - h;
 }
 
-function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>): DrawingSheet {
+function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>, floor?: string): DrawingSheet {
   const pen = new Pen();
-  const title = { en: `BEAMS DETAILS${part > 1 ? ` (${part})` : ""}`, ar: `تفاصيل الكمرات${part > 1 ? ` (${part})` : ""}` };
+  const of = floor ? ` — ${floor}` : "";
+  const title = { en: `BEAMS DETAILS${of}${part > 1 ? ` (${part})` : ""}`, ar: `تفاصيل الكمرات${of}${part > 1 ? ` (${part})` : ""}` };
   frame(pen, meta, no, title, "AS SHOWN");
   const W = AREA.x1 - AREA.x0;
   // schedule on top
@@ -2206,6 +2207,33 @@ export interface DrawingSet {
   warnings: string[];
 }
 
+/**
+ * A different floor as a design the sheet functions can draw: its slabs and
+ * beams, and the building's columns under this floor's own column ids.
+ */
+export function otherFloorAsDesign(design: DesignResult, f: OtherFloorDesign): DesignResult {
+  const byId = new Map(design.columns.map((c) => [c.id, c]));
+  const columns = f.layout.columns.flatMap((c) => {
+    const b = byId.get(f.ids[c.id]);
+    return b ? [{ ...b, id: c.id }] : [];
+  });
+  return {
+    ...design,
+    slabs: f.slabs,
+    beams: f.beams,
+    columns,
+    slabThickness: f.slabThickness,
+    thinSlabThickness: f.thinSlabThickness,
+    system: f.system,
+    quantities: f.quantities,
+    stairs: [],
+    cantilevers: [],
+    roof: undefined,
+    basement: undefined,
+    otherFloors: undefined,
+  };
+}
+
 export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wall[], inputs: DesignInputs, meta: SheetMeta) : DrawingSet {
   return withCode(inputs.profile, () => buildDrawingSetImpl(layout, design, walls, inputs, meta));
 }
@@ -2239,6 +2267,24 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   if (design.roof) sheets.push(roofSheet(meta, layout, design, walls, inputs, next()));
   for (let i = 0; i * 4 < Math.max(1, types.length); i++) {
     sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 4, i * 4 + 4)));
+  }
+  // every floor that differs from the design floor: its own slab sheet and beam details
+  for (const f of design.otherFloors ?? []) {
+    const fd = otherFloorAsDesign(design, f);
+    const name = f.title.trim() || "—";
+    sheets.push(
+      slabSheet(meta, f.layout, fd, walls, {
+        inputs,
+        no: next(),
+        title: { en: `SLAB REINFORCEMENT — ${name}`, ar: `تسليح بلاطة — ${name}` },
+        extraNote: {
+          en: `This floor's own plan on the building's columns; ${f.count} floor slab${f.count === 1 ? "" : "s"} of the building ${f.count === 1 ? "has" : "have"} it.${f.ended.length ? ` Columns that do not reach it: ${f.ended.join(", ")}.` : ""}`,
+          ar: `مسقط هذا الدور على أعمدة المبنى نفسها؛ عدد الأسقف التي لها هذا المسقط: ${f.count}.${f.ended.length ? ` أعمدة لا تصل إليه: ${f.ended.map(arLabel).join("، ")}.` : ""}`,
+        },
+      }),
+    );
+    const ft = beamSchedule(fd);
+    for (let i = 0; i * 4 < Math.max(1, ft.length); i++) sheets.push(beamSheet(meta, fd, inputs, next(), i + 1, ft.slice(i * 4, i * 4 + 4), name));
   }
   if (design.stairs?.length) sheets.push(stairSheet(meta, design, next()));
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));

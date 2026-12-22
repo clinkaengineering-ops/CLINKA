@@ -2020,7 +2020,7 @@
   "st.bbs.title": "Bar bending schedule (BBS)",
   "st.bbs.hint": "{n} rows for every bar: diameter, shape, length, number and weight. Slabs and beams of the typical floor × {floors} floors, columns for all floors.",
   "st.bbs.download": "Download bar schedule (Excel)",
-  "st.bbs.note": "Lengths for ordering and checking quantities: bottom bars continuous with a lap at the supports, top bars a quarter span from each support, 10Φ hooks. The engineer adjusts them on the shop drawings.",
+  "st.bbs.note": "Lengths for ordering and checking quantities: bottom bars continuous with a lap at the supports, top bars a quarter of the span from each support, hooks 10Φ. The engineer adjusts them on the shop drawings. Marks: R = roof, BS = basement roof, F1, F2… = floors that differ from the design floor.",
   "st.bbs.element": "Element",
   "st.bbs.mark": "Mark",
   "st.bbs.bar": "Bar",
@@ -2599,6 +2599,6 @@
   "st.floors.res.steel": "Steel, one floor",
   "st.floors.res.ended": "({n} columns do not reach it)",
   "st.floors.res.beamFail": "{n} to review",
-  "st.floors.note3": "Each different floor's slabs and beams are designed from its own plan, and every column's load is the sum of the real floors (slabs × each plan's load + the roof). Enter how many floor slabs have each plan; the design floor takes the rest. The sheets, the quantities and the earthquake analysis are still for the design floor only; sheets for every floor are being added.",
+  "st.floors.note3": "Each different floor's slabs and beams are designed from its own plan, and every column's load is the sum of the real floors (slabs × each plan's load + the roof). Enter how many floor slabs have each plan; the design floor takes the rest. Each different floor has its own slab sheet and beam detail sheets in the final set, and its steel in the bar schedule under marks F1, F2… — the earthquake analysis and the 3-D model still repeat the design floor.",
   "st.warn.other-floors": "{id} different floors were designed from their own plans on the building's columns, and their loads went into the columns and footings — see the floors table"
 }
