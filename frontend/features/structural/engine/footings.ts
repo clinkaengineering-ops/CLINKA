@@ -47,7 +47,12 @@ export interface RaftDesign {
   h: number;
   bottom: BarSet; // each direction
   top: BarSet; // each direction
-  qWork: number; // kN/m² under working loads
+  /** soil pressure under working loads, kN/m²: the largest, at the edge nearest the loads' resultant */
+  qWork: number;
+  /** the average pressure (total load ÷ area), kN/m² */
+  qAverage: number;
+  /** the loads' resultant from the raft's centroid, mm, and what it adds to the edge pressure (1 = centred) */
+  eccentricity: { x: number; y: number; factor: number };
   span: number; // largest column spacing used for bending and shear (mm)
   /** raft area, m² (the building outline grown by the projection) */
   area: number;
@@ -177,21 +182,46 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
   }
   const A = u.area;
   const qu = sumPu / A;
-  const qWork = (1.1 * sumPu) / 1.45 / A; // + 10 % for the raft itself
+  const qAverage = (1.1 * sumPu) / 1.45 / A; // + 10 % for the raft itself
+  // The loads' resultant against the raft's centroid: a heavier side presses
+  // the soil harder at its edge, q = P/A · (1 + 6ex/Lx + 6ey/Ly) — the usual
+  // rigid-raft check (the raft's own rectangle for Lx, Ly).
+  const cellArea = cells.reduce((s, r) => s + (r.x1 - r.x0) * (r.y1 - r.y0), 0);
+  const centroid = {
+    x: cells.reduce((s, r) => s + ((r.x1 - r.x0) * (r.y1 - r.y0) * (r.x0 + r.x1)) / 2, 0) / Math.max(1, cellArea),
+    y: cells.reduce((s, r) => s + ((r.x1 - r.x0) * (r.y1 - r.y0) * (r.y0 + r.y1)) / 2, 0) / Math.max(1, cellArea),
+  };
+  const at = new Map(cols.map((c) => [c.id, c.at]));
+  let px = 0, py = 0, pSum = 0;
+  for (const c of design.columns) {
+    const k = at.get(c.id);
+    if (!k) continue;
+    px += load(c) * k.x; py += load(c) * k.y; pSum += load(c);
+  }
+  const ex = pSum > 0 && cellArea > 0 ? px / pSum - centroid.x : 0, ey = pSum > 0 && cellArea > 0 ? py / pSum - centroid.y : 0;
+  const factor = 1 + (6 * Math.abs(ex)) / Math.max(1, u.box.x1 - u.box.x0) + (6 * Math.abs(ey)) / Math.max(1, u.box.y1 - u.box.y0);
+  const qWork = qAverage * factor;
+  const M = (qu * factor * (span / 1000) ** 2) / 10; // kN·m per m, both faces (under the harder-pressed edge)
+  // Deep enough for its bending with no more than 0.6 % steel: a thin raft full
+  // of Φ25 at 7 cm is neither economical nor castable — an office thickens it.
+  for (; h < 3000; h += 50) {
+    const a = flexureSteel(M, 1000, h - 80, inputs.fcu, inputs.fy);
+    if (a !== null && a <= 0.006 * 1000 * (h - 80)) break;
+  }
   const d = h - 80;
-  const M = (qu * (span / 1000) ** 2) / 10; // kN·m per m, both faces
   const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
   const as = Math.max(flexureSteel(M, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
   const mesh = (v: number) => {
-    for (const dia of [16, 18, 20, 22, 25]) {
+    // no closer than 12.5 cm: a heavy raft takes Φ28 or Φ32 rather than Φ25 at 8 cm
+    for (const dia of [16, 18, 20, 22, 25, 28, 32]) {
       const n = Math.max(5, Math.ceil(v / area(dia)));
       if (n <= 8) return { count: n, dia, label: `${n}Φ${dia}/m'`, area: n * area(dia) };
     }
-    const n = Math.ceil(v / area(25));
-    return { count: n, dia: 25, label: `${n}Φ25/m'`, area: n * area(25) };
+    const n = Math.ceil(v / area(32));
+    return { count: n, dia: 32, label: `${n}Φ32/m'`, area: n * area(32) };
   };
   const pc = grow(projection + PC_PROJECTION);
-  return { ...u.box, h, bottom: mesh(as), top: mesh(as), qWork, span, area: A, outline: u.edges, pcOutline: pc.edges, projection };
+  return { ...u.box, h, bottom: mesh(as), top: mesh(as), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection };
 }
 
 export function designFootings(

@@ -497,14 +497,18 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         [{ en: "Bottom mesh (each way)", ar: "الشبكة السفلية (في الاتجاهين)" }, raft.bottom.label],
         [{ en: "Top mesh (each way)", ar: "الشبكة العلوية (في الاتجاهين)" }, raft.top.label],
         [{ en: "Area (follows the building)", ar: "المساحة (ماشية مع شكل المبنى)" }, { en: `${Math.round(raft.area)} m², edge ${(raft.projection / 1000).toFixed(2)} m beyond the column lines`, ar: `${Math.round(raft.area)} م²، الحرف بعد محاور الأعمدة بـ ${(raft.projection / 1000).toFixed(2)} م` }],
-        [{ en: "Working soil pressure", ar: "ضغط التربة التشغيلي" }, `${Math.round(raft.qWork)} kN/m²`],
+        [{ en: "Working soil pressure: average / largest (edge)", ar: "ضغط التربة التشغيلي: المتوسط / الأقصى (عند الحرف)" }, `${Math.round(raft.qAverage)} / ${Math.round(raft.qWork)} kN/m²`],
+        [{ en: "Resultant of the loads from the raft centre", ar: "بُعد محصلة الأحمال عن مركز اللبشة" }, `ex ${(Math.abs(raft.eccentricity.x) / 1000).toFixed(2)} m, ey ${(Math.abs(raft.eccentricity.y) / 1000).toFixed(2)} m`],
       ],
       { en: "RAFT SCHEDULE", ar: "جدول اللبشة" },
     );
     notes.push({ en: "Isolated footings would overlap under these loads, so a raft is proposed.", ar: "القواعد المنفصلة تتداخل تحت هذه الأحمال، لذلك اقتُرحت لبشة مسلحة." });
-    if (raft.qWork > inputs.soilBearing) {
+    if (raft.qAverage <= inputs.soilBearing && raft.qWork > inputs.soilBearing)
+      // the soil carries the building, but not at the heavier edge: the raft is to be centred under the loads
+      notes.unshift({ en: `ECCENTRIC: the average soil pressure (${Math.round(raft.qAverage)} kN/m²) is within the allowable ${Math.round(inputs.soilBearing)} kN/m², but the loads' resultant is off the raft's centre and the edge pressure reaches ${Math.round(raft.qWork)} kN/m². Extend the raft on the heavier side until the resultant is at its centre, or use piles.`, ar: `لامركزية: متوسط ضغط التربة (${Math.round(raft.qAverage)} كن/م²) في حدود المسموح (${Math.round(inputs.soilBearing)} كن/م²)، لكن محصلة الأحمال بعيدة عن مركز اللبشة فيصل الضغط عند الحرف إلى ${Math.round(raft.qWork)} كن/م². مُدّ اللبشة ناحية الأحمال الأثقل حتى تقع المحصلة في مركزها، أو استخدم خوازيق.` });
+    if (raft.qAverage > inputs.soilBearing) {
       // first of the notes, and across the plan: this raft is not a foundation to build
-      notes.unshift({ en: `NOT ADEQUATE: the soil pressure under the raft (${Math.round(raft.qWork)} kN/m²) exceeds the allowable ${Math.round(inputs.soilBearing)} kN/m². Piles are needed: enter the pile diameter and safe load from the soil report to get the pile layout.`, ar: `غير كافية: ضغط التربة أسفل اللبشة (${Math.round(raft.qWork)} كن/م²) أكبر من المسموح (${Math.round(inputs.soilBearing)} كن/م²). يلزم خوازيق: أدخل قطر الخازوق وحمله الآمن من تقرير التربة لتحصل على توزيع الخوازيق.` });
+      notes.unshift({ en: `NOT ADEQUATE: the soil pressure under the raft (${Math.round(raft.qAverage)} kN/m²) exceeds the allowable ${Math.round(inputs.soilBearing)} kN/m². Piles are needed: enter the pile diameter and safe load from the soil report to get the pile layout.`, ar: `غير كافية: ضغط التربة أسفل اللبشة (${Math.round(raft.qAverage)} كن/م²) أكبر من المسموح (${Math.round(inputs.soilBearing)} كن/م²). يلزم خوازيق: أدخل قطر الخازوق وحمله الآمن من تقرير التربة لتحصل على توزيع الخوازيق.` });
       pen.text({ x: (c.x + d.x) / 2, y: c.y + 9 }, 3.4, "RAFT NOT ADEQUATE — PILES NEEDED", "اللبشة غير كافية — يلزم خوازيق", "STEEL", { bold: true });
     }
     notes.push({ en: "Add extra top/bottom bars under heavy columns after a full analysis.", ar: "يُضاف حديد إضافي علوي وسفلي تحت الأعمدة الثقيلة بعد التحليل الكامل." });
@@ -613,6 +617,13 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         v2("A cap on one pile or two is tied both ways by the tie beams shown.", "الهامة على خازوق واحد أو اثنين تُربط في الاتجاهين بالميدات المبيّنة."),
         v2("Column starter bars to be anchored in the cap with standard hooks.", "تُثبَّت قضبان انتظار الأعمدة داخل الهامات بجنشات قياسية."),
       );
+      if (piles.caps.some((c) => c.parts)) notes.push(v2("A cap under several columns has a top mesh as well (see the details sheet).", "الهامة تحت أكثر من عمود لها شبكة علوية أيضاً (انظر لوحة التفاصيل)."));
+      // too many piles for caps: say so on the sheet, first
+      if (piles.warnings.some((w) => /^pile-(caps-overlap|cap-failed|group-large)/.test(w)))
+        notes.unshift(v2(
+          "NOT PRACTICAL AS DRAWN: piles of this capacity are too many for caps under the columns. Use a stronger pile (larger diameter / longer), or a piled raft designed by the engineer.",
+          "غير عملي كما هو مرسوم: الخوازيق بهذه القدرة كثيرة جداً على هامات تحت الأعمدة. استخدم خازوقاً أقوى (قطر أكبر / أطول)، أو لبشة على خوازيق يصممها المهندس.",
+        ));
     } else
     y -= pen.table(
       x, y,
@@ -2323,7 +2334,10 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   // the soil report: without them the platform says so and designs none.
   const want = inputs.foundation ?? "auto";
   let raft = want !== "piles" && (want === "raft" || warnings.includes("raft-recommended")) ? designRaft(layout, design, inputs) : null;
-  const raftFails = !!raft && raft.qWork > inputs.soilBearing;
+  // piles when the soil cannot carry the building at all (average pressure); a raft that fails
+  // only at its heavier edge is to be centred under the loads first (the sheet says so)
+  const raftFails = !!raft && raft.qAverage > inputs.soilBearing;
+  if (raft && !raftFails && raft.qWork > inputs.soilBearing) warnings.push(`raft-eccentric:${Math.round(raft.qWork)}/${Math.round(inputs.soilBearing)}`);
   let piles: PileFoundation | null = null;
   if (want === "piles" || raftFails) {
     const pile = inputs.pile && inputs.pile.diameter > 0 && inputs.pile.capacity > 0 ? inputs.pile : null;
@@ -2335,7 +2349,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
       warnings.push(`piles-designed:${piles.total}`, ...piles.warnings);
     } else {
       // no pile data: the raft (if any) stays on the sheet, marked as not enough
-      warnings.push(raftFails && raft ? `piles-needed:${Math.round(raft.qWork)}/${Math.round(inputs.soilBearing)}` : "pile-data-missing");
+      warnings.push(raftFails && raft ? `piles-needed:${Math.round(raft.qAverage)}/${Math.round(inputs.soilBearing)}` : "pile-data-missing");
     }
   }
   const footings = piles ? capsAsFootings(piles) : isolated.footings;

@@ -2666,11 +2666,14 @@
   "st.fnd.raft.thickness": "Thickness",
   "st.fnd.raft.mesh": "Bottom / top mesh",
   "st.fnd.raft.area": "Area",
-  "st.fnd.raft.pressure": "Soil pressure / allowable",
+  "st.fnd.raft.pressure": "Soil pressure: average – largest / allowable",
   "st.fnd.pile": "Pile reinforcement: {b} and a spiral {s}. Pile length, type and load tests per the soil report.",
   "st.fnd.note": "A preliminary foundation design for the soil pressure entered. Settlement, ground water, swelling or collapsible soil and the neighbours' foundations are for the soil report and the engineer to judge.",
   "st.warn.pile-caps-combined": "Pile caps that would run into each other were cast as combined caps ({id}) under their columns — check them on the foundation sheet",
   "st.warn.column-types-split": "Column types were split in two with the same section ({id}): the few columns that need more steel became a type of their own (such as C1a), so the rest do not take their steel — see the column schedule",
   "st.warn.column-top-storey": "The top storey's columns need more steel than the storeys below: the roof beams' unbalanced moment falls on the column alone with a small axial load (as ETABS shows). The engineer may reduce it by moment redistribution or by turning the column's long side along the longer beam — see the column schedule",
-  "st.warn.column-section-grown": "Columns whose section was lengthened ({id}) to keep their steel within 3 %: the 3-D check raised their load, and the moments would have needed more steel than a column should carry — see the column schedule"
+  "st.warn.column-section-grown": "Columns whose section was lengthened ({id}) to keep their steel within 3 %: the 3-D check raised their load, and the moments would have needed more steel than a column should carry — see the column schedule",
+  "st.warn.no-slabs": "No slab panels formed between the axes: the walls do not enclose rooms on this plan — check the axes or mark the building's area",
+  "st.fnd.why.raftEccentric": "The average soil pressure under the raft, {a} kN/m², is within the allowable {q} kN/m², but the loads' resultant is off the raft's centre and the pressure at the heavier edge reaches {p} kN/m². Extend the raft on the heavier side until the resultant is at its centre, or use piles.",
+  "st.warn.raft-eccentric": "The raft is not centred under the loads: the soil pressure at the heavier edge is above the allowable ({id} kN/m²) although the average is within it — extend the raft on the heavier side or use piles (see the foundation sheet)"
 }

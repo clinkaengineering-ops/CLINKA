@@ -24,7 +24,10 @@ describe("raft", () => {
     // raft 1 m beyond the column lines: 20 × 20 = 400 m²
     expect(r.area).toBeCloseTo(400, 6);
     // qu = 80000 / 400 = 200 kN/m²; working 1.1 × 80000 / 1.45 / 400
-    expect(r.qWork).toBeCloseTo((1.1 * 80000) / 1.45 / 400, 6);
+    expect(r.qAverage).toBeCloseTo((1.1 * 80000) / 1.45 / 400, 6);
+    // a regular building with equal loads: the resultant is at the centre
+    expect(r.eccentricity.factor).toBeCloseTo(1, 6);
+    expect(r.qWork).toBeCloseTo(r.qAverage, 6);
     // punching (by hand, fcu 25): h 800 gives 1.40 > 1.29 N/mm², h 850 gives 1.25 ≤ 1.29
     // wide beam at 850: 200 × (3 − 0.15 − 0.77) / 0.77 = 540 ≤ 653 kN/m²
     expect(r.h).toBe(850);
@@ -41,7 +44,10 @@ describe("raft", () => {
     expect(r.area).toBeLessThan(0.7 * ((r.x1 - r.x0) / 1000) * ((r.y1 - r.y0) / 1000));
     // the edges outline the L: six of them
     expect(r.outline.length).toBe(6);
-    expect(r.qWork).toBeCloseTo((1.1 * design.columns.length * 2000) / 1.45 / expected, 6);
+    expect(r.qAverage).toBeCloseTo((1.1 * design.columns.length * 2000) / 1.45 / expected, 6);
+    // the edge pressure is never below the average, and tells how far the loads sit from the centre
+    expect(r.qWork).toBeCloseTo(r.qAverage * r.eccentricity.factor, 6);
+    expect(r.eccentricity.factor).toBeGreaterThanOrEqual(1);
   });
 
   it("every column stands on the raft, even one outside the floor", () => {

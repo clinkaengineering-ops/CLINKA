@@ -31,7 +31,9 @@ export function FoundationCard({
   const footArea = set.piles ? 0 : set.footings.reduce((s, f) => s + (f.L / 1000) * (f.B / 1000), 0);
   const share = floor > 0 ? Math.round((100 * footArea) / floor) : 0;
   const q = inputs.soilBearing;
-  const raftFails = !!set.raft && set.raft.qWork > q;
+  // the soil cannot carry the building (average pressure) — or carries it, but not at the heavier edge
+  const raftFails = !!set.raft && set.raft.qAverage > q;
+  const raftEccentric = !!set.raft && !raftFails && set.raft.qWork > q;
   const want = inputs.foundation ?? "auto";
   const m = (v: number) => (v / 1000).toFixed(2);
 
@@ -69,7 +71,7 @@ export function FoundationCard({
       <div
         className={cn(
           "mt-3 rounded-xl border p-4 text-sm",
-          raftFails || set.warnings.includes("pile-data-missing")
+          raftFails || raftEccentric || set.warnings.includes("pile-data-missing")
             ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-100"
             : "border-brand-teal/30 bg-brand-teal/5",
         )}
@@ -80,8 +82,10 @@ export function FoundationCard({
             ? t("st.fnd.why.piles", { n: set.piles!.total, d: set.piles!.diameter / 10, c: Math.round(set.piles!.capacity / 10) })
             : set.foundation === "raft"
               ? raftFails
-                ? t("st.fnd.why.raftFails", { p: Math.round(set.raft!.qWork), q: Math.round(q) })
-                : t(want === "raft" ? "st.fnd.why.raftAsked" : "st.fnd.why.raft", { p: Math.round(set.raft!.qWork), q: Math.round(q) })
+                ? t("st.fnd.why.raftFails", { p: Math.round(set.raft!.qAverage), q: Math.round(q) })
+                : raftEccentric
+                  ? t("st.fnd.why.raftEccentric", { a: Math.round(set.raft!.qAverage), p: Math.round(set.raft!.qWork), q: Math.round(q) })
+                  : t(want === "raft" ? "st.fnd.why.raftAsked" : "st.fnd.why.raft", { p: Math.round(set.raft!.qAverage), q: Math.round(q) })
               : t("st.fnd.why.isolated", { s: share })}
         </p>
         {set.warnings.includes("pile-data-missing") && <p className="mt-1 font-semibold">{t("st.fnd.pileDataMissing")}</p>}
@@ -142,11 +146,11 @@ export function FoundationCard({
             ["thickness", `${set.raft.h / 10} cm`],
             ["mesh", `${lab(set.raft.bottom.label)} / ${lab(set.raft.top.label)}`],
             ["area", `${Math.round(set.raft.area)} m²`],
-            ["pressure", `${Math.round(set.raft.qWork)} / ${Math.round(q)} kN/m²`],
+            ["pressure", `${Math.round(set.raft.qAverage)} – ${Math.round(set.raft.qWork)} / ${Math.round(q)} ${lang === "ar" ? "كن/م²" : "kN/m²"}`],
           ].map(([k, v]) => (
             <div key={k} className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-800/60">
               <dt className="text-xs text-slate-500">{t(`st.fnd.raft.${k}`)}</dt>
-              <dd className={cn("font-semibold", k === "pressure" && raftFails && "text-rose-600")} dir="ltr">{v}</dd>
+              <dd className={cn("font-semibold", k === "pressure" && (raftFails || raftEccentric) && "text-rose-600")} dir="ltr">{v}</dd>
             </div>
           ))}
         </dl>

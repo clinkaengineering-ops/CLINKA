@@ -1666,7 +1666,7 @@ export function StructuralAssistantPage() {
                   (b.maxLength / 1000).toFixed(2),
                   lab(b.bottom.label),
                   lab(b.top.label),
-                  b.stirrups,
+                  lab(b.stirrups),
                 ])}
               />
             </Card>
@@ -1771,7 +1771,7 @@ export function StructuralAssistantPage() {
                   (b.maxLength / 1000).toFixed(2),
                   lab(b.bottom.label),
                   lab(b.top.label),
-                  b.stirrups,
+                  lab(b.stirrups),
                 ])}
               />
             </Card>
@@ -1811,7 +1811,7 @@ export function StructuralAssistantPage() {
                   (b.maxLength / 1000).toFixed(2),
                   lab(b.bottom.label),
                   lab(b.top.label),
-                  b.stirrups,
+                  lab(b.stirrups),
                 ])}
               />
               <div className="mt-3">
