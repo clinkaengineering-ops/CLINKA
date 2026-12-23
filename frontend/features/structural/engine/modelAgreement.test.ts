@@ -6,7 +6,7 @@ import { applySlabEdges } from "./slabEdges";
 import { designStructure } from "./design";
 import { buildModel } from "./buildingModel";
 import { buildDrawingSet } from "./drawings";
-import { concreteSolids } from "./solids";
+import { concreteSolids, slabSolidArea } from "./solids";
 import { barSchedule } from "./bbs";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignInputs, Layout, Pt, Segment, Wall } from "./types";
@@ -101,19 +101,67 @@ describe("the models of one building agree", () => {
     expect(agree.ok).toBe(true); // nothing is MISSING: what is apart is told
   });
 
-  it("a slab cut by a sloped edge is designed on its outline and still drawn as its box: listed as a difference", () => {
+  it("a slab cut by a sloped edge is drawn by the outline it was designed on, on every floor", () => {
     const off = [sloped(8000, 0, 12000, 3000)];
     const cut = [wall(0, 8000, 12000, 8000), wall(0, 0, 0, 8000), wall(4000, 0, 4000, 8000), wall(8000, 0, 8000, 8000), wall(0, 0, 8000, 0), wall(12000, 3000, 12000, 8000)];
-    const { L, agree } = build(cut, off);
+    const { L, solids, model, agree } = build(cut, off);
     const cutSlabs = L.slabs.filter((p) => p.cutFactor !== undefined);
     expect(cutSlabs.length).toBeGreaterThan(0);
     for (const p of cutSlabs) {
       const item = agree.items.find((i) => i.id === p.id && i.kind === "slab")!;
-      expect(item.status).toBe("differs");
-      expect(item.detail).toContain("draw its box");
+      expect(item.status).toBe("agree");
+      expect(item.detail).toBe("drawn by its own outline");
+      const ss = solids.filter((s) => s.kind === "slab" && s.label.startsWith(`${p.id} `));
+      expect(ss).toHaveLength(model.storeys.length);
+      for (const s of ss) {
+        // the outline, in metres, corner for corner — and less than the box round it
+        expect(s.poly).toHaveLength(p.poly!.length);
+        expect(s.poly![0].x).toBeCloseTo(p.poly![0].x / 1000, 6);
+        expect(slabSolidArea(s)).toBeCloseTo(p.area!, 1);
+        expect(slabSolidArea(s)).toBeLessThan(s.sx * s.sy - 0.5);
+      }
     }
-    // a difference is not a missing element: the report says so apart
+    // the rectangles stay boxes
+    expect(solids.filter((s) => s.kind === "slab" && !s.poly).length).toBeGreaterThan(0);
+    expect(agree.counts.differs).toBe(0);
     expect(agree.counts.missing).toBe(0);
+  });
+
+  it("an opening inside a slab is cut through it in the 3-D view; one that crosses a panel's edge is said", () => {
+    const openings = [{ at: { x: 2000, y: 2000 }, w: 1500, h: 1500, kind: "shaft" as const }, { at: { x: 4000, y: 6000 }, w: 1200, h: 1200, kind: "shaft" as const }];
+    const { L, r, model, set } = build(hall, [], undefined, (l) => ({ ...l, openings }));
+    const solids = concreteSolids(model, set.footings, set.raft, L.openings);
+    const holed = solids.filter((s) => s.kind === "slab" && s.holes?.length);
+    // the first opening lies wholly in the first bay: one hole on every floor; the second sits on the wall line between two bays
+    expect(holed).toHaveLength(model.storeys.length);
+    expect(holed.every((s) => s.holes!.length === 1 && s.poly!.length === 4)).toBe(true);
+    expect(slabSolidArea(holed[0])).toBeCloseTo(holed[0].sx * holed[0].sy - 2.25, 6);
+    const report = checkModelsAgree(L, r, model, solids);
+    expect(report.outside.some((x) => x.includes("1 cut through the 3-D slabs, 1 not"))).toBe(true);
+    expect(report.counts.missing).toBe(0);
+  });
+
+  it("the slab sheet draws the cut panel's edge, and its bar lines stay inside the slab", () => {
+    const off = [sloped(8000, 0, 12000, 3000)];
+    const cut = [wall(0, 8000, 12000, 8000), wall(0, 0, 0, 8000), wall(4000, 0, 4000, 8000), wall(8000, 0, 8000, 8000), wall(0, 0, 8000, 0), wall(12000, 3000, 12000, 8000)];
+    const { L, set } = build(cut, off);
+    const p = L.slabs.find((q) => q.cutFactor !== undefined)!;
+    const sheet = set.sheets.find((s) => s.items.some((e) => e.k === "line" && e.layer === "SLAB-BOT"))!;
+    type Ln = { k: "line"; a: Pt; b: Pt; layer: string };
+    const lines = sheet.items.filter((e): e is Extract<typeof e, { k: "line" }> => e.k === "line") as unknown as Ln[];
+    // the panel's sloped edge is drawn (a line that runs neither along X nor along Y, on the concrete's layer)
+    const edge = lines.filter((e) => e.layer === "BEAM" && Math.abs(e.a.x - e.b.x) > 0.5 && Math.abs(e.a.y - e.b.y) > 0.5);
+    expect(edge.length).toBeGreaterThan(0);
+    // every bottom-bar line of the sheet lies on the slab's side of that edge
+    const e0 = edge[0];
+    const side = (q: Pt) => (e0.b.x - e0.a.x) * (q.y - e0.a.y) - (e0.b.y - e0.a.y) * (q.x - e0.a.x);
+    const bars = lines.filter((e) => e.layer === "SLAB-BOT");
+    expect(bars.length).toBeGreaterThan(4);
+    // the slab's side: where the bar end farthest from the edge is
+    const far = bars.flatMap((e) => [e.a, e.b]).reduce((best, q) => (Math.abs(side(q)) > Math.abs(side(best)) ? q : best));
+    const sign = Math.sign(side(far));
+    for (const bar of bars) for (const q of [bar.a, bar.b]) expect(Math.sign(side(q)) === sign || Math.abs(side(q)) < 1e-6, `bar end at ${q.x.toFixed(1)},${q.y.toFixed(1)} beyond the slab's sloped edge`).toBe(true);
+    expect(p.poly).toBeDefined();
   });
 
   it("a beam taken out of the model is caught as missing", () => {

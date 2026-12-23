@@ -18,7 +18,7 @@
 // It changes nothing: it is the test every change to these models has to pass,
 // and the list the engineer can be shown.
 import type { BuildingModel } from "./buildingModel";
-import type { Solid } from "./solids";
+import { slabSolidArea, type Solid } from "./solids";
 import type { DesignResult, Layout } from "./types";
 
 export type Agreement = "agree" | "differs" | "missing" | "apart";
@@ -115,13 +115,20 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
     if (!ps.length) { add(p.id, "slab", "missing", "not in the analysis model"); continue; }
     if (ss.length !== ps.length) { add(p.id, "slab", "missing", `analysis ${ps.length} floors, 3-D ${ss.length}`); continue; }
     const box = ((p.max.x - p.min.x) * (p.max.y - p.min.y)) / 1e6;
-    const real = p.area ?? box;
-    const holes = (p.wells ?? []).length;
-    if (Math.abs(box - real) > 0.02 * real || holes) {
-      add(p.id, "slab", "differs", `designed on ${Math.round(real * 100) / 100} m²${holes ? ` with ${holes} opening(s)` : ""}; the 3-D view and the sheets draw its box, ${Math.round(box * 100) / 100} m²`);
+    // the outline the design worked on, and what the view draws: its outline (or its box, when it has none)
+    const outlineArea = p.poly ? Math.abs(p.poly.reduce((a, c, i) => a + c.x * p.poly![(i + 1) % p.poly!.length].y - p.poly![(i + 1) % p.poly!.length].x * c.y, 0)) / 2e6 : box;
+    const drawn = Math.max(...ss.map((s) => slabSolidArea(s) + (s.holes ?? []).reduce((a, h) => a + Math.abs(h.reduce((x, c, i) => x + c.x * h[(i + 1) % h.length].y - h[(i + 1) % h.length].x * c.y, 0)) / 2, 0)));
+    if (Math.abs(drawn - outlineArea) > Math.max(0.05, 0.02 * outlineArea)) {
+      add(p.id, "slab", "differs", `its outline is ${Math.round(outlineArea * 100) / 100} m²; the 3-D view draws ${Math.round(drawn * 100) / 100} m²`);
       continue;
     }
-    add(p.id, "slab", "agree");
+    // a panel with no outline of its own whose designed area is not its box's (pieces beyond the grid): the view draws the box
+    const real = p.area ?? outlineArea;
+    if (!p.poly && Math.abs(box - real) > 0.02 * real) {
+      add(p.id, "slab", "differs", `designed on ${Math.round(real * 100) / 100} m² with no outline of its own; the 3-D view and the sheets draw its box, ${Math.round(box * 100) / 100} m²`);
+      continue;
+    }
+    add(p.id, "slab", "agree", p.poly ? "drawn by its own outline" : "");
   }
 
   const counts: Record<Agreement, number> = { agree: 0, differs: 0, missing: 0, apart: 0 };
@@ -129,6 +136,9 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
   const outside: string[] = [];
   if (layout.slopedWalls?.length) outside.push(`sloped walls ${layout.slopedWalls.length}: loads only, not drawn in 3-D`);
   if (design.stairs?.length) outside.push(`stairs ${design.stairs.length}: designed, not in the analysis model, not drawn in 3-D`);
-  if (layout.openings?.length) outside.push(`openings ${layout.openings.length}: taken out of the loads, not cut in the 3-D slabs`);
+  if (layout.openings?.length) {
+    const cut = new Set(solids.filter((s) => s.kind === "slab" && own.includes(s.storey)).flatMap((s) => (s.holes ?? []).map((h) => `${Math.round(h[0].x * 100)}:${Math.round(h[0].y * 100)}`))).size;
+    if (cut < layout.openings.length) outside.push(`openings ${layout.openings.length}: ${cut} cut through the 3-D slabs, ${layout.openings.length - cut} not (they cross a panel's edge)`);
+  }
   return { items, counts, ok: counts.missing === 0, outside };
 }

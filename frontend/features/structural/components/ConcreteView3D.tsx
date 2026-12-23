@@ -54,7 +54,8 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
       return null;
     }
   }, [layout, design, inputs]);
-  const solids = useMemo<Solid[]>(() => (model ? concreteSolids(model, footings ?? [], raft ?? null) : []), [model, footings, raft]);
+  // the floor's openings go with it: a slab is drawn with its own outline and the holes through it
+  const solids = useMemo<Solid[]>(() => (model ? concreteSolids(model, footings ?? [], raft ?? null, layout.openings ?? []) : []), [model, footings, raft, layout]);
   const storeys = model?.storeys.length ?? 0;
 
   const [upTo, setUpTo] = useState(Infinity);
@@ -123,7 +124,8 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
         const meshes = new Map<SolidKind, { mesh: InstanceType<typeof THREE.InstancedMesh>; items: Solid[] }>();
         const dummy = new THREE.Object3D();
         for (const kind of KINDS) {
-          const items = solids.filter((s) => s.kind === kind);
+          // a slab with an outline of its own is not a box: drawn apart, below
+          const items = solids.filter((s) => s.kind === kind && !s.poly);
           if (!items.length) continue;
           const mat = new THREE.MeshStandardMaterial({ color: COLOR[kind], roughness: 0.92, metalness: 0.02 });
           const mesh = new THREE.InstancedMesh(unit, mat, items.length);
@@ -132,7 +134,25 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
           scene.add(mesh);
           meshes.set(kind, { mesh, items });
         }
+        // Slabs that are not boxes — cut by a sloped edge, L-shaped, or with an opening through them: each its own
+        // outline pushed up through its thickness (the design works on this outline: slabEdges.ts).
+        const slabMat = new THREE.MeshStandardMaterial({ color: COLOR.slab, roughness: 0.92, metalness: 0.02 });
+        const shaped: { mesh: InstanceType<typeof THREE.Mesh>; s: Solid }[] = [];
+        for (const s of solids) {
+          if (s.kind !== "slab" || !s.poly || s.poly.length < 3) continue;
+          const shape = new THREE.Shape(s.poly.map((q) => new THREE.Vector2(q.x - cx, q.y - cy)));
+          for (const hole of s.holes ?? []) shape.holes.push(new THREE.Path(hole.map((q) => new THREE.Vector2(q.x - cx, q.y - cy))));
+          const geo = new THREE.ExtrudeGeometry(shape, { depth: s.sz, bevelEnabled: false });
+          geo.rotateX(-Math.PI / 2); // plan y → −Z, the thickness → up
+          const mesh = new THREE.Mesh(geo, slabMat);
+          mesh.position.y = s.cz - s.sz / 2;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          scene.add(mesh);
+          shaped.push({ mesh, s });
+        }
         const place = (top: number, withSlabs: boolean) => {
+          for (const { mesh, s } of shaped) mesh.visible = withSlabs && s.storey <= top;
           for (const [kind, { mesh, items }] of meshes) {
             items.forEach((s, i) => {
               const hidden = s.storey > top || (kind === "slab" && !withSlabs);
@@ -183,6 +203,8 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
           ro.disconnect();
           controls.dispose();
           for (const { mesh } of meshes.values()) (mesh.material as InstanceType<typeof THREE.Material>).dispose();
+          for (const { mesh } of shaped) mesh.geometry.dispose();
+          slabMat.dispose();
           unit.dispose();
           ground.geometry.dispose();
           (ground.material as InstanceType<typeof THREE.Material>).dispose();

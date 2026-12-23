@@ -3,6 +3,7 @@
 // view. Taken from the analysis model (so it shows exactly what was analysed,
 // floor by floor, with the floors that differ) and the designed foundations.
 import type { BuildingModel } from "./buildingModel";
+import { pointInPolygon } from "./polygon";
 import type { FootingDesign, RaftDesign } from "./footings";
 
 export type SolidKind = "column" | "beam" | "slab" | "footing";
@@ -17,13 +18,22 @@ export interface Solid {
   storey: number;
   /** what it is, for the engineer: "C3 30×60", "B4 25×60", "slab 160 mm" */
   label: string;
+  /**
+   * A slab that is not the box above: its own outline on plan, metres (the box is then the box round it), and the
+   * openings cut through it. The design works on this outline (slabEdges.ts): the view draws the same.
+   */
+  poly?: { x: number; y: number }[];
+  holes?: { x: number; y: number }[][];
 }
+
+/** an opening of the floor, plan mm (a shaft, a light well, a stair's well) */
+export interface FloorOpening { at: { x: number; y: number }; w: number; h: number }
 
 /**
  * `model`: the 3-D analysis model. Beams hang below the slab's top surface;
  * a flat slab's strips are not beams and are left out (the slab shows them).
  */
-export function concreteSolids(model: BuildingModel, footings: FootingDesign[] = [], raft: RaftDesign | null = null): Solid[] {
+export function concreteSolids(model: BuildingModel, footings: FootingDesign[] = [], raft: RaftDesign | null = null, openings: FloorOpening[] = []): Solid[] {
   const out: Solid[] = [];
   const N = model.nodes;
   for (const m of model.members) {
@@ -45,7 +55,24 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
     const st = model.storeys[p.storey];
     const t = st.slabThickness / 1000;
     const x0 = p.panel.min.x / 1000, x1 = p.panel.max.x / 1000, y0 = p.panel.min.y / 1000, y1 = p.panel.max.y / 1000;
-    out.push({ kind: "slab", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: st.z - t / 2, sx: x1 - x0, sy: y1 - y0, sz: t, rot: 0, storey: p.storey, label: `${p.panel.id} ${st.slabThickness} mm` });
+    // The slab's own outline where it is not its box (a panel a sloped edge cuts, an L-shaped one), and the openings
+    // that lie wholly inside it. An opening that crosses the panel's edge is not cut here: it belongs to two panels,
+    // or to the edge itself.
+    const boxMm = [{ x: p.panel.min.x, y: p.panel.min.y }, { x: p.panel.max.x, y: p.panel.min.y }, { x: p.panel.max.x, y: p.panel.max.y }, { x: p.panel.min.x, y: p.panel.max.y }];
+    const outline = p.panel.poly && p.panel.poly.length >= 3 ? p.panel.poly : boxMm;
+    const holes: { x: number; y: number }[][] = [];
+    // only on the floors that have this plan's openings (a different floor has its own)
+    if (st.floor === undefined)
+      for (const o of openings) {
+        const c = [{ x: o.at.x - o.w / 2, y: o.at.y - o.h / 2 }, { x: o.at.x + o.w / 2, y: o.at.y - o.h / 2 }, { x: o.at.x + o.w / 2, y: o.at.y + o.h / 2 }, { x: o.at.x - o.w / 2, y: o.at.y + o.h / 2 }];
+        if (o.w > 50 && o.h > 50 && c.every((q) => pointInPolygon(q, outline))) holes.push(c.map((q) => ({ x: q.x / 1000, y: q.y / 1000 })));
+      }
+    const shaped = outline !== boxMm || holes.length > 0;
+    out.push({
+      kind: "slab", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: st.z - t / 2, sx: x1 - x0, sy: y1 - y0, sz: t, rot: 0, storey: p.storey, label: `${p.panel.id} ${st.slabThickness} mm`,
+      ...(shaped ? { poly: outline.map((q) => ({ x: q.x / 1000, y: q.y / 1000 })) } : {}),
+      ...(holes.length ? { holes } : {}),
+    });
   }
   // the foundations: their top at the columns' feet (z = 0)
   if (raft) {
@@ -64,6 +91,13 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
     }
   }
   return out;
+}
+
+/** the plan area a slab solid really covers, m²: its outline less its openings (its box when it has no outline) */
+export function slabSolidArea(s: Solid): number {
+  if (!s.poly) return s.sx * s.sy;
+  const area = (q: { x: number; y: number }[]) => Math.abs(q.reduce((a, c, i) => a + c.x * q[(i + 1) % q.length].y - q[(i + 1) % q.length].x * c.y, 0)) / 2;
+  return area(s.poly) - (s.holes ?? []).reduce((a, h) => a + area(h), 0);
 }
 
 /** Volume of the boxes, m³ (a beam's box overlaps its slab: this is not a bill of quantities). */

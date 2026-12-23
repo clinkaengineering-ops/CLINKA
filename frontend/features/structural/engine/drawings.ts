@@ -771,30 +771,59 @@ function slabSheet(
     const shortIsX = p.max.x - p.min.x <= p.max.y - p.min.y;
     const [lx, ly] = shortIsX ? [s.bottomShort.label, s.bottomLong.label] : [s.bottomLong.label, s.bottomShort.label];
     const hook = Math.min(1.6, wy * 0.1);
+    // A panel that is not its rectangle (a sloped edge cuts it, an L): its own outline on paper. The edges that are
+    // not sides of the rectangle are drawn, the bar lines run only inside the outline, and the marks stand in it —
+    // a bar used to be drawn across the whole rectangle, out past the slab's real edge.
+    const pp = p.poly && p.poly.length >= 3 ? p.poly.map((q) => m.P(q)) : null;
+    const onBox = (q: Pt) => Math.abs(q.x - a.x) < 0.15 || Math.abs(q.x - b.x) < 0.15 || Math.abs(q.y - a.y) < 0.15 || Math.abs(q.y - b.y) < 0.15;
+    const sameSide = (q: Pt, r: Pt) => (Math.abs(q.x - r.x) < 0.15 && (Math.abs(q.x - a.x) < 0.15 || Math.abs(q.x - b.x) < 0.15)) || (Math.abs(q.y - r.y) < 0.15 && (Math.abs(q.y - a.y) < 0.15 || Math.abs(q.y - b.y) < 0.15));
+    if (pp) pp.forEach((q, k) => { const r = pp[(k + 1) % pp.length]; if (!(onBox(q) && onBox(r) && sameSide(q, r))) pen.line(q, r, "BEAM"); });
+    /** the longest stretch of the line y = v (or x = v) that lies inside the outline */
+    const chord = (v: number, alongX: boolean): [number, number] | null => {
+      if (!pp) return alongX ? [a.x, b.x] : [a.y, b.y];
+      const cuts: number[] = [];
+      pp.forEach((q, k) => {
+        const r = pp[(k + 1) % pp.length];
+        const [q0, q1, r0, r1] = alongX ? [q.y, q.x, r.y, r.x] : [q.x, q.y, r.x, r.y];
+        if ((q0 <= v && r0 > v) || (r0 <= v && q0 > v)) cuts.push(q1 + ((v - q0) / (r0 - q0)) * (r1 - q1));
+      });
+      cuts.sort((x, y) => x - y);
+      let best: [number, number] | null = null;
+      for (let k = 0; k + 1 < cuts.length; k += 2) if (!best || cuts[k + 1] - cuts[k] > best[1] - best[0]) best = [cuts[k], cuts[k + 1]];
+      return best;
+    };
     // a bar line never crosses an opening: try other places in the panel
     const holes = openingRects.filter((r) => r.x1 > a.x && r.x0 < b.x && r.y1 > a.y && r.y0 < b.y);
     const clearX = (y: number) => !holes.some((r) => y > r.y0 - 1 && y < r.y1 + 1);
     const clearY = (x: number) => !holes.some((r) => x > r.x0 - 1 && x < r.x1 + 1);
-    const yBar = [-0.12, -0.3, 0.3, -0.4, 0.4].map((f) => cy + f * wy).find(clearX);
-    const xBar = [0.15, -0.15, 0.32, -0.32, 0.42].map((f) => cx + f * wx).find(clearY);
+    // …and, in a panel with an outline of its own, where the outline leaves it a good length (a third of the panel)
+    const longX = (y: number) => { const c = chord(y, true); return !!c && c[1] - c[0] >= 0.34 * wx; };
+    const longY = (x: number) => { const c = chord(x, false); return !!c && c[1] - c[0] >= 0.34 * wy; };
+    const yBar = [-0.12, -0.3, 0.3, -0.4, 0.4, 0, 0.18, -0.2].map((f) => cy + f * wy).find((y) => clearX(y) && longX(y));
+    const xBar = [0.15, -0.15, 0.32, -0.32, 0.42, 0, 0.24, -0.24].map((f) => cx + f * wx).find((x) => clearY(x) && longY(x));
     // bottom bar along X
     if (yBar !== undefined) {
-      pen.line({ x: a.x + wx * 0.08, y: yBar + hook }, { x: a.x + wx * 0.08, y: yBar }, "SLAB-BOT");
-      pen.line({ x: a.x + wx * 0.08, y: yBar }, { x: b.x - wx * 0.08, y: yBar }, "SLAB-BOT");
-      pen.line({ x: b.x - wx * 0.08, y: yBar }, { x: b.x - wx * 0.08, y: yBar + hook }, "SLAB-BOT");
-      pen.label({ x: cx, y: yBar + 0.8 }, Math.min(2.8, wy / 5), lx, "SLAB-BOT");
+      const [c0, c1] = chord(yBar, true)!, in0 = c0 + (c1 - c0) * 0.08, in1 = c1 - (c1 - c0) * 0.08;
+      pen.line({ x: in0, y: yBar + hook }, { x: in0, y: yBar }, "SLAB-BOT");
+      pen.line({ x: in0, y: yBar }, { x: in1, y: yBar }, "SLAB-BOT");
+      pen.line({ x: in1, y: yBar }, { x: in1, y: yBar + hook }, "SLAB-BOT");
+      pen.label({ x: (c0 + c1) / 2, y: yBar + 0.8 }, Math.min(2.8, wy / 5), lx, "SLAB-BOT");
     }
     // bottom bar along Y
     const hk = Math.min(1.6, wx * 0.1);
     if (xBar !== undefined) {
-      pen.line({ x: xBar - hk, y: a.y + wy * 0.08 }, { x: xBar, y: a.y + wy * 0.08 }, "SLAB-BOT");
-      pen.line({ x: xBar, y: a.y + wy * 0.08 }, { x: xBar, y: b.y - wy * 0.08 }, "SLAB-BOT");
-      pen.line({ x: xBar, y: b.y - wy * 0.08 }, { x: xBar - hk, y: b.y - wy * 0.08 }, "SLAB-BOT");
-      pen.label({ x: xBar - 1, y: cy + wy * 0.15 }, Math.min(2.8, wx / 5), ly, "SLAB-BOT", { rot: 90 });
+      const [c0, c1] = chord(xBar, false)!, in0 = c0 + (c1 - c0) * 0.08, in1 = c1 - (c1 - c0) * 0.08;
+      pen.line({ x: xBar - hk, y: in0 }, { x: xBar, y: in0 }, "SLAB-BOT");
+      pen.line({ x: xBar, y: in0 }, { x: xBar, y: in1 }, "SLAB-BOT");
+      pen.line({ x: xBar, y: in1 }, { x: xBar - hk, y: in1 }, "SLAB-BOT");
+      pen.label({ x: xBar - 1, y: (c0 + c1) / 2 + (c1 - c0) * 0.15 }, Math.min(2.8, wx / 5), ly, "SLAB-BOT", { rot: 90 });
     }
     // the slab thickness in a diamond (cm), as Egyptian sheets mark it, with the panel name
     const ds = Math.min(2.4, wx / 8, wy / 8);
-    const dc = { x: a.x + wx * 0.22, y: b.y - Math.min(4, wy * 0.2) };
+    // (inside the panel's own outline: its usual corner may lie beyond a sloped edge)
+    const corner = { x: a.x + wx * 0.22, y: b.y - Math.min(4, wy * 0.2) };
+    const insidePoly = (q: Pt) => { const c = chord(q.y, true); return !!c && q.x > c[0] + ds * 1.5 && q.x < c[1] - ds * 1.5; };
+    const dc = !pp || insidePoly(corner) ? corner : [0.3, 0.15, -0.15, -0.3, 0].map((f) => { const c = chord(cy + f * wy, true); return c ? { x: c[0] + (c[1] - c[0]) * 0.25, y: cy + f * wy } : null; }).find((q): q is Pt => !!q && insidePoly(q)) ?? corner;
     pen.line({ x: dc.x - ds * 1.4, y: dc.y }, { x: dc.x, y: dc.y + ds }, "TEXT");
     pen.line({ x: dc.x, y: dc.y + ds }, { x: dc.x + ds * 1.4, y: dc.y }, "TEXT");
     pen.line({ x: dc.x + ds * 1.4, y: dc.y }, { x: dc.x, y: dc.y - ds }, "TEXT");
