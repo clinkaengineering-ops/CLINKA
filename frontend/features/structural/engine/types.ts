@@ -260,6 +260,10 @@ export interface Layout {
   insideArea?: number;
   /** grid cells a sloped or curved edge runs through: slab pieces outside the grid, and panels cut by the edge */
   edgeCells?: import("./slabEdges").EdgeCell[];
+  /** steps up to an entrance or between two levels (stairs.ts): on the ground, not designed — shown and told */
+  steps?: import("./stairs").Steps[];
+  /** stair drawings the platform could not read as stairs (stairs.ts): for the engineer to look at */
+  unreadStairs?: import("./stairs").UnreadStair[];
   /**
    * The walls of the plan that run neither along X nor along Y (unread.ts), as the layout was proposed with them.
    * The design puts a beam under each run of them (slopedBeams.ts) — from here, so that the analysis model, the

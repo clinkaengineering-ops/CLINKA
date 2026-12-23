@@ -21,7 +21,7 @@ import { AreaPicker } from "./AreaPicker";
 import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
 import { removeVoidPanels } from "../engine/openings";
 import { findAxes } from "../engine/axes";
-import { findStairs, splitOutsideStairs, type Stair } from "../engine/stairs";
+import { findStairs, findSteps, findUnreadStairs, splitOutsideStairs, type Stair, type Steps, type UnreadStair } from "../engine/stairs";
 import { findMinarets, findRoundStairs, roundStairOpenings, type RoundStair } from "../engine/specialElements";
 import { findCantilevers } from "../engine/cantilevers";
 import { proposeLayout } from "../engine/layout";
@@ -91,6 +91,8 @@ interface Loaded {
   stairs: Stair[];
   /** round stairs: treads fanning out of one centre */
   roundStairs: RoundStair[];
+  steps?: Steps[];
+  unreadStairs?: UnreadStair[];
   /** room names (decoded) — bathrooms and kitchens get solid lowered slabs */
   rooms: { at: { x: number; y: number }; text: string }[];
   /** the architect's axes, when the plan has an axis layer */
@@ -122,8 +124,8 @@ function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs): Layout {
   // a round stair inside the building leaves a hole in the floor; a tight one in a mosque or a hall is a minaret's
   const round = splitOutsideStairs(ld.roundStairs ?? [], l).inside;
   const minarets = findMinarets(ld.drawing, ld.roundStairs ?? [], inputs.buildingType === "assembly");
-  const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
-  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: [...ld.openings, ...roundStairOpenings(round)], roundStairs: round, minarets, stairs: st.inside, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
+  const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.steps?.length ? [`steps-found:${ld.steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
+  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: [...ld.openings, ...roundStairOpenings(round)], roundStairs: round, minarets, stairs: st.inside, steps: ld.steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   return { ...applySlabEdges(done, ld.offAxis, ld.edges, inputs), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
@@ -283,8 +285,12 @@ export function StructuralAssistantPage() {
       edges: outlineEdges(drawing),
       offAxis: offAxisWalls(drawing),
       openings: findShafts(drawing),
-      stairs: findStairs(drawing),
-      roundStairs: findRoundStairs(drawing),
+      ...(() => {
+        // every stair the plan shows: those between floors, round ones, steps up to an entrance — and what stands on
+        // the architect's stairs layer that is none of them
+        const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
+        return { stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]) };
+      })(),
       rooms: roomNames(drawing),
       axes: findAxes(drawing),
     });

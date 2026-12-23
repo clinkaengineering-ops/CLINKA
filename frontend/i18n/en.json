@@ -2833,5 +2833,8 @@
   "st.warn.p-delta-second-order": "The stability coefficient {id} is past the range the amplification factor covers: the code asks for a second-order analysis, which the platform does not make. The factor was applied as a minimum — stiffen the structure (larger columns or shear walls) or analyse it in a program that runs a P-Δ analysis",
   "st.warn.sloped-beams": "{id} beam(s) designed under the sloped walls; they are in the analysis model, the 3-D view, the sheets and the bar schedule. The wall's own weight reaches the frame through the slab it stands on, and the beam is designed to carry it. See the “Sloped beams” card",
   "st.warn.sloped-beam-failed": "Sloped beams whose section is not enough or whose deflection is past the limit: {id} — enlarge the section or bring the supports closer",
-  "st.warn.sloped-beam-support": "Sloped beams with an end resting on neither a column nor a beam: {id} — add a column at the free end, or it is a cantilever for the engineer to check"
+  "st.warn.sloped-beam-support": "Sloped beams with an end resting on neither a column nor a beam: {id} — add a column at the free end, or it is a cantilever for the engineer to check",
+  "st.warn.steps-found": "{id} group(s) of a few steps found (entrance steps or a change of level): not designed as a stair between floors and not loaded on the slab. If one is a stair between floors drawn only in part, check it",
+  "st.warn.stairs-unread": "{id} place(s) the architect drew as a stair (on the stairs layer, or by the word “stair”) that the platform could not read as one: not designed. Check it on the plan, design it apart, and make sure of its opening in the slab",
+  "st.warn.stair-at-angle": "Stair {id} has treads at an angle to the axes: its slab is designed on its real length and width, but the sheets draw it inside the box round it. Check its place and its supports"
 }
