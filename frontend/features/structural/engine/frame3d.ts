@@ -34,6 +34,8 @@ export interface Member3 {
   J: number; // m⁴ torsion constant
   /** uniform load along global −Z (gravity), kN/m of member length */
   wz?: number;
+  /** a vertical member turned about its own axis, radians: its local y is then X turned by this angle (a column drawn at an angle) */
+  roll?: number;
 }
 
 /** a linearly varying gravity load (global −Z) from a to b metres along the member, kN/m */
@@ -69,7 +71,7 @@ const norm = (a: V3): V3 => {
 };
 
 /** direction cosines: rows are the local x, y, z axes in global coordinates */
-export function localAxes(a: Node3, b: Node3): { L: number; R: [V3, V3, V3] } {
+export function localAxes(a: Node3, b: Node3, roll = 0): { L: number; R: [V3, V3, V3] } {
   const d: V3 = [b.x - a.x, b.y - a.y, b.z - a.z];
   const L = Math.hypot(d[0], d[1], d[2]);
   if (L < 1e-9) throw new Frame3Error("zero-length member");
@@ -77,7 +79,7 @@ export function localAxes(a: Node3, b: Node3): { L: number; R: [V3, V3, V3] } {
   const vertical = Math.abs(x[2]) > 1 - 1e-9;
   let y: V3, z: V3;
   if (vertical) {
-    y = [1, 0, 0];
+    y = roll ? [Math.cos(roll), Math.sin(roll), 0] : [1, 0, 0];
     z = cross(x, y);
   } else {
     const up: V3 = [0, 0, 1];
@@ -330,7 +332,7 @@ export class SpaceFrame {
       }
     this.sky = new Skyline(eq, first);
     this.geo = members.map((m) => {
-      const { L, R } = localAxes(nodes[m.i], nodes[m.j]);
+      const { L, R } = localAxes(nodes[m.i], nodes[m.j], m.roll ?? 0);
       const k = localK(m, L);
       const kg = globalK(R, k);
       const e = eqs(m);

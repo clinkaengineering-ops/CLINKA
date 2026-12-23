@@ -1004,6 +1004,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     const open = slopedBeams.filter((b) => b.supports.some((s) => s.kind === "new")).map((b) => b.id);
     if (open.length) warnings.push(`sloped-beam-support:${open.join(",")}`);
   }
+  // columns the architect drew turned: kept at their angle in the analysis, the 3-D view and on the sheets
+  { const turned = layout.columns.filter((c) => c.arch?.angle).map((c) => c.id); if (turned.length) warnings.push(`column-turned:${turned.join(",")}`); }
   const pre = { ...r, columns, lateral, warnings, stairs, cantilevers, ...(slopedBeams.length ? { slopedBeams } : {}) };
   // the whole building in 3-D (as in ETABS): the design is raised wherever the analysis needs more
   // A plan read as hundreds of columns (a site plan, several buildings on one sheet, a wrong scale)

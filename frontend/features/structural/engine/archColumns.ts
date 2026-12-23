@@ -11,6 +11,35 @@ export interface ArchColumn {
   h: number;
   /** circular column, diameter = w */
   round?: boolean;
+  /**
+   * The column is drawn turned: degrees from X to the side `w` is measured along, between −45 and 45
+   * (anticlockwise positive). `w` and `h` are then its own sides, not the box round it.
+   */
+  angle?: number;
+}
+
+/**
+ * A closed shape whose sides run in two directions at right angles that are not X and Y: a rectangle drawn turned.
+ * Its own sides and its angle — or null when it is along the axes (or not a rectangle at all). A real mosque: two
+ * columns 25 × 41 and 25 × 68 cm turned 18° with the wall they stand in were read 47 × 36 and 73 × 45.
+ */
+export function turnedRect(g: Segment[]): { at: Pt; w: number; h: number; angle: number } | null {
+  const sides = g.map((s) => ({ s, len: Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y), ang: (((Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x) * 180) / Math.PI) % 90 + 90) % 90 })).filter((x) => x.len >= 100);
+  if (sides.length < 3) return null;
+  const main = sides.reduce((p, q) => (q.len > p.len ? q : p));
+  if (main.ang < 3 || main.ang > 87) return null; // along the axes
+  const total = sides.reduce((s, x) => s + x.len, 0);
+  const near = (a: number) => Math.min(Math.abs(a - main.ang), 90 - Math.abs(a - main.ang)) <= 4;
+  if (sides.filter((x) => near(x.ang)).reduce((s, x) => s + x.len, 0) < 0.8 * total) return null;
+  const angle = main.ang > 45 ? main.ang - 90 : main.ang;
+  const r = (angle * Math.PI) / 180, ux = Math.cos(r), uy = Math.sin(r);
+  let u0 = Infinity, u1 = -Infinity, n0 = Infinity, n1 = -Infinity;
+  for (const { s } of sides) for (const p of [s.a, s.b]) {
+    const u = p.x * ux + p.y * uy, n = -p.x * uy + p.y * ux;
+    u0 = Math.min(u0, u); u1 = Math.max(u1, u); n0 = Math.min(n0, n); n1 = Math.max(n1, n);
+  }
+  const cu = (u0 + u1) / 2, cn = (n0 + n1) / 2;
+  return { at: { x: cu * ux - cn * uy, y: cu * uy + cn * ux }, w: u1 - u0, h: n1 - n0, angle: Math.round(angle * 10) / 10 };
 }
 
 const COLUMN_LAYER = /(^|[-_ .])(col|cols|colm|column|columns|clmn)([-_ .]|$)|عمود|اعمدة|أعمدة/i;
@@ -109,12 +138,14 @@ export function findArchColumns(d: ParsedDrawing): ArchColumn[] {
     for (const s of g) for (const p of [s.a, s.b]) {
       x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
     }
-    const w = x1 - x0, h = y1 - y0;
+    // a rectangle drawn turned: its own sides and angle, not the box round it
+    const turned = turnedRect(g);
+    const w = turned ? turned.w : x1 - x0, h = turned ? turned.h : y1 - y0;
     if (w < 150 || h < 150 || w > 2500 || h > 2500) continue;
     if (Math.max(w, h) / Math.min(w, h) > 8) continue;
     // a big square on the column layer is an elevator shaft or light well, not a column
     if (w > 1200 && h > 1200) continue;
-    out.push({ at: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, w: Math.round(w / 10) * 10, h: Math.round(h / 10) * 10 });
+    out.push({ at: turned ? turned.at : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, w: Math.round(w / 10) * 10, h: Math.round(h / 10) * 10, ...(turned ? { angle: turned.angle } : {}) });
   }
   // round columns: circles on the column layer (Ø 25–100 cm)
   for (const a of d.arcs) {

@@ -351,7 +351,15 @@ function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall
     const r = columnRect(c, cd.b, cd.t, columnOrientation(c, walls));
     const a = m.P({ x: r.minX, y: r.minY }), b = m.P({ x: r.maxX, y: r.maxY });
     if (c.arch?.round) pen.circle(m.P(c.at), Math.max(0.5, cd.b / 2 / m.scale), "COLUMN", true);
-    else hatchRect(pen, a.x, a.y, Math.max(b.x - a.x, 0.6), Math.max(b.y - a.y, 0.6), "COLUMN");
+    else if (c.arch?.angle) {
+      // a column drawn turned is drawn turned: its outline, and lines across it for the hatch
+      const cc = { x: (r.minX + r.maxX) / 2, y: (r.minY + r.maxY) / 2 }, hw = (r.maxX - r.minX) / 2, hh = (r.maxY - r.minY) / 2;
+      const rad = (c.arch.angle * Math.PI) / 180, cs = Math.cos(rad), sn = Math.sin(rad);
+      const Q = (u: number, v: number) => m.P({ x: cc.x + u * cs - v * sn, y: cc.y + u * sn + v * cs });
+      const q = [Q(-hw, -hh), Q(hw, -hh), Q(hw, hh), Q(-hw, hh)];
+      q.forEach((p0, k) => pen.line(p0, q[(k + 1) % 4], "COLUMN"));
+      for (let k = 1; k < 4; k++) pen.line(Q(-hw + (2 * hw * k) / 4, -hh), Q(-hw + (2 * hw * k) / 4, hh), "COLUMN");
+    } else hatchRect(pen, a.x, a.y, Math.max(b.x - a.x, 0.6), Math.max(b.y - a.y, 0.6), "COLUMN");
     if (tags) pen.label({ x: b.x + 1.2, y: b.y + 0.8 }, 3, cd.type, "COLUMN", { align: "l", bold: true });
     // on the setting-out sheet the engineers write each column's size and bars under it
     if (tags && detail) {

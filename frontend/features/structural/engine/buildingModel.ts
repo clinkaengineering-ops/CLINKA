@@ -61,6 +61,8 @@ export interface ModelMember extends Member3 {
   iMod: number;
   /** a beam under a sloped wall (slopedBeams.ts): not on a grid line; `ref` is its SB… id */
   sloped?: boolean;
+  /** a column drawn turned: degrees from X to the side `b` runs along (its section's axes are turned with it in the analysis) */
+  angle?: number;
 }
 
 export interface BuildingModel {
@@ -257,7 +259,9 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       const dx = xIsLong ? hi : lo, dy = xIsLong ? lo : hi;
       const s = cracked(rectSection(dy / 1000, dx / 1000), CRACK.column); // vertical member: local y = X (h = dx), local z = Y (b = dy)
       const i = nodeAt.get(`${si - 1}|${key(c.at.x, c.at.y)}`)!, j = nodeAt.get(`${si}|${key(c.at.x, c.at.y)}`)!;
-      members.push({ id: `${c.id}-${st.name}`, kind: "column", ref: c.id, storey: si, b: dx, h: dy, section: `C${dx}X${dy}`, iMod: CRACK.column, i, j, E, G, ...s, wz: CONCRETE_UNIT * (dx / 1000) * (dy / 1000) });
+      // a column the architect drew turned stands turned: its section's axes go with it (frame3d: roll)
+      const turn = c.arch && !c.arch.round && c.arch.angle ? c.arch.angle : 0;
+      members.push({ id: `${c.id}-${st.name}`, kind: "column", ref: c.id, storey: si, b: dx, h: dy, section: `C${dx}X${dy}`, iMod: CRACK.column, i, j, E, G, ...s, wz: CONCRETE_UNIT * (dx / 1000) * (dy / 1000), ...(turn ? { angle: turn, roll: (turn * Math.PI) / 180 } : {}) });
     });
   }
 

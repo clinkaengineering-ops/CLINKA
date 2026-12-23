@@ -70,7 +70,11 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
     // every solid has its member's section
     const bad = ms.find((m, k) => Math.abs(ss[k].sx * 1000 - m.b) > 1 || Math.abs(ss[k].sy * 1000 - m.h) > 1);
     if (bad) { add(c.id, "column", "differs", `3-D section is not the analysis section ${bad.b}×${bad.h}`); continue; }
-    add(c.id, "column", ms.length === storeys || ms.length > 0 ? "agree" : "missing");
+    // a column drawn turned is turned by the same angle in the analysis and in the view
+    const want = c.arch && !c.arch.round ? c.arch.angle ?? 0 : 0;
+    const off2 = Math.max(...ms.map((m) => Math.abs((m.angle ?? 0) - want)), ...ss.map((s) => Math.abs((s.rot * 180) / Math.PI - want)));
+    if (off2 > 0.2) { add(c.id, "column", "differs", `drawn turned ${want}°; another angle in the analysis or the 3-D view`); continue; }
+    add(c.id, "column", ms.length === storeys || ms.length > 0 ? "agree" : "missing", want ? `turned ${want}° in every model` : "");
   }
 
   // ---- beams of the grid: designed (unless a flat slab's strip), members on the floors of this plan, a solid for each member

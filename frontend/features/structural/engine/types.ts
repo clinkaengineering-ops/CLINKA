@@ -175,7 +175,7 @@ export interface Column {
   /** added by the platform where the architect's columns left too long a beam (needs agreement) */
   added?: boolean;
   /** drawn by the architect: size along X (w) and Y (h), mm */
-  arch?: { w: number; h: number; round?: boolean };
+  arch?: { w: number; h: number; round?: boolean; /** drawn turned by this angle, degrees (archColumns.ts): w and h are then its own sides */ angle?: number };
   /** moved along its axis off the grid's corner, onto the sloped wall at the building's edge */
   onSloped?: boolean;
 }

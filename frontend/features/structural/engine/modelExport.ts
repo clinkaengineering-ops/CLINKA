@@ -162,7 +162,7 @@ export function toE2k(model: BuildingModel, title: string, checks = ""): string 
   });
   model.diaphragms.forEach((d, k) => d.slaves.forEach((s) => out.push(`  POINTASSIGN  "${model.nodes[s].plan}"  "${st[k].name}"  DIAPH "D${st[k].name}"`)));
   out.push("");
-  out.push("$ LINE ASSIGNS", ...model.members.map((m) => `  LINEASSIGN  "${lineName(m)}"  "${st[m.storey].name}"  SECTION "${m.section}"`), "");
+  out.push("$ LINE ASSIGNS", ...model.members.map((m) => `  LINEASSIGN  "${lineName(m)}"  "${st[m.storey].name}"  SECTION "${m.section}"${m.angle ? `  ANG ${m.angle}` : ""}`), "");
   out.push("$ LOAD PATTERNS", ...PATTERNS.map((p) => `  LOADPATTERN "${p}"  TYPE  "${KIND[p].etabs}"  SELFWEIGHT  0`), "");
   out.push("$ POINT OBJECT LOADS");
   for (const p of PATTERNS)

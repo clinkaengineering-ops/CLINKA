@@ -40,7 +40,7 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
     const a = N[m.i], b = N[m.j];
     if (m.kind === "column") {
       const z0 = Math.min(a.z, b.z), z1 = Math.max(a.z, b.z);
-      out.push({ kind: "column", cx: a.x, cy: a.y, cz: (z0 + z1) / 2, sx: m.b / 1000, sy: m.h / 1000, sz: z1 - z0, rot: 0, storey: m.storey, label: `${m.ref} ${m.b / 10}×${m.h / 10}` });
+      out.push({ kind: "column", cx: a.x, cy: a.y, cz: (z0 + z1) / 2, sx: m.b / 1000, sy: m.h / 1000, sz: z1 - z0, rot: ((m.angle ?? 0) * Math.PI) / 180, storey: m.storey, label: `${m.ref} ${m.b / 10}×${m.h / 10}` });
     } else if (!m.section.startsWith("S")) {
       const L = Math.hypot(b.x - a.x, b.y - a.y);
       if (L < 1e-6) continue;

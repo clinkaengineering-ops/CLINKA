@@ -488,7 +488,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
         manual: opts.columnOverrides?.[`${i},${j}`] !== undefined,
       };
       const a = archAt(at.x, at.y);
-      if (a) col.arch = { w: a.w, h: a.h, round: a.round };
+      if (a) col.arch = { w: a.w, h: a.h, round: a.round, ...(a.angle !== undefined ? { angle: a.angle } : {}) };
       else if (added.has(`${i},${j}`)) {
         col.added = true;
         warnings.push(`column-added:${grid.x[i].id}${grid.y[j].id}`);

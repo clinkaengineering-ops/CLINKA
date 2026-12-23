@@ -548,6 +548,8 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
                 strokeDasharray={c.added ? `${u * 0.25} ${u * 0.15}` : undefined}
                 stroke={c.added ? "#7a3d12" : undefined}
                 strokeWidth={c.added ? u * 0.06 : undefined}
+                // a column the architect drew turned is shown turned (the plan's y runs downwards on screen)
+                transform={c.arch?.angle ? `rotate(${-c.arch.angle} ${(r.minX + r.maxX) / 2} ${-(r.minY + r.maxY) / 2})` : undefined}
               />
               <text x={r.maxX + u * 0.4} y={-r.maxY - u * 0.3} fontSize={textH * 0.75} className="fill-slate-800 dark:fill-slate-200" fontWeight={700}>
                 {d.type}
