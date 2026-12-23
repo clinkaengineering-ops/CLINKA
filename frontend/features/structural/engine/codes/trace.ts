@@ -95,7 +95,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       rule: (family === "EC" ? EN1998_RULES.secondOrder : family === "ACI" ? loadRules().secondOrder : ECP201_RULES.secondOrder).id,
       subject: { en: `storey ${sb.at}`, ar: `الدور ${sb.at}` },
       inputs: at ? { "P kN": at.Ptheta, "V kN": dirX ? at.Vx : at.Vy, "h m": at.height, "elastic drift mm": dirX ? at.dx : at.dy, "drift factor": sb.driftFactor } : {},
-      output: { theta: sb.theta, verdict: sb.verdict, "1/(1−θ)": sb.amplification, "applied to the design": "no" },
+      output: { theta: sb.theta, verdict: sb.verdict, "1/(1−θ)": sb.amplification, "applied to the design": design.lateral?.secondOrder ? `yes: × ${design.lateral.secondOrder.x} along X, × ${design.lateral.secondOrder.y} along Y` : sb.verdict === "none" ? "not needed" : "no" },
       check: { demand: sb.theta, capacity: sb.limits.max, unit: "θ", ok: sb.verdict !== "unstable" },
     });
   }

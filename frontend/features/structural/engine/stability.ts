@@ -34,9 +34,11 @@
 //      loads' seismic weight uses; all of it for ASCE 7, whose Pₓ is the total
 //      vertical design load).
 //
-// What this does not do: it does not rerun the analysis with the geometric
-// stiffness (a true P-Δ analysis) and it does not multiply the design's
-// moments by 1/(1 − θ) — it says the factor, and the engineer applies it.
+// The factor 1/(1 − θ) is applied by the design (design.ts): the lateral design
+// is made again with each direction's factor on the seismic shears and moments
+// of the columns and the walls. What this does not do: it does not rerun the
+// analysis with the geometric stiffness (a true P-Δ analysis), which the code
+// asks for when θ is past the range of the factor — that is said, not done.
 import type { BuildingModel, ModelResults, Pattern } from "./buildingModel";
 import type { LateralResult } from "./lateral";
 

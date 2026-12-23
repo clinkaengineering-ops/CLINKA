@@ -41,6 +41,11 @@ export interface LateralOptions {
   /** EN 1998-1: reference ground acceleration agR (g) and ground type */
   agR?: number;
   groundType?: EC8.GroundType;
+  /**
+   * Second-order (P-Δ) factors 1/(1 − θ) on the seismic effects, each direction (stability.ts): the shears and
+   * moments the columns and walls are designed for. Not on the drift, which θ itself was worked out from.
+   */
+  secondOrder?: { x: number; y: number };
 }
 
 export interface StoreyForce {
@@ -101,6 +106,8 @@ export interface LateralResult {
   /** storey shear / base shear for floors 1…n (moments up the building scale with it) */
   shearRatio: number[];
   eccentricity: { x: number; y: number; ok: boolean }; // as a fraction of the plan size
+  /** the second-order factors applied to the seismic shears and moments above (absent: none was needed) */
+  secondOrder?: { x: number; y: number };
   /** the static method is outside its limits or the building is too tall / irregular */
   needsDynamic: boolean;
   reasons: string[];
@@ -303,9 +310,11 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const windX = storeys.reduce((s, f) => s + f.wx, 0);
   const windY = storeys.reduce((s, f) => s + f.wy, 0);
   // Factored lateral loads: seismic 1.0·S (with 1.12D + αL); wind 0.8·1.6·W.
-  const vX = Math.max(Fb, WIND_FACTOR * windX), vY = Math.max(Fb, WIND_FACTOR * windY);
-  const mX = Math.max(storeys.reduce((s, f) => s + f.fx * f.z, 0), WIND_FACTOR * storeys.reduce((s, f) => s + f.wx * f.z, 0));
-  const mY = Math.max(storeys.reduce((s, f) => s + f.fx * f.z, 0), WIND_FACTOR * storeys.reduce((s, f) => s + f.wy * f.z, 0));
+  // …the seismic ones multiplied by the second-order factor when the storeys' stability asks for it (the wind's are not)
+  const soX = Math.max(1, opts.secondOrder?.x ?? 1), soY = Math.max(1, opts.secondOrder?.y ?? 1);
+  const vX = Math.max(soX * Fb, WIND_FACTOR * windX), vY = Math.max(soY * Fb, WIND_FACTOR * windY);
+  const mX = Math.max(soX * storeys.reduce((s, f) => s + f.fx * f.z, 0), WIND_FACTOR * storeys.reduce((s, f) => s + f.wx * f.z, 0));
+  const mY = Math.max(soY * storeys.reduce((s, f) => s + f.fx * f.z, 0), WIND_FACTOR * storeys.reduce((s, f) => s + f.wy * f.z, 0));
 
   // Frames: columns between floors restrained by the beams (shear-type storeys).
   const E = concreteE(inputs.fcu) * 1000; // kN/m²
@@ -448,7 +457,8 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     weight: Math.round(W),
     baseShearSeismic: Math.round(Fb),
     baseShearWind: { x: Math.round(windX), y: Math.round(windY) },
-    governs: { x: Fb >= WIND_FACTOR * windX ? "seismic" : "wind", y: Fb >= WIND_FACTOR * windY ? "seismic" : "wind" },
+    governs: { x: soX * Fb >= WIND_FACTOR * windX ? "seismic" : "wind", y: soY * Fb >= WIND_FACTOR * windY ? "seismic" : "wind" },
+    ...(soX > 1 || soY > 1 ? { secondOrder: { x: soX, y: soY } } : {}),
     storeys: storeys.map((s) => ({ ...s, w: Math.round(s.w), fx: Math.round(s.fx), wx: Math.round(s.wx), wy: Math.round(s.wy) })),
     ...(sbc ? { sbc } : {}),
     ...(ec8 ? { ec8 } : {}),

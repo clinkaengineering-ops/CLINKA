@@ -317,9 +317,12 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       "second-order",
       "Second-order effects (P-Δ): stability coefficient of every storey",
       "تأثيرات الدرجة الثانية (P-Δ): معامل الاستقرار لكل دور",
-      sb.verdict === "unstable" ? "fail" : sb.verdict === "none" ? "pass" : "review",
+      // the factor of the code is applied to the design (design.ts); past its range a true second-order analysis is asked for
+      sb.verdict === "unstable" ? "fail" : sb.verdict === "none" || (sb.verdict === "amplify" && !!design.lateral?.secondOrder) ? "pass" : "review",
       `theta max ${sb.theta} at ${sb.at} (${sb.rule}; drift factor ${sb.driftFactor}); no effect to ${sb.limits.ignore}, amplify to ${sb.limits.amplify}, limit ${sb.limits.max}` +
-        (sb.verdict === "amplify" ? `; the seismic effects are to be multiplied by ${sb.amplification} (not applied by the platform)` : sb.verdict === "second-order" ? `; a second-order analysis is required (factor ${sb.amplification} at least; not applied by the platform)` : sb.verdict === "unstable" ? "; the storey is too soft to carry the weight above it: stiffen the structure" : ""),
+        (sb.verdict === "amplify" || sb.verdict === "second-order"
+          ? (sb.verdict === "second-order" ? "; a second-order analysis is required" : "") +
+            (design.lateral?.secondOrder ? `; seismic shears and moments multiplied by ${design.lateral.secondOrder.x} along X and ${design.lateral.secondOrder.y} along Y (applied to the columns and walls)` : `; the seismic effects are to be multiplied by ${sb.amplification} (not applied by the platform)`) : sb.verdict === "unstable" ? "; the storey is too soft to carry the weight above it: stiffen the structure" : ""),
     );
   }
   // …and a building the 3-D analysis did not run on must not look as if it had passed it

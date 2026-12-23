@@ -45,7 +45,7 @@ describe("every check of the design leaves a calculation record tied to its rule
     expect(Object.keys(eq.output).some((k) => k.startsWith("EQX"))).toBe(true);
     const so = of("secondOrder")[0];
     expect(so.check!.unit).toBe("θ");
-    expect(so.output["applied to the design"]).toBe("no"); // said, not hidden
+    expect(String(so.output["applied to the design"])).toMatch(/^(yes: × [\d.]+ along X, × [\d.]+ along Y|not needed)$/); // applied, and said
     expect(Number(so.inputs["P kN"])).toBeGreaterThan(0);
   });
 

@@ -3,6 +3,7 @@ import { checkStability } from "./stability";
 import { analyzeModel, buildModel } from "./buildingModel";
 import { proposeLayout } from "./layout";
 import { designStructure } from "./design";
+import { designLateral } from "./lateral";
 import { family } from "./codes/active";
 import { TEST_INPUTS } from "./testInputs";
 import type { Segment, Wall } from "./types";
@@ -46,10 +47,51 @@ describe("equilibrium and second-order stability of the 3-D results", () => {
 
   it("the validation carries the verdict with the rule it was judged by", () => {
     const item = r.validation!.items.find((i) => i.id === "second-order")!;
-    expect(item.status).toBe(sb.verdict === "none" ? "pass" : sb.verdict === "unstable" ? "fail" : "review");
+    // the factor is applied by the design, so "amplify" passes; past its range a true second-order analysis is still asked for
+    expect(item.status).toBe(sb.verdict === "none" || sb.verdict === "amplify" ? "pass" : sb.verdict === "unstable" ? "fail" : "review");
     expect(sb.amplification).toBe(sb.verdict === "none" ? 1 : Math.round((1 / (1 - sb.theta)) * 100) / 100);
     expect(item.detail).toContain(sb.rule);
     expect(r.validation!.items.find((i) => i.id === "equilibrium")!.status).toBe("pass");
+  });
+
+  it("the factor 1/(1 − θ) is applied: seismic shears and moments of the lateral design are multiplied by it", () => {
+    // this frame's θ is past the limit that may be ignored in one direction at least
+    expect(sb.verdict).toBe("amplify");
+    const so = r.lateral!.secondOrder!;
+    const factor = (theta: number) => (theta > sb.limits.ignore ? Math.round((1 / (1 - theta)) * 100) / 100 : 1);
+    expect(so.x).toBe(factor(Math.max(...sb.storeys.map((s) => s.thetaX))));
+    expect(so.y).toBe(factor(Math.max(...sb.storeys.map((s) => s.thetaY))));
+    expect(Math.max(so.x, so.y)).toBeGreaterThan(1.05);
+    expect(r.warnings).toContain(`p-delta-applied:${Math.max(so.x, so.y)}`);
+    expect(r.warnings.some((w) => w.startsWith("p-delta-amplify"))).toBe(false);
+    expect(r.validation!.items.find((i) => i.id === "second-order")!.detail).toContain("applied to the columns and walls");
+  });
+
+  it("the columns' frame moments grow by the factor of their direction, and no column loses steel", () => {
+    // the same design without the factor: the lateral design made on the final columns, factor 1
+    const plain = designLateral(L, r, inputs, { zone: inputs.seismicZone ?? 1, soil: inputs.soilClass ?? "C", windSpeed: inputs.windSpeed ?? 33 });
+    const so = r.lateral!.secondOrder!;
+    expect(plain.secondOrder).toBeUndefined();
+    const big = Math.max(so.x, so.y), small = Math.min(so.x, so.y);
+    for (const m of r.lateral!.columnMoments) {
+      const p = plain.columnMoments.find((q) => q.id === m.id)!;
+      if (p.strong > 20) { expect(m.strong / p.strong).toBeGreaterThan(small - 0.03); expect(m.strong / p.strong).toBeLessThan(big + 0.03); }
+      expect(m.strong).toBeGreaterThanOrEqual(p.strong);
+      expect(m.weak).toBeGreaterThanOrEqual(p.weak);
+    }
+    // the drift θ was worked out from is not multiplied
+    expect(r.lateral!.drift.x).toBe(plain.drift.x);
+    expect(r.lateral!.baseShearSeismic).toBe(plain.baseShearSeismic);
+    // every column still carries at least the steel its moments need (none failing)
+    expect(r.columns.every((c) => c.ok)).toBe(true);
+  });
+
+  it("a stiff building needs no factor and gets none", () => {
+    const one = { ...inputs, floors: 1 };
+    const d = designStructure(proposeLayout(walls, [], one, { edges }), one);
+    expect(d.model3d!.stability!.verdict).toBe("none");
+    expect(d.lateral!.secondOrder).toBeUndefined();
+    expect(d.warnings.some((w) => w.startsWith("p-delta-"))).toBe(false);
   });
 
   it("a soft storey is told: amplify, then a second-order analysis, then unstable — by the limits of the rule", () => {

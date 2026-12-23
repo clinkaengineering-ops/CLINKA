@@ -21,7 +21,7 @@ import type {
 } from "./types";
 import { shareFloorSlabs, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
-import { designLateral, soilClassFor } from "./lateral";
+import { designLateral, soilClassFor, type LateralResult } from "./lateral";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
 import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type GravityAnalysis } from "./frameAnalysis";
@@ -915,8 +915,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     if (special.result.dome) r = { ...r, warnings: [...r.warnings, special.result.dome.columns.length ? `special-dome:${special.result.dome.columns.length}` : "special-dome-unplaced"] };
   }
   if (!layout.slabs.length) return r;
-  const lateralOf = (d: DesignResult) =>
+  const lateralOf = (d: DesignResult, secondOrder?: { x: number; y: number }) =>
     designLateral(layout, d, inputs, {
+      secondOrder,
       zone: inputs.seismicZone ?? 1,
       soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
       windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given (ECP)
@@ -944,25 +945,30 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const warnings = [...r.warnings];
   if (enlarged) warnings.push(`columns-enlarged-drift:+${enlarged / 10}`);
   // Columns for axial load + the earthquake / wind moments of the frames (ground storey).
-  const mOf = new Map(lateral.columnMoments.map((m) => [m.id, m]));
   const colById = new Map(layout.columns.map((k) => [k.id, k]));
-  const columns = r.columns.map((c) => {
-    const m = mOf.get(c.id);
-    if (!m || (m.strong <= 0 && m.weak <= 0)) return c;
-    // the gravity moment is there during the earthquake too: 0.75 of it (as Pu)
-    const g = withGravity(m, c, colById.get(c.id));
-    const as = columnSteelWithMoments(c.b, c.t, c.pu, g.strong, g.weak, inputs.fcu, inputs.fy);
-    if (as === null) {
-      if (!warnings.some((w) => w.startsWith("column-pm-failed"))) warnings.push("column-pm-failed");
-      return { ...c, ok: false, notes: [...c.notes, "pm"] };
-    }
-    if (as <= c.bars.area) return c;
-    return { ...c, bars: columnBars(as, c.b, c.t), notes: [...c.notes, "pm"] };
-  });
-  // one reinforcement per column type: the heaviest member decides
-  const heaviest = new Map<string, BarSet>();
-  for (const c of columns) if (!heaviest.has(c.type) || heaviest.get(c.type)!.area < c.bars.area) heaviest.set(c.type, c.bars);
-  for (const c of columns) c.bars = heaviest.get(c.type) ?? c.bars;
+  /** the columns' steel for their axial load with the lateral moments of `lat`: raised where needed, never lowered */
+  const withLateralMoments = (cols: ColumnDesign[], lat: LateralResult, warn: string[]): ColumnDesign[] => {
+    const mOf = new Map(lat.columnMoments.map((m) => [m.id, m]));
+    const out = cols.map((c) => {
+      const m = mOf.get(c.id);
+      if (!m || (m.strong <= 0 && m.weak <= 0)) return c;
+      // the gravity moment is there during the earthquake too: 0.75 of it (as Pu)
+      const g = withGravity(m, c, colById.get(c.id));
+      const as = columnSteelWithMoments(c.b, c.t, c.pu, g.strong, g.weak, inputs.fcu, inputs.fy);
+      if (as === null) {
+        if (!warn.some((w) => w.startsWith("column-pm-failed"))) warn.push("column-pm-failed");
+        return { ...c, ok: false, notes: c.notes.includes("pm") ? c.notes : [...c.notes, "pm"] };
+      }
+      if (as <= c.bars.area) return c;
+      return { ...c, bars: columnBars(as, c.b, c.t), notes: c.notes.includes("pm") ? c.notes : [...c.notes, "pm"] };
+    });
+    // one reinforcement per column type: the heaviest member decides
+    const heaviest = new Map<string, BarSet>();
+    for (const c of out) if (!heaviest.has(c.type) || heaviest.get(c.type)!.area < c.bars.area) heaviest.set(c.type, c.bars);
+    for (const c of out) c.bars = heaviest.get(c.type) ?? c.bars;
+    return out;
+  };
+  const columns = withLateralMoments(r.columns, lateral, warnings);
   if (columns.some((c) => c.notes.includes("pm"))) warnings.push("lateral-column-moment");
   if (columns.some((c) => c.notes.includes("gravity-moment-failed"))) warnings.push("column-gravity-failed");
   else if (columns.some((c) => c.notes.includes("gravity-moment"))) warnings.push("column-gravity-moment");
@@ -1001,6 +1007,23 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     const big = scheduleSteel(layout, { ...pre, warnings: [...warnings, `3d-too-large:${layout.columns.length}`] }, inputs);
     return { ...big, records: traceDesign(big, inputs), validation: validateDesign(layout, big, inputs), geometry };
   }
+  // Second-order effects (stability.ts): where a storey's stability coefficient is past the limit the code lets
+  // pass, the code multiplies the seismic effects by 1/(1 − θ). The platform used to say the factor and leave it
+  // to the engineer — on real drawings more than half the designs needed it and went out without it. It is
+  // applied now: the lateral design is made again with the factor of each direction (the columns' frame moments,
+  // the walls' shears and moments), and the columns' steel is raised wherever the larger moments need more.
+  let secondOrder: { x: number; y: number } | null = null;
+  if (c3?.check.stability && (c3.check.stability.verdict === "amplify" || c3.check.stability.verdict === "second-order")) {
+    const sb = c3.check.stability;
+    const factor = (theta: number) => (theta > sb.limits.ignore && theta < 1 ? Math.round((1 / (1 - theta)) * 100) / 100 : 1);
+    secondOrder = { x: factor(Math.max(0, ...sb.storeys.map((s) => s.thetaX))), y: factor(Math.max(0, ...sb.storeys.map((s) => s.thetaY))) };
+    const again = lateralOf(c3.design, secondOrder);
+    const warn = [...c3.design.warnings];
+    const cols = withLateralMoments(c3.design.columns, again, warn);
+    if (cols.some((c) => c.notes.includes("pm")) && !warn.includes("lateral-column-moment")) warn.push("lateral-column-moment");
+    for (const w of again.warnings) if (!warn.includes(`lateral-${w}`)) warn.push(`lateral-${w}`);
+    c3.design = { ...c3.design, columns: cols, lateral: again, warnings: warn };
+  }
   const checked: DesignResult = c3
     ? {
         ...c3.design,
@@ -1010,7 +1033,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
           ...(c3.check.upgraded.beams.length || c3.check.upgraded.columns.length ? [`3d-upgraded:${[...c3.check.upgraded.columns, ...c3.check.upgraded.beams].join(",")}`] : []),
           ...(c3.check.failed.length ? [`3d-failed:${c3.check.failed.join(",")}`] : []),
           // second-order effects (stability.ts): the factor the seismic effects need, or a storey too soft to stand
-          ...(c3.check.stability && (c3.check.stability.verdict === "amplify" || c3.check.stability.verdict === "second-order") ? [`p-delta-amplify:${c3.check.stability.amplification}`] : []),
+          ...(secondOrder ? [`p-delta-applied:${Math.max(secondOrder.x, secondOrder.y)}`] : []),
+          // past the limit of the factor: the code asks for a true second-order analysis, which the platform does not make
+          ...(c3.check.stability?.verdict === "second-order" ? [`p-delta-second-order:${c3.check.stability.theta}`] : []),
           ...(c3.check.stability?.verdict === "unstable" ? [`p-delta-unstable:${c3.check.stability.theta}`] : []),
           ...(c3.check.dropped.length ? [`3d-dropped:${c3.check.dropped.join(",")}`] : []),
           // beams resting on nothing: left out of the 3-D model (the layout's own warning says where)
