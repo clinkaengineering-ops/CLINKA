@@ -218,6 +218,27 @@ function gapScale(segments: Segment[], minGaps: number): number | null {
   return fits.length === 1 ? fits[0] : null;
 }
 
+/**
+ * A text as typed, without MTEXT's formatting: "\\P" is a new line, "{\\fArial|b0;…}" a formatted group.
+ * Only the braces of such a group are formatting. A brace on its own is a LETTER in the old Arabic CAD fonts
+ * ("}" is د, "{" is ج): stripping every "}" took the د out of "الدور", "جدول", "الأعمدة" and "المسجد" on an
+ * office's own file, and with it the sheets' titles.
+ */
+export function plainText(raw: string): string {
+  let s = raw.replace(/\\P/g, " ");
+  // formatted groups, innermost first
+  for (let k = 0; k < 6; k++) {
+    const next = s.replace(/\{\\[^;{}]*;([^{}]*)\}/g, "$1");
+    if (next === s) break;
+    s = next;
+  }
+  // an opening code left without its end (cut text): the code goes, its text stays
+  s = s.replace(/\{\\[^;{}]*;/g, "");
+  // a whole text wrapped in one plain group
+  const whole = /^\{([^{}]*)\}$/.exec(s);
+  return whole ? whole[1] : s;
+}
+
 /** `trustHeader`: the file was written by the platform itself (from a PDF), its units are certain. */
 export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): ParsedDrawing {
   if (text.startsWith("AutoCAD Binary DXF")) {
@@ -335,7 +356,7 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
           const raw = str(e, 1);
           texts.push({
             at: apply(t, local({ x: num(e, 10), y: num(e, 20) })),
-            text: raw.replace(/\\P/g, " ").replace(/\{\\[^;]*;|\}/g, ""),
+            text: plainText(raw),
             height: num(e, 40) * Math.abs(t.sy),
             layer,
           });

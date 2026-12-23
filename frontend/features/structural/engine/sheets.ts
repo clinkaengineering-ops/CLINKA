@@ -95,7 +95,8 @@ function cut(boxes: Box[], minGap: number, depth: number, out: Box[][]) {
   out.push(boxes);
 }
 
-const PLAN_TITLE = /مسقط|دور|بدروم|سطح|تسليح|اساسات|أساسات|قواعد|اعمدة|أعمدة|كمرات|plan|floor|level|basement|roof|foundation/i;
+// "دور" as a word (الدور، للدور، دور): "دورات المياه" and "دورة مياه" are rooms, not floors
+const PLAN_TITLE = /مسقط|(?<![\u0600-\u06FF])(?:ال|لل|بال)?دور(?![\u0600-\u06FF])|بدروم|سطح|تسليح|اساسات|أساسات|قواعد|اعمدة|أعمدة|كمرات|plan|floor|level|basement|roof|foundation/i;
 /** a title naming one floor plan */
 const ONE_PLAN = /مسقط|plan/i;
 /** lines that tie neighbouring plans together without being part of either */
@@ -219,7 +220,9 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
     // the sheet and leave a stale copy in the title block, so the biggest wins.
     const title =
       texts
-        .filter((t) => (inside(t.at) || inBand(t.at)) && t.text.length <= 60 && PLAN_TITLE.test(t.text))
+        // a line that adds floors up ("أرضي + دور علوي + دور متكرر") is the title block's description of the
+        // BUILDING, the same on every sheet: never the sheet's own title
+        .filter((t) => (inside(t.at) || inBand(t.at)) && t.text.length <= 60 && PLAN_TITLE.test(t.text) && !t.text.includes("+"))
         .sort((a, b) => b.height - a.height || Number(inside(b.at)) - Number(inside(a.at)))[0]?.text ?? "";
     const doors = doorish.filter((a) => inside(a.c)).length;
     return { id, min: s.lo, max: s.hi, title, segments: s.n, plan: doors >= 2 || /مسقط|plan/i.test(title) };

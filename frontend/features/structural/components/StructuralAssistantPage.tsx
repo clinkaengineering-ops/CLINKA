@@ -1,5 +1,6 @@
 "use client";
 
+import { sheetProjects } from "../engine/projects";
 import { findWings, wingDrawing, withoutWings } from "../engine/wings";
 import { checkStatus } from "../engine/checkStatus";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -579,6 +580,8 @@ export function StructuralAssistantPage() {
   // What every sheet of the file is (the platform's reading, corrected by the engineer).
   const sheetInfos = useMemo(() => (raw && raw.sheets.length > 1 ? classifySheets(raw.drawing, raw.sheets) : []), [raw]);
   const roleOf = (i: number): SheetRole => roleOverride[i] ?? sheetInfos[i]?.role ?? "other";
+  // more than one project in the file (a house and a mosque of the same client): the engineer picks one
+  const projects = useMemo(() => (raw && raw.sheets.length > 1 ? sheetProjects(raw.drawing, raw.sheets) : []), [raw]);
   const roleKey = sheetInfos.map((s) => roleOverride[s.sheet] ?? s.role).join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const planSheets = useMemo(() => sheetInfos.filter((s) => roleOf(s.sheet) === "plan").map((s) => s.sheet), [roleKey]);
@@ -1209,6 +1212,30 @@ export function StructuralAssistantPage() {
               </div>
             );
           })()}
+          {raw && projects.length >= 2 && (
+            <div role="status" className="mt-4 rounded-xl border border-violet-300 bg-violet-50 p-4 text-sm text-violet-950 dark:border-violet-700/60 dark:bg-violet-500/10 dark:text-violet-100">
+              <p className="font-semibold">{t("st.proj.title", { n: projects.length })}</p>
+              <p className="mt-1">{t("st.proj.text")}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {projects.map((g, k) => (
+                  <Button
+                    key={k}
+                    variant="outline"
+                    onClick={() =>
+                      setRoleOverride((o) => {
+                        const next = { ...o };
+                        raw.sheets.forEach((_, i) => { if (g.sheets.includes(i)) delete next[i]; else next[i] = "other"; });
+                        return next;
+                      })
+                    }
+                  >
+                    <span dir="auto">{g.name || t("st.proj.unnamed", { n: k + 1 })}</span>&nbsp;({t("st.proj.sheets", { n: g.sheets.length })})
+                  </Button>
+                ))}
+                <Button variant="ghost" onClick={() => setRoleOverride({})}>{t("st.proj.one")}</Button>
+              </div>
+            </div>
+          )}
           {aiOn && (
             <AiReadingPanel what="sheets" className="mt-5" state={aiSheets} count={aiSheetDiffers.length} onAsk={askAiSheets} onApply={applyAiSheets} applied={aiSheetsApplied} />
           )}

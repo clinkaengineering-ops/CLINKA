@@ -47,9 +47,15 @@ export function decodeArabic(s: string, fileIsKeyCoded = false): string {
     // Latin capitals glued to Arabic letters are stray key codes.
     return clean.replace(/(?<=[؀-ۿ])[XQVRJIT`]|[XQVRJIT`](?=[؀-ۿ])/g, (c) => RESIDUAL[c] ?? c);
   }
-  const wordy = /^[A-Za-z\],':;[{}<~>./ ]+$/.test(clean.trim()) && /[a-z]{2}/.test(clean);
-  if (!looksKeyCoded(clean) && !(fileIsKeyCoded && wordy)) return clean;
-  return [...clean].map((c) => MAP[c] ?? c).join("");
+  // a lone backslash between key-coded letters is the same spacing trick as a run of them ("js\gdP")
+  const bare = clean.replace(/\\/g, "");
+  const wordy = /^[A-Za-z\],':;[{}<~>./ ]+$/.test(bare.trim()) && /[a-z]{2}/.test(bare);
+  if (!looksKeyCoded(bare) && !(fileIsKeyCoded && wordy)) return clean;
+  // "T" is the key of the ligature لإ ("hTkahzdm" = الإنشائية), but at the END of a word these fonts draw the
+  // final ف with it ("srT" = سقف, read on an office's own sheets as "سقلإ"): no Arabic word ends in لإ
+  const KEY = /[A-Za-z\],':;[{}<~]/;
+  const out = [...bare].map((c, i, all) => (c === "T" && i > 0 && KEY.test(all[i - 1]) && !(i + 1 < all.length && KEY.test(all[i + 1])) ? "ف" : MAP[c] ?? c));
+  return out.join("");
 }
 
 /** Does this drawing write its Arabic with key-coded fonts? */
