@@ -40,6 +40,8 @@ function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<num
   const byAngle = new Map<number, number>();
   const pieces: OffAxisWall[] = [];
   const used = new Set<number>();
+  const covered = new Float64Array(lines.length);
+  const met = new Set<number>(); // pairs already taken, either way round
   // by angle bucket (1°), so that only near-parallel lines are compared
   const buckets = new Map<number, number[]>();
   lines.forEach((l, i) => {
@@ -52,7 +54,7 @@ function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<num
       const i = idx[a];
       if (used.has(i)) continue;
       for (const j of near) {
-        if (j === i || used.has(j)) continue;
+        if (j === i || used.has(j) || met.has(i < j ? i * lines.length + j : j * lines.length + i)) continue;
         const A = lines[i], B = lines[j];
         const gap = Math.abs(A.off - (B.s.a.x * A.nx + B.s.a.y * A.ny));
         if (gap < MIN_WALL || gap > MAX_WALL) continue;
@@ -61,7 +63,13 @@ function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<num
         const b0 = B.s.a.x * ux + B.s.a.y * uy, b1 = B.s.b.x * ux + B.s.b.y * uy;
         const over = Math.min(A.hi, Math.max(b0, b1)) - Math.max(A.lo, Math.min(b0, b1));
         if (over < 300) continue;
-        used.add(i); used.add(j);
+        met.add(i < j ? i * lines.length + j : j * lines.length + i);
+        // A face is done with once most of it has found its other face. A long face whose other face is
+        // drawn in pieces — broken at every window — stays, to pair with the next piece: marked used at its
+        // first piece, a 13 m sloped wall of a mosque was read for its first 4 m only.
+        if (over >= 0.8 * B.len) used.add(j);
+        covered[i] += over;
+        if (covered[i] >= 0.8 * A.len) used.add(i);
         count++; length += over;
         byAngle.set(k, (byAngle.get(k) ?? 0) + over);
         {
@@ -70,7 +78,7 @@ function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<num
           const mid = (A.off + (B.s.a.x * A.nx + B.s.a.y * A.ny)) / 2;
           pieces.push({ a: { x: ux * t0 + A.nx * mid, y: uy * t0 + A.ny * mid }, b: { x: ux * t1 + A.nx * mid, y: uy * t1 + A.ny * mid }, thickness: gap });
         }
-        break;
+        if (used.has(i)) break;
       }
     }
   }

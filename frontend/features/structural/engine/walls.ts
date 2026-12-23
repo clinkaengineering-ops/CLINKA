@@ -388,7 +388,8 @@ function merge(ws: { c: number; lo: number; hi: number; t: number }[]) {
 
 /**
  * Stair treads (and tile grids): five or more parallel lines of the same extent,
- * 0.22–0.35 m apart one after the other. Two of them side by side look exactly
+ * 0.22–0.35 m apart one after the other — up to 6 m wide: the steps before a
+ * mosque's or a hall's entrance are as wide as its doors. Two of them side by side look exactly
  * like a wall, so they are taken out before the lines are paired.
  */
 export function dropLadders(segs: AxSeg[]): AxSeg[] {
@@ -398,7 +399,7 @@ export function dropLadders(segs: AxSeg[]): AxSeg[] {
   for (const s of sorted) {
     if (used.has(s)) continue;
     const len = s.hi - s.lo;
-    if (len < 600 || len > 2500) continue;
+    if (len < 600 || len > 6000) continue;
     const run = [s];
     for (let cur = s; ; ) {
       const next = sorted.find((o) => o !== cur && !used.has(o) && o.c - cur.c >= 220 && o.c - cur.c <= 350 && Math.abs(o.lo - s.lo) < 60 && Math.abs(o.hi - s.hi) < 60);

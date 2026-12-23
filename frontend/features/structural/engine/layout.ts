@@ -1,4 +1,5 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
+import { outsideMap } from "./outside";
 import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, Segment, SlabPanel, Wall } from "./types";
 import { distToWall, type Door } from "./walls";
 import type { ArchColumn } from "./archColumns";
@@ -168,6 +169,28 @@ export function clippedLength(a: Pt, b: Pt, x0: number, y0: number, x1: number, 
   return (t1 - t0) * Math.hypot(dx, dy);
 }
 
+const WALL_LINES = new WeakMap<Wall[], Segment[]>();
+/** layers that close a wall's openings: windows, doors, glazing, columns — and the layers named by a letter or a number, which often hold them */
+const CLOSES_WALL = /^[0-9a-z]{1,2}$|door|window|wind|glaz|glass|opening|باب|ابواب|أبواب|شباك|شبابيك|col|عمود|اعمدة|أعمدة/i;
+/**
+ * The lines to pour the outside round: the walls' centre lines, the sloped and curved ones too, and what
+ * closes their openings — a window, a shopfront's glazing, a column — up to 6 m long (a plot's boundary
+ * or a paving line is longer, and is no part of the building's outline).
+ */
+function wallLines(walls: Wall[], off: LayoutOptions["offAxisWalls"], edges: Segment[] = []): Segment[] {
+  let lines = WALL_LINES.get(walls);
+  if (!lines) {
+    lines = [
+      ...walls.map((w) => ({ a: w.a, b: w.b, layer: "" })),
+      ...(off ?? []).map((w) => ({ a: w.a, b: w.b, layer: "" })),
+      ...edges.filter((s) => CLOSES_WALL.test(s.layer) && Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) <= 6000),
+    ];
+    WALL_LINES.set(walls, lines);
+  }
+  return lines;
+}
+/** a grid cell with less than this share of its area inside the outline is outside the building */
+const OUTSIDE_SHARE = 0.5;
 const ARCH_SNAP = 450; // mm: an architect's column this close to an intersection sits on it
 
 /**
@@ -296,6 +319,41 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     for (let j = 0; j < ny - 1; j++) {
       const c = { x: (xs[i] + xs[i + 1]) / 2, y: (ys[j] + ys[j + 1]) / 2 };
       inside[i][j] = opts.edges?.length ? enclosedByEdges(c, opts.edges) : enclosed(c, walls);
+    }
+  }
+  // …and not merely walled on four sides: a cell the outside reaches round the WALLS (outside.ts) is out —
+  // the strip before a façade with the entrance steps in front of it, the corner a sloped wall cuts off.
+  // Round the walls read as walls, straight and sloped, and what closes their openings — not round every
+  // drawn line: the plot's boundary and the paving are lines too, and would hold the outside off the whole site.
+  // Walls left open somewhere let the outside in everywhere: then it finds under half of the inside
+  // cells' area, and is not heard.
+  const om = opts.edges?.length ? outsideMap(wallLines(walls, opts.offAxisWalls, opts.edges)) : null;
+  if (om) {
+    const share: number[][] = [];
+    let area = 0, dry = 0;
+    for (let i = 0; i < nx - 1; i++) {
+      share[i] = [];
+      for (let j = 0; j < ny - 1; j++) {
+        share[i][j] = inside[i][j] ? om.insideShare({ x: xs[i], y: ys[j] }, { x: xs[i + 1], y: ys[j + 1] }) : 0;
+        if (!inside[i][j]) continue;
+        const a = (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j]);
+        area += a;
+        dry += a * share[i][j];
+      }
+    }
+    if (dry >= 0.5 * area) {
+      const dryCell = (i: number, j: number) => i >= 0 && j >= 0 && i < nx - 1 && j < ny - 1 && inside[i][j] && share[i][j] >= OUTSIDE_SHARE;
+      const wasIn = (i: number, j: number) => i >= 0 && j >= 0 && i < nx - 1 && j < ny - 1 && inside[i][j];
+      // The architect's columns stand in the building. If the outside reached one of them — every cell round
+      // it wet, where one was inside before — it came in through an opening too wide to close (a shopfront,
+      // a garage door): seen on an office's building, where it took 28 of the architect's 106 columns. Not heard then.
+      let leaked = false;
+      for (const key of archByNode.keys()) {
+        const [i, j] = key.split(",").map(Number);
+        const round = [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]];
+        if (round.some(([a, b]) => wasIn(a, b)) && !round.some(([a, b]) => dryCell(a, b))) { leaked = true; break; }
+      }
+      if (!leaked) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (inside[i][j] && share[i][j] < OUTSIDE_SHARE) inside[i][j] = false;
     }
   }
   const cellIn = (i: number, j: number) => i >= 0 && j >= 0 && i < nx - 1 && j < ny - 1 && inside[i][j];
