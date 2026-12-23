@@ -18,6 +18,7 @@ const RULE_ROWS = {
   baseShear: rule("seismic.baseShear", "Base shear, lateral force method (4.5)", "القص القاعدي بطريقة القوى الجانبية (4.5)", "Fb = Sd(T1) m λ, λ = 0.85 when T1 ≤ 2 TC and more than two storeys; Fi = Fb zi mi / Σ zj mj; method valid for T1 ≤ min(4 TC, 2 s)"),
   veryLow: rule("seismic.veryLow", "Very low seismicity (3.2.1(5))", "زلزالية ضعيفة جداً (3.2.1(5))", "ag S ≤ 0.05 g: the provisions of EN 1998 need not be observed (wind governs)"),
   mass: rule("seismic.mass", "Seismic mass (3.2.4)", "الكتلة الزلزالية (3.2.4)", "G + ψE Q, ψE = φ ψ2 = 1.0 × 0.3 (residential / office, safe side)"),
+  secondOrder: rule("seismic.secondOrder", "Second-order (P-Δ) effects (4.4.2.2 (2)–(4))", "تأثيرات الدرجة الثانية P-Δ (4.4.2.2 (2)–(4))", "θ = Ptot dr / (Vtot h), dr = q de ; θ ≤ 0.10: neglected ; 0.10 < θ ≤ 0.20: × 1/(1 − θ) ; θ shall not exceed 0.30"),
   drift: rule("seismic.drift", "Damage limitation (4.4.3.2)", "حد الضرر (4.4.3.2)", "dr = q de, dr ν ≤ 0.005 h (brittle infill), ν = 0.5 (classes I–II), 0.4 (III–IV)"),
   wind: rule("wind.pressure", "Wind: peak velocity pressure, terrain category II (EN 1991-1-4)", "الرياح: ضغط السرعة الأقصى، تضاريس فئة II (EN 1991-1-4)", "qb = ½ 1.25 vb², vb = vb,0; qp(z) = [1 + 7 Iv] ½ ρ vm², vm = kr ln(z/z0) vb, kr 0.19, z0 0.05 m; ze by Fig. 7.4; p = qp (0.8 + 0.5) × lack of correlation 0.85 … 1.0 (h/d 1 … 5)"),
 } as const;

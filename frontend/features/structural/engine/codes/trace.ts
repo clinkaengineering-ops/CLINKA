@@ -5,7 +5,7 @@
 import type { DesignInputs, DesignResult } from "../types";
 import type { CalcRecord } from "./types";
 import { ECP203_RULES } from "./ecp203";
-import { CANTILEVER, STAIR, columnAxial, concreteE, family, profileId, shearQmax, withCode } from "./active";
+import { CANTILEVER, STAIR, columnAxial, concreteE, family, fyd, lapDiameters, profileId, shearQmax, stressBlock, withCode } from "./active";
 import { ACI318_RULES, SBC304_RULES } from "./aci318";
 import { ASCE7_RULES, SBC301_RULES } from "./sbc301";
 import { EN1992_RULES } from "./en1992";
@@ -20,6 +20,7 @@ import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const r4 = (v: number) => Math.round(v * 10000) / 10000;
 
 /** The heaviest member of every type (what the schedule is designed for). */
 function worstOfType<T extends { type: string }>(items: T[], key: (t: T) => number): T[] {
@@ -78,6 +79,27 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     });
   }
 
+  // Inside the 3-D analysis: every pattern and every storey in equilibrium, and the storeys' second-order stability
+  const sb = m3?.stability;
+  if (sb) {
+    out.push({
+      rule: ECP203_RULES.equilibrium.id,
+      subject: { en: "3-D analysis: load patterns and storeys", ar: "التحليل ثلاثي الأبعاد: حالات التحميل والأدوار" },
+      inputs: { patterns: sb.patterns.length, storeys: sb.storeys.length },
+      output: { ...Object.fromEntries(sb.patterns.map((p) => [`${p.pattern} reacted/applied`, p.ratio])), "storeys axial/loads (worst off 1)": r4(sb.worstStorey) },
+      check: { demand: r4(Math.max(sb.worstPattern, sb.worstStorey / 2)), capacity: 0.005, unit: "off 1.000", ok: sb.worstPattern <= 0.005 && sb.worstStorey <= 0.01 },
+    });
+    const at = sb.storeys.find((s) => `${s.name} X` === sb.at || `${s.name} Y` === sb.at);
+    const dirX = sb.at.endsWith("X");
+    out.push({
+      rule: (family === "EC" ? EN1998_RULES.secondOrder : family === "ACI" ? loadRules().secondOrder : ECP201_RULES.secondOrder).id,
+      subject: { en: `storey ${sb.at}`, ar: `الدور ${sb.at}` },
+      inputs: at ? { "P kN": at.Ptheta, "V kN": dirX ? at.Vx : at.Vy, "h m": at.height, "elastic drift mm": dirX ? at.dx : at.dy, "drift factor": sb.driftFactor } : {},
+      output: { theta: sb.theta, verdict: sb.verdict, "1/(1−θ)": sb.amplification, "applied to the design": "no" },
+      check: { demand: sb.theta, capacity: sb.limits.max, unit: "θ", ok: sb.verdict !== "unstable" },
+    });
+  }
+
   // Columns: axial capacity of the governing member of each type
   for (const c of worstOfType(design.columns, (k) => k.pu)) {
     const cap = columnAxial(inputs.fcu, inputs.fy, c.b * c.t, c.bars.area);
@@ -124,6 +146,63 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: qu <= qmax + 1e-9 && b.ok },
     });
   }
+
+  // Beams: bending, the worst member of each type — the moment against what the bars given can carry
+  {
+    const k = stressBlock(inputs.fcu), fy = fyd(inputs.fy);
+    const mCap = (as: number, bw: number, d: number) => { const a = (as * fy) / (k * bw); return a >= d ? 0 : (as * fy * (d - a / 2)) / 1e6; };
+    for (const b of worstOfType(design.beams.filter((x) => x.ok), (x) => Math.max(x.mPos, x.mNeg))) {
+      const d = b.h - 43;
+      const sag = mCap(b.bottom.area, b.b, d), hog = mCap(b.top.area, b.b, d);
+      const use = Math.max(b.mPos / Math.max(1e-9, sag), b.mNeg > 0 ? b.mNeg / Math.max(1e-9, hog) : 0);
+      out.push({
+        rule: pick(ECP203_RULES.stressBlock, "flexure"),
+        subject: { en: `beam ${b.type} (${b.id}), bending`, ar: `الكمرة ${b.type} (${b.id})، الانحناء` },
+        inputs: { b: b.b, h: b.h, d, "M+": r2(b.mPos), "M−": r2(b.mNeg), fcu: inputs.fcu, fy: inputs.fy, bottom: b.bottom.label, top: b.top.label },
+        output: { "capacity M+": r2(sag), "capacity M−": r2(hog) },
+        check: { demand: r2(use), capacity: 1, unit: "M / capacity", ok: use <= 1.02 },
+      });
+    }
+  }
+
+  // Slabs that are not rectangles: designed from their own plate analysis
+  {
+    const k = stressBlock(inputs.fcu), fy = fyd(inputs.fy);
+    const mCap = (as: number, d: number) => { const a = (as * fy) / (k * 1000); return a >= d ? 0 : (as * fy * (d - a / 2)) / 1e6; };
+    for (const s of design.slabs.filter((x) => x.plate)) {
+      const p = s.plate!, d = s.thickness - inputs.cover - 6;
+      // the two bottom layers: the stronger carries the larger moment (which is which follows the panel's short side)
+      const capA = mCap(s.bottomShort.area, d), capB = mCap(s.bottomLong.area, d - 10), capTop = mCap(s.top.area, d);
+      const use = Math.max(Math.max(p.mX, p.mY) / Math.max(1e-9, Math.max(capA, capB)), Math.min(p.mX, p.mY) / Math.max(1e-9, Math.min(capA, capB)), p.mNeg > 0 ? p.mNeg / Math.max(1e-9, capTop) : 0);
+      out.push({
+        rule: ECP203_RULES.plateAnalysis.id,
+        subject: { en: `slab ${s.id} (${p.shape})`, ar: `البلاطة ${s.id} (${p.shape})` },
+        inputs: { "area m²": s.area ?? 0, t: s.thickness, wu: r2(s.wu), triangles: p.triangles, "reactions/load": p.equilibrium, wells: p.wells, "continuity known": p.continuityKnown ? "yes" : "no" },
+        output: { "Mx*": p.mX, "My*": p.mY, "M− edge": p.mNeg, "elastic w mm": p.wElastic, bottom: `${s.bottomShort.label} / ${s.bottomLong.label}`, top: s.top.label },
+        check: { demand: r2(use), capacity: 1, unit: "M / capacity", ok: s.ok && use <= 1.02 && Math.abs(p.equilibrium - 1) <= 0.01 },
+      });
+    }
+  }
+
+  // Transfer beams under planted columns: a preliminary size by statics
+  for (const tb of design.transfers ?? []) {
+    const d = tb.h - 47, qu = tb.ok ? (tb.vu * 1000) / (tb.b0 * d) : 0;
+    out.push({
+      rule: ECP203_RULES.transferBeam.id,
+      subject: { en: `transfer beam ${tb.id} under column ${tb.column}${tb.cantilever ? " (cantilever)" : ""}`, ar: `كمرة التحويل ${tb.id} تحت العمود ${tb.column}${tb.cantilever ? " (كابولي)" : ""}` },
+      inputs: { "P kN": tb.P, "w kN/m": tb.wu, "span mm": tb.span, "a mm": tb.at, supports: tb.supports.filter(Boolean).join(" ") || "none" },
+      output: tb.ok ? { b: tb.b0, h: tb.h, "M kN·m": tb.mu, "V kN": tb.vu, bottom: tb.bottom.label, top: tb.top.label, stirrups: tb.stirrups, deep: tb.deep ? "yes: strut and tie" : "no" } : { result: tb.why ?? "no section" },
+      check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: tb.ok },
+    });
+  }
+
+  // Bars: the lap and anchorage length the sheets and the bar schedule use
+  out.push({
+    rule: pick(ECP203_RULES.lap, "lap"),
+    subject: { en: "bars in tension", ar: "أسياخ الشد" },
+    inputs: { fcu: inputs.fcu, fy: inputs.fy },
+    output: { "length (Φ)": lapDiameters(inputs.fcu, inputs.fy), "Φ16 mm": lapDiameters(inputs.fcu, inputs.fy) * 16 },
+  });
 
   // Beams: long-term deflection of the worst member of each type
   const withDefl = design.beams.filter((b) => b.deflection);

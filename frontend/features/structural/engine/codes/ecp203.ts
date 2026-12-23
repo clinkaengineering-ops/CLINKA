@@ -59,6 +59,37 @@ export const ECP203_RULES = {
     "مقاومة القص الثاقب",
     "qcup = λs · min(0.316(0.5 + a/b), 0.8(αd/b0 + 0.2), 0.316) · √(fcu/γc) ≤ 1.70, λs = (1000/d)^0.25 ≤ 1 (ECP 203-2025 Eq. 4-46)",
   ),
+  lap: rule("bars.lap", "Lap and anchorage length of bars in tension", "طول الوصلة والتماسك لأسياخ الشد", "L = (fy/γs) / (4 · 0.3 √(fcu/γc)) · Φ, rounded up to 5 Φ", {
+    en: "A simplified bond stress for deformed bars; the code's coefficients for bar position, cover and bundles are not applied. To be checked on the printed code.",
+    ar: "إجهاد تماسك مبسّط للأسياخ ذات النتوءات؛ ومعاملات الكود لموضع السيخ والغطاء والحزم غير مطبقة. يُراجَع على الكود المطبوع.",
+  }),
+  plateAnalysis: rule(
+    "analysis.plate",
+    "Slab that is not a rectangle: plate analysis by finite elements, Wood–Armer design moments",
+    "البلاطة غير المستطيلة: تحليل ألواح بالعناصر المحدودة وعزوم تصميم Wood–Armer",
+    "D ∇⁴w = q on the slab's real outline (Morley triangles, elastic, uncracked, ν = 0.2); Mx* = Mx + |Mxy|, My* = My + |Mxy|",
+    {
+      en: "A method of the platform, not a clause of the code. Sagging: the mean of all sides simply supported and continuous sides fixed; hogging: the fixed case; the value exceeded over 2 % of the area. Checked against Timoshenko's closed-form plates (within 6–10 %). The beams are taken as not deflecting; bars along X and Y.",
+      ar: "طريقة المنصة وليست بنداً في الكود. العزم الموجب: متوسط حالتي الارتكاز البسيط وتثبيت الجوانب المستمرة؛ والسالب: حالة التثبيت؛ بالقيمة التي تتجاوزها 2% من المساحة. رُوجعت على حلول تيموشينكو (في حدود 6–10%). الكمرات مفترضة غير هابطة والتسليح في اتجاهي X وY.",
+    },
+  ),
+  equilibrium: rule(
+    "analysis.equilibrium",
+    "Equilibrium of every load pattern and every storey of the 3-D analysis",
+    "اتزان كل حالة تحميل وكل دور في التحليل ثلاثي الأبعاد",
+    "Σ reactions = Σ applied for each pattern; Σ column axial at a storey = Σ loads at and above its slab",
+    { en: "Statics, not a clause of the code. Tolerances 0.5 % (pattern) and 1 % (storey).", ar: "استاتيكا وليست بنداً في الكود. التفاوت 0.5% للحالة و1% للدور." },
+  ),
+  transferBeam: rule(
+    "beams.transfer",
+    "Transfer beam under a planted column (preliminary size)",
+    "كمرة التحويل تحت العمود المزروع (مقاس مبدئي)",
+    "simply supported: M = w L²/8 + P a b / L, V = w L/2 + P·max(a, b)/L ; cantilever: M = P a + w a²/2, V = P + w a",
+    {
+      en: "A starting size by statics, not the beam's design: deflection, shear at the supports (a deep beam works as a strut and tie), the supporting columns and the seismic behaviour of the discontinuous column are the engineer's.",
+      ar: "مقاس مبدئي بالاستاتيكا وليس تصميم الكمرة: الترخيم، والقص عند الركائز (الكمرة العميقة تعمل كضاغط وشداد)، والأعمدة الحاملة، وسلوك العمود غير المستمر في الزلازل على المهندس.",
+    },
+  ),
   columnAxial: rule("columns.axial", "Axially loaded short column capacity", "حمل العمود القصير المحوري", "Pu = 0.35 fcu (Ac − As) + 0.67 fy As (ECP 203-2025 Eq. 4-12-a)"),
   columnPM: rule(
     "columns.pm",

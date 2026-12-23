@@ -50,6 +50,7 @@ export const ECP201_RULES = {
   staticLimits: rule("seismic.staticLimits", "Limits of the equivalent static method", "حدود طريقة القوى الاستاتيكية المكافئة", "T1 ≤ min(4 TC, 2 s), regular building"),
   seismicMass: rule("seismic.mass", "Seismic weight", "الوزن الزلزالي", "W = D + 0.25 L (0.5 L for storage/industrial)"),
   drift: rule("seismic.drift", "Storey drift limit", "حد الإزاحة النسبية للدور", "dr · ν ≤ 0.005 h (brittle partitions), ν = 0.5"),
+  secondOrder: rule("seismic.secondOrder", "Second-order (P-Δ) effects: stability coefficient", "تأثيرات الدرجة الثانية (P-Δ): معامل الاستقرار", "θ = Ptot dr / (Vtot h), dr = 0.7 R de ; θ ≤ 0.10: neglected ; ≤ 0.20: × 1/(1 − θ) ; never above 0.30 — DRAFT, taken in the EN 1998-1 4.4.2.2 form; to be checked on the printed ECP 201"),
   windPressure: rule("wind.pressure", "Wind pressure", "ضغط الرياح", "q = 0.5 ρ V² Ct Cs, ρ = 1.25 kg/m³ ; p = Ce k(z) q, Ce = 0.8 + 0.5"),
   windExposure: rule(
     "wind.exposure",

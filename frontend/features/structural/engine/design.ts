@@ -783,6 +783,8 @@ export function designStructure(layout: Layout, inputs: DesignInputs, building: 
   return {
     ...r,
     transfers,
+    // the calculation records again, with the transfer beams in them
+    records: traceDesign({ ...r, transfers }, inputs),
     warnings: [...r.warnings, `transfer-beams:${transfers.map((t) => t.column).join(",")}`, ...(bad.length ? [`transfer-failed:${bad.map((t) => t.column).join(",")}`] : [])],
   };
 }

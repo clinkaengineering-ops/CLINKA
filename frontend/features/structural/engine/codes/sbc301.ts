@@ -17,6 +17,7 @@ const RULE_ROWS = {
   cs: rule("seismic.cs", "Seismic response coefficient and base shear", "معامل الاستجابة والقص القاعدي", "V = Cs W, Cs = SDS / (R/Ie) ≤ SD1 / (T R/Ie), ≥ 0.044 SDS Ie ≥ 0.01; S1 ≥ 0.6: ≥ 0.5 S1 / (R/Ie)"),
   distribution: rule("seismic.distribution", "Vertical distribution", "التوزيع الرأسي", "Fx = V wx hx^k / Σ wi hi^k, k = 1 (T ≤ 0.5 s) … 2 (T ≥ 2.5 s)"),
   drift: rule("seismic.drift", "Storey drift", "الإزاحة النسبية للدور", "δ = Cd δe / Ie ≤ 0.020 hsx (0.010 for essential facilities, SBC 301 Table 12-8)"),
+  secondOrder: rule("seismic.secondOrder", "P-delta effects: stability coefficient (ASCE 7 12.8.7)", "تأثيرات P-Δ: معامل الاستقرار (ASCE 7 بند 12.8.7)", "θ = Px Δ Ie / (Vx hsx Cd) ; θ ≤ 0.10: not required ; θmax = 0.5 / (β Cd) ≤ 0.25 (β = 1)"),
   importance: rule("seismic.importance", "Importance factor", "معامل الأهمية", "Ie = 1.0 (residential, office, factory), 1.5 (hospital)"),
   wind: rule("wind.pressure", "Wind pressure (simplified directional procedure)", "ضغط الرياح (طريقة مبسطة)", "qz = 0.613 Kz Kzt Kd V² (Pa), Kd 0.85, exposure C, p = qz G (Cp,w + Cp,l) = qz × 0.85 × 1.3"),
   given: rule("seismic.given", "Design accelerations typed by the engineer", "عجلات التصميم مكتوبة من المهندس", "SDS, SD1 from the hazard tool / site study of the edition in force (they replace the site-coefficient tables)"),
