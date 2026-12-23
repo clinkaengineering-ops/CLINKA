@@ -3,6 +3,7 @@ import { isPlatePanel, plateEdgeLoad, platePanel } from "./slabPlate";
 import { proposeLayout } from "./layout";
 import { applySlabEdges } from "./slabEdges";
 import { designStructure } from "./design";
+import { buildModel } from "./buildingModel";
 import { polygonArea } from "./polygon";
 import { TEST_INPUTS } from "./testInputs";
 import type { Pt, Segment, SlabPanel, Wall } from "./types";
@@ -127,5 +128,26 @@ describe("in the design of a floor", () => {
     expect(d.wu).toBeGreaterThan(perKn * slabWu); // its own weight and the wall on top of it
     expect(r.validation!.items.filter((i) => i.status === "fail")).toHaveLength(0);
     expect(r.validation!.items.find((i) => i.id === "load-balance")!.status).toBe("pass");
+  });
+
+  it("the 3-D model loads its beams the same way: the whole floor's load arrives, the sloped beam gets its side's share", () => {
+    const model = buildModel(L, r, inputs);
+    expect(model.notes).toContain("plate-loaded");
+    const st = model.panels[0].storey, live = model.panels[0].live;
+    let total = 0;
+    for (const [m, strips] of model.loads.LIVE.strips) if (model.members[m].storey === st) for (const s of strips) total += ((s.wa + s.wb) / 2) * (s.b - s.a);
+    const floor = L.slabs.reduce((s, q) => s + (q.area ?? ((q.max.x - q.min.x) * (q.max.y - q.min.y)) / 1e6), 0);
+    expect(total / (live * floor)).toBeGreaterThan(0.97);
+    expect(total / (live * floor)).toBeLessThan(1.03);
+    // the member under the sloped wall, from (8, 0) to (12, 3) m
+    const at = (i: number, x: number, y: number) => Math.abs(model.nodes[i].x - x) < 0.01 && Math.abs(model.nodes[i].y - y) < 0.01;
+    const m = model.members.findIndex((q) => q.kind === "beam" && q.storey === st && ((at(q.i, 8, 0) && at(q.j, 12, 3)) || (at(q.i, 12, 3) && at(q.j, 8, 0))));
+    expect(m).toBeGreaterThanOrEqual(0);
+    const pl = platePanel(cut, cut.wells)!;
+    const side = pl.sides.find((s) => s.a.x !== s.b.x && s.a.y !== s.b.y)!; // the only sloped side
+    const want = live * ((side.share * pl.area) / (side.length / 1000));
+    const got = model.loads.LIVE.strips.get(m)!.reduce((s, x) => s + ((x.wa + x.wb) / 2) * (x.b - x.a), 0) / 5;
+    expect(got / want).toBeGreaterThan(0.95);
+    expect(got / want).toBeLessThan(1.1); // a side with no beam of the model on it passes its share on
   });
 });

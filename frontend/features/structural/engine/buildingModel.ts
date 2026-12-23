@@ -12,6 +12,7 @@
 //
 // The same model is analysed here (frame3d) and written to the ETABS / SAP2000
 // files, so the engineer can run it in his program and compare.
+import { platePanel } from "./slabPlate";
 import type { Beam, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
 import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type Ends3, type Frame3Result, type Member3, type Node3, type Strip } from "./frame3d";
 import { columnLevels } from "./levels";
@@ -324,6 +325,45 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       const mode: "two-way" | "one-way-x" | "one-way-y" =
         ribs === "X" ? "one-way-x" : ribs === "Y" ? "one-way-y" : sd?.kind !== "flat" && long / Math.max(1e-9, short) > 2 ? (lx < ly ? "one-way-x" : "one-way-y") : "two-way";
       panels.push({ storey: si, panel: p, dead: r2(self), sdl: r2(st.cover), live: st.live, mode });
+      // A panel designed from its own plate analysis (slabPlate.ts) loads the model as it loads its beams in the
+      // design: each side sends the share of the panel's load that the plate's reactions give it, spread along
+      // the beam members lying on that side. A side with no beam of the model on it (a wall's own beam, designed
+      // apart) passes its share to the sides that have one, so the whole panel's load still arrives.
+      if (sd?.plate) {
+        const pl = platePanel(p, p.wells);
+        const cover = (pl?.sides ?? []).map((s) => {
+          const ux = (s.b.x - s.a.x) / s.length, uy = (s.b.y - s.a.y) / s.length;
+          const off = (x: number, y: number) => Math.abs((x - s.a.x) * -uy + (y - s.a.y) * ux);
+          const list: { m: number; t0: number; t1: number; len: number }[] = [];
+          for (const bmm of beamMembers[si]) {
+            const mi = nodes[members[bmm.m].i], mj = nodes[members[bmm.m].j];
+            const ax = mi.x * 1000, ay = mi.y * 1000, bx = mj.x * 1000, by = mj.y * 1000;
+            if (off(ax, ay) > 300 || off(bx, by) > 300) continue;
+            const sa = (ax - s.a.x) * ux + (ay - s.a.y) * uy, sb = (bx - s.a.x) * ux + (by - s.a.y) * uy;
+            const lo = Math.max(0, Math.min(sa, sb)), hi = Math.min(s.length, Math.max(sa, sb));
+            if (hi - lo < 50 || Math.abs(sb - sa) < 1) continue;
+            const ml = Math.hypot(bx - ax, by - ay) / 1000; // the member's length, m
+            const tOf = (sv: number) => ((sv - sa) / (sb - sa)) * ml;
+            list.push({ m: bmm.m, t0: Math.min(tOf(lo), tOf(hi)), t1: Math.max(tOf(lo), tOf(hi)), len: (hi - lo) / 1000 });
+          }
+          return list;
+        });
+        const carried = pl ? pl.sides.reduce((s, sd2, k) => s + (cover[k].length ? sd2.share : 0), 0) : 0;
+        if (pl && carried > 0.5) {
+          pl.sides.forEach((s, k) => {
+            const len = cover[k].reduce((x, c) => x + c.len, 0);
+            if (!(len > 0)) return;
+            const per = ((s.share / carried) * pl.area) / len; // kN/m of beam per kN/m² of slab load
+            for (const c of cover[k]) {
+              addStrip("DEAD", c.m, { a: c.t0, b: c.t1, wa: self * per, wb: self * per });
+              addStrip("SDL", c.m, { a: c.t0, b: c.t1, wa: st.cover * per, wb: st.cover * per });
+              addStrip("LIVE", c.m, { a: c.t0, b: c.t1, wa: st.live * per, wb: st.live * per });
+            }
+          });
+          if (!notes.includes("plate-loaded")) notes.push("plate-loaded");
+          continue;
+        }
+      }
       // the four edges: [fixed coordinate, along-axis, start, end, edge length, carries?]
       const edges = [
         { axis: "X" as const, at: p.min.y, from: p.min.x, to: p.max.x },
