@@ -1,6 +1,7 @@
 // Preliminary reinforced-concrete design following the Egyptian code
 // (ECP 203, limit states). Produces sizes and reinforcement an engineer then
 // reviews — not a final design.
+import { designTransferBeams } from "./transferBeams";
 import { buildingHeight, storeyHeightsGiven, tallestStorey } from "./storeys";
 import { isPlatePanel, plateEdgeLoad, platePanel } from "./slabPlate";
 import { checkGeometry } from "./geometryCheck";
@@ -773,7 +774,17 @@ export function withGravity(
 
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
 export function designStructure(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}) : DesignResult {
-  return withCode(inputs.profile, () => designStructureImpl(layout, inputs, building));
+  const r = withCode(inputs.profile, () => designStructureImpl(layout, inputs, building));
+  // a column that starts in mid-air: the beam that must carry it to the columns that go down (transferBeams.ts)
+  if (!building.planted?.length) return r;
+  const transfers = designTransferBeams(layout, r, inputs, building.planted);
+  if (!transfers.length) return r;
+  const bad = transfers.filter((t) => !t.ok);
+  return {
+    ...r,
+    transfers,
+    warnings: [...r.warnings, `transfer-beams:${transfers.map((t) => t.column).join(",")}`, ...(bad.length ? [`transfer-failed:${bad.map((t) => t.column).join(",")}`] : [])],
+  };
 }
 
 /** columns × storeys above which the building is not run in 3-D (a 200-column tower of 12 storeys still is) */
@@ -782,6 +793,8 @@ export const MAX_3D_COLUMN_STOREYS = 2600;
 /** The floors of the building that differ from the design floor (floorDesign.ts). */
 export interface BuildingFloors {
   otherFloors?: OtherFloorLayout[];
+  /** columns that start in mid-air (a floor below does not reach them), with the share of the building's floors standing on each */
+  planted?: import("./transferBeams").PlantedColumn[];
 }
 
 /**

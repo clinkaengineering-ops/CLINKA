@@ -468,6 +468,8 @@ export interface DesignResult {
   model3d?: import("./buildingModel").Model3dCheck;
   /** independent checks of the result (load balance, capacities, ranges) */
   validation?: import("./validation").ValidationResult;
+  /** the transfer beam under each planted column: a preliminary size by statics (transferBeams.ts) */
+  transfers?: import("./transferBeams").TransferBeamDesign[];
   /** the model's geometry, checked before the analysis (geometryCheck.ts); a failure keeps the model out of the 3-D analysis */
   geometry?: import("./geometryCheck").GeometryReport;
 }

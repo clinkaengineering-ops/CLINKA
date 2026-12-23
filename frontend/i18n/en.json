@@ -2584,7 +2584,7 @@
   "st.floors.n.ends": "{n} end below",
   "st.floors.view": "View",
   "st.floors.planted.title": "{n} planted columns: they start on an upper floor and do not reach the foundations",
-  "st.floors.planted.body": "Columns {ids} stand on an upper floor, but a floor below does not reach them. These are planted columns that need transfer beams. The platform does not design transfer beams and they are not on the sheets. The structural engineer must design them, or the columns must move so they run down to the foundations.",
+  "st.floors.planted.body": "Columns {ids} stand on an upper floor, but a floor below does not reach them. They are planted columns and need transfer beams. The platform proposes a preliminary size for each beam on the result page, but does not design them finally nor draw them on the sheets. The structural engineer must design them, or the columns must be moved to run to the foundations.",
   "st.floors.planted.ack": "I confirm the transfer beams of these columns will be designed by the structural engineer outside the platform",
   "st.floors.conflicts": "{n} columns stand in a room or a door on some floor: {ids}. Check their positions with the architect before fixing the layout.",
   "st.floors.note": "Every floor plan marked in the project sheets is part of the design: columns are checked on every floor, and once the design is proposed each different floor is designed from its own plan.",
@@ -2806,5 +2806,14 @@
   "st.in.storeyHeights": "Height of every storey, bottom to top (m) — optional, when the storeys differ",
   "st.in.storeyHeightsHint": "Type {n} heights with spaces between, e.g. 4.50  3.00  3.00 — for a tall ground floor, a mezzanine or a services floor. Left empty, the storey height and the ground height above are used.",
   "st.in.storeyHeightsBad": "{n} heights are needed (one for each floor), each between 2 and 15 m — the list is not used yet.",
-  "st.in.storeyHeightsUsed": "✓ The design uses these heights storey by storey: in the 3-D model, the earthquake and wind loads, the columns' weight and slenderness."
+  "st.in.storeyHeightsUsed": "✓ The design uses these heights storey by storey: in the 3-D model, the earthquake and wind loads, the columns' weight and slenderness.",
+  "st.tb.title": "Transfer beams under the planted columns ({n}) — a preliminary size",
+  "st.tb.hint": "A preliminary size by plain statics: the beam simply supported between the nearest two columns that go down, under the planted column's load and the floor's. Not the final design: deflection, shear at the supports, the columns that take its reactions, and its behaviour in an earthquake (a discontinuous column is a vertical irregularity) are the engineer's. They are not on the sheets nor in the 3-D model.",
+  "st.tb.beam": "under column {col}, between {s1} and {s2}: span {L} m, column load {P} kN — section {b}×{h} cm, M {M} kN·m, V {V} kN, bottom {bot}, top {top}, stirrups {st}",
+  "st.tb.cantilever": "under column {col}: a cantilever from {s1}, {L} m long (no continuing column on the other side), column load {P} kN — section {b}×{h} cm, M {M} kN·m, V {V} kN, top {top}, bottom {bot}, stirrups {st}",
+  "st.tb.noSupport": "column {col} (load {P} kN): no continuing column on either of its axes to carry the load to — no beam proposed",
+  "st.tb.tooHeavy": "column {col} (load {P} kN): no section up to 2.5 m deep was enough — move the column or add one under it",
+  "st.tb.deep": "— a deep beam (span under 4 depths): design it by strut and tie",
+  "st.warn.transfer-beams": "Planted columns ({id}): a preliminary transfer beam size is proposed for each (card “Transfer beams”) — the final design is the engineer's, and they are not drawn on the sheets",
+  "st.warn.transfer-failed": "Planted columns ({id}) for which no transfer beam was found possible: move the column so it runs to the foundations, or add a column under it"
 }

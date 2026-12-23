@@ -646,7 +646,14 @@ export function StructuralAssistantPage() {
   const design = useMemo(() => {
     if (!layout || !layout.slabs.length) return null;
     try {
-      const base = designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })) });
+      // planted columns: each starts above the highest floor that does not reach it, and carries the floors from there up
+      const planted = (through?.planted ?? []).map((id) => {
+        let top = -1;
+        through!.floors.forEach((f, k) => { if (f.problems.some((p) => p.id === id && p.issue === "planted")) top = k; });
+        const total = Math.max(1, through!.floors.length);
+        return { id, share: Math.min(1, Math.max(1 / Math.max(1, inputs.floors), 1 - (top + 1) / total)) };
+      });
+      const base = designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })), planted });
       // a beam under every sloped wall, apart from the grid: on the sheets and in the bar schedule too
       const sloped = loaded?.offAxis.length ? designSlopedBeams(layout, base.slabThickness, inputs, loaded.offAxis) : [];
       return sloped.length ? { ...base, slopedBeams: sloped } : base;
@@ -654,7 +661,7 @@ export function StructuralAssistantPage() {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;
     }
-  }, [layout, inputs, otherFloors, loaded]);
+  }, [layout, inputs, otherFloors, loaded, through]);
   const edited = isEdited(edits);
 
   // The final sheets follow every edit of columns and axes.
@@ -1822,6 +1829,25 @@ export function StructuralAssistantPage() {
               {design.geometry.notChecked.length > 0 && (
                 <p dir="auto" className="mt-3 text-xs text-slate-500">{t("st.geo.notChecked")} {design.geometry.notChecked.map((x) => validationDetail(x, lang)).join(" · ")}</p>
               )}
+            </Card>
+          )}
+
+          {design.transfers && design.transfers.length > 0 && (
+            <Card className="border-rose-300 p-5 dark:border-rose-900">
+              <h3 className="font-semibold">{t("st.tb.title", { n: design.transfers.length })}</h3>
+              <p className="mt-1 text-xs text-slate-500">{t("st.tb.hint")}</p>
+              <ul className="mt-3 space-y-2 text-sm">
+                {design.transfers.map((tb) => (
+                  <li key={tb.id}>
+                    <span className={tb.ok ? "text-amber-600" : "text-red-600"}>{tb.ok ? "⚠" : "✘"}</span>{" "}
+                    <b dir="ltr">{tb.id}</b>{" "}
+                    {tb.ok
+                      ? t(tb.cantilever ? "st.tb.cantilever" : "st.tb.beam", { col: tb.column, s1: tb.supports[0] ?? tb.supports[1] ?? "-", s2: tb.supports[1] ?? "-", L: (tb.span / 1000).toFixed(2), P: tb.P, b: tb.b0 / 10, h: tb.h / 10, M: tb.mu, V: tb.vu, bot: tb.bottom.label, top: tb.top.label, st: tb.stirrups })
+                      : t(tb.why === "no-support" ? "st.tb.noSupport" : "st.tb.tooHeavy", { col: tb.column, P: tb.P })}
+                    {tb.ok && tb.deep && <span className="ms-1 text-rose-700 dark:text-rose-300">{t("st.tb.deep")}</span>}
+                  </li>
+                ))}
+              </ul>
             </Card>
           )}
 
