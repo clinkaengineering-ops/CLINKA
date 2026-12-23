@@ -1,5 +1,6 @@
 "use client";
 
+import { findWings, wingDrawing, withoutWings } from "../engine/wings";
 import { checkStatus } from "../engine/checkStatus";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card } from "@/components/UI";
@@ -677,6 +678,8 @@ export function StructuralAssistantPage() {
   const doubtBlocks = (doubt === "elevation" || doubt === "levels") && !planAck;
   // sloped walls, curved walls and round stairs: the platform does not read them, and says so
   const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);
+  // parts of the building laid out in another direction: each is designed as a block on its own axes
+  const wings = useMemo(() => (loaded ? findWings(loaded.drawing) : []), [loaded]);
   const slopedBeams = useMemo(() => design?.slopedBeams ?? [], [design]);
 
   // ---- the AI's reading of the sheets: what each one is
@@ -1433,6 +1436,26 @@ export function StructuralAssistantPage() {
             </p>
           )}
           <UnreadNotice unread={unread} className="mt-5" />
+          {loaded && wings.length > 0 && (
+            <div role="status" className="mt-5 rounded-xl border border-violet-300 bg-violet-50 p-4 text-sm text-violet-950 dark:border-violet-700/60 dark:bg-violet-500/10 dark:text-violet-100">
+              <p className="font-semibold">{t("st.wings.title", { n: wings.length })}</p>
+              <p className="mt-1">{t("st.wings.text")}</p>
+              <ul className="mt-2 list-disc ps-5">
+                {wings.map((w, k) => (
+                  <li key={k}>{t("st.wings.item", { a: Math.abs(w.angle), area: Math.round(w.area), walls: w.walls })}</li>
+                ))}
+              </ul>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => pickSheet(loaded.name, withoutWings(loaded.drawing, wings), `${loaded.sheetTitle} — ${t("st.wings.mainName")}`)}>{t("st.wings.designMain")}</Button>
+                {wings.map((w, k) => (
+                  <Button key={k} variant="outline" onClick={() => pickSheet(loaded.name, wingDrawing(loaded.drawing, w), `${loaded.sheetTitle} — ${t("st.wings.wingName", { a: Math.abs(w.angle) })}`)}>
+                    {t("st.wings.designWing", { a: Math.abs(w.angle) })}
+                  </Button>
+                ))}
+              </div>
+              <p className="mt-2 text-xs">{t("st.wings.note")}</p>
+            </div>
+          )}
           {base && <LayersCard drawing={base.whole} roles={layerRoles} onChange={changeLayerRoles} onReset={() => changeLayerRoles({})} />}
           {aiOn && base && (doubtLayers.length > 0 || aiLayers.status === "done") && (
             <AiReadingPanel

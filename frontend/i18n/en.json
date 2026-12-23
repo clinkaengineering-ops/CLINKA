@@ -2794,5 +2794,13 @@
   "st.warn.geometry-failed": "The geometry check failed ({id}): the 3-D analysis was not run on this model — see the card “Geometry check before the analysis”",
   "st.cs.everywhere": "This state is written on every sheet, report, schedule and file made from this design.",
   "st.warn.plate-slabs": "Slabs that are not rectangles ({id}) were designed from a plate analysis of their real shape (finite elements, elastic, uncracked): moments along X and Y and over the continuous sides, and each beam's load from its side's reaction. The beams are taken as not deflecting and the bars along X and Y — for the engineer to check",
-  "st.warn.slab-rectangle-assumed": "Slabs that are not rectangles ({id}) have no outline known as one polygon, so their reinforcement was designed on the full rectangle (on the safe side) — to be designed by the engineer on their real shape"
+  "st.warn.slab-rectangle-assumed": "Slabs that are not rectangles ({id}) have no outline known as one polygon, so their reinforcement was designed on the full rectangle (on the safe side) — to be designed by the engineer on their real shape",
+  "st.wings.title": "This plan has {n} part(s) laid out in another direction (a wing at an angle)",
+  "st.wings.text": "The platform designs on one direction of axes. A building with two directions is designed block by block, each on its own axes, as an engineer does. If you go on with the plan as it is, the wing's walls are treated as sloped walls with no axes.",
+  "st.wings.item": "A wing at {a}° — about {area} m² — {walls} walls",
+  "st.wings.designMain": "Design the main block (without the wing)",
+  "st.wings.designWing": "Design the wing ({a}°) on its own axes",
+  "st.wings.mainName": "main block",
+  "st.wings.wingName": "wing {a}°",
+  "st.wings.note": "Each block is designed and its sheets downloaded on its own. The platform does not join the blocks in one model: where they meet the engineer provides a structural joint or designs the connection, and checks each block's lateral system."
 }
