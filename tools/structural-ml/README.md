@@ -89,3 +89,33 @@ on **one layer**, where the two models above have nothing to go by.
   (`wallReading.line`) uses it only where layers cannot tell, reads a clean
   drawing whole, and does not hear it when it cuts too deep. What was tried and
   did not help is noted there.
+
+# The wall-pair model
+
+`frontend/features/structural/engine/models/pairModel.json` judges a whole
+wall — two parallel lines a wall's thickness apart, taken together — and is
+heard in place of the wall-line model, whose vote on each face is two of its
+numbers (so the wall-line model stays, and comes first).
+
+- `mlPairsExtract.local.test.ts` (PART / OF split the files) writes 41 numbers
+  a pair (`wallPairFeatures.ts`, none from a layer's name) for up to 200 pairs
+  of each kind a sheet. A pair is a wall when both lines are on a layer named
+  walls and the walls read from that layer hold it; it is not when a line is on
+  a layer named something else, or the named reading does not pair the two.
+  The line votes in it come from the line half-model that never saw the file
+  (`line-model-half{0,1}.json`), so train the wall-line model first.
+- Train: `BAG=40000 TREES=40 DEPTH=10 MIN_LEAF=25 node train-forest.cjs pairs.jsonl <out-dir> pair wall,other`.
+- December 2026: 424,453 pairs of 1,534 sheets.
+- On files it never saw (`pairs-report.txt`): right about a pair 86 % of the
+  time; of the pairs it gives 70 % or more, 87 % are walls.
+- In the reading (`probeBlind` with `ONE=1 LMODE=model PMODE=model`, pairs kept
+  from 0.6): 40 % of the one-layer floors within 15 % of the walls on the named
+  layer, median 1.07 times (the line model alone: 36 %, 1.16). By length: 79 %
+  of the named walls found, 68 % of what is read lies on a named wall (the line
+  model alone 78 % and 65 %; no model 88 % and 40 %). Walls drawn on layers
+  whose names say nothing count as wrong here, so the true share is higher.
+- `walls.ts` makes a wall only of a pair the model took (`SIFTED`), not of any
+  two lines kept. The same guards as the wall-line model apply.
+- Tried and left out: a second judgment of each pair with what was said of the
+  pairs it meets and of its thickness across the drawing (86 % either way);
+  the model without the line votes (83 %).

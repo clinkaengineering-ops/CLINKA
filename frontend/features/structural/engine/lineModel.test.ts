@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LINE_FEATURES, lineFeatures } from "./lineFeatures";
-import { LINE_MODEL, setLayerModel, setLineModel, LAYER_MODEL } from "./readingModel";
+import { LINE_MODEL, PAIR_MODEL, setLayerModel, setLineModel, setPairModel, LAYER_MODEL } from "./readingModel";
 import { detectWalls, wallReading } from "./walls";
 import { parseDxf } from "./dxfParser";
 import { sampleVillaDxf } from "./sampleVilla";
@@ -57,7 +57,9 @@ describe("a drawn line as numbers", () => {
 });
 
 describe("the wall-line model in the reading", () => {
-  afterEach(() => { setLineModel(LINE_MODEL); setLayerModel(LAYER_MODEL); wallReading.line.from = 0.5; });
+  // (the wall-pair model, where set, is heard in its place: off here)
+  beforeEach(() => setPairModel(null));
+  afterEach(() => { setLineModel(LINE_MODEL); setPairModel(PAIR_MODEL); setLayerModel(LAYER_MODEL); wallReading.line.from = 0.5; });
   // a plan kept on ONE layer: a room of 250 walls, and a bed drawn in double lines inside it
   const room: Segment[] = [
     seg(0, 0, 6000, 0), seg(250, 250, 5750, 250), seg(0, 5000, 6000, 5000), seg(250, 4750, 5750, 4750),

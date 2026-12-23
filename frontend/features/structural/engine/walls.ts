@@ -21,6 +21,8 @@ interface AxSeg {
   c: number;
   lo: number;
   hi: number;
+  /** the drawn line it came from */
+  s?: Segment;
 }
 
 function classify(s: Segment): { axis: Axis; seg: AxSeg } | null {
@@ -30,10 +32,10 @@ function classify(s: Segment): { axis: Axis; seg: AxSeg } | null {
   if (len < 150) return null;
   const ang = Math.atan2(Math.abs(dy), Math.abs(dx));
   if (ang < ANGLE_TOL) {
-    return { axis: "H", seg: { c: (s.a.y + s.b.y) / 2, lo: Math.min(s.a.x, s.b.x), hi: Math.max(s.a.x, s.b.x) } };
+    return { axis: "H", seg: { c: (s.a.y + s.b.y) / 2, lo: Math.min(s.a.x, s.b.x), hi: Math.max(s.a.x, s.b.x), s } };
   }
   if (Math.PI / 2 - ang < ANGLE_TOL) {
-    return { axis: "V", seg: { c: (s.a.x + s.b.x) / 2, lo: Math.min(s.a.y, s.b.y), hi: Math.max(s.a.y, s.b.y) } };
+    return { axis: "V", seg: { c: (s.a.x + s.b.x) / 2, lo: Math.min(s.a.y, s.b.y), hi: Math.max(s.a.y, s.b.y), s } };
   }
   return null;
 }
@@ -101,31 +103,52 @@ export const wallReading: {
    * model has cut too deep to be believed.
    */
   line: { from: number; picked: boolean; clean: number; least: number };
-} = { byContent: true, frameRule: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 } };
+  /**
+   * The platform's own wall-pair model (readingModel.ts sets it): for every line
+   * that pairs up with another a wall's thickness away, how far the best such pair
+   * is taken for a wall, 0…1 (`line`), and the same for each pair by itself, from
+   * its lower line to its upper (`pair`). Where it is set it is heard in place of `lines`.
+   */
+  pairs: ((d: ParsedDrawing) => { line: Map<Segment, number>; pair: Map<Segment, Map<Segment, number>> }) | null;
+  /** from: a pair is kept as a wall from this share of the votes */
+  pair: { from: number };
+} = { byContent: true, frameRule: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 }, pairs: null, pair: { from: 0.6 } };
 // (measured on 154 real plans with every layer merged into one, each read by a model that never saw it: 36 % of
 // the floors within 15 % of the walls read from the named layer, median 1.16 times; without the model 3 %, 2.5 times.
 // Sifting the layers picked by content as well cut the plans with many unnamed layers from 84 % to 61 %: left off.
-// Sharing a line's vote with the line beside it, or lifting it by that line's, gave less too.)
+// Sharing a line's vote with the line beside it, or lifting it by that line's, gave less too.
+// The wall-pair model on top, at 0.6: 40 % of the floors, median 1.07 times; by length, 79 % of the named walls
+// found and 68 % of what is read lying on a named wall (the line model alone: 78 % and 65 %; no model: 88 % and
+// 40 %). At 0.5 it read a quarter too many (29 %), at 0.7 it lost walls. Judging each pair a second time with
+// what was said of the pairs it meets and of its thickness across the drawing changed nothing (86 % of the pairs
+// right either way): left out. Without the line model's votes it was right about 83 % of the pairs, not 86 %.)
 
 /**
- * Of these lines, the ones the wall-line model takes for wall faces. Where the
+ * Of these lines, the ones the models take for wall faces — the wall-pair model
+ * where there is one, else the wall-line model. Where the
  * layers cannot tell walls from the rest — a plan kept on one layer, furniture
  * drawn on the walls' layer — every double line reads as a wall; the model has
  * seen what a wall's face looks like on thousands of real plans.
  */
+/** the lines sifted by the wall-pair model, with the share of votes asked of a pair: walls are then made of the pairs it took */
+const SIFTED = new WeakMap<Segment[], number>();
+
 function wallLinesOnly(d: ParsedDrawing, segs: Segment[]): Segment[] {
-  if (!wallReading.lines) return segs;
-  const votes = wallReading.lines(d);
+  const votes = wallReading.pairs ? wallReading.pairs(d).line : wallReading.lines ? wallReading.lines(d) : null;
+  if (!votes) return segs;
   const all = pairedLength(segs);
   if (all <= 0) return segs;
-  const L = wallReading.line;
+  const L = wallReading.line, first = wallReading.pairs ? wallReading.pair.from : L.from;
   // the model is one in five times wrong about a line: it sifts only where there is much to sift, and when it
   // would leave under a fifth of the double lines it is asked again, less strictly — then not heard at all
-  for (const from of [L.from, L.from - 0.15]) {
+  for (const from of [first, first - 0.15]) {
     const kept = segs.filter((s) => { const v = votes.get(s); return v === undefined || v >= from; });
     const share = pairedLength(kept) / all;
     if (share >= L.clean) return segs; // a clean drawing: nearly every double line is a wall
-    if (share >= L.least) return kept;
+    if (share >= L.least) {
+      if (wallReading.pairs) SIFTED.set(kept, from);
+      return kept;
+    }
   }
   return segs;
 }
@@ -316,7 +339,7 @@ export function outlineEdges(d: ParsedDrawing): Segment[] {
     .filter((s) => (seen.has(s) ? false : (seen.add(s), true)));
 }
 
-function pairUp(segs: AxSeg[]): { c: number; lo: number; hi: number; t: number }[] {
+function pairUp(segs: AxSeg[], ok?: (a: AxSeg, b: AxSeg) => boolean): { c: number; lo: number; hi: number; t: number }[] {
   const sorted = [...segs].sort((p, q) => p.c - q.c);
   const out: { c: number; lo: number; hi: number; t: number }[] = [];
   for (let i = 0; i < sorted.length; i++) {
@@ -330,6 +353,7 @@ function pairUp(segs: AxSeg[]): { c: number; lo: number; hi: number; t: number }
       if (gap < MIN_WALL) continue;
       const ov = Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo);
       if (ov < MIN_OVERLAP) continue;
+      if (ok && !ok(a, b)) continue;
       if (!best || gap < best.gap) best = { j, gap };
     }
     if (best) {
@@ -394,18 +418,22 @@ export function dropLadders(segs: AxSeg[]): AxSeg[] {
 export function detectWalls(d: ParsedDrawing): Wall[] {
   let h: AxSeg[] = [];
   let v: AxSeg[] = [];
-  for (const s of wallCandidateSegments(d)) {
+  const segs = wallCandidateSegments(d);
+  for (const s of segs) {
     const k = classify(s);
     if (!k) continue;
     (k.axis === "H" ? h : v).push(k.seg);
   }
   h = dropLadders(h);
   v = dropLadders(v);
+  // lines sifted by the wall-pair model: a wall is a pair the model took, not any two of the lines kept
+  const from = SIFTED.get(segs), said = from !== undefined && wallReading.pairs ? wallReading.pairs(d).pair : null;
+  const ok = said ? (a: AxSeg, b: AxSeg) => (said.get(a.s!)?.get(b.s!) ?? 0) >= from! : undefined;
   const walls: Wall[] = [];
-  for (const w of merge(pairUp(h))) {
+  for (const w of merge(pairUp(h, ok))) {
     walls.push({ a: { x: w.lo, y: w.c }, b: { x: w.hi, y: w.c }, thickness: Math.round(w.t), orientation: "H" });
   }
-  for (const w of merge(pairUp(v))) {
+  for (const w of merge(pairUp(v, ok))) {
     walls.push({ a: { x: w.c, y: w.lo }, b: { x: w.c, y: w.hi }, thickness: Math.round(w.t), orientation: "V" });
   }
   return walls;

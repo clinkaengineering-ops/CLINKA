@@ -1,0 +1,14 @@
+pairs with a stated kind: 424453; measured on files the model never saw (5 folds, copies of a file kept together)
+
+truth \ said      wall     other   recall
+wall            123652     23174      84%
+other            37722    239905      86%
+precision          77%       91%
+
+right overall: 363557 of 424453 (86%)
+when the model is at least 60% sure: it answers for 87% of the pairs and is right 90% of the time
+when the model is at least 80% sure: it answers for 61% of the pairs and is right 95% of the time
+when the model is at least 90% sure: it answers for 40% of the pairs and is right 98% of the time
+"wall" at 50% or more: 161379 pairs called so, 77% truly so; 84% of all of them found
+"wall" at 70% or more: 113813 pairs called so, 87% truly so; 67% of all of them found
+"wall" at 85% or more: 73110 pairs called so, 93% truly so; 47% of all of them found
