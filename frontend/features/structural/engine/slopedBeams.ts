@@ -141,6 +141,9 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     .filter((r) => r.length >= MIN_RUN && inBox(r.a) && inBox(r.b))
     .sort((p, q) => q.length - p.length);
   for (const r of runs) {
+    // a beam of the grid already runs under it, between columns moved onto the wall (layout.ts): no second beam
+    const under = layout.beams.filter((bm) => bm.skew && bm.carriesWall && distToSeg(bm.a, r.a, r.b) <= 300 && distToSeg(bm.b, r.a, r.b) <= 300);
+    if (under.reduce((s, bm) => s + bm.length, 0) >= 0.6 * r.length) continue;
     // where it can rest along its way: the two ends, every column standing on its
     // line and every grid beam it crosses; a stretch still longer than the
     // allowed span is divided equally

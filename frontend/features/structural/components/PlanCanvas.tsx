@@ -356,7 +356,9 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             return (
               <g key={bm.id}>
                 <title>{d ? `${d.type}: ${d.b}×${d.h} — ${t("st.col.bottom")} ${d.bottom.label} / ${t("st.col.top")} ${d.top.label} / ${d.stirrups}` : bm.id}</title>
-                {bm.axis === "X" ? (
+                {bm.skew && !drag ? (
+                  <line x1={bm.a.x} y1={-bm.a.y} x2={bm.b.x} y2={-bm.b.y} stroke={failed ? "rgba(225,29,72,.35)" : "rgba(25,100,129,.28)"} strokeWidth={2 * hw} />
+                ) : bm.axis === "X" ? (
                   <rect x={ax} y={-ay - hw} width={bx - ax} height={2 * hw} fill={failed ? "rgba(225,29,72,.35)" : "rgba(25,100,129,.28)"} stroke={TEAL} strokeWidth={u * 0.08} />
                 ) : (
                   <rect x={ax - hw} y={-by} width={2 * hw} height={by - ay} fill={failed ? "rgba(225,29,72,.35)" : "rgba(25,100,129,.28)"} stroke={TEAL} strokeWidth={u * 0.08} />
@@ -526,7 +528,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         {layout.columns.map((c) => {
           const d = colDesign.get(c.id);
           if (!d) return null;
-          const at = { ...c, at: { x: gx[c.xi], y: gy[c.yi] } };
+          const at = { ...c, at: c.onSloped && !drag ? c.at : { x: gx[c.xi], y: gy[c.yi] } };
           const r = columnRect(at, d.b, d.t, columnOrientation(c, walls));
           return (
             <g

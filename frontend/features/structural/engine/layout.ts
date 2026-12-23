@@ -1,5 +1,6 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
 import { outsideMap } from "./outside";
+import { slopedRuns } from "./slopedBeams";
 import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, Segment, SlabPanel, Wall } from "./types";
 import { distToWall, type Door } from "./walls";
 import type { ArchColumn } from "./archColumns";
@@ -192,6 +193,20 @@ function wallLines(walls: Wall[], off: LayoutOptions["offAxisWalls"], edges: Seg
 /** a grid cell with less than this share of its area inside the outline is outside the building */
 const OUTSIDE_SHARE = 0.5;
 const ARCH_SNAP = 450; // mm: an architect's column this close to an intersection sits on it
+// A column moved along its axis onto a sloped edge wall (mm):
+const SLIDE_MIN_RUN = 2500; // a shorter sloped piece is a splay or the side of a stair, not an edge to follow
+const SLIDE_MIN = 150; // nearer than this it already stands on the wall
+const SLIDE_MAX = 3000; // farther, the wall is another bay's
+const SLIDE_GAP = 800; // it stays this far from the next axis and from any other column
+const SLIDE_EXT = 600; // the wall's line is followed this far past its drawn end (a pier, a jamb)
+const SLIDE_PROBE = 700; // looked at this far each side of the wall: inside on one, outside on the other
+const SLIDE_CROSS = 0.34; // the wall must cross the axis at 20° or more, else the crossing is anywhere
+
+function distToSeg(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
 
 /**
  * The structural layout. When the architect drew the columns they are kept as
@@ -328,6 +343,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   // Walls left open somewhere let the outside in everywhere: then it finds under half of the inside
   // cells' area, and is not heard.
   const om = opts.edges?.length ? outsideMap(wallLines(walls, opts.offAxisWalls, opts.edges)) : null;
+  let heard = false; // the outside was told from the inside
   if (om) {
     const share: number[][] = [];
     let area = 0, dry = 0;
@@ -353,6 +369,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
         const round = [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]];
         if (round.some(([a, b]) => wasIn(a, b)) && !round.some(([a, b]) => dryCell(a, b))) { leaked = true; break; }
       }
+      heard = !leaked;
       if (!leaked) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (inside[i][j] && share[i][j] < OUTSIDE_SHARE) inside[i][j] = false;
     }
   }
@@ -482,6 +499,73 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       colAt[i][j] = col;
     }
   }
+
+  // A column at a sloped edge stands ON the wall, not at the grid's corner beyond it (or short of it).
+  // The grid's lines run along X and Y; where the building's edge runs at an angle the corner of the
+  // grid falls outside the wall. An engineer keeps the column on its axis and moves it along that axis
+  // to the wall — measured against an office's design of a mosque: its columns sat where the axes cross
+  // the sloped walls, the platform's at the corners outside them. The beams then run from column to
+  // column, so the edge beam follows the wall. The architect's own columns are never moved.
+  const shift = new Map<string, Pt>();
+  const edgeRuns = !arch && om && heard && opts.offAxisWalls?.length ? slopedRuns(opts.offAxisWalls).filter((r) => r.length >= SLIDE_MIN_RUN) : [];
+  if (edgeRuns.length && om) {
+    interface Move { c: Column; to: Pt; d: number }
+    const moves: Move[] = [];
+    for (const c of columns) {
+      if (c.manual) continue;
+      const i = c.xi, j = c.yi;
+      if (cellIn(i - 1, j - 1) && cellIn(i, j - 1) && cellIn(i - 1, j) && cellIn(i, j)) continue; // not at the edge
+      // a column on a straight wall is where that wall wants it (the corner the sloped wall starts from)
+      if (walls.some((w) => distToWall(c.at, w) <= Math.max(300, w.thickness))) continue;
+      let best: Move | null = null;
+      for (const r of edgeRuns) {
+        const ux = (r.b.x - r.a.x) / r.length, uy = (r.b.y - r.a.y) / r.length;
+        // the building's edge: inside on one side of the wall, outside on the other
+        const isEdge = (p: Pt) =>
+          om.inside({ x: p.x - uy * SLIDE_PROBE, y: p.y + ux * SLIDE_PROBE }) !== om.inside({ x: p.x + uy * SLIDE_PROBE, y: p.y - ux * SLIDE_PROBE });
+        const tryMove = (to: Pt, d: number, lo: number, hi: number, v: number) => {
+          if (d < SLIDE_MIN || d > SLIDE_MAX || v <= lo || v >= hi || (best && d >= best.d) || !isEdge(to)) return;
+          best = { c, to, d };
+        };
+        if (Math.abs(uy) >= SLIDE_CROSS) { // along its X axis line
+          const s = (ys[j] - r.a.y) / uy;
+          if (s >= -SLIDE_EXT && s <= r.length + SLIDE_EXT) {
+            const x = Math.round(r.a.x + ux * s);
+            tryMove({ x, y: ys[j] }, Math.abs(x - xs[i]), i > 0 ? xs[i - 1] + SLIDE_GAP : -Infinity, i < nx - 1 ? xs[i + 1] - SLIDE_GAP : Infinity, x);
+          }
+        }
+        if (Math.abs(ux) >= SLIDE_CROSS) { // along its Y axis line
+          const s = (xs[i] - r.a.x) / ux;
+          if (s >= -SLIDE_EXT && s <= r.length + SLIDE_EXT) {
+            const y = Math.round(r.a.y + uy * s);
+            tryMove({ x: xs[i], y }, Math.abs(y - ys[j]), j > 0 ? ys[j - 1] + SLIDE_GAP : -Infinity, j < ny - 1 ? ys[j + 1] - SLIDE_GAP : Infinity, y);
+          }
+        }
+      }
+      if (best) moves.push(best);
+    }
+    // the shortest moves first; two columns never end at one point
+    moves.sort((p, q) => p.d - q.d);
+    for (const m of moves) {
+      if (columns.some((c) => c !== m.c && Math.hypot(c.at.x - m.to.x, c.at.y - m.to.y) < SLIDE_GAP)) continue;
+      m.c.at = m.to;
+      m.c.onSloped = true;
+      shift.set(`${m.c.xi},${m.c.yi}`, m.to);
+      warnings.push(`column-on-sloped:${grid.x[m.c.xi].id}${grid.y[m.c.yi].id}`);
+    }
+  }
+  /** where the grid's node stands: on the grid, or with its column on a sloped wall */
+  const nodeAt = (i: number, j: number): Pt => shift.get(`${i},${j}`) ?? { x: xs[i], y: ys[j] };
+  /** a beam between two moved columns, or a moved and a fixed one, lying along a sloped wall: it carries that wall */
+  const slopedUnder = (a: Pt, b: Pt): number => {
+    for (const r of edgeRuns) {
+      const ux = (r.b.x - r.a.x) / r.length, uy = (r.b.y - r.a.y) / r.length;
+      const off = (p: Pt) => Math.abs((p.x - r.a.x) * -uy + (p.y - r.a.y) * ux);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, s = (mid.x - r.a.x) * ux + (mid.y - r.a.y) * uy;
+      if (off(a) <= 300 && off(b) <= 300 && s >= 0 && s <= r.length) return r.thickness;
+    }
+    return 0;
+  };
 
   // Beams: along every grid edge that borders an inside cell, split at columns.
   const beams: Beam[] = [];
@@ -618,16 +702,18 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       for (let k = 0; k + 1 < supports.length; k++) {
         const i0 = supports[k];
         const i1 = supports[k + 1];
-        const w = wallOn("X", ys[j], xs[i0], xs[i1]);
+        const a = nodeAt(i0, j), b = nodeAt(i1, j), skew = a.y !== b.y, under = skew ? slopedUnder(a, b) : 0;
+        const w = under ? { carries: true, thickness: under } : wallOn("X", ys[j], a.x, b.x);
         beams.push({
           id: `B${bn++}`,
-          a: { x: xs[i0], y: ys[j] },
-          b: { x: xs[i1], y: ys[j] },
+          a,
+          b,
           axis: "X",
           line: j,
           from: i0,
           to: i1,
-          length: xs[i1] - xs[i0],
+          length: Math.round(Math.hypot(b.x - a.x, b.y - a.y)),
+          ...(skew ? { skew: true } : {}),
           carriesWall: w.carries,
           wallThickness: w.thickness,
           contStart: k > 0,
@@ -652,16 +738,18 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       for (let k = 0; k + 1 < supports.length; k++) {
         const j0 = supports[k];
         const j1 = supports[k + 1];
-        const w = wallOn("Y", xs[i], ys[j0], ys[j1]);
+        const a = nodeAt(i, j0), b = nodeAt(i, j1), skew = a.x !== b.x, under = skew ? slopedUnder(a, b) : 0;
+        const w = under ? { carries: true, thickness: under } : wallOn("Y", xs[i], a.y, b.y);
         beams.push({
           id: `B${bn++}`,
-          a: { x: xs[i], y: ys[j0] },
-          b: { x: xs[i], y: ys[j1] },
+          a,
+          b,
           axis: "Y",
           line: i,
           from: j0,
           to: j1,
-          length: ys[j1] - ys[j0],
+          length: Math.round(Math.hypot(b.x - a.x, b.y - a.y)),
+          ...(skew ? { skew: true } : {}),
           carriesWall: w.carries,
           wallThickness: w.thickness,
           contStart: k > 0,
@@ -754,6 +842,9 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     for (const w of opts.offAxisWalls ?? []) {
       const len = clippedLength(w.a, w.b, p.min.x, p.min.y, p.max.x, p.max.y);
       if (len < 300) continue;
+      // …unless a beam of the grid now runs under it (between columns moved onto the wall)
+      const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
+      if (beams.some((bm) => bm.skew && bm.carriesWall && distToSeg(mid, bm.a, bm.b) <= 300)) continue;
       kN += (len / 1000) * (w.thickness / 1000) * wallH * inputs.wallUnitWeight;
       offAxisOnSlab += len;
     }

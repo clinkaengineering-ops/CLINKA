@@ -313,6 +313,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   storeys.forEach((st, si) => {
     const v = variant(st);
     const byId = new Map(v.slabs.map((s) => [s.id, s]));
+    const vgX = v.lay.grid.x.map((g) => g.pos), vgY = v.lay.grid.y.map((g) => g.pos);
     for (const p of v.lay.slabs) {
       const sd = byId.get(p.id);
       const dead = slabDead(sd, st.live, (st.slabThickness / 1000) * CONCRETE_UNIT + st.cover);
@@ -347,25 +348,32 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
         for (const bmm of beamMembers[si]) {
           const b = bmm.beam;
           if (b.axis !== e.axis) continue;
-          const pos = e.axis === "X" ? b.a.y : b.a.x;
+          // A beam between columns moved onto a sloped wall (layout.ts) no longer lies on its grid line.
+          // It still carries the panel edge it stands for: matched by its line, its length laid along the
+          // edge, and the load per metre scaled so the whole of the edge's load arrives on it.
+          const lineG = e.axis === "X" ? vgY : vgX, alongG = e.axis === "X" ? vgX : vgY;
+          const pos = b.skew ? lineG[b.line] : e.axis === "X" ? b.a.y : b.a.x;
           if (Math.abs(pos - e.at) > 5) continue;
+          const real = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y) || 1;
+          const k = b.skew ? Math.abs(alongG[b.to] - alongG[b.from]) / real : 1; // edge mm per member mm
           // member's plan span along the edge axis (mm), oriented from its node i
-          const a0 = e.axis === "X" ? b.a.x : b.a.y, dir = (e.axis === "X" ? b.b.x - b.a.x : b.b.y - b.a.y) >= 0 ? 1 : -1;
-          const p0 = a0 + dir * bmm.from, p1 = a0 + dir * bmm.to;
+          const a0 = b.skew ? alongG[b.from] : e.axis === "X" ? b.a.x : b.a.y;
+          const dir = (b.skew ? alongG[b.to] - alongG[b.from] : e.axis === "X" ? b.b.x - b.a.x : b.b.y - b.a.y) >= 0 ? 1 : -1;
+          const p0 = a0 + dir * bmm.from * k, p1 = a0 + dir * bmm.to * k;
           const lo = Math.max(Math.min(p0, p1), e.from), hi = Math.min(Math.max(p0, p1), e.to);
           if (hi - lo < 1) continue;
           // stations in member metres (t from node i), with the breaks of f
-          const tOf = (pp: number) => ((pp - p0) * dir) / 1000;
+          const tOf = (pp: number) => ((pp - p0) * dir) / 1000 / (k || 1);
           const ts = new Set<number>([tOf(lo), tOf(hi)]);
           for (const sb of breaks) {
             const pp = e.from + sb * 1000;
             if (pp > lo && pp < hi) ts.add(tOf(pp));
           }
           const st2 = [...ts].sort((x, y) => x - y);
-          const sAt = (t: number) => (p0 + (dir * t * 1000) - e.from) / 1000;
+          const sAt = (t: number) => (p0 + (dir * t * 1000 * k) - e.from) / 1000;
           for (let q = 0; q + 1 < st2.length; q++) {
             const ta = st2[q], tb = st2[q + 1];
-            const fa = f(sAt(ta)), fb = f(sAt(tb));
+            const fa = f(sAt(ta)) * k, fb = f(sAt(tb)) * k;
             addStrip("DEAD", bmm.m, { a: ta, b: tb, wa: self * fa, wb: self * fb });
             addStrip("SDL", bmm.m, { a: ta, b: tb, wa: st.cover * fa, wb: st.cover * fb });
             addStrip("LIVE", bmm.m, { a: ta, b: tb, wa: st.live * fa, wb: st.live * fb });

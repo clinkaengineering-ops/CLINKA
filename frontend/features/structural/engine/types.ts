@@ -169,6 +169,8 @@ export interface Column {
   added?: boolean;
   /** drawn by the architect: size along X (w) and Y (h), mm */
   arch?: { w: number; h: number; round?: boolean };
+  /** moved along its axis off the grid's corner, onto the sloped wall at the building's edge */
+  onSloped?: boolean;
 }
 
 export interface Beam {
@@ -187,6 +189,8 @@ export interface Beam {
   contEnd: boolean;
   /** a beam of the grid dividing a hall (no column under its crossings) */
   grid?: boolean;
+  /** not along its axis: one of its columns was moved onto a sloped edge wall */
+  skew?: boolean;
 }
 
 export interface SlabPanel {
