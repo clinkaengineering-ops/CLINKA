@@ -5,10 +5,11 @@
 // wall to it. Rather than design the rest in silence, this counts them:
 //  · sloped walls (two parallel lines 6–45 cm apart, more than 8° off the axes);
 //  · curved walls (two concentric arcs 6–45 cm apart, radius ≥ 1.5 m);
-//  · round stairs (many short lines fanning out of one centre);
+//  · round stairs (treads fanning out of one centre — found by specialElements.ts, which leaves a hole for them);
 // and tells when most of the plan is turned by one angle (a building set to a
 // street or to the qibla), which the engineer can fix by rotating the drawing.
 import type { ParsedDrawing, Segment } from "./types";
+import { findRoundStairs } from "./specialElements";
 
 const IGNORE_LAYER = /furn|fixt|equip|dim|text|txt|anno|hatch|pattern|door|grid|axis|axes|محور|tree|land|plant|title|frame|border|defpoints|car|sanit|elec|تكسي|فرش|ابعاد|أبعاد/i;
 const MIN_WALL = 60, MAX_WALL = 450; // mm, as in walls.ts
@@ -202,33 +203,8 @@ export function unreadGeometry(d: ParsedDrawing): UnreadGeometry {
   // curved walls: two arcs round one centre, a wall's thickness apart, radius ≥ 1.5 m, sweeping ≥ 25°
   const curved = curvedPairs(d).length;
 
-  // round stairs: at least 8 treads (lines 0.6–2 m long) whose directions pass through one point and fan out
-  let roundStairs = 0;
-  const treads = d.segments
-    .filter((s) => !/dim|text|anno|hatch|title|frame|axis|grid/i.test(s.layer))
-    .map((s) => ({ s, len: Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) }))
-    .filter((t) => t.len >= 600 && t.len <= 2000);
-  if (treads.length >= 8 && treads.length <= 4000) {
-    // candidate centres: the centres of arcs of 0.3–3 m radius (the stair's inner and outer strings)
-    const centres: { x: number; y: number }[] = [];
-    for (const a of d.arcs) {
-      if (a.r < 300 || a.r > 3500) continue;
-      if (!centres.some((c) => Math.hypot(c.x - a.c.x, c.y - a.c.y) < 300)) centres.push(a.c);
-    }
-    for (const c of centres.slice(0, 200)) {
-      const dirs = new Set<number>();
-      for (const t of treads) {
-        // the tread points at the centre: the centre lies on its line, beyond its nearer end
-        const dx = (t.s.b.x - t.s.a.x) / t.len, dy = (t.s.b.y - t.s.a.y) / t.len;
-        const px = c.x - t.s.a.x, py = c.y - t.s.a.y;
-        const across = Math.abs(px * -dy + py * dx);
-        const along = px * dx + py * dy;
-        const dist = Math.min(Math.hypot(px, py), Math.hypot(c.x - t.s.b.x, c.y - t.s.b.y));
-        if (across < 120 && (along < 0 || along > t.len) && dist < 3500) dirs.add(Math.round((Math.atan2(dy, dx) * 180) / Math.PI / 6));
-      }
-      if (dirs.size >= 8) roundStairs++;
-    }
-  }
+  // round stairs: treads fanning out of one centre, half a turn or more (specialElements.ts)
+  const roundStairs = findRoundStairs(d).length;
 
   return {
     sloped: { count: slopedPairs.count, length: Math.round(slopedPairs.length / 100) / 10, angle },

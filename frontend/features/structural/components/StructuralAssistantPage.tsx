@@ -19,6 +19,7 @@ import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColu
 import { removeVoidPanels } from "../engine/openings";
 import { findAxes } from "../engine/axes";
 import { findStairs, splitOutsideStairs, type Stair } from "../engine/stairs";
+import { findMinarets, findRoundStairs, roundStairOpenings, type RoundStair } from "../engine/specialElements";
 import { findCantilevers } from "../engine/cantilevers";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
@@ -86,6 +87,8 @@ interface Loaded {
   openings: { at: { x: number; y: number }; w: number; h: number }[];
   /** stairs found from their tread lines */
   stairs: Stair[];
+  /** round stairs: treads fanning out of one centre */
+  roundStairs: RoundStair[];
   /** room names (decoded) — bathrooms and kitchens get solid lowered slabs */
   rooms: { at: { x: number; y: number }; text: string }[];
   /** the architect's axes, when the plan has an axis layer */
@@ -114,8 +117,11 @@ function roomNames(drawing: ParsedDrawing) {
 function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs): Layout {
   // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
   const st = splitOutsideStairs(ld.stairs, l);
-  const warnings = [...l.warnings, ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
-  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: ld.openings, stairs: st.inside, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
+  // a round stair inside the building leaves a hole in the floor; a tight one in a mosque or a hall is a minaret's
+  const round = splitOutsideStairs(ld.roundStairs ?? [], l).inside;
+  const minarets = findMinarets(ld.drawing, ld.roundStairs ?? [], inputs.buildingType === "assembly");
+  const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
+  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: [...ld.openings, ...roundStairOpenings(round)], roundStairs: round, minarets, stairs: st.inside, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   return applySlabEdges(done, ld.offAxis, ld.edges, inputs);
 }
@@ -276,6 +282,7 @@ export function StructuralAssistantPage() {
       offAxis: offAxisWalls(drawing),
       openings: findShafts(drawing),
       stairs: findStairs(drawing),
+      roundStairs: findRoundStairs(drawing),
       rooms: roomNames(drawing),
       axes: findAxes(drawing),
     });
@@ -1792,7 +1799,7 @@ export function StructuralAssistantPage() {
           {layout && <ConcreteView3D layout={layout} design={design} inputs={inputs} footings={drawingSet?.footings} raft={drawingSet?.raft ?? null} />}
           {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
 
-          <SpecialElements inputs={inputs} design={design} onChange={(sp) => setInputs((i) => ({ ...i, special: sp }))} />
+          <SpecialElements inputs={inputs} design={design} minaretDiameter={layout?.minarets?.[0] ? Math.round((2 * layout.minarets[0].r) / 100) / 10 : undefined} onChange={(sp) => setInputs((i) => ({ ...i, special: sp }))} />
 
           {drawingSet && (
           <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">

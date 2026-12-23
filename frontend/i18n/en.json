@@ -2697,7 +2697,7 @@
   "st.unread.sloped": "{n} sloped walls, about {m} m in all ({p}% of the plan's walls): they get no axes, columns or beams; their weight is put on the slab they stand on.",
   "st.unread.rotated": "Most of the plan is drawn at {a}° — rotate the drawing in AutoCAD to make it level, then upload it again.",
   "st.unread.curved": "{n} curved wall(s) (two parallel arcs): no axes or beams; the weight is put on the slab it stands on.",
-  "st.unread.roundStairs": "{n} round or spiral stairs: not designed. If it is a minaret's stair, design the minaret from \"Special elements\" on the result page.",
+  "st.unread.roundStairs": "{n} round or spiral stairs: a hole is left in the floor for each, but the stair itself is not designed here (a helical slab or steps round a post, designed apart). If it is a minaret's stair, design the minaret from \"Special elements\" on the result page.",
   "st.unread.what": "The platform designs on axes at right angles only. The weight of sloped and curved walls goes into the loads of the slabs, beams and columns; their own columns and beams, and a slab's sloped or curved edge, are for the structural engineer to design.",
   "st.warn.stairs-outside": "{id} stair(s) lie outside the building (entrance steps): they stand on the ground, so they were not designed as a stair between floors nor loaded on the slab — built on compacted fill or a ground slab as the architect shows",
   "st.warn.offaxis-loaded": "{id} m of sloped or curved walls lie on no axis: their weight was put on the slabs they stand on. Sloped ones of 1.5 m or more got beams (table \"Beams under sloped walls\"); curved ones have no beams — for the structural engineer",
@@ -2782,5 +2782,8 @@
   "st.ai.err.limit": "You have asked for the reading many times this hour. Try again later.",
   "st.ai.err.unavailable": "The AI reading is not turned on at the server right now.",
   "st.ai.err.failed": "The reading did not work this time. Try again.",
-  "st.layers.by.model": "read by the platform's model ({p}%)"
+  "st.layers.by.model": "read by the platform's model ({p}%)",
+  "st.warn.round-stairs": "{id} round stair(s) inside the building: a hole was left in the floor for each, and the stair itself was not designed — its helical slab and supports are designed apart, and the steel round the hole's edges is to be checked",
+  "st.warn.minarets": "{id} minaret(s) found on the plan (a tight spiral stair in a mosque or a hall): a minaret is a tower of its own on its own foundation, ruled by wind and earthquake, not carried by the building's columns and parted from it by a joint — design it from \"Special elements\" (its diameter is read off the plan). If it is not a minaret, ignore this note",
+  "st.sp.min.fromPlan": "Outer diameter read off the plan: {d} m — check it, and enter the height from the elevation."
 }

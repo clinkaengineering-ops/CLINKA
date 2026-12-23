@@ -290,6 +290,17 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           </g>
         ))}
 
+        {/* round stairs (a hole in the floor) and minarets (a tower of their own) */}
+        {(layout.roundStairs ?? []).map((s, k) => (
+          <g key={`rs${k}`}>
+            <circle cx={s.c.x} cy={-s.c.y} r={s.outer} fill="rgba(217,119,6,0.12)" stroke="#b45309" strokeWidth={u * 0.15} strokeDasharray={`${u * 0.6} ${u * 0.3}`} />
+            <circle cx={s.c.x} cy={-s.c.y} r={s.inner} fill="none" stroke="#b45309" strokeWidth={u * 0.1} />
+          </g>
+        ))}
+        {(layout.minarets ?? []).map((m, k) => (
+          <circle key={`mn${k}`} cx={m.c.x} cy={-m.c.y} r={m.r} fill="none" stroke="#7c3aed" strokeWidth={u * 0.25} strokeDasharray={`${u * 0.8} ${u * 0.4}`} />
+        ))}
+
         {/* stairs found on the plan: box, flights, name */}
         {(layout.stairs ?? []).map((s) => (
           <g key={s.id}>

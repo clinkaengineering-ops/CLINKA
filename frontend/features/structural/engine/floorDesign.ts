@@ -15,6 +15,7 @@ import { markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
 import { findShafts } from "./archColumns";
 import { findStairs } from "./stairs";
+import { findRoundStairs, roundStairOpenings } from "./specialElements";
 import { findCantilevers } from "./cantilevers";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
@@ -67,7 +68,7 @@ export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: Design
   const edges = outlineEdges(d), offAxis = offAxisWalls(d);
   const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, columnOverrides, edges, archColumns, offAxisWalls: offAxis });
   const layout = applySlabEdges(
-    removeVoidPanels(markWetPanels({ ...base, openings: findShafts(d), stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d))),
+    removeVoidPanels(markWetPanels({ ...base, openings: [...findShafts(d), ...roundStairOpenings(findRoundStairs(d))], stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d))),
     offAxis, edges, inputs,
   );
   const ids: Record<string, string> = {};

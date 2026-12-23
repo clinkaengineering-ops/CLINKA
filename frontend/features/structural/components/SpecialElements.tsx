@@ -50,9 +50,9 @@ function Rows({ rows }: { rows: [string, string | number][] }) {
   );
 }
 
-export function SpecialElements({ inputs, design, onChange }: { inputs: DesignInputs; design: DesignResult | null; onChange?: (sp: SpecialInputs | undefined) => void }) {
+export function SpecialElements({ inputs, design, minaretDiameter, onChange }: { inputs: DesignInputs; design: DesignResult | null; /** a minaret was found on the plan: its outer diameter, m */ minaretDiameter?: number; onChange?: (sp: SpecialInputs | undefined) => void }) {
   const { t } = useI18n();
-  const [kind, setKind] = useState<Kind>("dome");
+  const [kind, setKind] = useState<Kind>(minaretDiameter ? "minaret" : "dome");
   const profile = inputs.profile ?? "EG";
   // dome
   const [dSpan, setDSpan] = useState(10);
@@ -60,7 +60,7 @@ export function SpecialElements({ inputs, design, onChange }: { inputs: DesignIn
   const [dSupports, setDSupports] = useState(8);
   // minaret
   const [mH, setMH] = useState(30);
-  const [mD, setMD] = useState(3);
+  const [mD, setMD] = useState(minaretDiameter ?? 3);
   const [mW, setMW] = useState(25);
   const [mTop, setMTop] = useState(100);
   // a cantilever's seismic coefficient: the building's spectral value with a behaviour factor of 2
@@ -147,7 +147,8 @@ export function SpecialElements({ inputs, design, onChange }: { inputs: DesignIn
               <Field label={t("st.sp.dome.supports")} value={dSupports} onChange={(v) => setDSupports(Math.max(0, Math.round(v)))} step={1} />
             </>
           )}
-          {kind === "minaret" && (
+          {kind === "minaret" && minaretDiameter !== undefined && <p className="mb-2 text-xs text-teal-700 dark:text-teal-300">{t("st.sp.min.fromPlan", { d: minaretDiameter })}</p>}
+      {kind === "minaret" && (
             <>
               <Field label={t("st.sp.min.height")} value={mH} onChange={setMH} suffix={t("st.unit.m")} />
               <Field label={t("st.sp.min.diameter")} value={mD} onChange={setMD} step={0.1} suffix={t("st.unit.m")} />

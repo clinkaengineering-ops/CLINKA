@@ -223,6 +223,9 @@ export interface Layout {
   openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well" }[];
   /** stairs found on the architect's plan */
   stairs?: Stair[];
+  /** round stairs inside the building (a hole is left for each) and minarets found on the plan (specialElements.ts) */
+  roundStairs?: import("./specialElements").RoundStair[];
+  minarets?: import("./specialElements").Minaret[];
   /** cantilever slabs (balconies) beyond the outer beams */
   cantilevers?: Cantilever[];
   /** grid cells a sloped or curved edge runs through: slab pieces outside the grid, and panels cut by the edge */
