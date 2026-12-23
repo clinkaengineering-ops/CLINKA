@@ -134,12 +134,13 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
   const n = nN + edges.length;
   const D0 = (inp.E * (inp.t / 1000) ** 3) / (12 * (1 - inp.nu * inp.nu));
   const Dm = [[D0, D0 * inp.nu, 0], [D0 * inp.nu, D0, 0], [0, 0, (D0 * (1 - inp.nu)) / 2]];
-  const K = new Float64Array(n * n), f = new Float64Array(n);
-  const Bs: { B: number[][]; dofs: number[]; A: number }[] = [];
+  const f = new Float64Array(n);
+  // every triangle keeps its own stiffness (6 × 6): the whole matrix is never laid out in full
+  const Bs: { B: number[][]; dofs: number[]; A: number; ke: Float64Array }[] = [];
   let load = 0;
   mesh.tris.forEach((t, ti) => {
     const A = ((X[t[1]] - X[t[0]]) * (Y[t[2]] - Y[t[0]]) - (Y[t[1]] - Y[t[0]]) * (X[t[2]] - X[t[0]])) / 2;
-    if (!(A > 1e-12)) { Bs.push({ B: [], dofs: [], A: 0 }); return; }
+    if (!(A > 1e-12)) { Bs.push({ B: [], dofs: [], A: 0, ke: new Float64Array(0) }); return; }
     const dofs = [t[0], t[1], t[2], nN + triEdges[ti][0], nN + triEdges[ti][1], nN + triEdges[ti][2]];
     const B = [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]]; // κxx, κyy, 2κxy
     for (let k = 0; k < 3; k++) {
@@ -158,13 +159,14 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
       B[2][k] -= cxy; B[2][(k + 1) % 3] += cxy;
     }
     // Ke = A Bᵀ D B
+    const ke = new Float64Array(36);
     for (let p = 0; p < 6; p++) {
       const db = [0, 1, 2].map((r) => Dm[r][0] * B[0][p] + Dm[r][1] * B[1][p] + Dm[r][2] * B[2][p]);
-      for (let q = 0; q < 6; q++) K[dofs[p] * n + dofs[q]] += A * (db[0] * B[0][q] + db[1] * B[1][q] + db[2] * B[2][q]);
+      for (let q = 0; q < 6; q++) ke[p * 6 + q] = A * (db[0] * B[0][q] + db[1] * B[1][q] + db[2] * B[2][q]);
     }
     for (let k = 0; k < 3; k++) f[t[k]] += (inp.q * A) / 3;
     load += inp.q * A;
-    Bs.push({ B, dofs, A });
+    Bs.push({ B, dofs, A, ke });
   });
   // what is held
   const held = new Uint8Array(n);
@@ -183,24 +185,56 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
   const free: number[] = [];
   for (let i = 0; i < n; i++) if (!held[i]) free.push(i);
   if (free.length === n || !free.length) return free.length ? null : zero(mesh, load);
-  // Cholesky on the free unknowns (dense: a slab panel is a few hundred of them)
-  const m = free.length, A = new Float64Array(m * m), u = new Float64Array(n), b = new Float64Array(m);
-  for (let p = 0; p < m; p++) { b[p] = f[free[p]]; for (let q = 0; q <= p; q++) A[p * m + q] = K[free[p] * n + free[q]]; }
-  for (let j = 0; j < m; j++) {
-    let d = A[j * m + j];
-    for (let k = 0; k < j; k++) d -= A[j * m + k] * A[j * m + k];
-    if (!(d > 1e-12 * Math.abs(A[j * m + j]) + 1e-18)) return null; // not held enough: a mechanism
-    const l = Math.sqrt(d);
-    A[j * m + j] = l;
-    for (let i = j + 1; i < m; i++) {
-      let s = A[i * m + j];
-      for (let k = 0; k < j; k++) s -= A[i * m + k] * A[j * m + k];
-      A[i * m + j] = s / l;
+  // Banded Cholesky on the free unknowns. Numbered along the slab's longer side, an unknown meets only the
+  // unknowns of the triangles round it, a narrow band of the matrix: a panel of 1 500 unknowns is solved
+  // in milliseconds instead of seconds (the full matrix was the slowest step of a design with such slabs).
+  const m = free.length, u = new Float64Array(n);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < nN; i++) { x0 = Math.min(x0, X[i]); x1 = Math.max(x1, X[i]); y0 = Math.min(y0, Y[i]); y1 = Math.max(y1, Y[i]); }
+  const alongX = x1 - x0 >= y1 - y0;
+  const place = (d: number) => {
+    if (d < nN) return alongX ? X[d] * 1e3 + Y[d] : Y[d] * 1e3 + X[d];
+    const e = edges[d - nN], mx = (X[e.i] + X[e.j]) / 2, my = (Y[e.i] + Y[e.j]) / 2;
+    return alongX ? mx * 1e3 + my : my * 1e3 + mx;
+  };
+  const order = [...free].sort((p, q) => place(p) - place(q));
+  const rank = new Int32Array(n).fill(-1);
+  order.forEach((d, p) => { rank[d] = p; });
+  let bw = 0;
+  for (const el of Bs) {
+    let lo = Infinity, hi = -Infinity;
+    for (const d of el.dofs) { const r = rank[d]; if (r >= 0) { lo = Math.min(lo, r); hi = Math.max(hi, r); } }
+    if (hi > lo) bw = Math.max(bw, hi - lo);
+  }
+  const W = bw + 1, band = new Float64Array(m * W), b = new Float64Array(m); // row i holds columns i − bw … i
+  const at = (i: number, j: number) => i * W + (j - i + bw);
+  for (const el of Bs) {
+    for (let p = 0; p < el.dofs.length; p++) {
+      const i = rank[el.dofs[p]];
+      if (i < 0) continue;
+      for (let q = 0; q < el.dofs.length; q++) { const j = rank[el.dofs[q]]; if (j >= 0 && j <= i) band[at(i, j)] += el.ke[p * 6 + q]; }
     }
   }
-  for (let i = 0; i < m; i++) { let s = b[i]; for (let k = 0; k < i; k++) s -= A[i * m + k] * b[k]; b[i] = s / A[i * m + i]; }
-  for (let i = m - 1; i >= 0; i--) { let s = b[i]; for (let k = i + 1; k < m; k++) s -= A[k * m + i] * b[k]; b[i] = s / A[i * m + i]; }
-  free.forEach((d, p) => { u[d] = b[p]; });
+  order.forEach((d, p) => { b[p] = f[d]; });
+  for (let j = 0; j < m; j++) {
+    const diag = band[at(j, j)];
+    let d = diag;
+    for (let k = Math.max(0, j - bw); k < j; k++) d -= band[at(j, k)] * band[at(j, k)];
+    if (!(d > 1e-12 * Math.abs(diag) + 1e-18)) return null; // not held enough: a mechanism
+    const l = Math.sqrt(d);
+    band[at(j, j)] = l;
+    for (let i = j + 1; i <= Math.min(m - 1, j + bw); i++) {
+      let s = band[at(i, j)];
+      for (let k = Math.max(0, i - bw); k < j; k++) s -= band[at(i, k)] * band[at(j, k)];
+      band[at(i, j)] = s / l;
+    }
+  }
+  for (let i = 0; i < m; i++) { let s = b[i]; for (let k = Math.max(0, i - bw); k < i; k++) s -= band[at(i, k)] * b[k]; b[i] = s / band[at(i, i)]; }
+  for (let i = m - 1; i >= 0; i--) { let s = b[i]; for (let k = i + 1; k <= Math.min(m - 1, i + bw); k++) s -= band[at(k, i)] * b[k]; b[i] = s / band[at(i, i)]; }
+  order.forEach((d, p) => { u[d] = b[p]; });
+  // the forces the deflected slab puts on every unknown (Σ Ke u): what a support must give back
+  const fint = new Float64Array(n);
+  for (const el of Bs) for (let p = 0; p < el.dofs.length; p++) { let s = 0; for (let q = 0; q < el.dofs.length; q++) s += el.ke[p * 6 + q] * u[el.dofs[q]]; fint[el.dofs[p]] += s; }
 
   const moments = mesh.tris.map((t, ti) => {
     const at = { x: (mesh.nodes[t[0]].x + mesh.nodes[t[1]].x + mesh.nodes[t[2]].x) / 3, y: (mesh.nodes[t[0]].y + mesh.nodes[t[1]].y + mesh.nodes[t[2]].y) / 3 };
@@ -213,9 +247,7 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
   let sum = 0;
   for (let i = 0; i < nN; i++) {
     if (!held[i]) continue;
-    let ku = 0;
-    for (let j = 0; j < n; j++) ku += K[i * n + j] * u[j];
-    const r = f[i] - ku; // the support's push upwards
+    const r = f[i] - fint[i]; // the support's push upwards
     reactions.push({ node: i, at: mesh.nodes[i], r });
     sum += r;
   }
@@ -226,8 +258,7 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
       const e = triEdges[ti][k];
       if (edges[e].count !== 1 || !held[nN + e]) continue;
       const a = t[k], b = t[(k + 1) % 3], L = Math.hypot(X[b] - X[a], Y[b] - Y[a]);
-      let ku = 0;
-      for (let j = 0; j < n; j++) ku += K[(nN + e) * n + j] * u[j];
+      const ku = fint[nN + e];
       // this triangle's outward normal against the side's own; the slab pulled down turns outwards-down at a
       // fixed edge, and the support turns it back: hogging comes out negative
       edgeMoments.push({ a: mesh.nodes[a], b: mesh.nodes[b], m: ((a < b ? -1 : 1) * ku) / L });

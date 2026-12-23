@@ -852,10 +852,11 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       return { next: { ...cur, beams, columns, ...(roof ? { roof } : {}), ...(otherFloors ? { otherFloors } : {}) } as DesignResult, resized };
     };
 
-    let model: BuildingModel, cmp: ModelComparison;
+    let model: BuildingModel, cmp: ModelComparison, res: ModelResults;
     try {
       model = buildModel(layout, design, inputs);
-      cmp = compareWithDesign(analyzeModel(model), design);
+      res = analyzeModel(model);
+      cmp = compareWithDesign(res, design);
     } catch {
       return null; // an unstable model: the 2-D design stands, the check says so
     }
@@ -867,10 +868,13 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       cur = next;
       if (!resized) break;
       model = buildModel(layout, cur, inputs);
-      cmp = compareWithDesign(analyzeModel(model), cur);
+      res = analyzeModel(model);
+      cmp = compareWithDesign(res, cur);
     }
     // the final design against the analysis of its own sections
-    const finalRes = analyzeModel(model);
+    // (the model as it stands was analysed already: bars raised without a new section do not change it —
+    // analysing it once more was a fifth of the design's time on a large building)
+    const finalRes = res;
     const afterCmp = compareWithDesign(finalRes, cur);
     // every pattern and every storey in equilibrium, and the storeys stable under their own weight (P-Δ)
     const stability = checkStability(finalRes, cur.lateral, family, family === "ACI" ? 1 : family === "EC" ? EC8.LIVE_MASS : ECP201.liveMass[inputs.buildingType]);

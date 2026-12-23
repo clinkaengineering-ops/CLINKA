@@ -291,9 +291,27 @@ export class SpaceFrame {
     const n = nodes.length * 6;
     this.dofOf = new Int32Array(n).fill(-1);
     let eq = 0;
-    nodes.forEach((nd, i) => {
-      for (let d = 0; d < 6; d++) if (!nd.fix?.[d]) this.dofOf[6 * i + d] = eq++;
+    // The equations are numbered column line by column line — every node of one plan position, bottom to top,
+    // then the next position along the building's longer side — and the diaphragms' masters last. A column
+    // member then joins neighbouring equations and a beam joins nearby ones, so the matrix's profile is a
+    // narrow band; numbered floor by floor (as the nodes are listed) every column member reached a whole
+    // floor back, and a building of 300 columns took seven seconds an analysis. Only the solver's own
+    // numbering changes: nodes, members and results keep their order.
+    const masters = new Set(diaphragms.map((d) => d.master));
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const nd of nodes) { x0 = Math.min(x0, nd.x); x1 = Math.max(x1, nd.x); y0 = Math.min(y0, nd.y); y1 = Math.max(y1, nd.y); }
+    const alongX = x1 - x0 >= y1 - y0;
+    const key = (nd: Node3) => { const a = Math.round((alongX ? nd.x : nd.y) * 1000), b = Math.round((alongX ? nd.y : nd.x) * 1000); return [a, b, nd.z] as const; };
+    const order = nodes.map((_, i) => i).sort((p, q) => {
+      const mp = masters.has(p) ? 1 : 0, mq = masters.has(q) ? 1 : 0;
+      if (mp !== mq) return mp - mq;
+      const kp = key(nodes[p]), kq = key(nodes[q]);
+      return kp[0] - kq[0] || kp[1] - kq[1] || kp[2] - kq[2] || p - q;
     });
+    for (const i of order) {
+      const nd = nodes[i];
+      for (let d = 0; d < 6; d++) if (!nd.fix?.[d]) this.dofOf[6 * i + d] = eq++;
+    }
     const first = new Int32Array(eq);
     for (let j = 0; j < eq; j++) first[j] = j;
     const eqs = (m: Member3) => [...Array(6).keys()].map((d) => this.dofOf[6 * m.i + d]).concat([...Array(6).keys()].map((d) => this.dofOf[6 * m.j + d]));
