@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { planDoubt } from "./planCheck";
+import { blocksDesign, planDoubt } from "./planCheck";
+import { barMarksIn, isBarMark, rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
+import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
+import { detectDoors } from "./walls";
+import { parseDxf } from "./dxfParser";
+import { sampleVillaDxf } from "./sampleVilla";
+import type { ParsedDrawing } from "./types";
 
 const tx = (...s: string[]) => s.map((text) => ({ text }));
 
@@ -13,6 +19,9 @@ describe("is this really a floor plan?", () => {
     expect(planDoubt(tx("SECTION A-A", "+3.50"), 0)).toBe("elevation");
     // a plan sheet that only points at its section line is still a plan
     expect(planDoubt(tx("مسقط الدور المتكرر", "قطاع أ-أ"), 4)).toBeNull();
+    // …and so is an untitled one, when its doors and its rooms' names say it is a floor
+    expect(planDoubt(tx("قطاع أ-أ", "غرفة نوم", "مطبخ", "حمام"), 6)).toBeNull();
+    expect(planDoubt(tx("قطاع أ-أ", "غرفة نوم", "مطبخ"), 0)).toBe("elevation");
   });
 
   it("level marks and no door swing: an elevation whose title cannot be read", () => {
@@ -23,5 +32,63 @@ describe("is this really a floor plan?", () => {
 
   it("no door at all is only a notice", () => {
     expect(planDoubt(tx("غرفة"), 0)).toBe("no-doors");
+  });
+});
+
+describe("a sheet that is not an architect's plan stops the design", () => {
+  const bars = ["5Φ16", "7 T12", "Φ8@200", "6%%c12/m'", "3Φ12", "2Φ16", "4Φ18", "5Φ10/m", "6Φ12"];
+
+  it("a reinforcement sheet: bar marks all over it, whatever its title says", () => {
+    expect(planDoubt(tx("المسقط الأفقي للدور المتكرر", "غرفة", ...bars), 4)).toBe("reinforcement");
+    expect(planDoubt(tx("سقف الدور المتكرر", ...bars), 0)).toBe("reinforcement");
+    // a few marks on an architect's plan (a note in a corner) are not a reinforcement sheet
+    expect(planDoubt(tx("مسقط الدور الأرضي", "صالة", "5Φ16", "Φ8@200"), 6)).toBeNull();
+  });
+
+  it("a structural layout: elements' marks or schedules, and not one room's name", () => {
+    expect(planDoubt(tx("C1", "C2", "C3", "C4", "C5", "B1", "B2", "F1"), 3)).toBe("structural");
+    expect(planDoubt(tx("جدول الأعمدة", "جدول الكمرات", "تسليح القواعد"), 2)).toBe("structural");
+    // an architect's plan that shows its columns' marks still names its rooms
+    expect(planDoubt(tx("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "غرفة نوم", "مطبخ"), 5)).toBeNull();
+  });
+
+  it("nothing says floor plan — no door, no room's name: the engineer is asked", () => {
+    expect(planDoubt(tx("1:50", "A", "B", "1", "2"), 0)).toBe("unknown");
+    expect(planDoubt(tx(), 0)).toBe("unknown");
+    // doors alone are enough for a plan whose rooms are not named
+    expect(planDoubt(tx("1:50"), 4)).toBeNull();
+  });
+
+  it("every doubt but the missing doors must be answered before designing", () => {
+    for (const d of ["reinforcement", "structural", "elevation", "levels", "unknown"] as const) expect(blocksDesign(d)).toBe(true);
+    expect(blocksDesign("no-doors")).toBe(false);
+    expect(blocksDesign(null)).toBe(false);
+  });
+
+  it("the sample villa is a plan", () => {
+    const d = parseDxf(sampleVillaDxf());
+    const kc = fileUsesKeyCodedArabic(d.texts);
+    expect(planDoubt(d.texts.map((x) => ({ text: decodeArabic(x.text, kc) })), detectDoors(d).length)).toBeNull();
+  });
+});
+
+describe("bar marks", () => {
+  it("the usual ways of writing them", () => {
+    for (const s of ["5Φ16", "7 T12", "Φ8@200", "6%%c12/m'", "3 Y 10", "5 # 13", "8 Ø 22", "\\U+00D810/m"]) expect(isBarMark(s), s).toBe(true);
+    for (const s of ["غرفة نوم", "3.50", "1:50", "A", "25x60", "+3.20"]) expect(isBarMark(s), s).toBe(false);
+    expect(barMarksIn(["5Φ16", "غرفة", "Φ8@200"])).toBe(2);
+  });
+
+  it("the old Arabic fonts type the diameter sign as è: read after the font is decoded", () => {
+    // texts as they stand in real reinforcement files drawn with a key-coded Arabic font
+    const raw = [") 7  ( :hkhJ{ldU HBul]M tD {ldU HB],Hv iD  6    è    10   \\  L 0", "hglsr' hgHtrd", "]fgdm hgjsgdp", "6   è    16", "3   è    12", "2   è    16", "2   è    18", "28    è    18", "16è12", "16è10", "5   è    10   \\  L", "7    è    10   \\   L"];
+    const d = { texts: raw.map((text) => ({ text, at: { x: 0, y: 0 } })) } as unknown as ParsedDrawing;
+    expect(fileUsesKeyCodedArabic(d.texts)).toBe(true);
+    expect(rebarMarks(d)).toBeGreaterThanOrEqual(STRUCTURAL_MARKS);
+  });
+
+  it("a Latin file's è is not a diameter sign", () => {
+    const d = { texts: ["3 è 12", "Rez-de-chaussée", "1er étage", "2 è 16"].map((text) => ({ text, at: { x: 0, y: 0 } })) } as unknown as ParsedDrawing;
+    expect(rebarMarks(d)).toBe(0);
   });
 });

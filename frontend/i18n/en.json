@@ -2560,7 +2560,7 @@
   "st.doubt.levels.body": "It has level marks (such as +3.50) and not one door, which is how elevations and sections look. Correct the sheets in “Review the project sheets”, or box the plan.",
   "st.doubt.no-doors.title": "No door was found in this drawing",
   "st.doubt.no-doors.body": "Floor plans normally have doors. Make sure this is a floor plan, not an elevation or a section, before you continue.",
-  "st.doubt.ack": "I confirm this drawing is a floor plan and I want to design it",
+  "st.doubt.ack": "I confirm this drawing is an architect's floor plan and I want it designed",
   "st.floors.title": "Floors of the building",
   "st.floors.hint": "The platform read {n} floor plans in the file, {d} of them different. Columns are checked on every floor, because they run from the foundations to their last floor.",
   "st.floors.col.floor": "Floor",
@@ -2822,5 +2822,11 @@
   "st.proj.text": "The platform designs one project at a time. Pick the project and the other groups' sheets are set aside; you can still change any sheet afterwards. If they are all one project under two names, choose “All one project”.",
   "st.proj.unnamed": "Sheets with no project name ({n})",
   "st.proj.sheets": "{n} sheets",
-  "st.proj.one": "All one project"
+  "st.proj.one": "All one project",
+  "st.doubt.reinforcement.title": "This is a reinforcement sheet, not an architect's plan",
+  "st.doubt.reinforcement.body": "The drawing carries many bar marks (such as 5Φ16 or Φ8@200), and an architect's plan carries none. The platform designs from the architect's plan and does not read reinforcement from structural sheets. Pick the architect's plan in \"Review the project's sheets\", or mark its area.",
+  "st.doubt.structural.title": "This looks like a structural sheet, not an architect's plan",
+  "st.doubt.structural.body": "The drawing carries structural element marks (such as C1, B3, F2) or schedules and reinforcement, and not one room's name. The platform designs from the architect's plan. Pick the architect's plan in \"Review the project's sheets\", or mark its area.",
+  "st.doubt.unknown.title": "Nothing on this drawing says it is a floor plan",
+  "st.doubt.unknown.body": "No door and not one room's name was found on it. It may be an elevation, a section or a sheet of details. If it is an architect's floor plan, confirm below; otherwise pick the right plan in \"Review the project's sheets\" or mark its area."
 }

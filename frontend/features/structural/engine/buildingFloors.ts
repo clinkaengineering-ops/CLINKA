@@ -206,10 +206,12 @@ export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
     if (LEVEL_LINE_TITLE.test(t)) return { ...base, role: r.levels >= 3 ? "elevation" : "other", sure: false };
     // level marks and not one door swing: an elevation or a section (the model has seen too few of them to know one)
     if (!named && r.walls >= 20 && r.doors === 0 && r.levels >= 3) return { ...base, role: "elevation", sure: false };
+    // Reinforcement marks all over it: a structural sheet, whatever "walls" its double lines make and whatever floor
+    // its title names ("سقف الدور المتكرر", "المسقط الأفقي" over a slab's bars). No architect's plan carries bar
+    // marks. Left for the engineer to confirm, and before the model, which has seen few such sheets.
+    if (r.rebar >= STRUCTURAL_MARKS) return { ...base, role: "other", sure: false };
     // no telling title: the model, when it is sure enough, before the rules of thumb below
     if (r.model && r.model.sure >= sheetReading.from) return { ...base, role: r.model.role, sure: r.model.sure >= sheetReading.sureFrom };
-    // reinforcement marks all over it and no floor's name: a structural sheet, whatever "walls" its double lines make
-    if (r.rebar >= STRUCTURAL_MARKS && !named) return { ...base, role: "other", sure: false };
     // titled as a plan, with its doors: a floor plan though few of its walls are read (marked to check)
     if (r.walls < 20 && r.walls >= 10 && r.doors >= 3 && PLAN_TITLE.test(t)) return { ...base, role: "plan", sure: false };
     if (r.walls < 20) return { ...base, role: "other", sure: !!t.trim() && !named };

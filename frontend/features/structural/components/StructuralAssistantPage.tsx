@@ -51,7 +51,7 @@ import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { projectKeyOfFile } from "../plans/plans";
-import { planDoubt } from "../engine/planCheck";
+import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
 import { layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
@@ -685,7 +685,7 @@ export function StructuralAssistantPage() {
 
   // an elevation or a section "has walls" too: doubt it before designing
   const doubt = useMemo(() => (loaded ? planDoubt(loaded.rooms, loaded.doors.length) : null), [loaded]);
-  const doubtBlocks = (doubt === "elevation" || doubt === "levels") && !planAck;
+  const doubtBlocks = blocksDesign(doubt) && !planAck;
   // sloped walls, curved walls and round stairs: the platform does not read them, and says so
   const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);
   // parts of the building laid out in another direction: each is designed as a block on its own axes
