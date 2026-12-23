@@ -213,6 +213,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       id: p.id,
       la: s.la,
       lb: s.lb,
+      ...(p.area !== undefined ? { area: p.area } : {}),
       type: twoWay ? "two-way" : "one-way",
       thickness: t,
       wu: wuP,
@@ -336,7 +337,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
     }
     const strips = { csTop: strip(cs.top), csBot: strip(cs.bot), msTop: strip(ms.top), msBot: strip(ms.bot) };
     return {
-      id: p.id, la: s.la, lb: s.lb, type: "two-way", thickness: t, wu,
+      id: p.id, la: s.la, lb: s.lb, ...(p.area !== undefined ? { area: p.area } : {}), type: "two-way", thickness: t, wu,
       bottomShort: strips.csBot, bottomLong: strips.msBot, top: strips.csTop,
       ok: true, notes: [], kind: "flat", strips,
     };

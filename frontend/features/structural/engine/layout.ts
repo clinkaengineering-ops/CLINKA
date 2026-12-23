@@ -1,6 +1,7 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
 import { outsideMap } from "./outside";
 import { slopedRuns } from "./slopedBeams";
+import { cellsOutline, regionArea } from "./polygon";
 import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, Segment, SlabPanel, Wall } from "./types";
 import { distToWall, type Door } from "./walls";
 import type { ArchColumn } from "./archColumns";
@@ -621,7 +622,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   }
 
   // Slab panels = inside cells joined wherever no beam separates them.
-  type Comp = { x0: number; x1: number; y0: number; y1: number; cells: number };
+  type Comp = { x0: number; x1: number; y0: number; y1: number; cells: number; list: [number, number][] };
   const panels = (): Comp[] => {
     const parent = new Map<string, string>();
     const find = (k: string): string => {
@@ -649,7 +650,8 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
         c.x0 = Math.min(c.x0, i); c.x1 = Math.max(c.x1, i + 1);
         c.y0 = Math.min(c.y0, j); c.y1 = Math.max(c.y1, j + 1);
         c.cells++;
-      } else comps.set(r, { x0: i, x1: i + 1, y0: j, y1: j + 1, cells: 1 });
+        c.list.push([i, j]);
+      } else comps.set(r, { x0: i, x1: i + 1, y0: j, y1: j + 1, cells: 1, list: [[i, j]] });
     }
     return [...comps.values()];
   };
@@ -814,6 +816,15 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       },
       irregular: c.cells !== (c.x1 - c.x0) * (c.y1 - c.y0),
     });
+    // a panel that is not its bounding rectangle (an L, a panel round a core): its real area and outline
+    if (c.cells !== (c.x1 - c.x0) * (c.y1 - c.y0)) {
+      const p = slabs[slabs.length - 1];
+      const own = new Set(c.list.map(([i, j]) => `${i},${j}`));
+      const outline = cellsOutline(xs, ys, (i, j) => own.has(`${i},${j}`), c.x0, c.x1, c.y0, c.y1);
+      const a = c.list.reduce((s, [i, j]) => s + (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j]), 0);
+      p.area = Math.round(a / 1e4) / 100;
+      if (outline && !outline.holes?.length && Math.abs(regionArea(outline) - a) <= 1e-6 * a) p.poly = outline.outer;
+    }
   }
   if (slabs.length === 0) warnings.push("no-slabs");
   // Brick walls standing inside a panel, away from its beams, load the slab itself:
@@ -857,5 +868,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     if (all - offAxisOnSlab >= 1000) warnings.push(`offaxis-outside:${Math.round((all - offAxisOnSlab) / 1000)}`);
   }
 
-  return { grid, inside, columns, beams, slabs, warnings };
+  // the floor area inside the walls within the grid's extent, by the raster: what the panels' areas are checked against
+  const insideArea = om && heard ? Math.round(om.insideShare({ x: xs[0], y: ys[0] }, { x: xs[nx - 1], y: ys[ny - 1] }) * (xs[nx - 1] - xs[0]) * (ys[ny - 1] - ys[0]) / 1e4) / 100 : undefined;
+  return { grid, inside, columns, beams, slabs, warnings, ...(insideArea !== undefined ? { insideArea } : {}) };
 }

@@ -22,6 +22,7 @@
 import type { DesignInputs, Layout, Pt, Segment } from "./types";
 import type { OffAxisWall } from "./unread";
 import { clippedLength, rayHits } from "./layout";
+import { clipHalfPlane, polygonArea as outlineArea, shapeName } from "./polygon";
 
 export interface EdgeCell {
   xi: number;
@@ -34,6 +35,8 @@ export interface EdgeCell {
   /** the part of the cell beyond the wall: outline and area (m²) */
   cutPoly: Pt[];
   cut: number;
+  /** the wall's line through the cell: a point on it and the normal pointing to the real slab */
+  line: { a: Pt; nx: number; ny: number };
   /** a piece outside the grid: the panel that carries it */
   panel?: string;
 }
@@ -106,11 +109,12 @@ export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Seg
       const encA = enclosedStrict(centroid(A), edges), encB = enclosedStrict(centroid(B), edges);
       if (encA === encB) continue; // an inner partition, or an outline the rays cannot read
       const real = encA ? A : B, cut = encA ? B : A;
+      const line = { a: best.a, nx: encA ? -uy : uy, ny: encA ? ux : -ux };
       const area = polyArea(real) / 1e6, cutArea = polyArea(cut) / 1e6;
       if (blocked(centroid(real))) continue;
       if (isIn) {
         if (cutArea < MIN_AREA) continue;
-        out.push({ xi: i, yi: j, inside: true, poly: real, area: Math.round(area * 100) / 100, cutPoly: cut, cut: Math.round(cutArea * 100) / 100 });
+        out.push({ xi: i, yi: j, inside: true, poly: real, area: Math.round(area * 100) / 100, cutPoly: cut, cut: Math.round(cutArea * 100) / 100, line });
       } else {
         if (area < MIN_AREA) continue;
         // the panel beside it, across a grid line the real piece touches
@@ -120,7 +124,7 @@ export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Seg
           .sort((p, q) => p.d - q.d)[0];
         const panel = layout.slabs.find((p) => side.a >= p.xi && side.a < p.xi2 && side.b >= p.yi && side.b < p.yi2);
         if (!panel) continue;
-        out.push({ xi: i, yi: j, inside: false, poly: real, area: Math.round(area * 100) / 100, cutPoly: cut, cut: Math.round(cutArea * 100) / 100, panel: panel.id });
+        out.push({ xi: i, yi: j, inside: false, poly: real, area: Math.round(area * 100) / 100, cutPoly: cut, cut: Math.round(cutArea * 100) / 100, panel: panel.id, line });
       }
     }
   }
@@ -137,7 +141,32 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
   const perM2 = PIECE_THICKNESS * CONCRETE + inputs.floorCover + LIVE_AS_DEAD * inputs.liveLoad; // kN/m², as a dead load
   const extra = new Map<string, number>();
   for (const c of cells) if (!c.inside && c.panel) extra.set(c.panel, (extra.get(c.panel) ?? 0) + c.area * perM2);
-  const slabs = layout.slabs.map((p) => (extra.has(p.id) ? { ...p, wallLoad: Math.round(((p.wallLoad ?? 0) + extra.get(p.id)!) * 10) / 10 } : p));
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const slabs = layout.slabs.map((p0) => {
+    const p = extra.has(p0.id) ? { ...p0, wallLoad: Math.round(((p0.wallLoad ?? 0) + extra.get(p0.id)!) * 10) / 10 } : p0;
+    // the panel's real slab: its cells less what the edge cuts away
+    const mine = cells.filter((c) => c.inside && c.xi >= p.xi && c.xi < p.xi2 && c.yi >= p.yi && c.yi < p.yi2);
+    if (!mine.length) return p;
+    let whole = 0;
+    for (let i = p.xi; i < p.xi2; i++) for (let j = p.yi; j < p.yi2; j++) if (layout.inside[i]?.[j]) whole += ((xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j])) / 1e6;
+    const cutAway = mine.reduce((s, c) => s + c.cut, 0);
+    const area = Math.round((whole - cutAway) * 100) / 100;
+    if (!(whole > 0) || area <= 0) return p;
+    // its outline, when one polygon holds it: the panel's own outline cut by each wall line in turn —
+    // kept only if its area is the area found cell by cell (two walls meeting inside a panel can leave a shape the cuts do not give)
+    let poly: Pt[] = p.poly ?? [{ x: p.min.x, y: p.min.y }, { x: p.max.x, y: p.min.y }, { x: p.max.x, y: p.max.y }, { x: p.min.x, y: p.max.y }];
+    const done: string[] = [];
+    for (const c of mine) {
+      const key = `${Math.round(c.line.nx * 100)},${Math.round(c.line.ny * 100)},${Math.round((c.line.a.x * c.line.nx + c.line.a.y * c.line.ny) / 50)}`;
+      if (done.includes(key)) continue;
+      done.push(key);
+      poly = clipHalfPlane(poly, c.line.a, { x: c.line.nx, y: c.line.ny });
+    }
+    const sound = poly.length >= 3 && Math.abs(outlineArea(poly) / 1e6 - area) <= Math.max(0.05, 0.02 * area);
+    const q = { ...p, area, cutFactor: Math.round((area / whole) * 1000) / 1000 };
+    if (sound) { q.poly = poly; q.shape = shapeName(poly); } else delete q.poly;
+    return q;
+  });
   const pieces = cells.filter((c) => !c.inside), cuts = cells.filter((c) => c.inside);
   const sum = (list: EdgeCell[], f: (c: EdgeCell) => number) => Math.round(list.reduce((s, c) => s + f(c), 0) * 10) / 10;
   const warnings = [...layout.warnings];

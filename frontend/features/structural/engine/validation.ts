@@ -41,7 +41,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   const t = design.slabThickness;
 
   // 1. Gravity load balance: what the slabs carry must arrive at the columns.
-  const slabLoad = design.slabs.reduce((s, p) => s + (p.la / 1000) * (p.lb / 1000) * p.wu, 0);
+  const slabLoad = design.slabs.reduce((s, p) => s + (p.area ?? (p.la / 1000) * (p.lb / 1000)) * p.wu, 0);
   const beamSelf = design.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - t) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0);
   // walls on beams the design actually has (in a flat slab the others are in the slab load)
   const built = new Set(design.beams.map((b) => b.id));
@@ -68,7 +68,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       return false;
     });
     roofFloor =
-      roofSrc.slabs.reduce((s, p) => s + (p.la / 1000) * (p.lb / 1000) * p.wu, 0) +
+      roofSrc.slabs.reduce((s, p) => s + (p.area ?? (p.la / 1000) * (p.lb / 1000)) * p.wu, 0) +
       roofSrc.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - rt) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
       outline.reduce((s, b) => s + DEAD_FACTOR * (ROOF.parapetThickness / 1000) * ROOF.parapetHeight * (b.length / 1000) * inputs.wallUnitWeight, 0) +
       colSelf;
@@ -85,7 +85,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   // Recomputed here from its own slabs, beams and the walls on them (not the designer's sum).
   const otherChange = (design.otherFloors ?? []).reduce((s, f) => {
     const own =
-      f.slabs.reduce((a, p) => a + (p.la / 1000) * (p.lb / 1000) * p.wu, 0) +
+      f.slabs.reduce((a, p) => a + (p.area ?? (p.la / 1000) * (p.lb / 1000)) * p.wu, 0) +
       f.beams.reduce((a, b) => a + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - f.slabThickness) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
       f.beamWalls.reduce((a, w) => a + DEAD_FACTOR * (w.t / 1000) * Math.max(0, inputs.floorHeight / 1000 - 0.5) * (w.len / 1000) * inputs.wallUnitWeight, 0) +
       colSelf;
@@ -101,6 +101,22 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     ratio >= 0.85 && ratio <= 1.25 ? "pass" : ratio >= 0.7 && ratio <= 1.5 ? "review" : "fail",
     `columns ${Math.round(delivered)} kN / floor ${Math.round(expected)} kN = ${pct(ratio)} (expected 85–125%)`,
   );
+
+  // 1b. The slabs' areas against the floor's own area. The panels come from the grid's cells and the
+  // cuts of the sloped edges; the floor's area from a raster the outside was poured round (outside.ts) —
+  // two methods that share nothing. Far apart, a part of the floor has no slab or a slab lies outside the walls.
+  if (layout.insideArea && layout.insideArea > 0) {
+    const panels = layout.slabs.reduce((s, p) => s + (p.area ?? ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000)), 0);
+    const pieces = (layout.edgeCells ?? []).filter((c) => !c.inside).reduce((s, c) => s + c.area, 0);
+    const r = (panels + pieces) / layout.insideArea;
+    add(
+      "slab-area",
+      "Slab areas against the floor area inside the walls",
+      "مساحات البلاطات مقابل مساحة الدور داخل الحوائط",
+      r >= 0.93 && r <= 1.07 ? "pass" : "review",
+      `slabs ${Math.round(panels + pieces)} m² / floor ${Math.round(layout.insideArea)} m² = ${pct(r)} (expected 93–107%)`,
+    );
+  }
 
   // 2. Beams: capacity of the bars actually given, and shear stress.
   const k = stressBlock(inputs.fcu), fy = fyd(inputs.fy), qmax = shearQmax(inputs.fcu);

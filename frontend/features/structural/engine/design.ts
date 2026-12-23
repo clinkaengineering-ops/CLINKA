@@ -1,6 +1,7 @@
 // Preliminary reinforced-concrete design following the Egyptian code
 // (ECP 203, limit states). Produces sizes and reinforcement an engineer then
 // reviews — not a final design.
+import { pointInPolygon } from "./polygon";
 import type {
   BarSet,
   Beam,
@@ -191,7 +192,7 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
   if (!ok) notes.push("increase-thickness");
   if (oneWay) notes.push("one-way");
 
-  return { id: p.id, la, lb, type: oneWay ? "one-way" : "two-way", thickness: t, wu, bottomShort, bottomLong, top, ok, notes };
+  return { id: p.id, la, lb, ...(p.area !== undefined ? { area: p.area } : {}), type: oneWay ? "one-way" : "two-way", thickness: t, wu, bottomShort, bottomLong, top, ok, notes };
 }
 
 /** Equivalent uniform slab load (kN/m) a beam receives from one panel edge. */
@@ -288,7 +289,8 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
           ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)]
           : [panelAt.get(`${bm.line - 1},${k}`), panelAt.get(`${bm.line},${k}`)];
       let w = 0;
-      for (const p of new Set(sides)) if (p) w += edgeLoad(p, bm.axis, opts.panelWu ? opts.panelWu(p) : wuSlab + DEAD_FACTOR * partitionLoad(p));
+      // a panel a sloped edge cuts loads its beams by the share of it that is real slab
+      for (const p of new Set(sides)) if (p) w += (p.cutFactor ?? 1) * edgeLoad(p, bm.axis, opts.panelWu ? opts.panelWu(p) : wuSlab + DEAD_FACTOR * partitionLoad(p));
       slabLoad += w * (seg / bm.length);
     }
     const L = bm.length / 1000;
@@ -438,15 +440,21 @@ export function designColumns(
   const tribOf = new Array(cols.length).fill(0); // m²
   const beamLoadOf = new Array(cols.length).fill(0); // kN
   const STEP = 500;
+  // the real slab of every cell a sloped or curved edge cuts: beyond it there is no floor to carry
+  const realOf = new Map((layout.edgeCells ?? []).filter((c) => c.inside).map((c) => [`${c.xi},${c.yi}`, c.poly]));
   if (cols.length) {
     for (let i = 0; i + 1 < xs.length; i++)
       for (let j = 0; j + 1 < ys.length; j++) {
         if (!layout.inside[i]?.[j]) continue;
         const nx = Math.max(1, Math.round((xs[i + 1] - xs[i]) / STEP)), ny = Math.max(1, Math.round((ys[j + 1] - ys[j]) / STEP));
         const a = ((xs[i + 1] - xs[i]) / 1000 / nx) * ((ys[j + 1] - ys[j]) / 1000 / ny);
+        const real = realOf.get(`${i},${j}`);
         for (let p = 0; p < nx; p++)
-          for (let q = 0; q < ny; q++)
-            tribOf[nearestCol(xs[i] + ((p + 0.5) * (xs[i + 1] - xs[i])) / nx, ys[j] + ((q + 0.5) * (ys[j + 1] - ys[j])) / ny)] += a;
+          for (let q = 0; q < ny; q++) {
+            const at = { x: xs[i] + ((p + 0.5) * (xs[i + 1] - xs[i])) / nx, y: ys[j] + ((q + 0.5) * (ys[j + 1] - ys[j])) / ny };
+            if (real && !pointInPolygon(at, real)) continue;
+            tribOf[nearestCol(at.x, at.y)] += a;
+          }
       }
     const kLoads = cantileverBeamLoads(layout, t, inputs);
     for (const bm of layout.beams) {
@@ -1110,7 +1118,7 @@ export function designGravity(layout: Layout, inputs: DesignInputs, floors: Floo
   let concrete = 0;
   let steel = 0; // m³ of steel
   for (const s of slabs) {
-    const a = (s.la / 1000) * (s.lb / 1000);
+    const a = s.area ?? (s.la / 1000) * (s.lb / 1000);
     concrete += a * (t / 1000);
     steel += (s.bottomShort.area / 1e6) * a + (s.bottomLong.area / 1e6) * a + (s.top.area / 1e6) * a * 0.5;
   }
@@ -1151,7 +1159,7 @@ export function floorQuantities(
 ) {
   let concrete = 0, steel = 0;
   for (const s of slabs) {
-    const a = (s.la / 1000) * (s.lb / 1000);
+    const a = s.area ?? (s.la / 1000) * (s.lb / 1000);
     concrete += a * slabConcretePerM2(s);
     steel += ((s.bottomShort.area + s.bottomLong.area + s.top.area * 0.5) / 1e6) * a;
   }

@@ -222,3 +222,43 @@ export function shapeName(poly: Pt[]): ShapeName {
   if (n === 6 && [0, 1, 2, 3, 4, 5].every(square)) return "L";
   return "polygon";
 }
+
+/**
+ * The outline of a set of grid cells (an L-shaped slab panel, a panel round a core): the outer ring
+ * anticlockwise and the rings of any holes. Null when the cells touch only at a corner somewhere,
+ * so no single outline holds them.
+ */
+export function cellsOutline(xs: number[], ys: number[], has: (i: number, j: number) => boolean, i0: number, i1: number, j0: number, j1: number): Region | null {
+  const next = new Map<string, string>();
+  const put = (a: string, b: string) => { if (next.has(a)) return false; next.set(a, b); return true; };
+  for (let i = i0; i < i1; i++)
+    for (let j = j0; j < j1; j++) {
+      if (!has(i, j)) continue;
+      const out = (a: number, b: number) => a < i0 || a >= i1 || b < j0 || b >= j1 || !has(a, b);
+      // each free side walked with the cell on its left
+      if (out(i, j - 1) && !put(`${i},${j}`, `${i + 1},${j}`)) return null;
+      if (out(i + 1, j) && !put(`${i + 1},${j}`, `${i + 1},${j + 1}`)) return null;
+      if (out(i, j + 1) && !put(`${i + 1},${j + 1}`, `${i},${j + 1}`)) return null;
+      if (out(i - 1, j) && !put(`${i},${j + 1}`, `${i},${j}`)) return null;
+    }
+  const rings: Pt[][] = [];
+  const seen = new Set<string>();
+  for (const start of next.keys()) {
+    if (seen.has(start)) continue;
+    const ring: Pt[] = [];
+    let k = start;
+    for (let guard = next.size + 1; guard > 0 && !seen.has(k); guard--) {
+      seen.add(k);
+      const [i, j] = k.split(",").map(Number);
+      ring.push({ x: xs[i], y: ys[j] });
+      k = next.get(k)!;
+      if (k === undefined) return null;
+    }
+    // corners on a straight run dropped
+    const r = ring.filter((q, n) => { const a = ring[(n + ring.length - 1) % ring.length], b = ring[(n + 1) % ring.length]; return Math.abs(cross(a, q, b)) > EPS; });
+    if (r.length >= 3) rings.push(r);
+  }
+  if (!rings.length) return null;
+  rings.sort((p, q) => polygonArea(q) - polygonArea(p));
+  return { outer: rings[0], holes: rings.slice(1) };
+}

@@ -2722,7 +2722,7 @@
   "st.sb.on.shared": "on the same support as {ref}: {r} kN",
   "st.sb.on.sloped": "on sloped beam {ref}: point load {r} kN",
   "st.warn.edge-pieces": "{id} m² of slab lies outside the grid at a sloped edge (coloured on the plan): its weight was put on the panel beside it, and its steel is the neighbour's bars carried on to the sloped beam — for the engineer to check",
-  "st.warn.edge-cut": "Panels were designed as full rectangles though {id} m² of them is beyond the sloped wall (grey on the plan): the design is on the safe side; the real concrete and steel are less by that area",
+  "st.warn.edge-cut": "Slabs cut by a sloped wall: {id} m² of them lie beyond the wall (grey on the plan). The loads on beams and columns and the concrete and steel quantities use the slab's real area; the slab's own reinforcement is still designed on the full rectangle (on the safe side) — for the engineer to check",
   "st.sb.slab": "carries {a} m² of slab",
   "st.leveled": "This plan is drawn at {a}° to the horizontal and vertical axes: the platform turned it onto right-angle axes before reading it. The design and the final sheets are in the turned position.",
   "st.warn.plan-leveled": "The plan is drawn at {id}° and was turned onto right-angle axes: the final sheets are in the turned position, to be turned back by the same angle when set out on the site plan",

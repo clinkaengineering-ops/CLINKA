@@ -215,6 +215,15 @@ export interface SlabPanel {
   system?: PanelSystem;
   /** a bay of a beam grid dividing a hall */
   inGrid?: boolean;
+  /**
+   * The real slab, where it is not the rectangle min–max: an L-shaped panel, a panel a sloped or curved
+   * edge cuts. Area in m²; `cutFactor` the share of its grid cells' area that is real slab (≤ 1);
+   * `poly` its outline in drawing coordinates when one polygon holds it; `shape` that polygon's name.
+   */
+  area?: number;
+  cutFactor?: number;
+  poly?: Pt[];
+  shape?: import("./polygon").ShapeName;
 }
 
 export interface Layout {
@@ -234,6 +243,8 @@ export interface Layout {
   minarets?: import("./specialElements").Minaret[];
   /** cantilever slabs (balconies) beyond the outer beams */
   cantilevers?: Cantilever[];
+  /** floor area inside the walls within the grid's extent, m², measured on the raster of outside.ts — independent of the panels */
+  insideArea?: number;
   /** grid cells a sloped or curved edge runs through: slab pieces outside the grid, and panels cut by the edge */
   edgeCells?: import("./slabEdges").EdgeCell[];
   /** halls divided by a beam grid ("auto" system): their rectangles and the grid's column / beam settings */
@@ -251,6 +262,8 @@ export interface SlabDesign {
   id: string;
   la: number; // short span mm
   lb: number; // long span mm
+  /** the real slab's area, m², where it is not la × lb (an L-shaped or a cut panel) */
+  area?: number;
   type: "two-way" | "one-way";
   thickness: number;
   wu: number; // kN/m²

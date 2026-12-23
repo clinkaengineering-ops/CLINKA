@@ -373,7 +373,8 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
           const sAt = (t: number) => (p0 + (dir * t * 1000 * k) - e.from) / 1000;
           for (let q = 0; q + 1 < st2.length; q++) {
             const ta = st2[q], tb = st2[q + 1];
-            const fa = f(sAt(ta)) * k, fb = f(sAt(tb)) * k;
+            const cf = p.cutFactor ?? 1; // a panel a sloped edge cuts: the share of it that is real slab
+            const fa = f(sAt(ta)) * k * cf, fb = f(sAt(tb)) * k * cf;
             addStrip("DEAD", bmm.m, { a: ta, b: tb, wa: self * fa, wb: self * fb });
             addStrip("SDL", bmm.m, { a: ta, b: tb, wa: st.cover * fa, wb: st.cover * fb });
             addStrip("LIVE", bmm.m, { a: ta, b: tb, wa: st.live * fa, wb: st.live * fb });

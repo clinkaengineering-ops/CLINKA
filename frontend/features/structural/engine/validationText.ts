@@ -28,6 +28,7 @@ const WORDS: [RegExp, string][] = [
   [/lowest/g, "أدنى"],
   [/below/g, "أقل من"],
   [/beams/g, "كمرة"],
+  [/slabs/g, "البلاطات"],
   [/floor/g, "الدور"],
   [/steel/g, "حديد"],
   [/\bDOF\b/g, "درجة حرية"],
