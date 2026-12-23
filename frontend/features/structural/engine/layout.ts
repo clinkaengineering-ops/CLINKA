@@ -871,5 +871,5 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
 
   // the floor area inside the walls within the grid's extent, by the raster: what the panels' areas are checked against
   const insideArea = om && heard ? Math.round(om.insideShare({ x: xs[0], y: ys[0] }, { x: xs[nx - 1], y: ys[ny - 1] }) * (xs[nx - 1] - xs[0]) * (ys[ny - 1] - ys[0]) / 1e4) / 100 : undefined;
-  return { grid, inside, columns, beams, slabs, warnings, ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}) };
+  return { grid, inside, columns, beams, slabs, warnings, ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
 }

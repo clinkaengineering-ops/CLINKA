@@ -2830,5 +2830,8 @@
   "st.doubt.unknown.title": "Nothing on this drawing says it is a floor plan",
   "st.doubt.unknown.body": "No door and not one room's name was found on it. It may be an elevation, a section or a sheet of details. If it is an architect's floor plan, confirm below; otherwise pick the right plan in \"Review the project's sheets\" or mark its area.",
   "st.warn.p-delta-applied": "Second-order (P-Δ) effects cannot be neglected in this building: the seismic shears and moments of the columns and walls were multiplied by {id} (the code's factor 1/(1−θ)), and the columns' steel raised where needed. See “Independent validation”",
-  "st.warn.p-delta-second-order": "The stability coefficient {id} is past the range the amplification factor covers: the code asks for a second-order analysis, which the platform does not make. The factor was applied as a minimum — stiffen the structure (larger columns or shear walls) or analyse it in a program that runs a P-Δ analysis"
+  "st.warn.p-delta-second-order": "The stability coefficient {id} is past the range the amplification factor covers: the code asks for a second-order analysis, which the platform does not make. The factor was applied as a minimum — stiffen the structure (larger columns or shear walls) or analyse it in a program that runs a P-Δ analysis",
+  "st.warn.sloped-beams": "{id} beam(s) designed under the sloped walls; they are in the analysis model, the 3-D view, the sheets and the bar schedule. The wall's own weight reaches the frame through the slab it stands on, and the beam is designed to carry it. See the “Sloped beams” card",
+  "st.warn.sloped-beam-failed": "Sloped beams whose section is not enough or whose deflection is past the limit: {id} — enlarge the section or bring the supports closer",
+  "st.warn.sloped-beam-support": "Sloped beams with an end resting on neither a column nor a beam: {id} — add a column at the free end, or it is a cantilever for the engineer to check"
 }

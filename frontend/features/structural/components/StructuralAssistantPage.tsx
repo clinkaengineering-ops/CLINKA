@@ -43,7 +43,6 @@ import { AI_MAX_LAYERS, AI_MAX_SHEETS, aiReadingAvailable, askAiReading, type Ai
 import { AiReadingPanel, aiErrorReason, type AiState } from "./AiReadingPanel";
 import { drawingPng } from "./sheetImage";
 import { LayersCard } from "./LayersCard";
-import { designSlopedBeams } from "../engine/slopedBeams";
 import { offAxisWalls, unreadGeometry, type OffAxisWall } from "../engine/unread";
 import { unitsText, validationDetail } from "../engine/validationText";
 import { arLabel } from "../engine/drawings";
@@ -656,15 +655,13 @@ export function StructuralAssistantPage() {
         const total = Math.max(1, through!.floors.length);
         return { id, share: Math.min(1, Math.max(1 / Math.max(1, inputs.floors), 1 - (top + 1) / total)) };
       });
-      const base = designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })), planted });
-      // a beam under every sloped wall, apart from the grid: on the sheets and in the bar schedule too
-      const sloped = loaded?.offAxis.length ? designSlopedBeams(layout, base.slabThickness, inputs, loaded.offAxis) : [];
-      return sloped.length ? { ...base, slopedBeams: sloped } : base;
+      // (the beams under sloped walls are designed by the engine itself, from the layout's own sloped walls: design.ts)
+      return designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })), planted });
     } catch (e) {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;
     }
-  }, [layout, inputs, otherFloors, loaded, through]);
+  }, [layout, inputs, otherFloors, through]);
   const edited = isEdited(edits);
 
   // The final sheets follow every edit of columns and axes.

@@ -1,0 +1,134 @@
+// Do the models of one building agree?
+//
+// A building stands in the platform several times over: the layout (grid,
+// columns, beams, slabs), the design (sections and steel), the analysis model
+// (nodes and members), the 3-D view (solids), the sheets and the bar schedule.
+// Each is built from the one before — and each can leave something out that the
+// next never hears of. On a real mosque ten beams under sloped walls stood on
+// the sheets and in the bar schedule and in neither the analysis model nor the
+// 3-D view, because they were designed after the model was made.
+//
+// This lists, element by element, what each model holds:
+//
+//   agree     the element is in every model it belongs in, the same place and size
+//   differs   it is in them, but not the same (a slab drawn as the box round its outline)
+//   missing   it is designed or drawn, and absent from the analysis or from the 3-D view
+//   apart     it is knowingly outside a model, and the engineer is told (a beam with no support under it)
+//
+// It changes nothing: it is the test every change to these models has to pass,
+// and the list the engineer can be shown.
+import type { BuildingModel } from "./buildingModel";
+import type { Solid } from "./solids";
+import type { DesignResult, Layout } from "./types";
+
+export type Agreement = "agree" | "differs" | "missing" | "apart";
+
+export interface AgreementItem {
+  /** the element's id: C3, B12, SB2, S7 */
+  id: string;
+  kind: "column" | "beam" | "sloped-beam" | "slab";
+  status: Agreement;
+  /** which model it is absent from or differs in, in plain words (language-neutral numbers) */
+  detail: string;
+}
+
+export interface AgreementReport {
+  items: AgreementItem[];
+  counts: Record<Agreement, number>;
+  /** nothing designed or drawn is missing from the analysis or the 3-D view */
+  ok: boolean;
+  /** elements of the plan that no model holds at all (walls, stairs): said, not judged */
+  outside: string[];
+}
+
+/** mm: a member's or a solid's place against the element's own */
+const PLACE = 60;
+/** mm: a sloped beam's end is taken to the column or the beam that holds it (slopedBeams.ts reaches 800 mm for a column) */
+const SLOPED_END = 850;
+
+export function checkModelsAgree(layout: Layout, design: DesignResult, model: BuildingModel, solids: Solid[]): AgreementReport {
+  const items: AgreementItem[] = [];
+  const add = (id: string, kind: AgreementItem["kind"], status: Agreement, detail = "") => items.push({ id, kind, status, detail });
+  const floating = new Set(model.notes.filter((n) => n.startsWith("floating:")).flatMap((n) => n.slice(9).split(",")));
+  const label = (s: Solid) => s.label.split(" ")[0];
+  const storeys = model.storeys.length;
+  // the storeys that have the design floor's own plan (a different floor has its own columns and beams)
+  const own = model.storeys.map((st, i) => (st.floor === undefined ? i : -1)).filter((i) => i >= 0);
+  const flat = model.notes.includes("flat-strips");
+
+  // ---- columns: designed, a member on every storey they reach, a solid on each, the same place and section
+  const designCol = new Map(design.columns.map((c) => [c.id, c]));
+  for (const c of layout.columns) {
+    const d = designCol.get(c.id);
+    if (!d) { add(c.id, "column", "missing", "not designed"); continue; }
+    const ms = model.members.filter((m) => m.kind === "column" && m.ref === c.id);
+    const ss = solids.filter((s) => s.kind === "column" && label(s) === c.id);
+    if (!ms.length) { add(c.id, "column", "missing", "not in the analysis model"); continue; }
+    if (ss.length !== ms.length) { add(c.id, "column", "missing", `analysis ${ms.length} storeys, 3-D ${ss.length}`); continue; }
+    const off = Math.max(...ms.map((m) => Math.hypot(model.nodes[m.i].x * 1000 - c.at.x, model.nodes[m.i].y * 1000 - c.at.y)), ...ss.map((s) => Math.hypot(s.cx * 1000 - c.at.x, s.cy * 1000 - c.at.y)));
+    if (off > PLACE) { add(c.id, "column", "differs", `off its place by ${Math.round(off)} mm`); continue; }
+    // every solid has its member's section
+    const bad = ms.find((m, k) => Math.abs(ss[k].sx * 1000 - m.b) > 1 || Math.abs(ss[k].sy * 1000 - m.h) > 1);
+    if (bad) { add(c.id, "column", "differs", `3-D section is not the analysis section ${bad.b}×${bad.h}`); continue; }
+    add(c.id, "column", ms.length === storeys || ms.length > 0 ? "agree" : "missing");
+  }
+
+  // ---- beams of the grid: designed (unless a flat slab's strip), members on the floors of this plan, a solid for each member
+  const designBeam = new Map(design.beams.map((b) => [b.id, b]));
+  for (const b of layout.beams) {
+    const d = designBeam.get(b.id);
+    const ms = model.members.filter((m) => m.kind === "beam" && m.ref === b.id && own.includes(m.storey));
+    if (floating.has(b.id)) { add(b.id, "beam", "apart", "rests on nothing: left out of the analysis and of the 3-D view (said to the engineer)"); continue; }
+    if (!ms.length) { add(b.id, "beam", "missing", "not in the analysis model"); continue; }
+    if (!d) { add(b.id, "beam", flat ? "agree" : "missing", flat ? "" : "in the analysis, not designed"); continue; }
+    const ss = solids.filter((s) => s.kind === "beam" && label(s) === b.id && own.includes(s.storey));
+    if (ss.length !== ms.length) { add(b.id, "beam", "missing", `analysis ${ms.length} members, 3-D ${ss.length}`); continue; }
+    // the members lie on the beam's own line, end to end
+    const len = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y) || 1, ux = (b.b.x - b.a.x) / len, uy = (b.b.y - b.a.y) / len;
+    const off = Math.max(...ms.flatMap((m) => [m.i, m.j]).map((n) => Math.abs((model.nodes[n].x * 1000 - b.a.x) * -uy + (model.nodes[n].y * 1000 - b.a.y) * ux)));
+    if (off > PLACE) { add(b.id, "beam", "differs", `off its line by ${Math.round(off)} mm`); continue; }
+    const first = ms.filter((m) => m.storey === own[0]);
+    const total = first.reduce((s, m) => s + Math.hypot(model.nodes[m.j].x - model.nodes[m.i].x, model.nodes[m.j].y - model.nodes[m.i].y), 0) * 1000;
+    if (Math.abs(total - len) > PLACE) { add(b.id, "beam", "differs", `length ${Math.round(len)} mm, in the analysis ${Math.round(total)} mm`); continue; }
+    add(b.id, "beam", "agree");
+  }
+
+  // ---- beams under sloped walls: on the sheets and in the bar schedule by design.slopedBeams — and in the analysis and the 3-D view
+  for (const sb of design.slopedBeams ?? []) {
+    const ms = model.members.filter((m) => m.kind === "beam" && m.ref === sb.id && own.includes(m.storey));
+    const ss = solids.filter((s) => s.kind === "beam" && label(s) === sb.id && own.includes(s.storey));
+    if (floating.has(sb.id)) { add(sb.id, "sloped-beam", "apart", "rests on nothing: left out of the analysis and of the 3-D view (said to the engineer)"); continue; }
+    if (!ms.length) { add(sb.id, "sloped-beam", "missing", "on the sheets and in the bar schedule, not in the analysis model"); continue; }
+    if (ss.length !== ms.length) { add(sb.id, "sloped-beam", "missing", `analysis ${ms.length} members, 3-D ${ss.length}`); continue; }
+    if (ms.some((m) => m.b !== sb.b0 || m.h !== sb.h)) { add(sb.id, "sloped-beam", "differs", `designed ${sb.b0}×${sb.h}, another section in the analysis`); continue; }
+    const first = ms.filter((m) => m.storey === own[0]);
+    const a = model.nodes[first[0].i], z = model.nodes[first[first.length - 1].j];
+    const end = Math.max(Math.hypot(a.x * 1000 - sb.a.x, a.y * 1000 - sb.a.y), Math.hypot(z.x * 1000 - sb.b.x, z.y * 1000 - sb.b.y));
+    if (end > SLOPED_END) { add(sb.id, "sloped-beam", "differs", `its ends in the analysis are ${Math.round(end)} mm from the wall's`); continue; }
+    add(sb.id, "sloped-beam", "agree", end > PLACE ? `ends taken ${Math.round(end)} mm to their supports` : "");
+  }
+
+  // ---- slabs: a panel of the analysis and a solid on every floor; a panel that is not its rectangle is still drawn as one
+  for (const p of layout.slabs) {
+    const ps = model.panels.filter((q) => q.panel.id === p.id && own.includes(q.storey));
+    const ss = solids.filter((s) => s.kind === "slab" && label(s) === p.id && own.includes(s.storey));
+    if (!ps.length) { add(p.id, "slab", "missing", "not in the analysis model"); continue; }
+    if (ss.length !== ps.length) { add(p.id, "slab", "missing", `analysis ${ps.length} floors, 3-D ${ss.length}`); continue; }
+    const box = ((p.max.x - p.min.x) * (p.max.y - p.min.y)) / 1e6;
+    const real = p.area ?? box;
+    const holes = (p.wells ?? []).length;
+    if (Math.abs(box - real) > 0.02 * real || holes) {
+      add(p.id, "slab", "differs", `designed on ${Math.round(real * 100) / 100} m²${holes ? ` with ${holes} opening(s)` : ""}; the 3-D view and the sheets draw its box, ${Math.round(box * 100) / 100} m²`);
+      continue;
+    }
+    add(p.id, "slab", "agree");
+  }
+
+  const counts: Record<Agreement, number> = { agree: 0, differs: 0, missing: 0, apart: 0 };
+  for (const i of items) counts[i.status]++;
+  const outside: string[] = [];
+  if (layout.slopedWalls?.length) outside.push(`sloped walls ${layout.slopedWalls.length}: loads only, not drawn in 3-D`);
+  if (design.stairs?.length) outside.push(`stairs ${design.stairs.length}: designed, not in the analysis model, not drawn in 3-D`);
+  if (layout.openings?.length) outside.push(`openings ${layout.openings.length}: taken out of the loads, not cut in the 3-D slabs`);
+  return { items, counts, ok: counts.missing === 0, outside };
+}

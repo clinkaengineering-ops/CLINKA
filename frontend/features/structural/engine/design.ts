@@ -22,6 +22,7 @@ import type {
 import { shareFloorSlabs, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
+import { designSlopedBeams } from "./slopedBeams";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
 import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type GravityAnalysis } from "./frameAnalysis";
@@ -991,7 +992,19 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);
-  const pre = { ...r, columns, lateral, warnings, stairs, cantilevers };
+  // A beam under every sloped wall (slopedBeams.ts). Designed here — it used to be added by the page after the
+  // design was finished, so the beams stood on the sheets and in the bar schedule and in neither the analysis
+  // model nor the 3-D view (a mosque: ten of them, the longest 9.4 m).
+  const slopedBeams = layout.slopedWalls?.length ? designSlopedBeams(layout, r.slabThickness, inputs, layout.slopedWalls) : [];
+  if (slopedBeams.length) {
+    warnings.push(`sloped-beams:${slopedBeams.length}`);
+    const failed = slopedBeams.filter((b) => !b.ok).map((b) => b.id);
+    if (failed.length) warnings.push(`sloped-beam-failed:${failed.join(",")}`);
+    // an end that rests on nothing: the engineer adds a column there, or the beam is a cantilever he must check
+    const open = slopedBeams.filter((b) => b.supports.some((s) => s.kind === "new")).map((b) => b.id);
+    if (open.length) warnings.push(`sloped-beam-support:${open.join(",")}`);
+  }
+  const pre = { ...r, columns, lateral, warnings, stairs, cantilevers, ...(slopedBeams.length ? { slopedBeams } : {}) };
   // the whole building in 3-D (as in ETABS): the design is raised wherever the analysis needs more
   // A plan read as hundreds of columns (a site plan, several buildings on one sheet, a wrong scale)
   // would keep the 3-D solver busy for many minutes and freeze the engineer's browser: such a

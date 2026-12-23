@@ -59,6 +59,8 @@ export interface ModelMember extends Member3 {
   section: string;
   /** the cracked-section factor on its second moments (Iy, Iz already include it), written to ETABS / SAP2000 as I2Mod / I3Mod */
   iMod: number;
+  /** a beam under a sloped wall (slopedBeams.ts): not on a grid line; `ref` is its SB… id */
+  sloped?: boolean;
 }
 
 export interface BuildingModel {
@@ -77,6 +79,8 @@ export interface BuildingModel {
 }
 
 const key = (x: number, y: number) => `${Math.round(x)}:${Math.round(y)}`;
+/** mm: a sloped beam's support this near a point of the plan is taken to that point */
+const SLOPED_MERGE = 300;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 /** the dead load per m² of a slab (self weight + finishes), backed out of its ultimate load */
@@ -149,6 +153,36 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   for (const c of layout.columns) plan.set(key(c.at.x, c.at.y), { x: c.at.x, y: c.at.y, column: c.id });
   for (const lay of [layout, ...others.map((f) => f.layout)])
     for (const b of lay.beams) for (const p of [b.a, b.b]) if (!plan.has(key(p.x, p.y))) plan.set(key(p.x, p.y), { x: p.x, y: p.y });
+  // The beams under sloped walls: each rests where its design says — on the column there, on the grid beam it
+  // meets (at the nearest point of that beam, which the beam is then split at), or on nothing yet ("new": a
+  // column the engineer is to add — the end is left free). Their points join the plan's, so the grid beams they
+  // land on get a node there.
+  const slopedPts: { id: string; b: number; h: number; pts: string[] }[] = [];
+  {
+    const colAt = new Map(layout.columns.map((c) => [c.id, c.at]));
+    const beamOf = new Map(layout.beams.map((b) => [b.id, b]));
+    for (const sb of design.slopedBeams ?? []) {
+      const keys: string[] = [];
+      for (const s of sb.supports) {
+        let p = s.at;
+        if (s.kind === "column" && s.ref && colAt.has(s.ref)) p = colAt.get(s.ref)!;
+        else if (s.kind === "beam" && s.ref && beamOf.has(s.ref)) {
+          const g = beamOf.get(s.ref)!;
+          const dx = g.b.x - g.a.x, dy = g.b.y - g.a.y, l2 = dx * dx + dy * dy;
+          const t = l2 ? Math.max(0, Math.min(1, ((p.x - g.a.x) * dx + (p.y - g.a.y) * dy) / l2)) : 0;
+          p = { x: g.a.x + t * dx, y: g.a.y + t * dy };
+        }
+        // A point of the plan already within 30 cm is that point (the nearest of them): a member a few centimetres
+        // long between two nodes is so stiff beside the rest that the solver's floor constraint no longer holds —
+        // on a real drawing the lateral patterns lost half a percent of their reactions to one.
+        let k = key(p.x, p.y), near = SLOPED_MERGE;
+        for (const [pk, pp] of plan) { const dd = Math.hypot(pp.x - p.x, pp.y - p.y); if (dd <= near) { near = dd; k = pk; } }
+        if (!plan.has(k)) plan.set(k, { x: p.x, y: p.y });
+        if (keys[keys.length - 1] !== k) keys.push(k);
+      }
+      if (keys.length >= 2) slopedPts.push({ id: sb.id, b: sb.b0, h: sb.h, pts: keys });
+    }
+  }
   const roofLay = roofLayoutOf(layout);
   /** what a storey's slab is made of: its plan, the designed beams and slabs, the walls on it, the columns under it */
   const variant = (st: ModelStorey) => {
@@ -261,6 +295,29 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       }
     }
   });
+
+  // The beams under sloped walls, on every floor that has the design floor's plan (a different floor has its own
+  // walls). They carry their own web's weight here; the wall on them reaches the frame through the slab panel it
+  // stands on, as it does in the design (layout.ts) — so nothing is counted twice, and the beam's own design
+  // (slopedBeams.ts) is what carries the wall.
+  if (slopedPts.length) {
+    storeys.forEach((st, si) => {
+      if (variant(st).exact) return;
+      for (const sb of slopedPts) {
+        const s = cracked(rectSection(sb.b / 1000, sb.h / 1000), CRACK.beam);
+        for (let q = 0; q + 1 < sb.pts.length; q++) {
+          const i = nodeAt.get(`${si}|${sb.pts[q]}`), j = nodeAt.get(`${si}|${sb.pts[q + 1]}`);
+          if (i === undefined || j === undefined || i === j) continue;
+          members.push({
+            id: sb.pts.length > 2 ? `${sb.id}-${st.name}-${q + 1}` : `${sb.id}-${st.name}`,
+            kind: "beam", ref: sb.id, storey: si, b: sb.b, h: sb.h, section: `B${sb.b}X${sb.h}`, iMod: CRACK.beam, sloped: true, i, j, E, G, ...s,
+            wz: CONCRETE_UNIT * (sb.b / 1000) * (Math.max(0, sb.h - st.slabThickness) / 1000),
+          });
+        }
+      }
+    });
+    notes.push(`sloped-beams:${slopedPts.length}`);
+  }
 
   // A beam with nothing under it (no column, no beam it rests on — the layout
   // warns "edge without column") would make the whole model a mechanism and

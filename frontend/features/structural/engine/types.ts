@@ -260,6 +260,12 @@ export interface Layout {
   insideArea?: number;
   /** grid cells a sloped or curved edge runs through: slab pieces outside the grid, and panels cut by the edge */
   edgeCells?: import("./slabEdges").EdgeCell[];
+  /**
+   * The walls of the plan that run neither along X nor along Y (unread.ts), as the layout was proposed with them.
+   * The design puts a beam under each run of them (slopedBeams.ts) — from here, so that the analysis model, the
+   * 3-D view, the sheets and the quantities all hold the same beams.
+   */
+  slopedWalls?: { a: Pt; b: Pt; thickness: number; curved?: boolean }[];
   /** halls divided by a beam grid ("auto" system): their rectangles and the grid's column / beam settings */
   halls?: { rects: { min: Pt; max: Pt }[]; columns: Record<string, boolean>; beams: Record<string, boolean> };
 }
