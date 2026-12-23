@@ -79,6 +79,11 @@ export interface DesignInputs {
   floorsPerGroup: number; // column sections change every N floors
   /** height of the lowest (ground) storey, mm — shops and entrances are often taller */
   groundHeight?: number;
+  /**
+   * every storey's height, bottom to top, mm (one for each of `floors`) — when the storeys differ by more than
+   * the ground one; storeys.ts is where the engine reads heights from. Absent: groundHeight then floorHeight.
+   */
+  storeyHeights?: number[];
   /** people use the roof (2 kN/m²) or only for maintenance (1 kN/m²) */
   roofAccessible?: boolean;
   /** stair / lift room and water tanks on the roof */

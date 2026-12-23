@@ -248,6 +248,8 @@ export interface StoreyLevels {
   height: number;
   /** the ground storey's height when it differs, metres */
   groundHeight: number;
+  /** every storey's height, bottom to top, metres */
+  heights: number[];
 }
 
 /**
@@ -276,7 +278,7 @@ export function storeyLevels(d: ParsedDrawing, sheets: Sheet[], indices: number[
   const gaps = levels.slice(1).map((v, k) => Math.round((v - levels[k]) * 100) / 100);
   const sorted = [...gaps].sort((a, b) => a - b);
   const height = sorted[Math.floor((sorted.length - 1) / 2)];
-  return { levels, storeys: levels.length - 1, height, groundHeight: gaps[0] };
+  return { levels, storeys: levels.length - 1, height, groundHeight: gaps[0], heights: gaps };
 }
 
 /** two floors with this share of common walls are built the same (a tenth of the walls differing changes the wall loads) */

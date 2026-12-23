@@ -3,6 +3,8 @@
 // the same line with the words in Arabic — the numbers are untouched.
 const WORDS: [RegExp, string][] = [
   // the geometry check's lines (geometryCheck.ts)
+  [/the list of storey heights \((\d+)\) does not fit (\d+) floors and was not used/g, "قائمة ارتفاعات الأدوار ($1) لا تطابق عدد الأدوار ($2) فلم تُستخدم"],
+  [/storey (\d+)/g, "الدور $1"],
   [/area differs from outline/g, "المساحة تختلف عن الحدود"],
   [/outline not known \(area only\)/g, "حدود غير معروفة (مساحة فقط)"],
   [/overlapping pairs/g, "أزواج متداخلة"],

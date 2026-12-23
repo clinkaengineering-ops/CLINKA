@@ -1,5 +1,6 @@
 "use client";
 
+import { storeyHeights, storeyHeightsGiven } from "../engine/storeys";
 import { useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { editionLabel } from "../engine/validationText";
@@ -196,7 +197,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
   const [advanced, setAdvanced] = useState(false);
   const set = <K extends keyof DesignInputs>(k: K, v: DesignInputs[K]) => setInputs((s) => ({ ...s, [k]: v }));
   const setFloor = <K extends "floors" | "floorHeight" | "floorsPerGroup" | "groundHeight">(k: K, v: DesignInputs[K]) =>
-    setInputs((s) => ({ ...s, [k]: v, floorsConfirmed: true }));
+    setInputs((s) => ({ ...s, [k]: v, floorsConfirmed: true, ...(k === "floorsPerGroup" ? {} : { storeyHeights: undefined }) }));
   const system = inputs.system ?? "solid";
   const soil = inputs.soilSource;
   // concrete and steel grades are confirmed only when the engineer picked both
@@ -312,6 +313,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
             suffix={t("st.unit.m")}
           />
         </div>
+        <StoreyHeightsField inputs={inputs} setInputs={setInputs} />
         {!inputs.floorsConfirmed && (
           <button
             type="button"
@@ -597,6 +599,44 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Every storey's height as a list (bottom to top, metres), for a building whose storeys are not alike: a tall ground
+ * floor, a mezzanine, a lower services floor. Used only when it has one height for each floor; else the two
+ * heights above stand.
+ */
+function StoreyHeightsField({ inputs, setInputs }: { inputs: DesignInputs; setInputs: Props["setInputs"] }) {
+  const { t } = useI18n();
+  const given = storeyHeightsGiven(inputs);
+  const [text, setText] = useState<string | null>(null);
+  const shown = text ?? (given ? inputs.storeyHeights!.map((v) => (v / 1000).toFixed(2)).join("  ") : "");
+  const parse = (s: string) => s.split(/[\s,،;]+/).filter(Boolean).map((x) => Number(x.replace(",", ".")));
+  const typed = text !== null ? parse(text) : [];
+  const fits = typed.length === inputs.floors && typed.every((v) => Number.isFinite(v) && v >= 2 && v <= 15);
+  return (
+    <div className="mt-3 text-sm">
+      <label className="block text-slate-600 dark:text-slate-300">{t("st.in.storeyHeights")}</label>
+      <input
+        type="text"
+        dir="ltr"
+        value={shown}
+        placeholder={storeyHeights(inputs).map((v) => (v / 1000).toFixed(2)).join("  ")}
+        onChange={(e) => {
+          const s = e.target.value;
+          setText(s);
+          const v = parse(s);
+          const ok = v.length === inputs.floors && v.every((x) => Number.isFinite(x) && x >= 2 && x <= 15);
+          setInputs((q) => ({ ...q, storeyHeights: ok ? v.map((x) => Math.round(x * 1000)) : undefined, ...(ok ? { floorsConfirmed: true } : {}) }));
+        }}
+        onBlur={() => setText(null)}
+        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+      />
+      <p className={`mt-1 text-xs ${text !== null && text.trim() && !fits ? "text-amber-700 dark:text-amber-300" : "text-slate-500"}`}>
+        {text !== null && text.trim() && !fits ? t("st.in.storeyHeightsBad", { n: inputs.floors }) : given ? t("st.in.storeyHeightsUsed") : t("st.in.storeyHeightsHint", { n: inputs.floors })}
+      </p>
     </div>
   );
 }

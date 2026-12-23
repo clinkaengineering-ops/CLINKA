@@ -1282,6 +1282,8 @@ export function StructuralAssistantPage() {
                     floors: levelHint.storeys,
                     floorHeight: Math.round(levelHint.height * 1000),
                     groundHeight: Math.round(levelHint.groundHeight * 1000),
+                    // storeys that differ by more than 5 cm keep their own heights
+                    storeyHeights: levelHint.heights.some((v) => Math.abs(v - levelHint.heights[0]) > 0.05 && Math.abs(v - levelHint.height) > 0.05) ? levelHint.heights.map((v) => Math.round(v * 1000)) : undefined,
                   }))
                 }
               >

@@ -6,6 +6,7 @@
 //   pass    the result is consistent
 //   review  unusual — an engineer should look at it
 //   fail    inconsistent or unsafe as reported
+import { buildingHeight } from "./storeys";
 import type { DesignInputs, DesignResult, Layout } from "./types";
 import { COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
 import { roofRoomLoads } from "./roofRoom";
@@ -48,7 +49,8 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   const wallLoad = layout.beams
     .filter((b) => b.carriesWall && built.has(b.id))
     .reduce((s, b) => s + DEAD_FACTOR * (b.wallThickness / 1000) * Math.max(0, inputs.floorHeight / 1000 - 0.5) * (b.length / 1000) * inputs.wallUnitWeight, 0);
-  const colSelf = design.columns.reduce((s, c) => s + DEAD_FACTOR * (c.b / 1000) * (c.t / 1000) * (inputs.floorHeight / 1000) * CONCRETE_UNIT, 0);
+  const meanStorey = buildingHeight(inputs) / n; // mm: the storeys need not be alike (storeys.ts)
+  const colSelf = design.columns.reduce((s, c) => s + DEAD_FACTOR * (c.b / 1000) * (c.t / 1000) * (meanStorey / 1000) * CONCRETE_UNIT, 0);
   // balconies hang from the outer beams: their load reaches the columns too
   const balconies = (design.cantilevers ?? []).reduce((s, c) => s + c.beamLoad * (c.length / 1000), 0);
   const typicalFloor = slabLoad + beamSelf + wallLoad + colSelf + balconies;
@@ -75,7 +77,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   }
   // the average floor the columns carry: (n − 1) typical floors and the roof
   // a basement: the ground floor slab over it is one more floor on the columns
-  const basementFloor = design.basement ? design.basement.floorLoad + colSelf * ((inputs.basement?.height ?? 0) / inputs.floorHeight) : 0;
+  const basementFloor = design.basement ? design.basement.floorLoad + colSelf * ((inputs.basement?.height ?? 0) / meanStorey) : 0;
   // the stair room and tanks on the roof go straight to the core columns
   const onRoof = roofRoomLoads(layout, inputs);
   // and a dome over the hall on the columns round it (computed again here, independently)

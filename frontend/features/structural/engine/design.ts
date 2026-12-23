@@ -1,6 +1,7 @@
 // Preliminary reinforced-concrete design following the Egyptian code
 // (ECP 203, limit states). Produces sizes and reinforcement an engineer then
 // reviews — not a final design.
+import { buildingHeight, storeyHeightsGiven, tallestStorey } from "./storeys";
 import { isPlatePanel, plateEdgeLoad, platePanel } from "./slabPlate";
 import { checkGeometry } from "./geometryCheck";
 import { pointInPolygon } from "./polygon";
@@ -518,9 +519,10 @@ export function designColumns(
     const n = Math.max(1, inputs.floors);
     const roofPer = floors.roofLoad?.get(c.id);
     const floorsLoad = (roofPer !== undefined && n > 1 ? (n - 1) * perFloor + roofPer : n * perFloor) + (floors.extraLoad?.get(c.id) ?? 0);
-    const Hg = inputs.groundHeight ?? inputs.floorHeight;
+    // every storey at its own height (storeys.ts); the tallest one decides the slenderness
+    const Hg = tallestStorey(inputs) > inputs.floorHeight || storeyHeightsGiven(inputs) ? tallestStorey(inputs) : inputs.groundHeight ?? inputs.floorHeight;
     const colSelf = (bb: number, tv: number) =>
-      DEAD_FACTOR * (bb / 1000) * (tv / 1000) * (((n - 1) * inputs.floorHeight + Hg + (floors.extraHeight ?? 0)) / 1000) * CONCRETE_UNIT;
+      DEAD_FACTOR * (bb / 1000) * (tv / 1000) * ((buildingHeight(inputs) + (floors.extraHeight ?? 0)) / 1000) * CONCRETE_UNIT;
     const puFor = (bb: number, tv: number) => 1.1 * (floorsLoad + colSelf(bb, tv));
     // the lowest storey's height decides its slenderness
     const lowInputs = Hg !== inputs.floorHeight ? { ...inputs, floorHeight: Hg } : inputs;

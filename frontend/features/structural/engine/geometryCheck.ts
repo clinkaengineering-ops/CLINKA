@@ -35,6 +35,7 @@
 //           them (it leaves a floating beam out and says so) does not justify a stop.
 // Nothing is repaired here and no shape is invented: what is wrong is named,
 // with the elements and where they are.
+import { storeyHeights, storeyHeightsGiven } from "./storeys";
 import type { DesignInputs, Layout, Pt, Segment, SlabPanel } from "./types";
 import { outsideMap } from "./outside";
 import { clipRect, overlapArea, pointInPolygon, polygonArea, polygonIssues, type Region } from "./polygon";
@@ -328,13 +329,18 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
 
   // ---- 8. levels
   if (ctx.inputs) {
-    const hs: [string, number | undefined][] = [["typical", ctx.inputs.floorHeight], ["ground", ctx.inputs.groundHeight], ["basement", ctx.inputs.basement?.height]];
+    const each = storeyHeightsGiven(ctx.inputs);
+    const hs: [string, number | undefined][] = each
+      ? [...storeyHeights(ctx.inputs).map((v, k): [string, number] => [`storey ${k + 1}`, v]), ["basement", ctx.inputs.basement?.height]]
+      : [["typical", ctx.inputs.floorHeight], ["ground", ctx.inputs.groundHeight], ["basement", ctx.inputs.basement?.height]];
+    // a list that does not fit the number of floors was not used: said, never silently dropped
+    const misfit = !!ctx.inputs.storeyHeights && !each;
     const bad = hs.filter(([, h]) => h !== undefined && (!(h > 0) || !Number.isFinite(h) || h > 15000)).map(([n, h]) => `${n} ${h}`);
     const odd = hs.filter(([, h]) => h !== undefined && h > 0 && h <= 15000 && (h < 2400 || h > 6500)).map(([n, h]) => `${n} ${h}`);
     add(
       "levels", "Storey heights and levels", "ارتفاعات الأدوار والمناسيب",
-      bad.length ? "fail" : odd.length ? "review" : "pass",
-      `heights (mm): ${hs.filter(([, h]) => h !== undefined).map(([n, h]) => `${n} ${h}`).join(", ")}; ${ctx.inputs.floors} floors; impossible ${bad.length}${bad.length ? ` [${bad.join(", ")}]` : ""}; unusual ${odd.length}${odd.length ? ` [${odd.join(", ")}]` : ""}; one level per floor: split levels and sloped slabs are not modelled`,
+      bad.length ? "fail" : odd.length || misfit ? "review" : "pass",
+      `${misfit ? `the list of storey heights (${ctx.inputs.storeyHeights!.length}) does not fit ${ctx.inputs.floors} floors and was not used; ` : ""}heights (mm): ${hs.filter(([, h]) => h !== undefined).map(([n, h]) => `${n} ${h}`).join(", ")}; ${ctx.inputs.floors} floors; impossible ${bad.length}${bad.length ? ` [${bad.join(", ")}]` : ""}; unusual ${odd.length}${odd.length ? ` [${odd.join(", ")}]` : ""}; one level per floor: split levels and sloped slabs are not modelled`,
       [], [],
       { en: "Check the storey heights against the section drawing; a floor with two levels must be modelled by the engineer", ar: "راجع ارتفاعات الأدوار من القطاع؛ والدور ذو المنسوبين ينمذجه المهندس" },
     );

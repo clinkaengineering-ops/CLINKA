@@ -12,6 +12,7 @@
 //    approximately.
 // Every code coefficient is in the ECP201 table below so it can be checked
 // line by line against the printed code.
+import { slabLevels, storeyHeights } from "./storeys";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 
 import { CONCRETE_UNIT, WIND_FACTOR, fyd, shearQcuCracked, shearQmax, stressBlock, concreteE, family } from "./codes/active";
@@ -190,8 +191,13 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const ec = family === "EC";
   const plan = planExtent(layout);
   const n = Math.max(1, inputs.floors);
-  const h = inputs.floorHeight / 1000;
-  const H = n * h;
+  const h = inputs.floorHeight / 1000; // the typical storey: the walls' weight
+  // every storey at its own height (storeys.ts): the floors' levels, the building's height, and the tallest
+  // storey — the one that sways most and bends its columns most
+  const hs = storeyHeights(inputs).map((v) => v / 1000);
+  const zs = slabLevels(inputs);
+  const H = zs[n - 1];
+  const hTall = Math.max(...hs);
 
   // Seismic weight per floor: concrete of the floor + finishes + walls + part of the live load.
   const wallLoad = layout.beams
@@ -284,10 +290,10 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
 
   // Storey forces: Fi = Fb·zi·Wi / Σ zj·Wj ; wind per storey on the facade.
   const q = (0.5 * ECP201.wind.rho * opts.windSpeed * opts.windSpeed) / 1000; // kN/m²
-  const sumZW = Array.from({ length: n }, (_, i) => Math.pow((i + 1) * h, kDist) * wFloor).reduce((a, b) => a + b, 0);
+  const sumZW = Array.from({ length: n }, (_, i) => Math.pow(zs[i], kDist) * wFloor).reduce((a, b) => a + b, 0);
   const storeys: StoreyForce[] = Array.from({ length: n }, (_, i) => {
-    const z = (i + 1) * h;
-    const trib = i === n - 1 ? h / 2 : h;
+    const z = zs[i];
+    const trib = i === n - 1 ? hs[i] / 2 : (hs[i] + hs[i + 1]) / 2; // half the storey below and half the one above
     const p = aci ? SBC.windPressure(z, opts.windSpeed) : ECP201.wind.Ce * windExposure(z, opts.windTerrain ?? "B") * q;
     // EN 1991-1-4: the reference height and the lack of correlation depend on the face the wind meets
     const px = ec ? EC8.windPressure(z, H, plan.ly, plan.lx, opts.windSpeed) : p;
@@ -316,7 +322,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     return a.w > a.h ? { c, x: strong, y: weak, strongDir: "X" as const } : { c, x: weak, y: strong, strongDir: "Y" as const };
   });
   const sumIc = { X: colI.reduce((s, k) => s + k.x, 0), Y: colI.reduce((s, k) => s + k.y, 0) };
-  const kFrame = (dir: "X" | "Y") => (beta * 12 * E * CRACKED.column * sumIc[dir]) / Math.pow(h, 3); // kN/m per storey
+  const kFrame = (dir: "X" | "Y") => (beta * 12 * E * CRACKED.column * sumIc[dir]) / Math.pow(hTall, 3); // kN/m per storey (the tallest: the softest)
   // top displacement of the frames alone under the storey forces
   const frameTop = (dir: "X" | "Y") => {
     const k = kFrame(dir);
@@ -340,7 +346,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
         v += storeys[i].fx;
         worst = Math.max(worst, v / k);
       }
-      return { dr: (worst * driftAmp) / h, frame: 1 };
+      return { dr: (worst * driftAmp) / hTall, frame: 1 };
     }
     const kw = 1 / wallTop(sumI), kf = 1 / frameTop(dir);
     const top = 1 / (kw + kf);
@@ -415,8 +421,8 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   // Moments at the ground storey; higher storeys scale with the storey shear.
   const share = { X: Math.max(FRAME_MIN_SHARE, Math.min(1, frameShare.x)), Y: Math.max(FRAME_MIN_SHARE, Math.min(1, frameShare.y)) };
   const columnMoments = colI.map((k) => {
-    const mx = (share.X * vX * (k.x / Math.max(1e-12, sumIc.X)) * h) / 2; // from X shear
-    const my = (share.Y * vY * (k.y / Math.max(1e-12, sumIc.Y)) * h) / 2; // from Y shear
+    const mx = (share.X * vX * (k.x / Math.max(1e-12, sumIc.X)) * hTall) / 2; // from X shear
+    const my = (share.Y * vY * (k.y / Math.max(1e-12, sumIc.Y)) * hTall) / 2; // from Y shear
     // strong-axis moment comes from the direction the long side runs in
     const strong = k.strongDir === "X" ? mx : k.strongDir === "Y" ? my : Math.max(mx, my);
     const weak = k.strongDir === "X" ? my : k.strongDir === "Y" ? mx : Math.max(mx, my) * (Math.min(k.c.b, k.c.t) / Math.max(k.c.b, k.c.t)) ** 2;

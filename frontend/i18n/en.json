@@ -2802,5 +2802,9 @@
   "st.wings.designWing": "Design the wing ({a}°) on its own axes",
   "st.wings.mainName": "main block",
   "st.wings.wingName": "wing {a}°",
-  "st.wings.note": "Each block is designed and its sheets downloaded on its own. The platform does not join the blocks in one model: where they meet the engineer provides a structural joint or designs the connection, and checks each block's lateral system."
+  "st.wings.note": "Each block is designed and its sheets downloaded on its own. The platform does not join the blocks in one model: where they meet the engineer provides a structural joint or designs the connection, and checks each block's lateral system.",
+  "st.in.storeyHeights": "Height of every storey, bottom to top (m) — optional, when the storeys differ",
+  "st.in.storeyHeightsHint": "Type {n} heights with spaces between, e.g. 4.50  3.00  3.00 — for a tall ground floor, a mezzanine or a services floor. Left empty, the storey height and the ground height above are used.",
+  "st.in.storeyHeightsBad": "{n} heights are needed (one for each floor), each between 2 and 15 m — the list is not used yet.",
+  "st.in.storeyHeightsUsed": "✓ The design uses these heights storey by storey: in the 3-D model, the earthquake and wind loads, the columns' weight and slenderness."
 }

@@ -12,6 +12,7 @@
 //
 // The same model is analysed here (frame3d) and written to the ETABS / SAP2000
 // files, so the engineer can run it in his program and compare.
+import { storeyHeights } from "./storeys";
 import { platePanel } from "./slabPlate";
 import type { Beam, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
 import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type Ends3, type Frame3Result, type Member3, type Node3, type Strip } from "./frame3d";
@@ -120,8 +121,9 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     others.forEach((f, k) => { if (!f.below) for (let q = 0; q < f.count; q++) seq.push(k); });
     seq.length = Math.min(seq.length, Math.max(0, n - 1));
   }
+  const heights = storeyHeights(inputs);
   for (let k = 1; k <= n; k++) {
-    const h = (k === 1 ? inputs.groundHeight ?? inputs.floorHeight : inputs.floorHeight) / 1000;
+    const h = heights[k - 1] / 1000;
     z += h;
     const roof = k === n;
     // a roof stands on the top floor: over a different floor it has that floor's plan
