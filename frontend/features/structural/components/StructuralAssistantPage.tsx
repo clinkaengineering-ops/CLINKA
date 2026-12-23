@@ -1,5 +1,6 @@
 "use client";
 
+import { checkStatus } from "../engine/checkStatus";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card } from "@/components/UI";
 import { IconUpload, IconLayers, IconFile } from "@/components/Icons";
@@ -950,7 +951,7 @@ export function StructuralAssistantPage() {
       const csv = [{ name: `${baseName}-schedules.csv`, text: schedulesCsv(design, (k) => tOut(k)) }];
       // each different floor: its own beams and slabs schedules
       (design.otherFloors ?? []).forEach((f, k) => csv.push({ name: `${baseName}-schedules-floor-F${k + 1}.csv`, text: schedulesCsv(otherFloorAsDesign(design, f), (key) => tOut(key)) }));
-      if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: barScheduleCsv(bbs, (k) => tOut(k), inputs.floors) });
+      if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design)) });
       const blob = await buildPackage({
         set: drawingSet,
         lang: outLang,
@@ -1759,6 +1760,16 @@ export function StructuralAssistantPage() {
             </div>
           </Card>
 
+          {(() => {
+            const cs = checkStatus(design);
+            return (
+              <div className={cn("rounded-lg border-2 p-3 text-sm font-medium", cs.status === "fail" ? "border-red-500 bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200" : cs.status === "pass" ? "border-emerald-400 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" : "border-amber-400 bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200")}>
+                {lang === "ar" ? cs.line.ar : cs.line.en} — {lang === "ar" ? cs.note.ar : cs.note.en}. <span className="font-bold">{lang === "ar" ? cs.notApproval.ar : cs.notApproval.en}.</span>{" "}
+                <span className="font-normal">{t("st.cs.everywhere")}</span>
+              </div>
+            );
+          })()}
+
           {design.geometry && (
             <Card className={cn("p-5", design.geometry.counts.fail ? "border-red-300 dark:border-red-900" : design.geometry.counts.review ? "border-amber-300 dark:border-amber-900" : "border-emerald-300 dark:border-emerald-900")}>
               <h3 className="font-semibold">
@@ -2116,7 +2127,7 @@ export function StructuralAssistantPage() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => guard(() => download(`${baseName}-bar-schedule.csv`, barScheduleCsv(bbs, (k) => tOut(k), inputs.floors), "text/csv;charset=utf-8"))}
+                  onClick={() => guard(() => download(`${baseName}-bar-schedule.csv`, barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design)), "text/csv;charset=utf-8"))}
                 >
                   {t("st.bbs.download")}
                 </Button>

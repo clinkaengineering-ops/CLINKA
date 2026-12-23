@@ -1,4 +1,5 @@
 // Groups designed members by type for the schedules, and writes them as CSV.
+import { checkStatus, statusLines } from "./checkStatus";
 import type { BeamDesign, ColumnDesign, DesignResult } from "./types";
 
 export interface ColumnRow extends ColumnDesign {
@@ -45,6 +46,11 @@ const cell = (v: string | number) => {
 /** CSV (with BOM so Excel shows Arabic correctly). */
 export function schedulesCsv(r: DesignResult, label: (k: string) => string): string {
   const rows: (string | number)[][] = [];
+  // the state of the automated checks, before any number
+  const st = statusLines(checkStatus(r));
+  rows.push([st.ar]);
+  rows.push([st.en]);
+  rows.push([]);
   rows.push([label("st.sch.columns")]);
   rows.push([label("st.col.type"), label("st.col.size"), label("st.col.count"), label("st.col.load"), label("st.col.bars"), label("st.col.ties")]);
   for (const c of columnSchedule(r)) rows.push([c.type, `${c.b}x${c.t}`, c.count, Math.round(c.maxPu), c.bars.label, c.ties]);

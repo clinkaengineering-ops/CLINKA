@@ -11,6 +11,7 @@
 //            hourdi: two bars per rib
 // The cut lengths are for ordering and checking quantities; the engineer
 // adjusts them on the final shop drawings.
+import { statusLines, type CheckStatus } from "./checkStatus";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { withCode } from "./codes/active";
 import type { ColumnTypeLevels } from "./levels";
@@ -295,8 +296,9 @@ const cell = (v: string | number) => {
 };
 
 /** CSV of the bar schedule (BOM so Excel shows Arabic). */
-export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, floors: number): string {
+export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, floors: number, checks?: CheckStatus): string {
   const out: (string | number)[][] = [];
+  if (checks) { const st = statusLines(checks); out.push([st.ar]); out.push([st.en]); out.push([]); }
   out.push([label("st.bbs.title")]);
   out.push([label("st.bbs.element"), label("st.bbs.mark"), label("st.bbs.bar"), "Φ", label("st.bbs.shape"), label("st.bbs.perMember"), label("st.bbs.members"), label("st.bbs.length"), label("st.bbs.totalLength"), label("st.bbs.weight"), label("st.bbs.times"), label("st.bbs.weightAll")]);
   for (const r of s.rows)

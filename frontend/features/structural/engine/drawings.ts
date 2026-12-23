@@ -3,6 +3,7 @@
 // foundations (+ footing schedule), slab reinforcement, beam details
 // (+ beam schedule), general notes. Everything is built in paper millimetres
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
+import { checkStatus, type CheckStatus } from "./checkStatus";
 import type { DesignInputs, DesignResult, Layout, OtherFloorDesign, Pt, SlabDesign, Wall } from "./types";
 import { columnOrientation, columnRect } from "./orientation";
 import { capsAsFootings, designPiles, type PileFoundation } from "./piles";
@@ -2312,7 +2313,7 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
  * the status is always DRAFT — NOT FOR CONSTRUCTION; when the preliminary
  * method is not enough it also says a full lateral analysis is required.
  */
-function stampStatus(sheet: DrawingSheet, dynamic: boolean) {
+function stampStatus(sheet: DrawingSheet, dynamic: boolean, checks: CheckStatus) {
   const pen = new Pen();
   const x0 = FRAME.x1 - TB_W + 6, w = TB_W - 12, top = FRAME.y0 + 110;
   pen.rect(x0, top - 44, w, 44, "TEXT");
@@ -2327,6 +2328,15 @@ function stampStatus(sheet: DrawingSheet, dynamic: boolean) {
     pen.text({ x: cx, y: top - 29 }, 3, "UNTIL REVIEWED AND APPROVED BY", "لحين مراجعتها واعتمادها من", "TEXT");
     pen.text({ x: cx, y: top - 36 }, 3, "A REGISTERED STRUCTURAL ENGINEER", "مهندس إنشائي مقيد بالنقابة", "TEXT");
   }
+  // the state of the platform's own checks (geometry before the analysis, validation after it): on every sheet,
+  // so a sheet of a design with a failed check cannot be taken for a sheet of a sound one — and never as an approval
+  const t2 = top - 48;
+  pen.rect(x0, t2 - 40, w, 40, "TEXT");
+  if (checks.status === "fail") pen.rect(x0 + 1.5, t2 - 38.5, w - 3, 37, "TEXT");
+  pen.text({ x: cx, y: t2 - 9 }, checks.status === "fail" ? 4.6 : 4, checks.line.en, checks.line.ar, "TEXT", { bold: true });
+  pen.text({ x: cx, y: t2 - 18 }, 3, checks.note.en, checks.note.ar, "TEXT", { bold: checks.status === "fail" });
+  pen.text({ x: cx, y: t2 - 26 }, 2.6, `PASS ${checks.counts.pass} · REVIEW ${checks.counts.review} · FAIL ${checks.counts.fail}`, `سليم ${checks.counts.pass} · للمراجعة ${checks.counts.review} · غير سليم ${checks.counts.fail}`, "TEXT");
+  pen.text({ x: cx, y: t2 - 34 }, 3, checks.notApproval.en, checks.notApproval.ar, "TEXT", { bold: true });
   sheet.items.push(...pen.items);
 }
 
@@ -2460,6 +2470,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
-  sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic));
+  const checks = checkStatus(design);
+  sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic, checks));
   return { sheets, levels, footings, raft, ties, warnings, piles, foundation: piles ? "piles" : raft ? "raft" : "isolated" };
 }

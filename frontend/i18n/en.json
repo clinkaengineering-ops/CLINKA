@@ -2791,5 +2791,6 @@
   "st.geo.hint": "A check of the model itself before it is analysed: slab outlines, overlaps and gaps, beam supports, columns up the building, levels and units — by means independent of how the model was built. Passing it does not replace the engineer's review.",
   "st.geo.blocked": "A geometric error prevents a reliable analysis: the model was not sent to the 3-D analysis. Correct the items marked ✘ and design again.",
   "st.geo.notChecked": "Not checked:",
-  "st.warn.geometry-failed": "The geometry check failed ({id}): the 3-D analysis was not run on this model — see the card “Geometry check before the analysis”"
+  "st.warn.geometry-failed": "The geometry check failed ({id}): the 3-D analysis was not run on this model — see the card “Geometry check before the analysis”",
+  "st.cs.everywhere": "This state is written on every sheet, report, schedule and file made from this design."
 }

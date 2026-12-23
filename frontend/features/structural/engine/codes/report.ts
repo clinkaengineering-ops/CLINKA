@@ -2,6 +2,7 @@
 // the engine produced — the design basis, the assumptions, the calculation
 // records and the rules they come from with their verification status.
 // Nothing is written into the report that the engine did not compute.
+import { checkStatus } from "../checkStatus";
 import type { DesignInputs, DesignResult } from "../types";
 import { withCode } from "./active";
 import { ALL_ASSUMPTIONS, PROFILES, ruleById, verificationSummary } from "./index";
@@ -112,6 +113,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
     : "";
 
   const title = tr("STRUCTURAL CALCULATION REPORT — PRELIMINARY", "تقرير الحسابات الإنشائية — مبدئي");
+  const cs = checkStatus(design);
   return `<!DOCTYPE html>
 <html lang="${lang}" dir="${lang === "ar" ? "rtl" : "ltr"}">
 <head>
@@ -153,6 +155,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
     "DRAFT FOR REVIEW — NOT FOR CONSTRUCTION. Prepared by the CLINKA structural assistant; must be reviewed, completed and approved by a registered structural engineer.",
     "مسودة للمراجعة — غير صالحة للتنفيذ. أعدّها المساعد الإنشائي في منصة كلينكا، ويجب مراجعتها واستكمالها واعتمادها من مهندس إنشائي مقيد بالنقابة.",
   )}</div>
+  <div class="banner" style="${cs.status === "fail" ? "border:2px solid #b91c1c;color:#b91c1c;font-weight:bold" : cs.status === "pass" ? "" : "border:1.5px solid #b45309;color:#92400e"}">${esc(L(lang, cs.line))} — ${esc(L(lang, cs.note))} (${tr("pass", "سليم")} ${cs.counts.pass} · ${tr("review", "للمراجعة")} ${cs.counts.review} · ${tr("fail", "غير سليم")} ${cs.counts.fail}). <b>${esc(L(lang, cs.notApproval))}</b>.${cs.failed.length ? `<br>${tr("Failed", "غير السليم")}: ${cs.failed.map((f) => esc(L(lang, f))).join(" · ")}` : ""}</div>
 
   <h2>1. ${tr("Summary", "الملخص")}</h2>
   <ul>
@@ -185,6 +188,18 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
     <thead><tr><th>#</th><th>${tr("Element", "العنصر")}</th><th>${tr("Rule / equation / reference", "القاعدة / المعادلة / المرجع")}</th><th>${tr("Inputs", "المدخلات")}</th><th>${tr("Results", "النتائج")}</th><th>${tr("Check", "الفحص")}</th></tr></thead>
     <tbody>${records.map((r, i) => recordRow(r, lang, i + 1)).join("")}</tbody>
   </table>
+
+  ${design.geometry ? `<h2>${tr("Geometry check before the analysis", "التحقق الهندسي قبل التحليل")}</h2>
+  <p class="muted">${tr(
+    "The model itself, checked as shapes before it was analysed. A failure here kept the model out of the 3-D analysis.",
+    "النموذج نفسه مفحوصاً كأشكال قبل تحليله. الفشل هنا يمنع إرسال النموذج إلى التحليل ثلاثي الأبعاد.",
+  )}</p>
+  <table><thead><tr><th>${tr("Check", "الفحص")}</th><th>${tr("Result", "النتيجة")}</th><th>${tr("Details", "التفاصيل")}</th></tr></thead><tbody>
+  ${design.geometry.items
+    .map((v) => `<tr><td>${esc(L(lang, v.title))}</td><td class="${v.status === "pass" ? "ok" : "bad"}">${v.status === "pass" ? tr("✔ pass", "✔ سليم") : v.status === "review" ? tr("⚠ review", "⚠ يراجَع") : tr("✘ fail", "✘ غير سليم")}</td><td dir="auto">${esc(validationDetail(v.detail, lang))}${v.fix ? `<br><i>${esc(L(lang, v.fix))}</i>` : ""}</td></tr>`)
+    .join("")}
+  </tbody></table>
+  ${design.geometry.notChecked.length ? `<p class="muted">${tr("Not checked", "لم يُفحص")}: ${design.geometry.notChecked.map((x) => esc(validationDetail(x, lang))).join(" · ")}</p>` : ""}` : ""}
 
   ${design.validation ? `<h2>${tr("Independent validation", "التحقق المستقل")}</h2>
   <p class="muted">${tr(

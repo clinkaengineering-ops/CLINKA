@@ -2,6 +2,7 @@
 // The whole deliverable in one ZIP: drawings (AutoCAD DXF, PDF, SVG), the
 // calculation report, the schedules, and the 3-D analysis model for ETABS /
 // SAP2000 / any program, with a READ-ME in Arabic and English.
+import { checkStatus, statusLines } from "../engine/checkStatus";
 import type { DesignInputs, DesignResult, Layout } from "../engine/types";
 import type { DrawingSet } from "../engine/drawings";
 import { PAPER } from "../engine/drawings";
@@ -64,6 +65,7 @@ function readme(p: PackageInput, folder: string, files: string[]): string {
     `من المساعد الإنشائي في منصة CLINKA — ${new Date().toISOString().slice(0, 10)}`,
     "",
     "⚠️ تصميم مبدئي للمراجعة: لا يصلح للتنفيذ قبل مراجعته واعتماده وختمه من مهندس إنشائي مرخّص.",
+    `حالة الفحوص الآلية لهذا التصميم: ${statusLines(checkStatus(p.design)).ar}`,
     "",
     "المحتويات:",
     "1-اللوحات: ملف أوتوكاد DXF (جميع اللوحات متجاورة بالمقاس الحقيقي)، وPDF بمقاس A1 (كل لوحة في صفحة)، وSVG لكل لوحة (يُفتح في المتصفح ويُطبع vector).",
@@ -94,6 +96,7 @@ function readme(p: PackageInput, folder: string, files: string[]): string {
     "----------------------------------------------------------------",
     `Preliminary structural design package — ${p.title} — CLINKA structural assistant`,
     "Preliminary, for review: not for construction until reviewed, approved and stamped by a licensed structural engineer.",
+    `State of the automated checks of this design: ${statusLines(checkStatus(p.design)).en}`,
     "1-drawings: AutoCAD DXF, A1 PDF (one sheet per page), SVG per sheet.",
     "2-calculations: calculation report (open in a browser, save as PDF), schedules and bar bending schedule (CSV).",
     "3-analysis-model: ETABS .e2k (File > Import > ETABS .e2k Text File), SAP2000 .s2k (File > Import > SAP2000 .s2k Text File),",
@@ -133,8 +136,8 @@ export async function buildPackage(p: PackageInput): Promise<Blob> {
   tick();
   // the analysis model
   const model = buildModel(p.layout, p.design, p.inputs);
-  entries.push({ name: `${folder}3-analysis-model/${p.baseName}.e2k`, data: toE2k(model, p.baseName) });
-  entries.push({ name: `${folder}3-analysis-model/${p.baseName}.s2k`, data: toS2k(model, p.baseName) });
+  entries.push({ name: `${folder}3-analysis-model/${p.baseName}.e2k`, data: toE2k(model, p.baseName, statusLines(checkStatus(p.design)).en) });
+  entries.push({ name: `${folder}3-analysis-model/${p.baseName}.s2k`, data: toS2k(model, p.baseName, statusLines(checkStatus(p.design)).en) });
   for (const c of modelCsv(model)) entries.push({ name: `${folder}3-analysis-model/csv/${c.name}`, data: c.text });
   const cmp = p.design.model3d?.comparison;
   if (cmp) {
