@@ -1,0 +1,14 @@
+lines with a stated kind: 448324; measured on files the model never saw (5 folds, copies of a file kept together)
+
+truth \ said      wall     other   recall
+wall            168589     45156      79%
+other            52653    181926      78%
+precision          76%       80%
+
+right overall: 350515 of 448324 (78%)
+when the model is at least 60% sure: it answers for 70% of the lines and is right 86% of the time
+when the model is at least 80% sure: it answers for 29% of the lines and is right 95% of the time
+when the model is at least 90% sure: it answers for 10% of the lines and is right 98% of the time
+"wall" at 50% or more: 221265 lines called so, 76% truly so; 79% of all of them found
+"wall" at 70% or more: 106751 lines called so, 91% truly so; 46% of all of them found
+"wall" at 85% or more: 37706 lines called so, 97% truly so; 17% of all of them found

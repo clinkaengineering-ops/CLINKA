@@ -7,9 +7,12 @@ import { wallReading } from "./walls";
 import { drawingScale, layerStats } from "./layerFeatures";
 import { forestVotes, readLayer, type Forest, type LayerVerdict } from "./layerModel";
 import { sheetFeatures } from "./sheetFeatures";
+import { lineFeatures } from "./lineFeatures";
+import type { Segment } from "./types";
 import { sheetReading, type SheetVerdict } from "./sheetReading";
 import model from "./models/layerModel.json";
 import sheets from "./models/sheetModel.json";
+import wallLines from "./models/lineModel.json";
 
 const CACHE = new WeakMap<ParsedDrawing, Map<string, LayerVerdict>>();
 
@@ -52,7 +55,28 @@ export function setSheetModel(forest: Forest | null) {
     : null;
 }
 
+const LINES = new WeakMap<ParsedDrawing, Map<Segment, number>>();
+
+/** Uses this forest to say which lines are wall faces where the layers do not tell (null: every double line, as before). */
+export function setLineModel(forest: Forest | null) {
+  const wall = forest ? forest.classes.indexOf("wall") : 0;
+  wallReading.lines = forest
+    ? (d) => {
+        let v = LINES.get(d);
+        if (!v) {
+          const { lines, x } = lineFeatures(d);
+          v = new Map();
+          for (let i = 0; i < lines.length; i++) v.set(lines[i], forestVotes(forest, x[i])[wall]);
+          LINES.set(d, v);
+        }
+        return v;
+      }
+    : null;
+}
+
 export const LAYER_MODEL = model as unknown as Forest;
 export const SHEET_MODEL = sheets as unknown as Forest;
+export const LINE_MODEL = wallLines as unknown as Forest;
 setLayerModel(LAYER_MODEL);
 setSheetModel(SHEET_MODEL);
+setLineModel(LINE_MODEL);

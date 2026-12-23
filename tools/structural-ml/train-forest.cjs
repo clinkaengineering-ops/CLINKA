@@ -4,6 +4,7 @@
 //
 //   node train-forest.cjs layers.jsonl <out-dir>                                   (the layer model)
 //   node train-forest.cjs sheets.jsonl <out-dir> sheet plan,elevation,section,other  (the sheet model)
+//   BAG=30000 TREES=40 DEPTH=10 MIN_LEAF=20 node train-forest.cjs lines.jsonl <out-dir> line wall,other  (the wall-line model)
 //
 // 1. measures the model on files it never saw (5 folds; copies of one file always stay together);
 // 2. trains the final model on everything and writes it as JSON for the engine;
@@ -17,13 +18,15 @@ const OUT = process.argv[3] || __dirname;
 const NAME = process.argv[4] || "layer";
 const CLASSES = process.argv[5] ? process.argv[5].split(",") : ["wall", "column", "axis", "opening", "stairs", "furniture", "annotation", "hatch", "ignore"];
 const TREES = Number(process.env.TREES || 60), DEPTH = Number(process.env.DEPTH || 11), MIN_LEAF = Number(process.env.MIN_LEAF || 4), BINS = 24;
+// BAG: each tree learns from this many examples drawn at random (0: as many as there are) — for the large sets
+const BAG = Number(process.env.BAG || 0);
 
 // a small seeded generator: the same forest every run
 let seed = 20261222;
 const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 
-const rows = fs.readFileSync(IN, "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+const rows = fs.readFileSync(IN, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
 const data = rows.filter((r) => r.y && CLASSES.includes(r.y)).map((r) => ({ x: r.x, y: CLASSES.indexOf(r.y), g: r.g }));
 const F = data[0].x.length, C = CLASSES.length;
 console.log(`${NAME}s ${rows.length}, with a stated kind ${data.length}, features ${F}`);
@@ -68,7 +71,7 @@ function trainTree(S, w) {
     return node;
   };
   // a bootstrap sample of the layers
-  const idx = Array.from({ length: S.length }, () => Math.floor(rnd() * S.length));
+  const idx = Array.from({ length: BAG ? Math.min(BAG, S.length) : S.length }, () => Math.floor(rnd() * S.length));
   build(idx, 0);
   return { f, t, l, r, p };
 }

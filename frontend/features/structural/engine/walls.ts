@@ -88,7 +88,47 @@ export const wallReading: {
    * of the votes for walls.
    */
   model: { wall: number; notWall: number; shareNeeds: number };
-} = { byContent: true, frameRule: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 } };
+  /**
+   * The platform's own wall-line model (readingModel.ts sets it): for every straight
+   * line of a drawing, how far it takes it for the face of a wall, 0…1. Null: none.
+   */
+  lines: ((d: ParsedDrawing) => Map<Segment, number>) | null;
+  /**
+   * from: a line is kept as a wall face from this share of the votes; picked: the
+   * model also sifts the layers picked by their content (not only a drawing whose
+   * layers tell nothing apart); clean: when this share of the double lines stays,
+   * the drawing needs no sifting and is read whole; least: under this share the
+   * model has cut too deep to be believed.
+   */
+  line: { from: number; picked: boolean; clean: number; least: number };
+} = { byContent: true, frameRule: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 } };
+// (measured on 154 real plans with every layer merged into one, each read by a model that never saw it: 36 % of
+// the floors within 15 % of the walls read from the named layer, median 1.16 times; without the model 3 %, 2.5 times.
+// Sifting the layers picked by content as well cut the plans with many unnamed layers from 84 % to 61 %: left off.
+// Sharing a line's vote with the line beside it, or lifting it by that line's, gave less too.)
+
+/**
+ * Of these lines, the ones the wall-line model takes for wall faces. Where the
+ * layers cannot tell walls from the rest — a plan kept on one layer, furniture
+ * drawn on the walls' layer — every double line reads as a wall; the model has
+ * seen what a wall's face looks like on thousands of real plans.
+ */
+function wallLinesOnly(d: ParsedDrawing, segs: Segment[]): Segment[] {
+  if (!wallReading.lines) return segs;
+  const votes = wallReading.lines(d);
+  const all = pairedLength(segs);
+  if (all <= 0) return segs;
+  const L = wallReading.line;
+  // the model is one in five times wrong about a line: it sifts only where there is much to sift, and when it
+  // would leave under a fifth of the double lines it is asked again, less strictly — then not heard at all
+  for (const from of [L.from, L.from - 0.15]) {
+    const kept = segs.filter((s) => { const v = votes.get(s); return v === undefined || v >= from; });
+    const share = pairedLength(kept) / all;
+    if (share >= L.clean) return segs; // a clean drawing: nearly every double line is a wall
+    if (share >= L.least) return kept;
+  }
+  return segs;
+}
 // (measured with every layer name hidden, each file read by a model that never saw it: these three give 84 %
 // of the floors within 15 % of the walls read from the named layer; 0.5 / 0.6 / 0 gave 67 %, the hand rules 60 %)
 /** layers that are not walls by their name, whatever pairs they hold: never added to a named wall layer */
@@ -146,7 +186,7 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[], named?: Set<stri
     if (list) list.push(s);
     else by.set(s.layer, [s]);
   }
-  if (by.size < 2) return segs;
+  if (by.size < 2) return named ? segs : wallLinesOnly(d, segs);
   const arcs = new Map<string, number>(), texts = new Map<string, number>();
   for (const a of d.arcs) arcs.set(a.layer, (arcs.get(a.layer) ?? 0) + 1);
   for (const t of d.texts) texts.set(t.layer, (texts.get(t.layer) ?? 0) + 1);
@@ -190,7 +230,7 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[], named?: Set<stri
     return out > 0.02 * count; // not enclosing: not the frame
   });
   const total = stats.reduce((s, l) => s + l.paired, 0);
-  if (total <= 0) return segs;
+  if (total <= 0) return named ? segs : wallLinesOnly(d, segs);
   // the model's reading of every layer, where there is a model
   const verdicts = wallReading.judge ? wallReading.judge(d) : null;
   const M = wallReading.model;
@@ -224,7 +264,7 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[], named?: Set<stri
   // beside named wall layers, a layer is measured against what they pair up together
   const best = named ? pairedLength(keep.filter((l) => named.has(l.name)).flatMap((l) => l.list)) : Math.max(0, ...keep.map((l) => l.paired));
   const walls = keep.filter((l) => named?.has(l.name) || (l.paired > 0 && (saysWall(l.name) || (l.paired >= WALL_LAYER_SHARE * best && mayBeWall(l.name)))));
-  if (!walls.length) return segs;
+  if (!walls.length) return named ? segs : wallLinesOnly(d, segs);
   let picked = walls.flatMap((l) => l.list);
   // A wall with one face on one layer and the other on a second ("wall" and
   // "xl wall"): a layer that pairs up with the walls found, far more than with
@@ -244,7 +284,7 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[], named?: Set<stri
       pairedNow = pairedLength(picked);
     }
   }
-  return picked;
+  return !named && wallReading.line.picked ? wallLinesOnly(d, picked) : picked;
 }
 
 export function pairedLength(segs: Segment[]): number {

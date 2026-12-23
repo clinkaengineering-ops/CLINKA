@@ -66,3 +66,26 @@ details, tables, a site plan).
   by the rules of thumb.
 - A level line's name taken for a title ("ROOFDECK LN.", "منسوب سطح الخرسانة")
   no longer makes a sheet a floor plan.
+
+# The wall-line model
+
+`frontend/features/structural/engine/models/lineModel.json` says, of every
+straight line of a plan, whether it is the face of a wall — for the plan kept
+on **one layer**, where the two models above have nothing to go by.
+
+- `mlLinesExtract.local.test.ts` (PART / OF split the files) writes 37 numbers
+  a line (`lineFeatures.ts`, none from a layer's name) for up to 160 lines on
+  layers named walls and 160 on layers named anything else, from each plan
+  sheet whose walls are read from a named layer; then
+  `BAG=40000 TREES=40 DEPTH=10 MIN_LEAF=25 node train-forest.cjs lines.jsonl <out-dir> line wall,other`.
+- December 2026: 448,324 lines of 1,580 sheets.
+- On files it never saw (`lines-report.txt`): right about a line 78 % of the
+  time; of the lines it gives 70 % or more, 91 % are wall faces.
+- In the reading (`probeBlind` with `ONE=1 LMODE=model`): plans with every
+  layer merged into one, each read by a half-model that never saw it — 36 % of
+  the floors within 15 % of the walls on the named layer, median 1.16 times.
+  Without the model: 3 %, 2.5 times.
+- It is a line-by-line judge and is wrong about one line in five: `walls.ts`
+  (`wallReading.line`) uses it only where layers cannot tell, reads a clean
+  drawing whole, and does not hear it when it cuts too deep. What was tried and
+  did not help is noted there.
