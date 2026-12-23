@@ -224,6 +224,10 @@ export interface SlabPanel {
   cutFactor?: number;
   poly?: Pt[];
   shape?: import("./polygon").ShapeName;
+  /** per side of `poly` (side k runs from corner k to corner k + 1): does the slab run on past it into a neighbouring panel? */
+  edgeCont?: boolean[];
+  /** wells and shafts inside the panel (not taking it up): holes of its plate analysis */
+  wells?: { at: Pt; w: number; h: number }[];
 }
 
 export interface Layout {
@@ -268,6 +272,12 @@ export interface SlabDesign {
   lb: number; // long span mm
   /** the real slab's area, m², where it is not la × lb (an L-shaped or a cut panel) */
   area?: number;
+  /**
+   * a panel that is not a rectangle, designed from its own plate analysis (slabPlate.ts): its shape, the design
+   * moments (kN·m/m: bottom along X, bottom along Y, top over the continuous sides), the largest elastic
+   * deflection of the uncracked slab (mm), the analysis' reactions ÷ load, and its size
+   */
+  plate?: { shape: string; mX: number; mY: number; mNeg: number; wElastic: number; equilibrium: number; triangles: number; continuityKnown: boolean; wells: number };
   type: "two-way" | "one-way";
   thickness: number;
   wu: number; // kN/m²

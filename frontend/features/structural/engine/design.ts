@@ -1,6 +1,7 @@
 // Preliminary reinforced-concrete design following the Egyptian code
 // (ECP 203, limit states). Produces sizes and reinforcement an engineer then
 // reviews — not a final design.
+import { isPlatePanel, plateEdgeLoad, platePanel } from "./slabPlate";
 import { checkGeometry } from "./geometryCheck";
 import { pointInPolygon } from "./polygon";
 import type {
@@ -36,7 +37,7 @@ import { validateDesign } from "./validation";
 
 import { check3d } from "./buildingModel";
 import { columnLevels } from "./levels";
-import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode } from "./codes/active";
+import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode, concreteE } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
 const MAX_DRIFT_ENLARGE = 300;
@@ -178,6 +179,20 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
     mNeg = Math.max(negS, negL);
   }
 
+  // A panel that is not a rectangle has no coefficient: its moments come from its own plate analysis
+  // (slabPlate.ts) — along X and Y, whichever of the two the panel's short side is.
+  const pl = isPlatePanel(p) ? platePanel(p, p.wells) : null;
+  let plate: SlabDesign["plate"];
+  if (pl) {
+    const mX = pl.sagX * wu, mY = pl.sagY * wu;
+    mShort = shortIsX ? mX : mY;
+    mLong = shortIsX ? mY : mX;
+    mNeg = pl.hog * wu;
+    const D = (concreteE(inputs.fcu) * 1000 * (t / 1000) ** 3) / (12 * (1 - 0.2 * 0.2)); // kN·m, uncracked
+    plate = { shape: pl.shape, mX: Math.round(mX * 10) / 10, mY: Math.round(mY * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, wElastic: Math.round(((pl.wUnit * wu) / D) * 1000 * 10) / 10, equilibrium: Math.round(pl.equilibrium * 1000) / 1000, triangles: pl.triangles, continuityKnown: pl.continuityKnown, wells: p.wells?.length ?? 0 };
+    notes.push("plate-analysis");
+  } else if (isPlatePanel(p) || (p.cutFactor !== undefined && !p.poly)) notes.push("rectangle-assumed"); // no outline to analyse: designed as its rectangle, on the safe side
+
   let ok = true;
   const need = (m: number, dd: number) => {
     const as = flexureSteel(m, 1000, dd, inputs.fcu, inputs.fy);
@@ -188,12 +203,12 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
     return Math.max(as, asMin);
   };
   const bottomShort = slabBars(need(mShort, d));
-  const bottomLong = slabBars(oneWay ? Math.max(asMin, 0.2 * bottomShort.area) : need(mLong, d - 10));
+  const bottomLong = slabBars(oneWay && !pl ? Math.max(asMin, 0.2 * bottomShort.area) : need(mLong, d - 10));
   const top = slabBars(mNeg > 0 ? need(mNeg, d) : asMin);
   if (!ok) notes.push("increase-thickness");
-  if (oneWay) notes.push("one-way");
+  if (oneWay && !pl) notes.push("one-way");
 
-  return { id: p.id, la, lb, ...(p.area !== undefined ? { area: p.area } : {}), type: oneWay ? "one-way" : "two-way", thickness: t, wu, bottomShort, bottomLong, top, ok, notes };
+  return { id: p.id, la, lb, ...(p.area !== undefined ? { area: p.area } : {}), ...(plate ? { plate } : {}), type: oneWay && !pl ? "one-way" : "two-way", thickness: t, wu, bottomShort, bottomLong, top, ok, notes };
 }
 
 /** Equivalent uniform slab load (kN/m) a beam receives from one panel edge. */
@@ -290,8 +305,18 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
           ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)]
           : [panelAt.get(`${bm.line - 1},${k}`), panelAt.get(`${bm.line},${k}`)];
       let w = 0;
-      // a panel a sloped edge cuts loads its beams by the share of it that is real slab
-      for (const p of new Set(sides)) if (p) w += (p.cutFactor ?? 1) * edgeLoad(p, bm.axis, opts.panelWu ? opts.panelWu(p) : wuSlab + DEAD_FACTOR * partitionLoad(p));
+      // the middle of this stretch on the beam's real line (a beam between columns moved onto a sloped wall is not on its axis)
+      const f0 = ((bm.axis === "X" ? xs[k] + xs[k + 1] : ys[k] + ys[k + 1]) / 2 - (bm.axis === "X" ? xs[bm.from] : ys[bm.from])) / Math.max(1, (bm.axis === "X" ? xs[bm.to] - xs[bm.from] : ys[bm.to] - ys[bm.from]));
+      const here = { x: bm.a.x + (bm.b.x - bm.a.x) * f0, y: bm.a.y + (bm.b.y - bm.a.y) * f0 };
+      for (const p of new Set(sides)) {
+        if (!p) continue;
+        const wp = opts.panelWu ? opts.panelWu(p) : wuSlab + DEAD_FACTOR * partitionLoad(p);
+        // a panel that is not a rectangle: the share of its load its plate analysis sends to this side;
+        // failing that (no outline, or the beam is on none of its sides) the rectangle's rule scaled by the real area
+        const pl = isPlatePanel(p) ? platePanel(p, p.wells) : null;
+        const fromPlate = pl ? plateEdgeLoad(pl, here) : null;
+        w += fromPlate !== null ? fromPlate * wp : (p.cutFactor ?? 1) * edgeLoad(p, bm.axis, wp);
+      }
       slabLoad += w * (seg / bm.length);
     }
     const L = bm.length / 1000;
@@ -927,6 +952,10 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   if (columns.some((c) => c.notes.includes("slender"))) warnings.push("column-slender");
   if (r.beams.some((b) => b.notes.includes("deflection"))) warnings.push("beam-deflection");
   for (const b of r.beams) if (b.notes.includes("hidden-dropped")) warnings.push(`hidden-dropped:${b.id}`);
+  // slabs that are not rectangles: designed from their own plate analysis — or, with no outline to analyse, as their rectangle
+  { const plated = r.slabs.filter((s) => s.plate).map((s) => s.id), assumed = r.slabs.filter((s) => s.notes.includes("rectangle-assumed")).map((s) => s.id);
+    if (plated.length) warnings.push(`plate-slabs:${plated.join(",")}`);
+    if (assumed.length) warnings.push(`slab-rectangle-assumed:${assumed.join(",")}`); }
   // stairs found on the plan: their waist slabs
   const stairs = (layout.stairs ?? []).map((s) => designStair(s, inputs));
   if (stairs.length) warnings.push(`stairs-found:${stairs.length}`);

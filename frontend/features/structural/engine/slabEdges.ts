@@ -22,7 +22,7 @@
 import type { DesignInputs, Layout, Pt, Segment } from "./types";
 import type { OffAxisWall } from "./unread";
 import { clippedLength, rayHits } from "./layout";
-import { clipHalfPlane, polygonArea as outlineArea, shapeName } from "./polygon";
+import { clipHalfPlane, pointInPolygon, polygonArea as outlineArea, shapeName } from "./polygon";
 
 export interface EdgeCell {
   xi: number;
@@ -137,7 +137,7 @@ export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Seg
  */
 export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], inputs: DesignInputs): Layout {
   const cells = findEdgeCells(layout, offAxis, edges);
-  if (!cells.length) return layout;
+  if (!cells.length) return markOutlines(layout);
   const perM2 = PIECE_THICKNESS * CONCRETE + inputs.floorCover + LIVE_AS_DEAD * inputs.liveLoad; // kN/m², as a dead load
   const extra = new Map<string, number>();
   for (const c of cells) if (!c.inside && c.panel) extra.set(c.panel, (extra.get(c.panel) ?? 0) + c.area * perM2);
@@ -174,5 +174,28 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
   const warnings = [...layout.warnings];
   if (pieces.length) warnings.push(`edge-pieces:${sum(pieces, (c) => c.area)}`);
   if (cuts.length) warnings.push(`edge-cut:${sum(cuts, (c) => c.cut)}`);
-  return { ...layout, slabs, warnings, edgeCells: cells };
+  return markOutlines({ ...layout, slabs, warnings, edgeCells: cells });
+}
+
+/**
+ * For every panel that carries its outline: which of its sides the slab runs on past (a neighbouring panel lies
+ * 30 cm beyond the side's middle), and the wells inside it. The plate analysis of the panel is held by these.
+ */
+export function markOutlines(layout: Layout): Layout {
+  if (!layout.slabs.some((p) => p.poly)) return layout;
+  const shapeOf = (p: Layout["slabs"][number]): Pt[] => p.poly ?? [{ x: p.min.x, y: p.min.y }, { x: p.max.x, y: p.min.y }, { x: p.max.x, y: p.max.y }, { x: p.min.x, y: p.max.y }];
+  const slabs = layout.slabs.map((p) => {
+    if (!p.poly) return p;
+    const poly = p.poly;
+    const edgeCont = poly.map((a, k) => {
+      const b = poly[(k + 1) % poly.length], L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, nx = (-(b.y - a.y) / L) * 300, ny = ((b.x - a.x) / L) * 300;
+      // the point beyond the side: the one of the two that is not in this panel
+      const out = pointInPolygon({ x: m.x + nx, y: m.y + ny }, poly) ? { x: m.x - nx, y: m.y - ny } : { x: m.x + nx, y: m.y + ny };
+      return layout.slabs.some((o) => o.id !== p.id && out.x > o.min.x && out.x < o.max.x && out.y > o.min.y && out.y < o.max.y && pointInPolygon(out, shapeOf(o)));
+    });
+    const wells = (layout.openings ?? []).filter((o) => pointInPolygon(o.at, poly));
+    return { ...p, edgeCont, ...(wells.length ? { wells: wells.map((o) => ({ at: o.at, w: o.w, h: o.h })) } : {}) };
+  });
+  return { ...layout, slabs };
 }

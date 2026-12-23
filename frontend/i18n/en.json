@@ -2722,7 +2722,7 @@
   "st.sb.on.shared": "on the same support as {ref}: {r} kN",
   "st.sb.on.sloped": "on sloped beam {ref}: point load {r} kN",
   "st.warn.edge-pieces": "{id} m² of slab lies outside the grid at a sloped edge (coloured on the plan): its weight was put on the panel beside it, and its steel is the neighbour's bars carried on to the sloped beam — for the engineer to check",
-  "st.warn.edge-cut": "Slabs cut by a sloped wall: {id} m² of them lie beyond the wall (grey on the plan). The loads on beams and columns and the concrete and steel quantities use the slab's real area; the slab's own reinforcement is still designed on the full rectangle (on the safe side) — for the engineer to check",
+  "st.warn.edge-cut": "Slabs cut by a sloped wall: {id} m² of them lie beyond the wall (grey on the plan). Loads and quantities use the real area, and the slab's reinforcement comes from a plate analysis of its real shape where its outline is known (see the next two notes)",
   "st.sb.slab": "carries {a} m² of slab",
   "st.leveled": "This plan is drawn at {a}° to the horizontal and vertical axes: the platform turned it onto right-angle axes before reading it. The design and the final sheets are in the turned position.",
   "st.warn.plan-leveled": "The plan is drawn at {id}° and was turned onto right-angle axes: the final sheets are in the turned position, to be turned back by the same angle when set out on the site plan",
@@ -2792,5 +2792,7 @@
   "st.geo.blocked": "A geometric error prevents a reliable analysis: the model was not sent to the 3-D analysis. Correct the items marked ✘ and design again.",
   "st.geo.notChecked": "Not checked:",
   "st.warn.geometry-failed": "The geometry check failed ({id}): the 3-D analysis was not run on this model — see the card “Geometry check before the analysis”",
-  "st.cs.everywhere": "This state is written on every sheet, report, schedule and file made from this design."
+  "st.cs.everywhere": "This state is written on every sheet, report, schedule and file made from this design.",
+  "st.warn.plate-slabs": "Slabs that are not rectangles ({id}) were designed from a plate analysis of their real shape (finite elements, elastic, uncracked): moments along X and Y and over the continuous sides, and each beam's load from its side's reaction. The beams are taken as not deflecting and the bars along X and Y — for the engineer to check",
+  "st.warn.slab-rectangle-assumed": "Slabs that are not rectangles ({id}) have no outline known as one polygon, so their reinforcement was designed on the full rectangle (on the safe side) — to be designed by the engineer on their real shape"
 }
