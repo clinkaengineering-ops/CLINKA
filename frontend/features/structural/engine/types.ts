@@ -12,6 +12,8 @@ export interface Segment {
   a: Pt;
   b: Pt;
   layer: string;
+  /** handle of the entity in the CAD file this line came from (absent in files without handles) */
+  src?: string;
 }
 
 export interface Arc {

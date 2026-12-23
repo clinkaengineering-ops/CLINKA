@@ -273,13 +273,17 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
   const fills: Fill[] = [];
   const layers = new Set<string>();
 
+  // the handle of the entity of the drawing a line came from (the block reference's, for a line inside a block):
+  // what ties a wall, and whatever is built on it, back to the architect's file
+  let src = "";
   const addSeg = (t: Transform, a: Pt, b: Pt, layer: string) => {
-    segments.push({ a: apply(t, a), b: apply(t, b), layer });
+    segments.push(src ? { a: apply(t, a), b: apply(t, b), layer, src } : { a: apply(t, a), b: apply(t, b), layer });
   };
 
   function walk(entities: RawEntity[], t: Transform, depth: number, parentLayer?: string) {
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
+      if (depth === 0) src = str(e, 5, "");
       let layer = str(e, 8, parentLayer ?? "0");
       if (layer === "0" && parentLayer) layer = parentLayer; // block entities on layer 0 inherit
       layers.add(layer);
@@ -421,7 +425,7 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
   const k = unitScale;
   const sc = (p: Pt): Pt => ({ x: p.x * k, y: p.y * k });
   return {
-    segments: segments.map((s) => ({ a: sc(s.a), b: sc(s.b), layer: s.layer })),
+    segments: segments.map((s) => (s.src ? { a: sc(s.a), b: sc(s.b), layer: s.layer, src: s.src } : { a: sc(s.a), b: sc(s.b), layer: s.layer })),
     arcs: arcs.map((a) => ({ ...a, c: sc(a.c), r: a.r * k })),
     texts: texts.map((tx) => ({ ...tx, at: sc(tx.at), height: tx.height * k })),
     fills: fills.map((f) => ({ ...f, pts: f.pts.map(sc) })),
