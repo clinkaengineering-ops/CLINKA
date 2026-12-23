@@ -936,7 +936,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // would keep the 3-D solver busy for many minutes and freeze the engineer's browser: such a
   // model is not analysed, the design says so, and the sanity check stops the drawings.
   const tooLarge = layout.columns.length * n > MAX_3D_COLUMN_STOREYS;
-  const c3 = tooLarge ? null : check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel });
+  const c3 = tooLarge ? null : check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel, standardizeBeams });
   if (tooLarge) {
     const big = scheduleSteel(layout, { ...pre, warnings: [...warnings, `3d-too-large:${layout.columns.length}`] }, inputs);
     return { ...big, records: traceDesign(big, inputs), validation: validateDesign(layout, big, inputs) };

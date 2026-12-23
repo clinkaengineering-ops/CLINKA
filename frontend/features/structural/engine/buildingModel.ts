@@ -663,22 +663,26 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     const pass = (cur: DesignResult, model: BuildingModel, cmp: ModelComparison) => {
       failed = [];
       let resized = false;
+      // Each beam is raised for its OWN forces, then the beams are grouped into types again. Raised by type —
+      // every beam of a type to the worst of them — one short stiff beam between two close columns, which draws
+      // the earthquake's moment, made 88 beams of a mosque 25×90 where 25×60 carried all but a few (measured
+      // against the office's own design of that mosque: 16 beam ends of 186 over 300 kN·m, the median 124).
       const raiseBeams = (beams: DesignResult["beams"], tagOk: (id: string) => boolean, prefix = "") => {
-        const need = new Map<string, { pos: number; neg: number }>(); // per type
-        const typeOf = new Map(beams.map((b) => [b.id, b.type]));
+        const need = new Map<string, { pos: number; neg: number }>(); // per beam
+        const known = new Set(beams.map((b) => b.id));
         for (const [list, key] of [[cmp.beamsPos, "pos"], [cmp.beamsNeg, "neg"]] as const)
           for (const x of list) {
             const [id] = x.id.split(" ");
-            if (!tagOk(x.id) || !short(x)) continue;
-            const t = typeOf.get(id);
-            if (!t) continue;
-            const o = need.get(t) ?? { pos: 0, neg: 0 };
+            if (!tagOk(x.id) || !short(x) || !known.has(id)) continue;
+            const o = need.get(id) ?? { pos: 0, neg: 0 };
             o[key] = Math.max(o[key], x.model);
-            need.set(t, o);
+            need.set(id, o);
           }
-        return beams.map((b) => {
-          const nd = need.get(b.type);
-          if (!nd) return b;
+        if (!need.size) return beams;
+        const raised = new Set<string>(), unfit = new Set<string>(), nowDropped = new Set<string>();
+        const out = beams.map((b) => {
+          const nd = need.get(b.id);
+          if (!nd) return { ...b };
           const { bw, bh, hidden } = resize(b, fitsFor(nd));
           const d = bh - 25 - 8 - 10;
           let { bottom, top } = b;
@@ -689,13 +693,14 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
           }
           if (b.hidden && !hidden) {
             if (!notes.includes("3d-dropped")) notes.push("3d-dropped");
-            if (!dropped.includes(prefix + b.type)) dropped.push(prefix + b.type);
+            nowDropped.add(b.id);
           }
+          let fits = true;
           for (const [m, which] of [[nd.pos, "bottom"], [nd.neg, "top"]] as const) {
             if (m <= 0) continue;
             const as = helpers.flexureSteel(m, bw, d, inputs.fcu, inputs.fy);
             if (as === null) {
-              if (!failed.includes(prefix + b.type)) failed.push(prefix + b.type);
+              fits = false;
               continue;
             }
             const cur2 = which === "bottom" ? bottom : top;
@@ -705,10 +710,22 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
               else top = bars;
             }
           }
+          if (!fits) unfit.add(b.id);
           if (!notes.includes("3d")) notes.push("3d");
-          if (!upBeams.includes(prefix + b.type)) upBeams.push(prefix + b.type);
-          return { ...b, b: bw, h: bh, hidden, bottom, top, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && !failed.includes(prefix + b.type) };
+          raised.add(b.id);
+          return { ...b, b: bw, h: bh, hidden, bottom, top, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && fits };
         });
+        // types again, the way the design made them: the dropped beams first, then the beams hidden in the slab
+        const down = out.filter((b) => !b.hidden), inside = out.filter((b) => b.hidden);
+        helpers.standardizeBeams(down, 12, 1);
+        if (inside.length) helpers.standardizeBeams(inside, 8, new Set(down.map((b) => b.type)).size + 1);
+        for (const b of out) {
+          const name = prefix + b.type;
+          if (raised.has(b.id) && !upBeams.includes(name)) upBeams.push(name);
+          if (unfit.has(b.id) && !failed.includes(name)) failed.push(name);
+          if (nowDropped.has(b.id) && !dropped.includes(name)) dropped.push(name);
+        }
+        return out;
       };
       const roofTag = model.storeys[model.storeys.length - 1].name;
       const hasTyp = model.storeys.some((s) => s.kind === "typical");
@@ -825,6 +842,8 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
 export interface Check3dHelpers {
   flexureSteel: (mu: number, b: number, d: number, fcu: number, fy: number) => number | null;
   beamBars: (as: number, b: number) => DesignResult["beams"][number]["bottom"];
+  /** groups beams into types by section, each type taking the most steel of its members (design.ts) */
+  standardizeBeams: (beams: DesignResult["beams"], maxTypes?: number, firstNumber?: number) => void;
   columnBars: (as: number, b: number, t: number) => DesignResult["columns"][number]["bars"];
   columnAxialSteel: (pu: number, fcu: number, fy: number, ac: number) => number;
 }

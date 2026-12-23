@@ -53,4 +53,27 @@ describe("building model", () => {
     expect(r.model3d!.after.beamsPos.min).toBeGreaterThanOrEqual(0.95);
     expect(r.model3d!.after.columns.min).toBeGreaterThanOrEqual(0.95);
   });
+
+  it("each beam is raised for its own forces: the types are made again, and one heavy beam does not resize the rest", () => {
+    const heavy = { ...TEST_INPUTS, floors: 6, system: "solid", seismicZone: 5 } as DesignInputs;
+    const d = parseDxf(sampleVillaDxf());
+    const r = designStructure(proposeLayout(detectWalls(d), detectDoors(d), heavy), heavy);
+    expect(r.model3d).toBeDefined();
+    // a type is one section and one reinforcement, whatever the 3-D check raised
+    const types = new Map<string, string>();
+    for (const b of r.beams) {
+      const is = `${b.b}×${b.h} ${b.bottom.label} ${b.top.label} ${b.hidden ? "h" : "d"}`;
+      expect(types.get(b.type) ?? is).toBe(is);
+      types.set(b.type, is);
+    }
+    // the beams the analysis asked more of carry the note; a beam it did not touch keeps the 2-D section
+    const raised = r.beams.filter((b) => b.notes.includes("3d"));
+    expect(raised.length).toBeGreaterThan(0);
+    const resized = r.beams.filter((b) => b.notes.includes("3d-resized"));
+    if (resized.length) expect(r.beams.some((b) => !b.notes.includes("3d-resized") && b.h < Math.max(...resized.map((x) => x.h)))).toBe(true);
+    // the upgraded types named in the warning are types that exist now
+    const up = r.warnings.find((w) => w.startsWith("3d-upgraded:"))?.slice(12).split(",") ?? [];
+    for (const t of up.filter((x) => /^B\d+$/.test(x))) expect(types.has(t)).toBe(true);
+    expect(r.model3d!.after.beamsNeg.min).toBeGreaterThanOrEqual(0.95);
+  });
 });
