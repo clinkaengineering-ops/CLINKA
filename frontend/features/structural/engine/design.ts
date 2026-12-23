@@ -1,6 +1,7 @@
 // Preliminary reinforced-concrete design following the Egyptian code
 // (ECP 203, limit states). Produces sizes and reinforcement an engineer then
 // reviews — not a final design.
+import { checkGeometry } from "./geometryCheck";
 import { pointInPolygon } from "./polygon";
 import type {
   BarSet,
@@ -944,10 +945,15 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // would keep the 3-D solver busy for many minutes and freeze the engineer's browser: such a
   // model is not analysed, the design says so, and the sanity check stops the drawings.
   const tooLarge = layout.columns.length * n > MAX_3D_COLUMN_STOREYS;
-  const c3 = tooLarge ? null : check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel, standardizeBeams });
+  // The geometry is checked before the model goes to the analysis (geometryCheck.ts): slabs' outlines,
+  // overlaps, gaps, beams' supports, columns up the building, levels, units. A failure there means the
+  // model is not what was drawn: it is not analysed in 3-D, and the design says why.
+  const geometry = checkGeometry(layout, { inputs, floors: (building.otherFloors ?? []).filter((o) => o.layout.columns.length > 0).map((o) => ({ title: o.title, layout: o.layout })) });
+  if (!geometry.ok) warnings.push(`geometry-failed:${geometry.items.filter((i) => i.status === "fail").map((i) => i.id).join(",")}`);
+  const c3 = tooLarge || !geometry.ok ? null : check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel, standardizeBeams });
   if (tooLarge) {
     const big = scheduleSteel(layout, { ...pre, warnings: [...warnings, `3d-too-large:${layout.columns.length}`] }, inputs);
-    return { ...big, records: traceDesign(big, inputs), validation: validateDesign(layout, big, inputs) };
+    return { ...big, records: traceDesign(big, inputs), validation: validateDesign(layout, big, inputs), geometry };
   }
   const checked: DesignResult = c3
     ? {
@@ -962,9 +968,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
           ...c3.check.notes.filter((x) => x.startsWith("floating:")).map((x) => `3d-floating:${x.slice(9)}`),
         ],
       }
-    : { ...pre, warnings: [...warnings, "3d-skipped"] };
+    : { ...pre, warnings: [...warnings, ...(geometry.ok ? ["3d-skipped"] : [])] };
   const result = scheduleSteel(layout, checked, inputs);
-  return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs) };
+  return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs), geometry };
 }
 
 /**

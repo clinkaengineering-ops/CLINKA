@@ -2786,5 +2786,10 @@
   "st.warn.round-stairs": "{id} round stair(s) inside the building: a hole was left in the floor for each, and the stair itself was not designed — its helical slab and supports are designed apart, and the steel round the hole's edges is to be checked",
   "st.warn.minarets": "{id} minaret(s) found on the plan (a tight spiral stair in a mosque or a hall): a minaret is a tower of its own on its own foundation, ruled by wind and earthquake, not carried by the building's columns and parted from it by a joint — design it from \"Special elements\" (its diameter is read off the plan). If it is not a minaret, ignore this note",
   "st.sp.min.fromPlan": "Outer diameter read off the plan: {d} m — check it, and enter the height from the elevation.",
-  "st.warn.column-on-sloped": "Columns moved along their axes to stand on the sloped wall at the building's edge (not at the grid's corner beyond it) at: {id} — the beam between them follows the wall. Check their places"
+  "st.warn.column-on-sloped": "Columns moved along their axes to stand on the sloped wall at the building's edge (not at the grid's corner beyond it) at: {id} — the beam between them follows the wall. Check their places",
+  "st.geo.title": "Geometry check before the analysis",
+  "st.geo.hint": "A check of the model itself before it is analysed: slab outlines, overlaps and gaps, beam supports, columns up the building, levels and units — by means independent of how the model was built. Passing it does not replace the engineer's review.",
+  "st.geo.blocked": "A geometric error prevents a reliable analysis: the model was not sent to the 3-D analysis. Correct the items marked ✘ and design again.",
+  "st.geo.notChecked": "Not checked:",
+  "st.warn.geometry-failed": "The geometry check failed ({id}): the 3-D analysis was not run on this model — see the card “Geometry check before the analysis”"
 }

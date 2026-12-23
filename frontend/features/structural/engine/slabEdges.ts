@@ -154,7 +154,9 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
     if (!(whole > 0) || area <= 0) return p;
     // its outline, when one polygon holds it: the panel's own outline cut by each wall line in turn —
     // kept only if its area is the area found cell by cell (two walls meeting inside a panel can leave a shape the cuts do not give)
-    let poly: Pt[] = p.poly ?? [{ x: p.min.x, y: p.min.y }, { x: p.max.x, y: p.min.y }, { x: p.max.x, y: p.max.y }, { x: p.min.x, y: p.max.y }];
+    // (an L-shaped panel with no outline of its own gets none here: its rectangle is not its shape — the geometry
+    // check found one lying 1.6 m² on its neighbour when the rectangle was used)
+    let poly: Pt[] = p.poly ?? (p.irregular ? [] : [{ x: p.min.x, y: p.min.y }, { x: p.max.x, y: p.min.y }, { x: p.max.x, y: p.max.y }, { x: p.min.x, y: p.max.y }]);
     const done: string[] = [];
     for (const c of mine) {
       const key = `${Math.round(c.line.nx * 100)},${Math.round(c.line.ny * 100)},${Math.round((c.line.a.x * c.line.nx + c.line.a.y * c.line.ny) / 50)}`;
@@ -162,7 +164,7 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
       done.push(key);
       poly = clipHalfPlane(poly, c.line.a, { x: c.line.nx, y: c.line.ny });
     }
-    const sound = poly.length >= 3 && Math.abs(outlineArea(poly) / 1e6 - area) <= Math.max(0.05, 0.02 * area);
+    const sound = poly.length >= 3 && Math.abs(outlineArea(poly) / 1e6 - area) <= Math.max(0.05, 0.005 * area);
     const q = { ...p, area, cutFactor: Math.round((area / whole) * 1000) / 1000 };
     if (sound) { q.poly = poly; q.shape = shapeName(poly); } else delete q.poly;
     return q;

@@ -243,6 +243,10 @@ export interface Layout {
   minarets?: import("./specialElements").Minaret[];
   /** cantilever slabs (balconies) beyond the outer beams */
   cantilevers?: Cantilever[];
+  /** the lines the outside was poured round to tell the floor from the outside (outside.ts) — kept for the geometry check; absent when the walls were open */
+  floorLines?: Segment[];
+  /** how the drawing's unit was settled, and its factor to mm (for the geometry check) */
+  drawingUnits?: { source: "header" | "guessed" | "content"; scale: number };
   /** floor area inside the walls within the grid's extent, m², measured on the raster of outside.ts — independent of the panels */
   insideArea?: number;
   /** grid cells a sloped or curved edge runs through: slab pieces outside the grid, and panels cut by the edge */
@@ -449,4 +453,6 @@ export interface DesignResult {
   model3d?: import("./buildingModel").Model3dCheck;
   /** independent checks of the result (load balance, capacities, ranges) */
   validation?: import("./validation").ValidationResult;
+  /** the model's geometry, checked before the analysis (geometryCheck.ts); a failure keeps the model out of the 3-D analysis */
+  geometry?: import("./geometryCheck").GeometryReport;
 }

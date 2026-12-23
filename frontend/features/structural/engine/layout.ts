@@ -343,7 +343,8 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   // drawn line: the plot's boundary and the paving are lines too, and would hold the outside off the whole site.
   // Walls left open somewhere let the outside in everywhere: then it finds under half of the inside
   // cells' area, and is not heard.
-  const om = opts.edges?.length ? outsideMap(wallLines(walls, opts.offAxisWalls, opts.edges)) : null;
+  const floorLines = opts.edges?.length ? wallLines(walls, opts.offAxisWalls, opts.edges) : null;
+  const om = floorLines ? outsideMap(floorLines) : null;
   let heard = false; // the outside was told from the inside
   if (om) {
     const share: number[][] = [];
@@ -870,5 +871,5 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
 
   // the floor area inside the walls within the grid's extent, by the raster: what the panels' areas are checked against
   const insideArea = om && heard ? Math.round(om.insideShare({ x: xs[0], y: ys[0] }, { x: xs[nx - 1], y: ys[ny - 1] }) * (xs[nx - 1] - xs[0]) * (ys[ny - 1] - ys[0]) / 1e4) / 100 : undefined;
-  return { grid, inside, columns, beams, slabs, warnings, ...(insideArea !== undefined ? { insideArea } : {}) };
+  return { grid, inside, columns, beams, slabs, warnings, ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}) };
 }

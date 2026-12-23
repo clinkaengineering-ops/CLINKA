@@ -123,7 +123,7 @@ function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs): Layout {
   const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: [...ld.openings, ...roundStairOpenings(round)], roundStairs: round, minarets, stairs: st.inside, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
-  return applySlabEdges(done, ld.offAxis, ld.edges, inputs);
+  return { ...applySlabEdges(done, ld.offAxis, ld.edges, inputs), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
 
 function download(name: string, content: string, mime: string) {
@@ -1758,6 +1758,36 @@ export function StructuralAssistantPage() {
               </span>
             </div>
           </Card>
+
+          {design.geometry && (
+            <Card className={cn("p-5", design.geometry.counts.fail ? "border-red-300 dark:border-red-900" : design.geometry.counts.review ? "border-amber-300 dark:border-amber-900" : "border-emerald-300 dark:border-emerald-900")}>
+              <h3 className="font-semibold">
+                {t("st.geo.title")}{" "}
+                <span className="text-sm font-normal text-slate-500">
+                  {t("st.val.counts", { pass: design.geometry.counts.pass, review: design.geometry.counts.review, fail: design.geometry.counts.fail })}
+                </span>
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">{t("st.geo.hint")}</p>
+              {!design.geometry.ok && <p className="mt-2 rounded-md bg-red-50 p-2 text-sm font-medium text-red-700 dark:bg-red-950 dark:text-red-300">{t("st.geo.blocked")}</p>}
+              <ul className="mt-3 space-y-2 text-sm">
+                {design.geometry.items.map((v) => (
+                  <li key={v.id}>
+                    <div className="flex flex-wrap gap-x-2">
+                      <span className={v.status === "pass" ? "text-emerald-600" : v.status === "review" ? "text-amber-600" : "text-red-600"}>
+                        {v.status === "pass" ? "✔" : v.status === "review" ? "⚠" : "✘"}
+                      </span>
+                      <span>{lang === "ar" ? v.title.ar : v.title.en}</span>
+                      <span dir="auto" className="text-xs text-slate-500">{validationDetail(v.detail, lang)}</span>
+                    </div>
+                    {v.fix && <p className="ms-6 text-xs text-slate-600 dark:text-slate-400">↳ {lang === "ar" ? v.fix.ar : v.fix.en}</p>}
+                  </li>
+                ))}
+              </ul>
+              {design.geometry.notChecked.length > 0 && (
+                <p dir="auto" className="mt-3 text-xs text-slate-500">{t("st.geo.notChecked")} {design.geometry.notChecked.map((x) => validationDetail(x, lang)).join(" · ")}</p>
+              )}
+            </Card>
+          )}
 
           {design.validation && (
             <Card className={cn("p-5", design.validation.counts.fail ? "border-red-300 dark:border-red-900" : design.validation.counts.review ? "border-amber-300 dark:border-amber-900" : "border-emerald-300 dark:border-emerald-900")}>

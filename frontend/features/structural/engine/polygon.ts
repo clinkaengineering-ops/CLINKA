@@ -129,9 +129,14 @@ export function clipConvex(p: Pt[], convex: Pt[]): Pt[] {
   return q;
 }
 
+/**
+ * in the triangle or ON its sides (a, b, c anticlockwise). On its sides counts: a corner of the outline lying on
+ * the line an ear would be cut along is cut through otherwise — found on an office's project, where two L-shaped
+ * slabs with four corners on one grid line were triangulated beyond their own outline and "overlapped" by 1.6 m².
+ */
 function inTriangle(p: Pt, a: Pt, b: Pt, c: Pt): boolean {
-  const d1 = cross(a, b, p), d2 = cross(b, c, p), d3 = cross(c, a, p);
-  return d1 > EPS && d2 > EPS && d3 > EPS;
+  const tol = 1e-9 * Math.max(1, Math.abs(cross(a, b, c)));
+  return cross(a, b, p) >= -tol && cross(b, c, p) >= -tol && cross(c, a, p) >= -tol;
 }
 
 /** a hole joined to the outline by a two-way bridge, so one ring holds both */
@@ -187,7 +192,9 @@ export function triangulate(shape: Pt[] | Region): { triangles: [Pt, Pt, Pt][]; 
   }
   if (v.length === 3 && Math.abs(cross(v[0], v[1], v[2])) > EPS) { triangles.push([v[0], v[1], v[2]]); v.length = 0; }
   const filled = triangles.reduce((s, t) => s + polygonArea(t), 0), want = regionArea({ outer: region.outer, holes });
-  return { triangles, complete: Math.abs(filled - want) <= Math.max(1, want * 1e-6) };
+  // the right area is not enough: every triangle must lie in the shape (its centre is looked up in the outline itself)
+  const within = triangles.every((t) => pointInPolygon({ x: (t[0].x + t[1].x + t[2].x) / 3, y: (t[0].y + t[1].y + t[2].y) / 3 }, { outer: region.outer, holes }));
+  return { triangles, complete: within && Math.abs(filled - want) <= Math.max(1, want * 1e-6) };
 }
 
 /** the area two polygons (or regions) share, mm² — zero for neighbours that only touch along a side */

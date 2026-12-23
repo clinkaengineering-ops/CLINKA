@@ -102,6 +102,22 @@ describe("two slabs", () => {
   });
 });
 
+describe("corners on one line", () => {
+  // two L-shaped slabs of an office's project, far from the origin, with four corners each on the line x = −209195:
+  // they share sides only
+  const a = P(-210545, 1437245, -209195, 1437245, -209195, 1436045, -208570, 1436045, -208570, 1440445, -209195, 1440445, -209195, 1439245, -210545, 1439245);
+  const b = P(-210545, 1439245, -209195, 1439245, -209195, 1440445, -208570, 1440445, -208570, 1442215, -210545, 1442215);
+  it("are not cut through: the triangles stay in the outline, and the two slabs share no area", () => {
+    for (const p of [a, b]) {
+      const t = triangulate(p);
+      expect(t.complete).toBe(true);
+      expect(sumTri(t.triangles)).toBeCloseTo(polygonArea(p), 3);
+      for (const tri of t.triangles) expect(pointInPolygon(centroid(tri), p)).toBe(true);
+    }
+    expect(overlapArea(a, b)).toBeCloseTo(0, 3);
+  });
+});
+
 describe("the shape's name", () => {
   it("triangle, rectangle, trapezoid, any four sides, L, many sides", () => {
     expect(shapeName(triangle)).toBe("triangle");
