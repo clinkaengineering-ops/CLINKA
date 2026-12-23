@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPlatePanel, plateEdgeLoad, platePanel } from "./slabPlate";
+import { isPlatePanel, plateEdgeLoad, platePanel, widthAtInsideCorners } from "./slabPlate";
 import { proposeLayout } from "./layout";
 import { applySlabEdges } from "./slabEdges";
 import { designStructure } from "./design";
@@ -149,5 +149,32 @@ describe("in the design of a floor", () => {
     const got = model.loads.LIVE.strips.get(m)!.reduce((s, x) => s + ((x.wa + x.wb) / 2) * (x.b - x.a), 0) / 5;
     expect(got / want).toBeGreaterThan(0.95);
     expect(got / want).toBeLessThan(1.1); // a side with no beam of the model on it passes its share on
+  });
+});
+
+describe("a slab with an inside corner is meshed by the width of its leg", () => {
+  // an L 6 × 5 m with legs 2 m wide: the case compared with PyNite (an independent open-source program,
+  // thick-plate element DKMQ, 6 cm mesh), t = 150 mm, q = 10 kN/m², E = 25 GPa: largest deflection 0.276 mm
+  const L = P(0, 0, 6, 0, 6, 2, 2, 2, 2, 5, 0, 5);
+  const D = (25e6 * 0.15 ** 3) / (12 * (1 - 0.2 ** 2));
+  const reference = (0.276e-3 * D) / 10; // for a unit load on a slab of unit stiffness
+
+  it("the width at an inside corner: the leg of an L, nothing for a slab without one", () => {
+    expect(widthAtInsideCorners(L)).toBeCloseTo(2000, 3);
+    expect(widthAtInsideCorners([...L].reverse())).toBeCloseTo(2000, 3); // either way round
+    expect(widthAtInsideCorners(P(0, 0, 6, 0, 6, 6, 0, 6))).toBe(Infinity);
+    expect(widthAtInsideCorners(P(0, 0, 8, 0, 6, 4, 2, 4))).toBe(Infinity);
+  });
+
+  it("the L is read within a fifth of the independent program, on the safe side (it was a half more)", () => {
+    const r = platePanel(panel(L))!;
+    expect(r.triangles).toBeGreaterThanOrEqual(1000); // eight divisions of the 2 m leg, not of the 5 m box
+    expect(r.equilibrium).toBeCloseTo(1, 3);
+    expect(r.wUnit).toBeGreaterThan(reference);
+    expect(r.wUnit).toBeLessThan(1.2 * reference);
+  });
+
+  it("slabs without an inside corner keep their mesh", () => {
+    expect(platePanel(panel(P(0, 0, 8, 0, 6, 4, 2, 4)))!.triangles).toBeLessThanOrEqual(900);
   });
 });

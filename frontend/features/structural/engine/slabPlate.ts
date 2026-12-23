@@ -31,7 +31,7 @@
 // bars are assumed along X and Y; a column under the slab is not modelled here.
 import type { Pt, SlabPanel } from "./types";
 import { meshRegion, solvePlate, type EdgeSupport, type PlateResult } from "./plate";
-import { clipRect, polygonArea, shapeName, type Region, type ShapeName } from "./polygon";
+import { clipRect, polygonArea, shapeName, signedArea, type Region, type ShapeName } from "./polygon";
 
 export interface PlatePanel {
   shape: ShapeName;
@@ -91,6 +91,26 @@ export function platePanel(p: SlabPanel, openings: { at: Pt; w: number; h: numbe
   return made;
 }
 
+/**
+ * The slab's width at its inside corners (mm): from each corner that turns into the slab, the nearest side it
+ * does not belong to. Infinity for a slab with none. An L-shaped slab 6 × 5 m with legs 2 m wide is 2 m here —
+ * it is the leg that bends, not the 5 m of the outline's box.
+ */
+export function widthAtInsideCorners(poly: Pt[]): number {
+  const n = poly.length, ccw = signedArea(poly) >= 0 ? 1 : -1;
+  let w = Infinity;
+  for (let i = 0; i < n; i++) {
+    const a = poly[(i + n - 1) % n], b = poly[i], c = poly[(i + 1) % n];
+    const turn = ((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) * ccw;
+    if (turn >= -1e-6 * Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(c.x - b.x, c.y - b.y)) continue; // not an inside corner
+    for (let k = 0; k < n; k++) {
+      if (k === i || (k + 1) % n === i) continue;
+      w = Math.min(w, distToSeg(b, poly[k], poly[(k + 1) % n]));
+    }
+  }
+  return w;
+}
+
 function analyse(p: SlabPanel, openings: { at: Pt; w: number; h: number }[]): PlatePanel | null {
   const poly = p.poly!;
   // wells wholly inside the panel are holes with free edges (one cut by the outline is left to the engineer)
@@ -102,9 +122,15 @@ function analyse(p: SlabPanel, openings: { at: Pt; w: number; h: number }[]): Pl
   }
   const region: Region = { outer: poly, holes };
   const xs = poly.map((q) => q.x), ys = poly.map((q) => q.y);
-  const span = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-  // about eight divisions of the shorter span (a triangle's longest side is its diagonal), never under 30 cm
-  const mesh = meshRegion(region, Math.max(300, (span / 8) * 1.45), 900);
+  // The span that bends: the shorter side of the outline's box, or — in a slab with an inside corner — the width
+  // of its leg there. Measured against an independent program (PyNite) on an L-shaped slab, the box's span gave
+  // 2½ triangles across the leg: deflection 45 % and moment 20 % too large. With the leg's width they are 13 %
+  // and 5 % on the safe side. (Finer still is not better: thin-plate theory at an inside corner settles below
+  // what a thick-plate analysis gives, so the mesh is kept on the safe side of that, not refined to the limit.)
+  const leg = widthAtInsideCorners(poly);
+  const span = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), leg);
+  // about eight divisions of that span (a triangle's longest side is its diagonal), never under 30 cm
+  const mesh = meshRegion(region, Math.max(300, (span / 8) * 1.45), Number.isFinite(leg) ? 2400 : 900);
   if (!mesh) return null;
   const sides = poly.map((a, i) => ({ a, b: poly[(i + 1) % poly.length] }));
   const sideOf = (a: Pt, b: Pt) => sides.findIndex((s) => distToSeg(a, s.a, s.b) <= 5 && distToSeg(b, s.a, s.b) <= 5);
