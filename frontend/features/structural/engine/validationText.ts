@@ -2,6 +2,33 @@
 // validation.ts (numbers with a few words between them). An Arabic reader gets
 // the same line with the words in Arabic — the numbers are untouched.
 const WORDS: [RegExp, string][] = [
+  // equilibrium and second-order checks (stability.ts)
+  [/\bDEAD\b/g, "ميت"],
+  [/\bSDL\b/g, "تشطيبات"],
+  [/\bLIVE\b/g, "حي"],
+  [/\bEQX\b/g, "زلازل X"],
+  [/\bEQY\b/g, "زلازل Y"],
+  [/\bWX\b/g, "رياح X"],
+  [/\bWY\b/g, "رياح Y"],
+  [/\bROOF\b/g, "السطح"],
+  [/reactions \/ applied:/g, "ردود الأفعال / الأحمال:"],
+  [/storeys: columns' axial \/ loads above from ([\d.]+) to ([\d.]+)/g, "الأدوار: القوة المحورية في الأعمدة / الأحمال فوقها من $1 إلى $2"],
+  [/\(tolerance 0\.5% and 1%\)/g, "(التفاوت 0.5% و1%)"],
+  [/theta max ([\d.]+) at/g, "أكبر معامل استقرار θ $1 عند"],
+  [/, limit (?=\d)/g, "، الحد "],
+  [/drift factor/g, "معامل الإزاحة"],
+  [/ECP 201 \(draft: EN 1998 form, 0\.7 R\)/g, "الكود المصري 201 (مسودة: بصيغة EN 1998، 0.7 R)"],
+  [/no effect to/g, "بلا تأثير حتى"],
+  [/amplify to/g, "تكبير حتى"],
+  [/the seismic effects are to be multiplied by/g, "تُضرب تأثيرات الزلازل في"],
+  [/\(not applied by the platform\)/g, "(لا تطبقه المنصة)"],
+  [/a second-order analysis is required \(factor/g, "يلزم تحليل من الدرجة الثانية (المعامل"],
+  [/at least; not applied by the platform\)/g, "على الأقل؛ لا تطبقه المنصة)"],
+  [/the storey is too soft to carry the weight above it: stiffen the structure/g, "الدور ألين من أن يحمل الوزن فوقه: يُقوّى المنشأ"],
+  [/not analysed: the model is a mechanism \(part of the floor stands on no column\)/g, "لم يُحلَّل: النموذج غير مستقر (جزء من الدور بلا أعمدة)"],
+  [/not analysed: the geometry check failed/g, "لم يُحلَّل: فشل التحقق الهندسي"],
+  [/not analysed: the model is too large for the browser/g, "لم يُحلَّل: النموذج أكبر من أن يُحلَّل في المتصفح"],
+  [/not analysed/g, "لم يُحلَّل"],
   // the geometry check's lines (geometryCheck.ts)
   [/the list of storey heights \((\d+)\) does not fit (\d+) floors and was not used/g, "قائمة ارتفاعات الأدوار ($1) لا تطابق عدد الأدوار ($2) فلم تُستخدم"],
   [/storey (\d+)/g, "الدور $1"],

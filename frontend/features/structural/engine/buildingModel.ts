@@ -12,6 +12,9 @@
 //
 // The same model is analysed here (frame3d) and written to the ETABS / SAP2000
 // files, so the engineer can run it in his program and compare.
+import * as EC8 from "./codes/en1998";
+import { ECP201 } from "./codes/ecp201";
+import { checkStability } from "./stability";
 import { storeyHeights } from "./storeys";
 import { platePanel } from "./slabPlate";
 import type { Beam, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
@@ -659,6 +662,8 @@ export interface Model3dCheck {
   drift: { x: number; y: number };
   /** the members furthest from the 3-D analysis before the upgrade */
   worst: ForceCheck[];
+  /** equilibrium of every load pattern and every storey, and the second-order (P-Δ) check (stability.ts) */
+  stability?: import("./stability").StabilityReport;
   /** member by member, the final design against the 3-D analysis */
   comparison: ModelComparison;
   notes: string[];
@@ -865,7 +870,10 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       cmp = compareWithDesign(analyzeModel(model), cur);
     }
     // the final design against the analysis of its own sections
-    const afterCmp = compareWithDesign(analyzeModel(model), cur);
+    const finalRes = analyzeModel(model);
+    const afterCmp = compareWithDesign(finalRes, cur);
+    // every pattern and every storey in equilibrium, and the storeys stable under their own weight (P-Δ)
+    const stability = checkStability(finalRes, cur.lateral, family, family === "ACI" ? 1 : family === "EC" ? EC8.LIVE_MASS : ECP201.liveMass[inputs.buildingType]);
     const worst = [...first.columns, ...first.beamsPos, ...first.beamsNeg].sort((a, b) => a.ratio - b.ratio).slice(0, 8);
     // the load each column brings to its foundation: never less than the 3-D analysis found at its foot
     const foot = new Map(afterCmp.columns.map((x) => [x.id, x.model]));
@@ -882,6 +890,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
         dropped,
         drift: afterCmp.drift,
         worst,
+        stability,
         comparison: afterCmp,
         notes: afterCmp.notes,
       },

@@ -2815,5 +2815,7 @@
   "st.tb.tooHeavy": "column {col} (load {P} kN): no section up to 2.5 m deep was enough — move the column or add one under it",
   "st.tb.deep": "— a deep beam (span under 4 depths): design it by strut and tie",
   "st.warn.transfer-beams": "Planted columns ({id}): a preliminary transfer beam size is proposed for each (card “Transfer beams”) — the final design is the engineer's, and they are not drawn on the sheets",
-  "st.warn.transfer-failed": "Planted columns ({id}) for which no transfer beam was found possible: move the column so it runs to the foundations, or add a column under it"
+  "st.warn.transfer-failed": "Planted columns ({id}) for which no transfer beam was found possible: move the column so it runs to the foundations, or add a column under it",
+  "st.warn.p-delta-amplify": "Second-order (P-Δ) effects cannot be neglected in this building: the seismic effects are to be multiplied by {id} at least. The platform does not apply this factor — the engineer applies it or stiffens the structure (see “Independent validation”)",
+  "st.warn.p-delta-unstable": "The building is not stable under second-order effects: the stability coefficient {id} is beyond the code's limit — stiffen the structure (larger columns or shear walls)"
 }

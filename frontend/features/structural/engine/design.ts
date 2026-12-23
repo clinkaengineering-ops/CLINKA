@@ -1007,6 +1007,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
           ...c3.design.warnings,
           ...(c3.check.upgraded.beams.length || c3.check.upgraded.columns.length ? [`3d-upgraded:${[...c3.check.upgraded.columns, ...c3.check.upgraded.beams].join(",")}`] : []),
           ...(c3.check.failed.length ? [`3d-failed:${c3.check.failed.join(",")}`] : []),
+          // second-order effects (stability.ts): the factor the seismic effects need, or a storey too soft to stand
+          ...(c3.check.stability && (c3.check.stability.verdict === "amplify" || c3.check.stability.verdict === "second-order") ? [`p-delta-amplify:${c3.check.stability.amplification}`] : []),
+          ...(c3.check.stability?.verdict === "unstable" ? [`p-delta-unstable:${c3.check.stability.theta}`] : []),
           ...(c3.check.dropped.length ? [`3d-dropped:${c3.check.dropped.join(",")}`] : []),
           // beams resting on nothing: left out of the 3-D model (the layout's own warning says where)
           ...c3.check.notes.filter((x) => x.startsWith("floating:")).map((x) => `3d-floating:${x.slice(9)}`),

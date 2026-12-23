@@ -302,6 +302,38 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     );
   }
 
+  // 11. Inside the 3-D analysis: every load pattern and every storey in equilibrium (stability.ts)
+  const sb = m3?.stability;
+  if (sb) {
+    add(
+      "equilibrium",
+      "Equilibrium of every load pattern and every storey",
+      "اتزان كل حالة تحميل وكل دور",
+      sb.worstPattern > 0.005 || sb.worstStorey > 0.01 ? "fail" : "pass",
+      `reactions / applied: ${sb.patterns.map((p) => `${p.pattern} ${p.ratio.toFixed(4)}`).join(", ")}; storeys: columns' axial / loads above from ${Math.min(...sb.storeys.map((s) => s.axialBalance)).toFixed(4)} to ${Math.max(...sb.storeys.map((s) => s.axialBalance)).toFixed(4)} (tolerance 0.5% and 1%)`,
+    );
+    // 12. Second-order effects: the stability coefficient of every storey, by the code's own rule
+    add(
+      "second-order",
+      "Second-order effects (P-Δ): stability coefficient of every storey",
+      "تأثيرات الدرجة الثانية (P-Δ): معامل الاستقرار لكل دور",
+      sb.verdict === "unstable" ? "fail" : sb.verdict === "none" ? "pass" : "review",
+      `theta max ${sb.theta} at ${sb.at} (${sb.rule}; drift factor ${sb.driftFactor}); no effect to ${sb.limits.ignore}, amplify to ${sb.limits.amplify}, limit ${sb.limits.max}` +
+        (sb.verdict === "amplify" ? `; the seismic effects are to be multiplied by ${sb.amplification} (not applied by the platform)` : sb.verdict === "second-order" ? `; a second-order analysis is required (factor ${sb.amplification} at least; not applied by the platform)` : sb.verdict === "unstable" ? "; the storey is too soft to carry the weight above it: stiffen the structure" : ""),
+    );
+  }
+  // …and a building the 3-D analysis did not run on must not look as if it had passed it
+  if (!m3 && design.lateral) {
+    const mech = design.warnings.includes("3d-skipped"), large = design.warnings.some((w) => w.startsWith("3d-too-large")), geo = design.warnings.some((w) => w.startsWith("geometry-failed"));
+    add(
+      "model-3d",
+      "3-D analysis of the whole building (as ETABS / SAP2000): equilibrium, design ≥ 95 % of its forces",
+      "تحليل ثلاثي الأبعاد للمبنى كاملاً (كما في ETABS / SAP2000): الاتزان، والتصميم ≥ 95% من قواه",
+      large ? "review" : "fail",
+      mech ? "not analysed: the model is a mechanism (part of the floor stands on no column)" : geo ? "not analysed: the geometry check failed" : large ? "not analysed: the model is too large for the browser" : "not analysed",
+    );
+  }
+
   const counts: Record<ValidationStatus, number> = { pass: 0, review: 0, fail: 0 };
   for (const it of items) counts[it.status]++;
   return { items, counts };
