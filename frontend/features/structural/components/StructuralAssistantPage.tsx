@@ -109,6 +109,16 @@ interface RawFile {
 }
 
 type Edits = LayoutEdits;
+/** how long each design took, ms: a design that is quick is done again after every edit, a slow one when asked */
+const designTime = new WeakMap<object, number>();
+const QUICK_DESIGN_MS = 1500;
+/** the design, with how long it took kept beside it */
+function timedDesign(...args: Parameters<typeof designStructure>) {
+  const t0 = performance.now();
+  const made = designStructure(...args);
+  designTime.set(made, performance.now() - t0);
+  return made;
+}
 /** where the engineer's edits of one drawing are kept in this browser */
 const editsKey = (name: string, walls: number) => `clinka.st.edits:${name}:${walls}`;
 
@@ -570,11 +580,27 @@ export function StructuralAssistantPage() {
   );
   // An edit (a column, a beam, a panel's system) re-designs the whole building. The click itself shows at
   // once; the design follows, with a note that it is being re-done.
-  const editsNow = edits;
-  const deferredEdits = useDeferredValue(editsNow);
-  const redesigning = deferredEdits !== editsNow;
-  const layout = useMemo<Layout | null>(() => {
-    const edits = deferredEdits;
+  //
+  // When the design is slow (a tall or a large building), it is NOT done after every edit: the edits show on the plan
+  // at once, and the design — the analysis, the sections, the sheets, the 3-D models — is done when the engineer
+  // applies them. Until then everything that comes from the design is the design BEFORE those edits, and is said to be.
+  const [autoApply, setAutoApply] = useState<boolean | null>(null);
+  /** the edits the design on screen was made from, and the drawing they belong to */
+  const [appliedState, setAppliedState] = useState<{ of: Loaded | null; edits: Edits }>({ of: null, edits: NO_EDITS });
+  const [lastDesignMs, setLastDesignMs] = useState(0);
+  const autoOn = autoApply ?? lastDesignMs < QUICK_DESIGN_MS;
+  // a new drawing starts with its own edits applied; automatic: the design follows every edit
+  const applied = appliedState.of === loaded ? appliedState.edits : edits;
+  useEffect(() => {
+    if (appliedState.of !== loaded || (autoOn && appliedState.edits !== edits)) setAppliedState({ of: loaded, edits });
+  }, [appliedState, loaded, autoOn, edits]);
+  const designEdits = autoOn ? edits : applied;
+  const deferredEdits = useDeferredValue(designEdits);
+  const redesigning = deferredEdits !== designEdits;
+  /** edits made that the design has not been done for */
+  const pending = !autoOn && edits !== applied;
+  const applyEdits = () => setAppliedState({ of: loaded, edits });
+  const layoutOf = (edits: Edits): Layout | null => {
     if (!loaded || !auto) return null;
     if (!isEdited(edits)) return auto;
     // columns the engineer drew off the grid get their axes first (freeElements.ts); with none drawn this changes nothing
@@ -602,7 +628,12 @@ export function StructuralAssistantPage() {
     );
     // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
     return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
-  }, [loaded, auto, deferredEdits, inputs, baseOpts]);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const layout = useMemo<Layout | null>(() => layoutOf(deferredEdits), [loaded, auto, deferredEdits, inputs, baseOpts]);
+  /** the plan with the edits that are not applied yet: its geometry only (quick), for the canvas */
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const previewLayout = useMemo<Layout | null>(() => (pending ? layoutOf(edits) : null), [pending, loaded, auto, edits, inputs, baseOpts]);
   // What every sheet of the file is (the platform's reading, corrected by the engineer).
   const sheetInfos = useMemo(() => (raw && raw.sheets.length >= 1 ? classifySheets(raw.drawing, raw.sheets) : []), [raw]);
   const roleOf = (i: number): SheetRole => roleOverride[i] ?? sheetInfos[i]?.role ?? "other";
@@ -720,13 +751,18 @@ export function StructuralAssistantPage() {
         return { id, share: Math.min(1, Math.max(1 / Math.max(1, inputs.floors), 1 - (top + 1) / total)) };
       });
       // (the beams under sloped walls are designed by the engine itself, from the layout's own sloped walls: design.ts)
-      return designStructure(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })), planted });
+      return timedDesign(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })), planted });
     } catch (e) {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;
     }
   }, [layout, inputs, otherFloors, through]);
   const edited = isEdited(edits);
+  // how long this design took decides whether the next edit is designed at once
+  useEffect(() => {
+    const ms = design ? designTime.get(design) : undefined;
+    if (ms !== undefined) setLastDesignMs(ms);
+  }, [design]);
 
   // The final sheets follow every edit of columns and axes.
   const drawingSet = useMemo(() => {
@@ -1025,13 +1061,13 @@ export function StructuralAssistantPage() {
     approved: approvedModel === modelNow,
     validated: !!design && checkFails === 0,
     fails: checkFails,
-    redesigning,
+    redesigning: redesigning || pending,
     unanswered: blocked,
     openEnds: slopedBeams.reduce((n, b) => n + b.supports.filter((s) => s.kind === "new").length, 0),
   };
   const setReviewed = (v: boolean) => { setReviewedModel(v ? modelNow : null); if (!v) setApprovedModel(null); };
   // approved only when reviewed, checked and with every notice answered — whatever calls this
-  const setApproved = (v: boolean) => setApprovedModel(v && review.done && review.validated && !review.unanswered && !review.redesigning && review.openEnds === 0 ? modelNow : null);
+  const setApproved = (v: boolean) => setApprovedModel(v && review.done && review.validated && !review.unanswered && !review.redesigning && !pending && review.openEnds === 0 ? modelNow : null);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
 
@@ -1059,8 +1095,11 @@ export function StructuralAssistantPage() {
   // the whole file, so that another floor or another boxed area of it is the same project
   const projectKey = loaded ? projectKeyOfFile(loaded.name, raw?.drawing ?? loaded.drawing) : "";
   /** Final downloads go through the plan gate (sign-in, one project counted once). */
+  const [pendingNote, setPendingNote] = useState(false);
   const guard = (run: () => void | Promise<void>) => {
     if (!loaded) return;
+    // nothing is downloaded from a design that is not the one of the plan on screen
+    if (pending || redesigning) { setPendingNote(true); return; }
     if (sampleRef.current) {
       void run();
       return;
@@ -1157,6 +1196,13 @@ export function StructuralAssistantPage() {
   return (
     <div className="mx-auto max-w-7xl space-y-5">
       {designing && <DesigningOverlay />}
+      {pending && stage === "result" && !editorOpen && (
+        <div role="status" className="fixed inset-x-0 bottom-0 z-[65] flex flex-wrap items-center justify-center gap-3 border-t border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 shadow-[0_-6px_20px_rgba(0,0,0,.15)] dark:border-amber-500/40 dark:bg-amber-950 dark:text-amber-100">
+          <span className="font-semibold">{t("st.pending.title")}</span>
+          <span>{t(pendingNote ? "st.pending.download" : "st.pending.body")}</span>
+          <Button size="sm" onClick={() => { applyEdits(); setPendingNote(false); }}>{t("st.pending.apply")}</Button>
+        </div>
+      )}
       {redesigning && !designing && (
         <div role="status" className="fixed bottom-6 start-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-full bg-[#0b3b3c] px-4 py-2 text-sm font-medium text-white shadow-xl rtl:translate-x-1/2">
           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-[#f0a35e]" />
@@ -1250,6 +1296,12 @@ export function StructuralAssistantPage() {
           onUndo={undo}
           onRedo={redo}
           redesigning={redesigning}
+          pending={pending}
+          preview={previewLayout}
+          onApply={() => { applyEdits(); setPendingNote(false); }}
+          autoOn={autoOn}
+          onAuto={(v) => setAutoApply(v)}
+          lastDesignMs={lastDesignMs}
           review={review}
           onReviewed={setReviewed}
           onApproved={setApproved}
@@ -1932,6 +1984,10 @@ export function StructuralAssistantPage() {
                 >
                   ↷ {t("st.tool.redo")}
                 </button>
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300" title={t("st.pending.auto.tip", { s: (lastDesignMs / 1000).toFixed(1) })}>
+                  <input type="checkbox" checked={autoOn} onChange={(e) => setAutoApply(e.target.checked)} />
+                  {t("st.pending.auto")}
+                </label>
                 <span className="text-xs text-slate-500">{t(`st.tool.${tool}.hint`)}</span>
                 {/* a flat slab is the whole floor, not one panel: chosen here for all of it */}
                 {tool === "system" && (
@@ -1961,8 +2017,10 @@ export function StructuralAssistantPage() {
               <PlanCanvas
                 drawing={loaded.drawing}
                 walls={loaded.walls}
-                layout={layout}
+                layout={previewLayout ?? layout}
                 design={design}
+                stale={pending && !!previewLayout}
+                ghostBeams={pending ? edits.free?.beams ?? [] : []}
                 mode={mode}
                 showArch={showArch}
                 onToggleColumn={toggleColumn}
@@ -1970,7 +2028,7 @@ export function StructuralAssistantPage() {
                 tool={tool}
                 onToggleBeam={toggleBeam}
                 onCycleSystem={cycleSystem}
-                slopedBeams={slopedBeams}
+                slopedBeams={pending ? [] : slopedBeams}
                 onAddAxis={(axis, pos) => {
                   placeAxis(axis, pos);
                   setTool("select");
@@ -2128,7 +2186,8 @@ export function StructuralAssistantPage() {
             </label>
           </Card>
         )}
-        {drawingSet && !blocked && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
+        {drawingSet && !blocked && pending && <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.sheets")}</p>}
+        {drawingSet && !blocked && !pending && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
         {drawingSet && blocked && <p className="text-sm text-red-700 dark:text-red-300">{t("st.anom.blocked")}</p>}
 
           <UnreadNotice unread={unread} />

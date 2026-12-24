@@ -57,6 +57,15 @@ interface Props {
   onRedo: () => void;
   /** an edit was made and the design is being done again: what is on screen is the design before it */
   redesigning: boolean;
+  /** edits were made that the design has not been done for: `layout` and `design` are those before them */
+  pending: boolean;
+  /** the plan with those edits (its geometry only), to draw while they wait */
+  preview: Layout | null;
+  onApply: () => void;
+  /** the design is done again after every edit (it is quick), or only when applied */
+  autoOn: boolean;
+  onAuto: (v: boolean) => void;
+  lastDesignMs: number;
   /** where the model stands (ReviewStrip.tsx), and the engineer's word about it */
   review: ReviewState;
   onReviewed: (v: boolean) => void;
@@ -98,7 +107,12 @@ const m = (mm: number, digits = 2) => (mm / 1000).toFixed(digits);
 /** a typed number, or nothing when the box is empty or not a number */
 const num = (s: string): number | undefined => { const v = Number(s.replace(",", ".")); return s.trim() !== "" && Number.isFinite(v) ? v : undefined; };
 
-export function EditorWorkspace(p: Props) {
+export function EditorWorkspace(input: Props) {
+  // While edits wait, the plan is the one WITH them (so that what was just drawn or deleted shows, and the next edit
+  // is made on it); nothing designed is read from it: the sections, the steel and the beams off the grid belong to the
+  // design before the edits, and are not shown as this plan's.
+  const waiting = input.pending && !!input.preview;
+  const p: Props = waiting ? { ...input, layout: input.preview!, slopedBeams: [] } : input;
   const { t } = useI18n();
   const [view, setView] = useState<ViewKind>("2d");
   const [mode, setMode] = useState<CanvasMode>("layout");
@@ -393,12 +407,23 @@ export function EditorWorkspace(p: Props) {
           <button type="button" className={cn(chip, "border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-35 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-500/10")} disabled={view !== "2d" || !canDelete} title="Delete" onClick={() => requestDelete(selection)}>
             🗑 {t("st.ed.delBtn")}{selection.length > 1 ? ` (${selection.filter(deletable).length})` : ""}
           </button>
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300" title={t("st.pending.auto.tip", { s: (input.lastDesignMs / 1000).toFixed(1) })}>
+            <input type="checkbox" checked={input.autoOn} onChange={(e) => input.onAuto(e.target.checked)} />
+            {t("st.pending.auto")}
+          </label>
           <button type="button" className={cn(chip, panel === "legend" ? on : off)} onClick={() => setPanel(panel === "legend" ? null : "legend")}>{t("st.lg.title")}</button>
           <button type="button" className={cn(chip, panel === "help" ? on : off)} onClick={() => setPanel(panel === "help" ? null : "help")}>? {t("st.ed.help")}</button>
           <button type="button" className={cn(chip, "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900")} onClick={p.onClose}>✕ {t("st.ed.close")}</button>
         </div>
       </div>
 
+      {input.pending && (
+        <div role="status" className="flex flex-wrap items-center gap-3 border-b border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950 dark:text-amber-100">
+          <b>{t("st.pending.title")}</b>
+          <span>{t("st.pending.body")}</span>
+          <button type="button" className="rounded-md bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-700" onClick={input.onApply}>{t("st.pending.apply")}</button>
+        </div>
+      )}
       <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <ReviewStrip compact state={p.review} onDone={p.onReviewed} onApprove={p.onApproved} />
       </div>
@@ -480,6 +505,8 @@ export function EditorWorkspace(p: Props) {
               onDeleteAxis={p.onDeleteAxis}
               onCycleSystem={p.onCycleSystem}
               slopedBeams={p.slopedBeams}
+              stale={waiting}
+              ghostBeams={waiting ? p.free.beams ?? [] : []}
               picked={live}
               also={others}
               onPick={pick}
@@ -514,11 +541,12 @@ export function EditorWorkspace(p: Props) {
             />
           ) : (
             <div className="h-full overflow-auto p-3">
+              {input.pending && <p className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.view3d")}</p>}
               <p className="mb-2 rounded-md bg-slate-100 px-3 py-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{t(`st.ed.note.${view}`)}</p>
               {view === "c3d" ? (
-                <ConcreteView3D embedded layout={p.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} picked={live} onPick={(q) => { setPicked(q); setMulti([]); setConfirm(null); }} />
+                <ConcreteView3D embedded layout={input.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} picked={live} onPick={(q) => { setPicked(q); setMulti([]); setConfirm(null); }} />
               ) : (
-                <ModelViewer3D embedded layout={p.layout} design={p.design} inputs={p.inputs} picked={live} onPick={(q) => { setPicked(q); setMulti([]); setConfirm(null); }} />
+                <ModelViewer3D embedded layout={input.layout} design={p.design} inputs={p.inputs} picked={live} onPick={(q) => { setPicked(q); setMulti([]); setConfirm(null); }} />
               )}
             </div>
           )}
@@ -620,7 +648,8 @@ export function EditorWorkspace(p: Props) {
         {/* ───── properties ───── */}
         <aside className="hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm md:block xl:w-[290px] dark:border-slate-800 dark:bg-slate-900" aria-label={t("st.ed.props")}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.props")}</p>
-          <Properties picked={live} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} onColumnAt={view === "2d" ? (at) => p.onDrawColumn(at, { w: 300, h: 300 }) : undefined} />
+          {waiting && <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.props")}</p>}
+          {!waiting && <Properties picked={live} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} onColumnAt={view === "2d" ? (at) => p.onDrawColumn(at, { w: 300, h: 300 }) : undefined} />}
           {view === "2d" && live && (canCopy || canExtend) && (
             <div className="mt-3 flex flex-wrap gap-2">
               {canCopy && <button type="button" className={cn(chip, off, "flex-1")} title="Ctrl+C" onClick={() => startCarry("copy")}>{t("st.ed.copy")}</button>}
@@ -643,6 +672,13 @@ export function EditorWorkspace(p: Props) {
             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">⚠ {checks.review}</span>
             <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800 dark:bg-rose-500/15 dark:text-rose-200">✕ {checks.fail}</span>
           </div>
+          {(p.design.geometry?.notChecked.length ?? 0) > 0 && (
+            <div className="mt-2 rounded-md bg-slate-100 p-2 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              <p className="font-semibold">{t("st.ed.notTested", { n: p.design.geometry!.notChecked.length })}</p>
+              <ul className="mt-1 list-disc ps-4" dir="auto">{p.design.geometry!.notChecked.map((x, k) => <li key={k}>{x}</li>)}</ul>
+            </div>
+          )}
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.notTested.always")}</p>
           <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.checks.note")}</p>
         </aside>
       </div>
@@ -656,8 +692,8 @@ export function EditorWorkspace(p: Props) {
         <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
         <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste"].includes(p.tool) && view === "2d" ? (cadSnapOn && layers.arch ? t("st.ed.onCad") : t("st.ed.on")) : t("st.ed.off")}</b></span>
         <span>{t("st.rv.title")}: <b>{t(p.review.approved ? "st.rv.s7" : p.review.done ? "st.rv.s5" : "st.rv.s4")}</b></span>
-        <span className={cn("ms-auto font-semibold", p.redesigning ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
-          {p.redesigning ? t("st.ed.state.redesigning") : checks.fail ? t("st.ed.state.fail", { n: checks.fail }) : t("st.ed.state.ok")}
+        <span className={cn("ms-auto font-semibold", p.redesigning || input.pending ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
+          {input.pending ? t("st.pending.state") : p.redesigning ? t("st.ed.state.redesigning") : checks.fail ? t("st.ed.state.fail", { n: checks.fail }) : t("st.ed.state.ok")}
         </span>
       </div>
     </div>,

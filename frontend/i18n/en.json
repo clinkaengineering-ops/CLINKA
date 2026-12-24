@@ -3167,5 +3167,17 @@
   "st.snap.cadCross": "lines cross",
   "st.snap.cadCentre": "arc centre",
   "st.snap.cadOn": "on line",
-  "st.ed.open.exists": "There is already an opening in this place."
+  "st.ed.open.exists": "There is already an opening in this place.",
+  "st.pending.title": "Edits not applied to the design",
+  "st.pending.body": "The plan shows your edits; the sections, the steel, the sheets and the 3-D views are of the design before them.",
+  "st.pending.apply": "Apply the edits and design again",
+  "st.pending.download": "Nothing is downloaded before your edits are applied: the files would be of the old design.",
+  "st.pending.sheets": "The sheets are of the design before your edits, so they are not shown now. Press “Apply the edits and design again” to see the new design's sheets.",
+  "st.pending.props": "The plan has edits that are not applied: sections and steel show after “Apply the edits and design again”. Columns are drawn with the size they were given, drawn beams as dashed lines.",
+  "st.pending.view3d": "This view is of the design before your edits that are not applied.",
+  "st.pending.state": "Edits not applied — results are of the design before",
+  "st.pending.auto": "Design again after every edit",
+  "st.pending.auto.tip": "The last design took {s} s. The platform designs again by itself while that is under 1.5 s; for larger buildings it shows the edit at once and waits for “Apply”. You can change that here.",
+  "st.ed.notTested": "Not tested ({n}):",
+  "st.ed.notTested.always": "Never tested by the platform, and yours to review: reinforced-concrete walls (not in the model), connection details, construction stages and the effect of neighbouring buildings."
 }

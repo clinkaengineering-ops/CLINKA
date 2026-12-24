@@ -73,6 +73,13 @@ interface Props {
   onDrawOpening?: (min: Pt, max: Pt, src?: { layer: string }) => void;
   /** the pointer also catches the lines of the original drawing (their ends, middles, crossings, arc centres) */
   cadSnapOn?: boolean;
+  /**
+   * The layout shown has edits the design has not been done for: the elements are drawn by their place and by the
+   * size they were given (no designed section, no steel), and `design` is not read — it belongs to another layout.
+   */
+  stale?: boolean;
+  /** beams drawn by the engineer that are not designed yet (shown as lines only) */
+  ghostBeams?: { a: Pt; b: Pt }[];
   /** the column the column tool places: shown under the pointer */
   ghost?: { w: number; h: number; angle?: number; round?: boolean };
   /** typed values the second point of a beam must keep: its length (mm) and its angle from X (degrees) */
@@ -86,7 +93,7 @@ type Drag =
   | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [] }: Props) {
   const { t } = useI18n();
   const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
   /** the tools in which a click on an element is about that element */
@@ -445,6 +452,11 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           </g>
         ))}
 
+        {/* beams the engineer drew that the design has not been done for yet */}
+        {mode === "layout" && L.beams && ghostBeams.map((b, k) => (
+          <line key={`gb${k}`} x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke="#7c3aed" strokeWidth={u * 0.4} strokeDasharray={`${u * 0.8} ${u * 0.5}`} opacity={0.7} pointerEvents="none" />
+        ))}
+
         {/* balconies (cantilever slabs) */}
         {L.special && (layout.cantilevers ?? []).map((c) => (
           <g key={c.id}>
@@ -531,7 +543,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         {mode === "layout" &&
           L.beams &&
           layout.beams.map((bm) => {
-            const d = beamDesign.get(bm.id);
+            const d = stale ? undefined : beamDesign.get(bm.id);
             const hw = (d?.b ?? 250) / 2;
             const ax = bm.axis === "X" ? gx[bm.from] : gx[bm.line];
             const bx = bm.axis === "X" ? gx[bm.to] : gx[bm.line];
@@ -584,7 +596,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         {/* slab reinforcement */}
         {mode === "slab" &&
           layout.slabs.map((p) => {
-            const s = slabDesign.get(p.id);
+            const s = stale ? undefined : slabDesign.get(p.id);
             if (!s) return null;
             const x0 = gx[p.xi], x1 = gx[p.xi2], y0 = gy[p.yi], y1 = gy[p.yi2];
             const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
@@ -724,8 +736,10 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
 
         {/* columns */}
         {L.columns && layout.columns.map((c) => {
-          const d = colDesign.get(c.id);
-          if (!d) return null;
+          const real = stale ? undefined : colDesign.get(c.id);
+          if (!real && !stale) return null;
+          // not designed yet: the size it was drawn with, else a nominal 30 × 30, and its own number
+          const d = real ?? ({ type: c.id, b: Math.min(c.arch?.w ?? 300, c.arch?.h ?? 300), t: Math.max(c.arch?.w ?? 300, c.arch?.h ?? 300), bars: { label: "—" }, ties: "—", pu: 0, ok: true } as unknown as NonNullable<typeof real>);
           const at = { ...c, at: c.onSloped && !drag ? c.at : { x: gx[c.xi], y: gy[c.yi] } };
           const r = columnRect(at, d.b, d.t, columnOrientation(c, walls));
           return (
