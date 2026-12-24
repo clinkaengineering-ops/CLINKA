@@ -32,6 +32,8 @@ export interface ReviewState {
   redesigning: boolean;
   /** notices the engineer has not answered yet (unusual results, columns that do not run through) */
   unanswered: boolean;
+  /** ends of beams off the grid that rest on nothing: the model is not approved with one */
+  openEnds: number;
 }
 
 interface Props {
@@ -43,7 +45,7 @@ interface Props {
 
 export function ReviewStrip({ state, onDone, onApprove, compact }: Props) {
   const { t } = useI18n();
-  const canApprove = state.done && state.validated && !state.unanswered && !state.redesigning;
+  const canApprove = state.done && state.validated && !state.unanswered && !state.redesigning && state.openEnds === 0;
   // each state: done, the one in hand, failed, or still to come
   const st: ("ok" | "now" | "bad" | "wait")[] = [
     "ok", "ok", "ok",
@@ -52,7 +54,7 @@ export function ReviewStrip({ state, onDone, onApprove, compact }: Props) {
     state.redesigning ? "wait" : state.validated ? "ok" : "bad",
     state.approved ? "ok" : canApprove ? "now" : "wait",
   ];
-  const why = state.redesigning ? "redesigning" : !state.done ? "review" : !state.validated ? "checks" : state.unanswered ? "notices" : null;
+  const why = state.redesigning ? "redesigning" : !state.done ? "review" : !state.validated ? "checks" : state.openEnds > 0 ? "ends" : state.unanswered ? "notices" : null;
   return (
     <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 text-xs", compact ? "px-3 py-1.5" : "p-3")} role="group" aria-label={t("st.rv.title")}>
       <ol className="flex flex-wrap items-center gap-1">
@@ -94,7 +96,7 @@ export function ReviewStrip({ state, onDone, onApprove, compact }: Props) {
         ) : (
           <button type="button" onClick={() => onApprove(false)} className="text-slate-500 underline">{t("st.rv.unapprove")}</button>
         )}
-        {state.done && !state.approved && why && <span className="text-rose-700 dark:text-rose-300">{t(`st.rv.why.${why}`)}</span>}
+        {state.done && !state.approved && why && <span className="text-rose-700 dark:text-rose-300">{t(`st.rv.why.${why}`, { n: state.openEnds })}</span>}
       </span>
       {!compact && <p className="w-full text-[11px] leading-relaxed text-slate-500">{t(state.approved ? "st.rv.approved.note" : "st.rv.note")}</p>}
     </div>

@@ -26,6 +26,7 @@ import { clippedLength } from "./layout";
 import { PRACTICE_MIN_BEAM_DEPTH } from "./codes/assumptions";
 import type { FreeBeam } from "./freeElements";
 import { pointInPolygon } from "./polygon";
+import { slopedKey } from "./freeElements";
 
 export interface SlopedRun { a: Pt; b: Pt; thickness: number; length: number }
 
@@ -172,6 +173,31 @@ const MIN_RUN = 1500; // mm: a shorter sloped piece is a splay, carried by the s
 
 export function designSlopedBeams(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[], free: FreeBeam[] = []): SlopedBeamDesign[] {
   return withCode(inputs.profile, () => impl(layout, slabT, inputs, walls, free));
+}
+
+/**
+ * What the beams under sloped walls and the drawn beams put on the beams of the grid they rest on: for each grid
+ * beam, the reactions that land on it, each at its place along the beam (m, plan coordinate) with its ultimate value.
+ *
+ * The grid beam is then designed for a concentrated load where one is — a load smeared along it gives too small a
+ * moment and shear beside that point. The wall's weight (and the slab's) is ALSO still on the slab panel, which is
+ * how it reaches the columns: on the grid beam it is therefore carried twice, on the safe side; on the columns once.
+ * A sloped beam resting on another sloped beam is not followed (those are designed by coefficients).
+ */
+export function slopedLoadsOnGrid(layout: Layout, slabT: number, inputs: DesignInputs): Map<string, { at: number; P: number; from: string }[]> {
+  const out = new Map<string, { at: number; P: number; from: string }[]>();
+  if (!layout.slopedWalls?.length && !layout.freeBeams?.length) return out;
+  const skip = new Set(layout.skipSloped ?? []);
+  const axis = new Map(layout.beams.map((b) => [b.id, b.axis]));
+  for (const sb of designSlopedBeams(layout, slabT, inputs, layout.slopedWalls ?? [], layout.freeBeams ?? [])) {
+    if (!sb.freeUid && skip.has(slopedKey(sb))) continue;
+    for (const s of sb.supports) {
+      if (s.kind !== "beam" || !s.ref || !axis.has(s.ref) || !(s.reaction > 0)) continue;
+      if (!out.has(s.ref)) out.set(s.ref, []);
+      out.get(s.ref)!.push({ at: (axis.get(s.ref) === "X" ? s.at.x : s.at.y) / 1000, P: s.reaction, from: sb.id });
+    }
+  }
+  return out;
 }
 
 function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[], free: FreeBeam[]): SlopedBeamDesign[] {

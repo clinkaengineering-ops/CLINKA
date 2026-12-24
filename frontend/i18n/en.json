@@ -3139,5 +3139,14 @@
   "st.lg.cross.d": "A dashed circle, shown in the “Add / remove” tool.",
   "st.lg.selected": "Selected element",
   "st.lg.selected.d": "An orange halo round the element.",
-  "st.lg.failed.d": "Red with a dashed outline and a ✕ beside its name."
+  "st.lg.failed.d": "Red with a dashed outline and a ✕ beside its name.",
+  "st.rv.why.ends": "The model has {n} beam end(s) with no support: it is not approved before that is dealt with.",
+  "st.ed.end.title": "End with no support",
+  "st.ed.end.why": "No column within 80 cm and no beam within 50 cm under this end. In the analysis model this end is free (the beam is a cantilever from its last support).",
+  "st.ed.end.col": "Nearest column: {id}, {d} m away",
+  "st.ed.end.beam": "Nearest beam: {id}, {d} m away",
+  "st.ed.end.addColumn": "Put a 30×30 column here",
+  "st.ed.end.hintDrawn": "Or use “Run the free end to the nearest support”, or edit the end's coordinates. The platform does not join the beam to the nearest column by itself.",
+  "st.ed.end.hintWall": "This beam is under a wall read from the drawing: its line does not change. Put a column at the end, or delete the beam if the wall does not need it. The platform does not join the beam to the nearest column by itself.",
+  "st.warn.sloped-on-beams": "Beams {id} have sloped or drawn beams resting on them: they are designed for that reaction as a concentrated load at its place. The wall's weight is also still on the slab it stands on (that is how it reaches the columns), so on these beams it is counted twice, on the safe side."
 }

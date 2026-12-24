@@ -601,7 +601,7 @@ export function EditorWorkspace(p: Props) {
         {/* ───── properties ───── */}
         <aside className="hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm md:block xl:w-[290px] dark:border-slate-800 dark:bg-slate-900" aria-label={t("st.ed.props")}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.props")}</p>
-          <Properties picked={live} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} />
+          <Properties picked={live} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} onColumnAt={view === "2d" ? (at) => p.onDrawColumn(at, { w: 300, h: 300 }) : undefined} />
           {view === "2d" && live && (canCopy || canExtend) && (
             <div className="mt-3 flex flex-wrap gap-2">
               {canCopy && <button type="button" className={cn(chip, off, "flex-1")} title="Ctrl+C" onClick={() => startCarry("copy")}>{t("st.ed.copy")}</button>}
@@ -733,9 +733,11 @@ function Row({ k, v, ltr }: { k: string; v: React.ReactNode; ltr?: boolean }) {
 }
 
 /** What the selected element is, read from the one model: nothing here is typed in or kept apart from it. */
-function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBeam, onUpdateFreeColumn }: {
+function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBeam, onUpdateFreeColumn, onColumnAt }: {
   picked: Picked | null; layout: Layout; design: DesignResult; slopedBeams: SlopedBeamDesign[]; free: FreeElements;
   onUpdateFreeBeam: (uid: string, patch: Partial<FreeBeam>) => void; onUpdateFreeColumn: (uid: string, patch: Partial<FreeColumn>) => void;
+  /** puts a column at a point (a beam's free end) */
+  onColumnAt?: (at: Pt) => void;
 }) {
   const { t } = useI18n();
   if (picked?.kind === "opening") {
@@ -846,7 +848,27 @@ function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBea
         <Row k={t("st.ed.p.supports")} v={b.supports.map((s) => t(`st.ed.sup.${s.kind}`)).join(" · ")} />
         <Row k={t("st.ed.p.source")} v={t(b.freeUid ? "st.ed.src.free" : "st.ed.src.wall")} />
         <Row k={t("st.ed.p.status")} v={state(b.ok)} />
-        {b.supports.some((s) => s.kind === "new") && <p className="mt-2 rounded-md bg-rose-50 px-2 py-1 text-xs text-rose-800 dark:bg-rose-500/10 dark:text-rose-200">{t("st.ed.noSupport")}</p>}
+        {/* every end that rests on nothing: where it is, what stands near it, and what can be done — nothing is joined for the engineer */}
+        {b.supports.filter((s) => s.kind === "new").map((s, k) => {
+          const dSeg = (q: Pt, a: Pt, e: Pt) => { const dx = e.x - a.x, dy = e.y - a.y, l2 = dx * dx + dy * dy; const u = l2 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / l2)) : 0; return Math.hypot(q.x - a.x - u * dx, q.y - a.y - u * dy); };
+          const col = layout.columns.map((c) => ({ id: c.id, d: Math.hypot(c.at.x - s.at.x, c.at.y - s.at.y) })).sort((x, y) => x.d - y.d)[0];
+          const beam = layout.beams.map((g) => ({ id: g.id, d: dSeg(s.at, g.a, g.b) })).sort((x, y) => x.d - y.d)[0];
+          return (
+            <div key={k} className="mt-2 rounded-md border border-rose-300 bg-rose-50 p-2 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-100">
+              <p className="font-semibold">⚠ {t("st.ed.end.title")} <span dir="ltr">({pt(s.at)})</span></p>
+              <p className="mt-1">{t("st.ed.end.why")}</p>
+              <p className="mt-1" dir="auto">
+                {col ? t("st.ed.end.col", { id: col.id, d: m(col.d) }) : ""}{col && beam ? " · " : ""}{beam ? t("st.ed.end.beam", { id: beam.id, d: m(beam.d) }) : ""}
+              </p>
+              {onColumnAt && (
+                <button type="button" className="mt-2 w-full rounded-md border border-rose-400 bg-white px-2 py-1 font-semibold text-rose-800 hover:bg-rose-100 dark:bg-slate-900 dark:text-rose-200" onClick={() => onColumnAt(s.at)}>
+                  {t("st.ed.end.addColumn")}
+                </button>
+              )}
+              <p className="mt-1 text-[11px] opacity-80">{t(b.freeUid ? "st.ed.end.hintDrawn" : "st.ed.end.hintWall")}</p>
+            </div>
+          );
+        })}
         {b.freeUid && (() => {
           const f = free.beams?.find((x) => x.uid === b.freeUid);
           if (!f) return null;

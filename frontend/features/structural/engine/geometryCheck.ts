@@ -69,6 +69,8 @@ export interface GeometryContext {
   inputs?: DesignInputs;
   /** the other floors of the building, on this floor's coordinates */
   floors?: { title: string; layout: Layout }[];
+  /** the beams off the grid (under sloped walls, drawn by the engineer) and what each of their supports is */
+  sloped?: { id: string; supports: { at: Pt; kind: string }[] }[];
 }
 
 // tolerances (mm unless said) — each is a drawing tolerance, not a structural one
@@ -374,6 +376,25 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
       `extent ${r1(w)} × ${r1(h)} m; median beam ${r1(span)} m; median wall ${wall || "-"} mm; unit ${layout.drawingUnits ? `${layout.drawingUnits.source} ×${layout.drawingUnits.scale}` : "not given"}${why.length ? `; ${why.join("; ")}` : ""}`,
       [], [],
       { en: "Measure a known length on the plan (a door, a wall) and correct the drawing's unit before designing", ar: "قِس طولاً معروفاً على المسقط (باب، حائط) وصحّح وحدة الرسم قبل التصميم" },
+    );
+  }
+
+  // The beams off the grid: every support of each must be a column or a beam. An end that rests on nothing is a
+  // cantilever nobody designed — said here with its place. It is "review", not "fail": a failure stops the whole
+  // building's 3-D analysis, and this is one beam; the engineer's approval is what it stops (the review states).
+  if (ctx.sloped?.length) {
+    const open = ctx.sloped.flatMap((b) => b.supports.filter((s) => s.kind === "new").map((s) => ({ id: b.id, at: s.at })));
+    add(
+      "sloped-ends",
+      "Beams off the grid rest on a column or a beam at every support",
+      "الكمرات المائلة ترتكز على عمود أو كمرة عند كل ركيزة",
+      open.length ? "review" : "pass",
+      open.length
+        ? `${open.length} support(s) with nothing under them: ${open.map((o) => `${o.id} at (${r1(o.at.x / 1000)}, ${r1(o.at.y / 1000)}) m`).join("; ")}`
+        : `${ctx.sloped.length} beam(s), every support on a column or a beam`,
+      [...new Set(open.map((o) => o.id))],
+      open.map((o) => o.at),
+      { en: "Put a column under the free end, or run the beam on to a column or a beam.", ar: "ضع عموداً تحت الطرف الحر، أو مُدّ الكمرة إلى عمود أو كمرة." },
     );
   }
 

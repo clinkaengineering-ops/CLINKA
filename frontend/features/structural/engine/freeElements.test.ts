@@ -153,6 +153,60 @@ describe("a beam drawn by the engineer, in any direction", () => {
   });
 });
 
+describe("a beam that rests on a beam of the grid", () => {
+  // from the column at (4 m, 0) to the middle of the grid beam along the top edge, between x = 4 m and x = 8 m
+  const onGirder: FreeBeam = { uid: "fb-g", a: { x: 4000, y: 0 }, b: { x: 6000, y: 8000 }, wall: 250 };
+  const g = build({ columns: {}, free: { beams: [onGirder] } });
+  const plain = build();
+  const sb = g.r.slopedBeams!.find((s) => s.freeUid === "fb-g")!;
+  const end = sb.supports[sb.supports.length - 1];
+
+  it("its end is on that beam, with a reaction", () => {
+    expect(end.kind).toBe("beam");
+    expect(end.reaction).toBeGreaterThan(5);
+    expect(g.r.warnings.some((w) => w.startsWith("sloped-on-beams:") && w.includes(end.ref!))).toBe(true);
+  });
+
+  it("the grid beam is designed for that reaction as a concentrated load: more shear and more moment than without it", () => {
+    const withIt = g.r.beams.find((b) => b.id === end.ref)!, without = plain.r.beams.find((b) => b.id === end.ref)!;
+    expect(withIt.vu).toBeGreaterThan(without.vu + 0.3 * end.reaction);
+    expect(withIt.mPos).toBeGreaterThan(without.mPos);
+    // the other beams of the floor are as they were
+    const far = plain.r.beams.find((b) => b.id !== end.ref && Math.abs(b.vu - g.r.beams.find((x) => x.id === b.id)!.vu) < 1e-9);
+    expect(far).toBeDefined();
+  });
+
+  it("the columns carry what they carried: the wall reaches them through the slab, once", () => {
+    expect(g.r.columns.map((c) => [c.id, Math.round(c.perFloor ?? 0)])).toEqual(plain.r.columns.map((c) => [c.id, Math.round(c.perFloor ?? 0)]));
+  });
+
+  it("the geometry check says every support is on a column or a beam", () => {
+    const item = g.r.geometry!.items.find((i) => i.id === "sloped-ends")!;
+    expect(item.status).toBe("pass");
+  });
+});
+
+describe("a beam with an end that rests on nothing", () => {
+  // from a column into the middle of a panel
+  const open: FreeBeam = { uid: "fb-o", a: { x: 4000, y: 0 }, b: { x: 6000, y: 2000 } };
+  const o = build({ columns: {}, free: { beams: [open] } });
+
+  it("is an item of the geometry check, with the beam and the place — to review, without stopping the analysis", () => {
+    const item = o.r.geometry!.items.find((i) => i.id === "sloped-ends")!;
+    const sb = o.r.slopedBeams!.find((s) => s.freeUid === "fb-o")!;
+    expect(item.status).toBe("review");
+    expect(item.elements).toEqual([sb.id]);
+    expect(item.at).toEqual([{ x: 6000, y: 2000 }]);
+    expect(item.fix).toBeDefined();
+    expect(o.r.geometry!.ok).toBe(true);
+    expect(o.r.model3d).toBeDefined();
+  });
+
+  it("a floor with no beam off the grid has no such item", () => {
+    expect(build().r.geometry!.items.some((i) => i.id === "sloped-ends")).toBe(false);
+  });
+});
+
 describe("a column drawn by the engineer, off the grid", () => {
   const col: FreeColumn = { uid: "fc-1", at: { x: 6000, y: 4000 }, w: 300, h: 600, angle: 30 };
   const c = build({ columns: {}, free: { columns: [col] } });

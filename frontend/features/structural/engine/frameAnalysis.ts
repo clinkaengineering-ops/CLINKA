@@ -55,6 +55,12 @@ export interface FrameOptions {
    * thickness, y = column side along the frame).
    */
   equivalentColumns?: boolean;
+  /**
+   * Concentrated loads on beams of the grid from members that are not part of the grid's lines — the beams under
+   * sloped walls and the beams the engineer drew, where they rest on a grid beam (slopedBeams.ts): beam id → the
+   * loads, each at its place along the beam's axis (m, the plan coordinate) with its ultimate value (kN).
+   */
+  extraPoints?: Map<string, { at: number; P: number; from: string }[]>;
 }
 
 export function analyzeGravityFrames(
@@ -116,6 +122,11 @@ export function analyzeGravityFrames(
   for (let pass = 0; pass < PASSES; pass++) {
   const last = pass === PASSES - 1;
   pointLoads = reactions;
+  if (opts.extraPoints?.size) {
+    // with the reactions of the lines that rest on girders: what rests on the grid from outside it
+    pointLoads = new Map(reactions);
+    for (const [id, list] of opts.extraPoints) pointLoads.set(id, [...(pointLoads.get(id) ?? []), ...list]);
+  }
   reactions = new Map();
   if (last) { beamOut.clear(); colOut.clear(); }
   for (const chain of chains) {

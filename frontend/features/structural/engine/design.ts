@@ -22,7 +22,7 @@ import type {
 import { shareFloorSlabs, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
-import { designSlopedBeams } from "./slopedBeams";
+import { designSlopedBeams, slopedLoadsOnGrid } from "./slopedBeams";
 import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
@@ -620,6 +620,22 @@ export function designColumns(
  * the sizes the first one produced. A frame that cannot be solved falls back
  * to the coefficients with a warning.
  */
+/** Two analyses of the same floor, force by force the larger of the two (by size, keeping its sign). */
+function worseOf(a: GravityAnalysis, b: GravityAnalysis): GravityAnalysis {
+  const big = (x: number, y: number) => (Math.abs(y) > Math.abs(x) ? y : x);
+  const beams = new Map(a.beams);
+  for (const [id, f] of b.beams) {
+    const g = beams.get(id);
+    beams.set(id, g ? { mNegStart: big(g.mNegStart, f.mNegStart), mNegEnd: big(g.mNegEnd, f.mNegEnd), mPos: big(g.mPos, f.mPos), vu: big(g.vu, f.vu), w: Math.max(g.w, f.w) } : f);
+  }
+  const columns = new Map(a.columns);
+  for (const [id, f] of b.columns) {
+    const g = columns.get(id);
+    columns.set(id, g ? { mX: big(g.mX, f.mX), mY: big(g.mY, f.mY), mXTop: big(g.mXTop, f.mXTop), mYTop: big(g.mYTop, f.mYTop) } : f);
+  }
+  return { ...b, beams, columns, solves: a.solves + b.solves };
+}
+
 export function designByFrames(layout: Layout, t: number, inputs: DesignInputs, beamOpts: BeamOptions = {}, wuSlab?: number, floors: FloorOptions = {}) {
   beamOpts = { ...beamOpts, wallHeight: floors.wallHeight };
   let beams = designBeams(layout, t, inputs, beamOpts);
@@ -627,8 +643,15 @@ export function designByFrames(layout: Layout, t: number, inputs: DesignInputs, 
   let analysis: GravityAnalysis | null = null;
   const warnings: string[] = [];
   try {
+    // what rests on the grid's beams from outside the grid: the reactions of the beams under sloped walls and of the
+    // beams the engineer drew (none on a floor that has neither)
+    const onGrid = slopedLoadsOnGrid(layout, t, inputs);
     for (let pass = 0; pass < 2; pass++) {
       analysis = analyzeGravityFrames(layout, beams, columns, t, inputs);
+      // With the concentrated reactions, AND without them: each force is the worse of the two. A load added on one
+      // span relieves the next span and can relieve a column of its unbalanced moment — and the reaction is a load
+      // that is partly counted twice (the wall is also on the slab), so no relief is taken from it.
+      if (onGrid.size) analysis = worseOf(analysis, analyzeGravityFrames(layout, beams, columns, t, inputs, { extraPoints: onGrid }));
       beams = designBeams(layout, t, inputs, { ...beamOpts, forces: analysis.beams });
       columns = designColumns(layout, beams, t, inputs, wuSlab, analysis.columns, floors);
     }
@@ -1013,6 +1036,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     // an end that rests on nothing: the engineer adds a column there, or the beam is a cantilever he must check
     const open = slopedBeams.filter((b) => b.supports.some((s) => s.kind === "new")).map((b) => b.id);
     if (open.length) warnings.push(`sloped-beam-support:${open.join(",")}`);
+    // the grid beams designed for a concentrated reaction of one of them
+    const onBeams = [...new Set(slopedBeams.flatMap((b) => b.supports.filter((s) => s.kind === "beam" && s.ref).map((s) => s.ref!)))];
+    if (onBeams.length) warnings.push(`sloped-on-beams:${onBeams.join("، ")}`);
   }
   // columns the architect drew turned: kept at their angle in the analysis, the 3-D view and on the sheets
   { const turned = layout.columns.filter((c) => c.arch?.angle).map((c) => c.id); if (turned.length) warnings.push(`column-turned:${turned.join(",")}`); }
@@ -1025,7 +1051,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // The geometry is checked before the model goes to the analysis (geometryCheck.ts): slabs' outlines,
   // overlaps, gaps, beams' supports, columns up the building, levels, units. A failure there means the
   // model is not what was drawn: it is not analysed in 3-D, and the design says why.
-  const geometry = checkGeometry(layout, { inputs, floors: (building.otherFloors ?? []).filter((o) => o.layout.columns.length > 0).map((o) => ({ title: o.title, layout: o.layout })) });
+  const geometry = checkGeometry(layout, { inputs, sloped: slopedBeams.map((b) => ({ id: b.id, supports: b.supports.map((s) => ({ at: s.at, kind: s.kind })) })), floors: (building.otherFloors ?? []).filter((o) => o.layout.columns.length > 0).map((o) => ({ title: o.title, layout: o.layout })) });
   if (!geometry.ok) warnings.push(`geometry-failed:${geometry.items.filter((i) => i.status === "fail").map((i) => i.id).join(",")}`);
   const c3 = tooLarge || !geometry.ok ? null : check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel, standardizeBeams });
   if (tooLarge) {

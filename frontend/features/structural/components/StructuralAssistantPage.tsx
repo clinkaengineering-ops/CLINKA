@@ -1027,10 +1027,11 @@ export function StructuralAssistantPage() {
     fails: checkFails,
     redesigning,
     unanswered: blocked,
+    openEnds: slopedBeams.reduce((n, b) => n + b.supports.filter((s) => s.kind === "new").length, 0),
   };
   const setReviewed = (v: boolean) => { setReviewedModel(v ? modelNow : null); if (!v) setApprovedModel(null); };
   // approved only when reviewed, checked and with every notice answered — whatever calls this
-  const setApproved = (v: boolean) => setApprovedModel(v && review.done && review.validated && !review.unanswered && !review.redesigning ? modelNow : null);
+  const setApproved = (v: boolean) => setApprovedModel(v && review.done && review.validated && !review.unanswered && !review.redesigning && review.openEnds === 0 ? modelNow : null);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
 
