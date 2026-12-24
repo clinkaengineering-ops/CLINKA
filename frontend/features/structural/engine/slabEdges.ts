@@ -172,14 +172,21 @@ export function beamsBeyondEdges(layout: Layout, cells: EdgeCell[], keep?: Recor
   };
   return layout.beams.filter((bm) => {
     if (bm.skew || bm.grid || bm.to <= bm.from) return false;
+    // it is the sloped edge that leaves it out: a cell the edge cuts lies beside it somewhere along it. (A beam with
+    // no slab beside it for another reason — on the outer wall of a hall open to the floor below — carries its wall
+    // and stays: on a mosque's gallery floor sixteen such wall beams went with this rule, and the hall's wall
+    // columns were left with nothing holding them at that level.)
+    let byEdge = false;
     for (let k = bm.from; k < bm.to; k++) {
       if (keep?.[`${bm.axis}:${bm.line},${k}`] === true) return false;
       const a = bm.axis === "X" ? { x: xs[k], y: ys[bm.line] } : { x: xs[bm.line], y: ys[k] };
       const b = bm.axis === "X" ? { x: xs[k + 1], y: ys[bm.line] } : { x: xs[bm.line], y: ys[k + 1] };
       const sides = bm.axis === "X" ? [[k, bm.line - 1], [k, bm.line]] : [[bm.line - 1, k], [bm.line, k]];
       if (sides.some(([i, j]) => slabAt(i, j, a, b))) return false;
+      if (sides.some(([i, j]) => cellAt.get(`${i},${j}`)?.inside)) byEdge = true;
     }
-    return true;
+    // …beside no slab and not by the edge: out too, unless a wall stands on it
+    return byEdge || !bm.carriesWall;
   });
 }
 

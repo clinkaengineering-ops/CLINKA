@@ -20,6 +20,60 @@ import { findCantilevers } from "./cantilevers";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
 /** A different floor ready for the designer. */
+/**
+ * The floor slabs F1 … F(n−1) of the building, bottom to top: which different floor each one is (its index), or null
+ * for the design floor's own plan. The different floors that sit below the design floor, the design floor's own
+ * slabs, then the ones above.
+ */
+export function floorSequence(n: number, others: { count: number; below?: boolean }[]): (number | null)[] {
+  const seq: (number | null)[] = [];
+  const total = others.reduce((a, f) => a + f.count, 0);
+  others.forEach((f, k) => { if (f.below) for (let q = 0; q < f.count; q++) seq.push(k); });
+  for (let q = 0; q < n - 1 - total; q++) seq.push(null);
+  others.forEach((f, k) => { if (!f.below) for (let q = 0; q < f.count; q++) seq.push(k); });
+  seq.length = Math.min(seq.length, Math.max(0, n - 1));
+  return seq;
+}
+
+/** A column is held at a floor when a beam of that floor reaches it, or a slab panel of it stands round it. */
+export function heldAt(lay: Layout, at: { x: number; y: number }): boolean {
+  const near = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / l2)) : 0;
+    return Math.hypot(at.x - (a.x + t * dx), at.y - (a.y + t * dy)) <= 150;
+  };
+  if (lay.beams.some((b) => near(b.a, b.b))) return true;
+  if ((lay.freeBeams ?? []).some((b) => near(b.a, b.b)) || (lay.slopedWalls ?? []).some((b) => near(b.a, b.b))) return true;
+  return lay.slabs.some((p) => at.x >= p.min.x - 150 && at.x <= p.max.x + 150 && at.y >= p.min.y - 150 && at.y <= p.max.y + 150);
+}
+
+/**
+ * The columns that pass a floor unheld, and the height each is unbraced over, mm (the storeys together, between the
+ * floors that do hold it). Only columns whose unbraced height is more than one storey are listed.
+ * `others`: the different floors with their layouts and the map of their column ids to the building's.
+ */
+export function unbracedHeights(columns: { id: string }[], heights: number[], others: { count: number; below?: boolean; layout: Layout; ids: Record<string, string> }[]): Map<string, number> {
+  const n = heights.length;
+  const seq = floorSequence(n, others);
+  const out = new Map<string, number>();
+  if (!seq.some((s) => s !== null)) return out;
+  // the building's column id → that column on each different floor
+  const on = others.map((o) => { const m = new Map<string, { x: number; y: number }>(); for (const c of o.layout.columns) { const id = o.ids[c.id]; if (id) m.set(id, c.at); } return m; });
+  for (const c of columns) {
+    let run = 0, worst = 0;
+    for (let k = 1; k <= n; k++) {
+      run += heights[k - 1];
+      const of = k < n ? seq[k - 1] : null;
+      // the roof, the design floor's own slabs, and a floor the column does not reach: the run ends there
+      const at = of === null ? null : on[of].get(c.id);
+      const held = of === null || !at || heldAt(others[of].layout, at);
+      if (held) { worst = Math.max(worst, run); run = 0; }
+    }
+    if (worst > Math.max(...heights) + 1) out.set(c.id, worst);
+  }
+  return out;
+}
+
 export interface OtherFloorLayout {
   title: string;
   /** how many floor slabs of the building have this plan */

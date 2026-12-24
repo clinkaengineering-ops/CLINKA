@@ -6,6 +6,7 @@ import { proposeLayout } from "./layout";
 import { designStructure } from "./design";
 import { buildModel, isGallery } from "./buildingModel";
 import { findOpenings, removeVoidPanels, MAX_WELL } from "./openings";
+import { heldAt, unbracedHeights } from "./floorDesign";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignInputs, Layout, ParsedDrawing, Pt, Segment, Wall } from "./types";
 
@@ -102,5 +103,55 @@ describe("the building: a gallery under the roof", () => {
     const cmp = r.model3d?.comparison;
     expect(cmp).toBeDefined();
     expect([...cmp!.beamsPos, ...cmp!.beamsNeg].filter((x) => x.ratio < 0.95)).toEqual([]);
+  });
+});
+
+describe("the hall's columns pass the gallery's level unheld", () => {
+  const ids = Object.fromEntries(gallery.columns.map((c) => [c.id, base.columns.find((b) => b.xi === c.xi && b.yi === c.yi)!.id]));
+  const others = [{ title: "mezzanine", count: 1, below: true, layout: gallery, ids, ended: [] }];
+  const r = designStructure(base, inputs, { otherFloors: others });
+  const inHall = (c: { at: Pt }) => c.at.x > 5000 + 1 && c.at.x < 20000 - 1 && c.at.y > 1 && c.at.y < 15000 - 1;
+  const hallIds = base.columns.filter(inHall).map((c) => c.id);
+
+  it("there are columns inside the hall, with no beam and no slab of the gallery at them", () => {
+    expect(hallIds.length).toBeGreaterThan(0);
+    for (const c of gallery.columns.filter(inHall)) expect(heldAt(gallery, c.at)).toBe(false);
+    // a column on the void's edge, and one on the hall's outer wall, are held
+    expect(heldAt(gallery, { x: 5000, y: 5000 })).toBe(true);
+    expect(heldAt(gallery, { x: 20000, y: 5000 })).toBe(true);
+  });
+
+  it("their unbraced height is the two storeys together; the others' is one storey", () => {
+    const h = unbracedHeights(base.columns, [inputs.floorHeight, inputs.floorHeight], others);
+    expect([...h.keys()].sort()).toEqual([...hallIds].sort());
+    for (const v of h.values()) expect(v).toBe(2 * inputs.floorHeight);
+  });
+
+  it("a set-back floor that holds every column it has leaves none unbraced", () => {
+    expect(unbracedHeights(base.columns, [3000, 3000], [{ count: 1, below: true, layout: base, ids: Object.fromEntries(base.columns.map((c) => [c.id, c.id])) }]).size).toBe(0);
+  });
+
+  it("they are designed on that height, and the design says which", () => {
+    const tall = r.columns.filter((c) => c.notes.includes("double-height")).map((c) => c.id);
+    expect(tall.sort()).toEqual([...hallIds].sort());
+    expect(r.warnings.some((w) => w.startsWith("column-double-height:"))).toBe(true);
+    // the same building with the hall's columns held at every floor needs no more steel in them than this one
+    const plain = designStructure(base, inputs);
+    for (const id of hallIds) {
+      // one storey: a short column; the two together: a long one, with its additional moment
+      expect(plain.columns.find((c) => c.id === id)!.gravity!.slender).toBe(false);
+      expect(r.columns.find((c) => c.id === id)!.gravity!.slender).toBe(true);
+    }
+  });
+
+  it("in the 3-D model the gallery's diaphragm does not hold them", () => {
+    const model = buildModel(base, r, inputs);
+    const tied = new Set(model.diaphragms[0].slaves.map((s) => `${Math.round(model.nodes[s].x * 1000)},${Math.round(model.nodes[s].y * 1000)}`));
+    for (const c of base.columns.filter(inHall)) expect(tied.has(`${c.at.x},${c.at.y}`)).toBe(false);
+    expect(tied.has("5000,5000")).toBe(true);
+    // the roof holds every column
+    const roofTied = new Set(model.diaphragms[1].slaves.map((s) => `${Math.round(model.nodes[s].x * 1000)},${Math.round(model.nodes[s].y * 1000)}`));
+    for (const c of base.columns) expect(roofTied.has(`${c.at.x},${c.at.y}`)).toBe(true);
+    expect(r.model3d?.equilibrium).toBeCloseTo(1, 3);
   });
 });

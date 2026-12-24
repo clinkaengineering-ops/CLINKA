@@ -19,6 +19,7 @@ import { storeyHeights } from "./storeys";
 import { platePanel } from "./slabPlate";
 import type { Beam, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
 import { MAX_WELL } from "./openings";
+import { floorSequence, heldAt } from "./floorDesign";
 import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type Ends3, type Frame3Result, type Member3, type Node3, type Strip } from "./frame3d";
 import { columnLevels } from "./levels";
 import { roofLayoutOf } from "./design";
@@ -126,14 +127,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   // The floor slabs F1 … F(n−1), bottom to top: the different floors that sit
   // below the design floor, the design floor's own slabs, then the ones above.
   const others = n > 1 ? design.otherFloors ?? [] : [];
-  const seq: (number | null)[] = [];
-  {
-    const total = others.reduce((a, f) => a + f.count, 0);
-    others.forEach((f, k) => { if (f.below) for (let q = 0; q < f.count; q++) seq.push(k); });
-    for (let q = 0; q < n - 1 - total; q++) seq.push(null);
-    others.forEach((f, k) => { if (!f.below) for (let q = 0; q < f.count; q++) seq.push(k); });
-    seq.length = Math.min(seq.length, Math.max(0, n - 1));
-  }
+  const seq = floorSequence(n, others);
   const heights = storeyHeights(inputs);
   for (let k = 1; k <= n; k++) {
     const h = heights[k - 1] / 1000;
@@ -361,6 +355,13 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   for (const m of members) used.add(m.i).add(m.j);
   nodes.forEach((nd, i) => {
     if (!nd.master && !used.has(i)) nd.fix = [true, true, true, true, true, true];
+  });
+  // A gallery's diaphragm holds what the gallery reaches. A column of the hall passing its level with no beam and no
+  // slab of it there is NOT tied into it: tied, the tall column was braced at mid-height in the model and nowhere else.
+  storeys.forEach((st, si) => {
+    if (st.floor === undefined || !isGallery(others[st.floor].layout)) return;
+    const lay = others[st.floor].layout;
+    diaphragms[si].slaves = diaphragms[si].slaves.filter((s) => heldAt(lay, { x: nodes[s].x * 1000, y: nodes[s].y * 1000 }));
   });
   for (const d of diaphragms) {
     d.slaves = d.slaves.filter((s) => used.has(s));

@@ -2,7 +2,7 @@
 // (ECP 203, limit states). Produces sizes and reinforcement an engineer then
 // reviews — not a final design.
 import { designTransferBeams } from "./transferBeams";
-import { buildingHeight, storeyHeightsGiven, tallestStorey } from "./storeys";
+import { buildingHeight, storeyHeights, storeyHeightsGiven, tallestStorey } from "./storeys";
 import { isPlatePanel, plateEdgeLoad, platePanel } from "./slabPlate";
 import { checkGeometry } from "./geometryCheck";
 import { pointInPolygon } from "./polygon";
@@ -19,13 +19,13 @@ import type {
   SlabDesign,
   SlabPanel,
 } from "./types";
-import { shareFloorSlabs, type OtherFloorLayout } from "./floorDesign";
+import { shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
 import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid } from "./slopedBeams";
 import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
-import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
+import { PREFERRED_MAX_STEEL, flexibleFraming, gravityColumnSteel, gravityMoments, slenderness } from "./gravityMoments";
 import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type GravityAnalysis } from "./frameAnalysis";
 import { FrameError } from "./frame2d";
 import { afterWallsLimit, beamDeflection } from "./deflection";
@@ -41,7 +41,7 @@ import { validateDesign } from "./validation";
 
 import { check3d } from "./buildingModel";
 import { columnLevels } from "./levels";
-import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode, concreteE } from "./codes/active";
+import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode, concreteE } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
 const MAX_DRIFT_ENLARGE = 300;
@@ -239,6 +239,8 @@ export interface FloorOptions {
   extraLoad?: Map<string, number>;
   /** the basement storey's height, mm (more column below) */
   extraHeight?: number;
+  /** columns that pass a floor unheld (a hall open to the floor below): the height each is unbraced over, mm */
+  unbraced?: Map<string, number>;
 }
 
 export interface BeamOptions {
@@ -531,8 +533,11 @@ export function designColumns(
     const colSelf = (bb: number, tv: number) =>
       DEAD_FACTOR * (bb / 1000) * (tv / 1000) * ((buildingHeight(inputs) + (floors.extraHeight ?? 0)) / 1000) * CONCRETE_UNIT;
     const puFor = (bb: number, tv: number) => 1.1 * (floorsLoad + colSelf(bb, tv));
-    // the lowest storey's height decides its slenderness
-    const lowInputs = Hg !== inputs.floorHeight ? { ...inputs, floorHeight: Hg } : inputs;
+    // the lowest storey's height decides its slenderness — or, for a column that passes a floor unheld (a hall open to
+    // the floor below), the storeys together: nothing holds it at the gallery's level
+    const tall = floors.unbraced?.get(c.id);
+    const Hs = tall !== undefined && tall > Hg ? tall : Hg;
+    const lowInputs = Hs !== inputs.floorHeight ? { ...inputs, floorHeight: Hs } : inputs;
 
     // Size: start at 250 wide, ECP short tied column with 1% steel, +10% for eccentricity.
     // The architect's column size is the starting (minimum) section.
@@ -563,7 +568,7 @@ export function designColumns(
     // only on the top floors, in the floor-by-floor schedule (levels.ts); this
     // design is the lowest storey's.
     const topSteel = (bb: number, tv: number) =>
-      inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gmTop, 1, inputs).steel : 0;
+      inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gmTop, 1, tall !== undefined && tall > Hg ? lowInputs : inputs).steel : 0;
     let demand = gravityColumnSteel(c, b, tt, pu, gm, share, lowInputs);
     let top = topSteel(b, tt);
     // like an engineer: widen before going past 3 % steel, not only when 4 % fails
@@ -587,6 +592,11 @@ export function designColumns(
     if (demand.steel === null || top === null) notes.push("gravity-moment-failed");
     else if (Math.max(demand.steel, top) > Math.max(asAxial, COLUMN_MIN_STEEL * ac)) notes.push("gravity-moment");
     if (demand.slender) notes.push("slender");
+    if (tall !== undefined && tall > Hg) {
+      notes.push("double-height");
+      // far beyond a short column (twice its limit): the code's own maximum is to be checked, and the section enlarged
+      if (slenderness(Hs, Math.min(b, tt), flexibleFraming(inputs)) > 2 * SHORT_COLUMN_LIMIT) notes.push("very-slender");
+    }
     return {
       id: c.id,
       type: "",
@@ -902,7 +912,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const other = designOtherFloors(layout, inputs, n, building);
   const extraLoad = mergeLoads(mergeLoads(basementLoad, Object.keys(roofExtras).length ? roofExtras : undefined), other?.change);
   const below = { extraLoad, extraHeight: bm?.height };
-  let r = n > 1 ? designGravity(layout, inputs, { roofLoad, ...below }) : designGravity(roofLay, roofIn, { ...parapet, ...below });
+  // columns of a hall open to the floor below pass the gallery's level unheld: their unbraced height is the storeys together
+  const unbraced = n > 1 && building.otherFloors?.length ? unbracedHeights(layout.columns, storeyHeights(inputs), building.otherFloors.filter((o) => o.layout.slabs.length > 0)) : undefined;
+  let r = n > 1 ? designGravity(layout, inputs, { roofLoad, ...below, ...(unbraced?.size ? { unbraced } : {}) }) : designGravity(roofLay, roofIn, { ...parapet, ...below });
   if (bm && groundSlab) {
     const wall = designRetainingWall(bm, inputs, outlineLength(layout));
     // concrete of every storey above the basement floor: typical floors, the roof, the ground slab
@@ -1005,6 +1017,11 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   if (columns.some((c) => c.notes.includes("gravity-moment-failed"))) warnings.push("column-gravity-failed");
   else if (columns.some((c) => c.notes.includes("gravity-moment"))) warnings.push("column-gravity-moment");
   if (columns.some((c) => c.notes.includes("slender"))) warnings.push("column-slender");
+  {
+    const tallIds = columns.filter((c) => c.notes.includes("double-height")).map((c) => c.id), very = columns.filter((c) => c.notes.includes("very-slender")).map((c) => c.id);
+    if (tallIds.length) warnings.push(`column-double-height:${tallIds.join("، ")}`);
+    if (very.length) warnings.push(`column-very-slender:${very.join("، ")}`);
+  }
   if (r.beams.some((b) => b.notes.includes("deflection"))) warnings.push("beam-deflection");
   for (const b of r.beams) if (b.notes.includes("hidden-dropped")) warnings.push(`hidden-dropped:${b.id}`);
   // slabs that are not rectangles: designed from their own plate analysis — or, with no outline to analyse, as their rectangle
