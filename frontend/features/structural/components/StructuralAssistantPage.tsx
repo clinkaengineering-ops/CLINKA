@@ -14,7 +14,7 @@ import { detectDoors, detectWalls, outlineEdges, type Door } from "../engine/wal
 import { markWetPanels } from "../engine/systems";
 import { decodeArabic, fileUsesKeyCodedArabic } from "../engine/arabicText";
 import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
-import { cropToSheet, findSheets, type Sheet } from "../engine/sheets";
+import { cropToSheet, findSheets, type Sheet, sheetOfArea } from "../engine/sheets";
 import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { GroundCheckPanel } from "./GroundCheckPanel";
 import { AreaPicker } from "./AreaPicker";
@@ -59,7 +59,7 @@ import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules"
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
 import { columnLevels } from "../engine/levels";
 import { sampleVillaDxf } from "../engine/sampleVilla";
-import type { DesignInputs, Layout, PanelSystem, ParsedDrawing, Wall } from "../engine/types";
+import type { DesignInputs, Layout, PanelSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { SpecialElements } from "./SpecialElements";
 import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
@@ -217,9 +217,7 @@ export function StructuralAssistantPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   /** the engineer is drawing a box around the building; the sheet before that box */
   const [picking, setPicking] = useState(false);
-  const [fullDrawing, setFullDrawing] = useState<ParsedDrawing | null>(null);
   /** the drawing that was being designed before the engineer boxed an area (to go back to it) */
-  const areaBackRef = useRef<ParsedDrawing | null>(null);
   /** the engineer confirmed that a doubtful drawing (elevation / section?) is a floor plan */
   const [planAck, setPlanAck] = useState(false);
   /** what the engineer said each layer holds (by layer name), and the plan as the file has it before that */
@@ -326,7 +324,6 @@ export function StructuralAssistantPage() {
     forgetLayerRoles();
     setGroundFile(null);
     setGroundSheet(null);
-    setFullDrawing(null);
     setPicking(false);
     try {
       const drawing = parseDxf(text, opts);
@@ -433,7 +430,6 @@ export function StructuralAssistantPage() {
     setPdf(null);
     setGroundFile(null);
     setGroundSheet(null);
-    setFullDrawing(null);
     setPicking(false);
     forgetLayerRoles();
     const { drawing, sheets } = combineDrawings(list.map((x) => ({ title: fileTitle(x.name), drawing: x.drawing })));
@@ -583,7 +579,7 @@ export function StructuralAssistantPage() {
     return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
   }, [loaded, auto, deferredEdits, inputs, baseOpts]);
   // What every sheet of the file is (the platform's reading, corrected by the engineer).
-  const sheetInfos = useMemo(() => (raw && raw.sheets.length > 1 ? classifySheets(raw.drawing, raw.sheets) : []), [raw]);
+  const sheetInfos = useMemo(() => (raw && raw.sheets.length >= 1 ? classifySheets(raw.drawing, raw.sheets) : []), [raw]);
   const roleOf = (i: number): SheetRole => roleOverride[i] ?? sheetInfos[i]?.role ?? "other";
   // more than one project in the file (a house and a mosque of the same client): the engineer picks one
   const projects = useMemo(() => (raw && raw.sheets.length > 1 ? sheetProjects(raw.drawing, raw.sheets) : []), [raw]);
@@ -603,10 +599,47 @@ export function StructuralAssistantPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [raw, roleKey],
   );
+  /**
+   * The engineer draws a sheet the platform did not find (or found wrongly): it joins the list, the platform says
+   * what it is as for any other sheet, and the engineer corrects that with a click. A sheet of the platform's that
+   * the new one covers, or lies in, gives way to it: it becomes "not used".
+   */
+  const addManualSheet = (area: { min: Pt; max: Pt }) => {
+    if (!raw) return;
+    const sheet = sheetOfArea(raw.drawing, area, Math.max(-1, ...raw.sheets.map((s) => s.id)) + 1);
+    const giveWay = sheetsUnder(area);
+    setRaw({ ...raw, sheets: [...raw.sheets, sheet] });
+    if (giveWay.length) setRoleOverride((o) => ({ ...o, ...Object.fromEntries(giveWay.map((i) => [i, "other" as SheetRole])) }));
+  };
+  /** the platform's own sheets that share half of themselves, or half of the rectangle, with it */
+  const sheetsUnder = (area: { min: Pt; max: Pt }): number[] => {
+    const size = (a: { min: Pt; max: Pt }) => Math.max(0, a.max.x - a.min.x) * Math.max(0, a.max.y - a.min.y);
+    const shared = (a: { min: Pt; max: Pt }) => Math.max(0, Math.min(a.max.x, area.max.x) - Math.max(a.min.x, area.min.x)) * Math.max(0, Math.min(a.max.y, area.max.y) - Math.max(a.min.y, area.min.y));
+    return (raw?.sheets ?? []).map((s, i) => (!s.manual && shared(s) >= 0.5 * Math.min(size(s), size(area)) ? i : -1)).filter((i) => i >= 0);
+  };
+  const removeManualSheet = (index: number) => {
+    const gone = raw?.sheets[index];
+    if (!raw || !gone?.manual) return;
+    // the platform's sheets it had replaced come back as the platform read them
+    const back = new Set(sheetsUnder(gone));
+    setRaw({ ...raw, sheets: raw.sheets.filter((_, i) => i !== index) });
+    // the sheets after it move up one
+    setRoleOverride((o) => Object.fromEntries(Object.entries(o).filter(([k, v]) => +k !== index && !(back.has(+k) && v === "other")).map(([k, v]) => [+k > index ? +k - 1 : +k, v])));
+    setRefPick((r) => (r === null || r === index ? null : r > index ? r - 1 : r));
+  };
+  /** Back to the sheets step from the design data — for a one-sheet file too, whose whole drawing is then the one sheet. */
+  const reviewSheets = () => {
+    setPicking(false);
+    if (raw) { setStage("sheet"); return; }
+    if (!base) return;
+    const whole = base.whole;
+    openProjectSheets(base.name, whole, [{ id: 0, min: whole.bounds.min, max: whole.bounds.max, title: base.title, segments: whole.segments.length, plan: true }]);
+    // the drawing the platform was designing stays a floor plan until the engineer says otherwise
+    setRoleOverride({ 0: "plan" });
+  };
   const confirmSheets = () => {
     if (!raw || refSheet === null) return;
     const s = raw.sheets[refSheet];
-    setFullDrawing(null);
     pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title, pendingPick && pendingPick.sheet === s && refPick === null ? pendingPick : null);
   };
 
@@ -931,7 +964,7 @@ export function StructuralAssistantPage() {
     );
   /** The key this building is counted under (file name, walls, plan area). */
   // the whole file, so that another floor or another boxed area of it is the same project
-  const projectKey = loaded ? projectKeyOfFile(loaded.name, raw?.drawing ?? fullDrawing ?? loaded.drawing) : "";
+  const projectKey = loaded ? projectKeyOfFile(loaded.name, raw?.drawing ?? loaded.drawing) : "";
   /** Final downloads go through the plan gate (sign-in, one project counted once). */
   const guard = (run: () => void | Promise<void>) => {
     if (!loaded) return;
@@ -1263,8 +1296,15 @@ export function StructuralAssistantPage() {
                       <span className="truncate text-sm font-semibold" dir="auto">
                         {s.title || t("st.sheet.untitled", { n: s.id + 1 })}
                       </span>
-                      {doubt && <span className="shrink-0 text-[11px] font-semibold text-amber-700 dark:text-amber-300">{t("st.sheet.check")}</span>}
+                      {doubt && !s.manual && <span className="shrink-0 text-[11px] font-semibold text-amber-700 dark:text-amber-300">{t("st.sheet.check")}</span>}
+                      {s.manual && (
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <span className="rounded-full bg-brand-teal/10 px-2 py-0.5 text-[11px] font-semibold text-brand-teal dark:text-electric-300">{t("st.sheet.manual.badge")}</span>
+                          <button type="button" className="text-xs text-rose-600 underline" onClick={() => removeManualSheet(i)}>{t("st.sheet.manual.remove")}</button>
+                        </span>
+                      )}
                     </div>
+                    {s.manual && <p className="text-[11px] text-slate-500">{t("st.sheet.manual.auto")}</p>}
                     <div className="flex flex-wrap gap-1" role="group" aria-label={t("st.sheet.roleLabel")}>
                       {(["plan", "elevation", "section", "other"] as const).map((r) => (
                         <button
@@ -1301,6 +1341,30 @@ export function StructuralAssistantPage() {
                 </div>
               );
             })}
+          </div>
+
+          {/* the platform split the file wrongly: the engineer draws the sheet himself */}
+          <div id="manual-sheet" className="mt-5 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+            {picking ? (
+              <AreaPicker
+                drawing={raw.drawing}
+                boxes={raw.sheets}
+                how={t("st.sheet.manual.how")}
+                useLabel={t("st.sheet.manual.use")}
+                onPick={(area) => { setPicking(false); addManualSheet(area); }}
+                onCancel={() => setPicking(false)}
+              />
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-sm">
+                  <span className="block font-semibold">{t("st.sheet.manual.title")}</span>
+                  <span className="block text-xs text-slate-500">{t("st.sheet.manual.hint")}</span>
+                </span>
+                <Button size="sm" variant="secondary" onClick={() => setPicking(true)}>
+                  {t("st.sheet.manual.draw")}
+                </Button>
+              </div>
+            )}
           </div>
 
           {levelHint && (
@@ -1523,13 +1587,8 @@ export function StructuralAssistantPage() {
               <p className="font-bold">{doubt === "no-doors" ? "⚠️" : "⛔"} {t(`st.doubt.${doubt}.title`)}</p>
               <p className="mt-1">{t(`st.doubt.${doubt}.body`)}</p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                {raw && (
-                  <Button size="sm" variant="secondary" onClick={() => setStage("sheet")}>
-                    {t("st.auto.change")}
-                  </Button>
-                )}
-                <Button size="sm" variant="secondary" onClick={() => setPicking(true)}>
-                  {t("st.area.pick")}
+                <Button size="sm" variant="secondary" onClick={reviewSheets}>
+                  {t("st.auto.change")}
                 </Button>
               </div>
               {doubt !== "no-doors" && (
@@ -1541,49 +1600,17 @@ export function StructuralAssistantPage() {
             </div>
           )}
 
-          {/* more than one plan on the sheet: the engineer draws a box around the building */}
+          {/* the wrong plan, or more than one plan on the sheet: that is settled on the sheets step */}
           <div className="mt-5 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
-            {picking ? (
-              <AreaPicker
-                // the whole file, not only the sheet the platform picked: the plan the
-                // engineer wants may be another sheet (the picked one can be an elevation)
-                drawing={fullDrawing ?? raw?.drawing ?? loaded.drawing}
-                onPick={(area) => {
-                  const whole = fullDrawing ?? raw?.drawing ?? loaded.drawing;
-                  if (!fullDrawing) areaBackRef.current = loaded.drawing;
-                  setFullDrawing(whole);
-                  setPicking(false);
-                  pickSheet(loaded.name, cropToSheet(whole, area), loaded.sheetTitle);
-                }}
-                onCancel={() => setPicking(false)}
-              />
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-sm">
-                  <span className="block font-semibold">{t(fullDrawing ? "st.area.done" : "st.area.title")}</span>
-                  <span className="block text-xs text-slate-500">{t("st.area.hint")}</span>
-                </span>
-                <span className="flex gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => setPicking(true)}>
-                    {t(fullDrawing ? "st.area.again" : "st.area.pick")}
-                  </Button>
-                  {fullDrawing && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        const before = areaBackRef.current ?? fullDrawing;
-                        areaBackRef.current = null;
-                        setFullDrawing(null);
-                        pickSheet(loaded.name, before, loaded.sheetTitle);
-                      }}
-                    >
-                      {t("st.area.reset")}
-                    </Button>
-                  )}
-                </span>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm">
+                <span className="block font-semibold">{t("st.plan.review.title")}</span>
+                <span className="block text-xs text-slate-500">{t("st.plan.review.hint")}</span>
+              </span>
+              <Button size="sm" variant="secondary" onClick={reviewSheets}>
+                {t("st.auto.change")}
+              </Button>
+            </div>
           </div>
 
           {loaded.archColumns.length >= 4 && (

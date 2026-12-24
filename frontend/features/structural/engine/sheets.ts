@@ -13,6 +13,8 @@ export interface Sheet {
   segments: number;
   /** looks like a floor plan (has walls/doors and a plan-like title) */
   plan: boolean;
+  /** drawn by the engineer on the sheets step (the platform had split the file wrongly), not found by the platform */
+  manual?: boolean;
 }
 
 interface Box {
@@ -230,6 +232,32 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
 }
 
 const NOT_CONTENT = /cen|center|centre|axis|axes|grid|dim|text|txt|hatch|محور|ابعاد|أبعاد|نص/i;
+
+/** what a sheet's own title says it is: a floor plan, an elevation or a section */
+const ANY_SHEET_TITLE = /واجه|قطاع|elevation|facade|façade|section/i;
+
+/**
+ * A sheet the engineer drew a rectangle round, when the platform had split the file wrongly. Its title is the
+ * biggest short text INSIDE the rectangle that names a plan, an elevation or a section — the engineer bounded the
+ * sheet, so nothing outside it is looked at, and an elevation's title counts (the platform's own sheets take plan
+ * titles only). The platform then says what the sheet is as for any other, and the engineer corrects it.
+ */
+export function sheetOfArea(d: ParsedDrawing, area: { min: Pt; max: Pt }, id: number): Sheet {
+  const inside = (p: Pt) => p.x >= area.min.x && p.x <= area.max.x && p.y >= area.min.y && p.y <= area.max.y;
+  const keyCoded = fileUsesKeyCodedArabic(d.texts);
+  const title =
+    d.texts
+      .filter((t) => inside(t.at))
+      .map((t) => ({ ...t, text: decodeArabic(t.text, keyCoded).trim() }))
+      .filter((t) => t.text && t.text.length <= 60 && !t.text.includes("+") && (PLAN_TITLE.test(t.text) || ANY_SHEET_TITLE.test(t.text)))
+      .sort((a, b) => b.height - a.height)[0]?.text ?? "";
+  const doors = d.arcs.filter((a) => a.r >= 500 && a.r <= 1500 && inside(a.c)).length;
+  return {
+    id, min: area.min, max: area.max, title, manual: true,
+    segments: d.segments.filter((g) => inside({ x: (g.a.x + g.b.x) / 2, y: (g.a.y + g.b.y) / 2 })).length,
+    plan: doors >= 2 || /مسقط|plan/i.test(title),
+  };
+}
 
 /**
  * The border architects draw around a sheet (often a double line, sometimes on
