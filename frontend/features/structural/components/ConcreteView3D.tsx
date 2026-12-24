@@ -15,6 +15,8 @@ interface Props {
   inputs: DesignInputs;
   footings?: FootingDesign[];
   raft?: RaftDesign | null;
+  /** inside the editor: the view itself, already open, without its card */
+  embedded?: boolean;
 }
 
 /** concrete greys, a little different per element so the eye tells them apart */
@@ -29,6 +31,7 @@ const KINDS: SolidKind[] = ["slab", "beam", "column", "footing"];
 export function ConcreteView3D(props: Props) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  if (props.embedded) return <Viewer {...props} />;
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">

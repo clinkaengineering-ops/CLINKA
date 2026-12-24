@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DesignResult, Layout, PanelSystem, ParsedDrawing, Wall } from "../engine/types";
+import type { DesignResult, Layout, PanelSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
 import { panelKey } from "../engine/systemChoice";
 import { columnOrientation, columnRect } from "../engine/orientation";
 import { useI18n } from "@/i18n";
@@ -19,7 +19,14 @@ interface View {
 
 export type CanvasMode = "layout" | "slab";
 /** select: columns, beams and axis drags; addX / addY: click to place an axis; delAxis: click an axis bubble */
-export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system";
+/** pick: click an element to select it (the editor); measure: two clicks give a distance and an angle */
+export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure";
+/** an element selected on the plan: its kind and its label (C3, B12, S4, SB2) */
+export interface Picked { kind: "column" | "beam" | "slab" | "sloped"; id: string }
+/** what the plan shows */
+export interface CanvasLayers { arch: boolean; walls: boolean; grid: boolean; columns: boolean; beams: boolean; slabs: boolean; special: boolean }
+export const ALL_LAYERS: CanvasLayers = { arch: true, walls: true, grid: true, columns: true, beams: true, slabs: true, special: true };
+const PICK = "#f59e0b";
 
 interface Props {
   drawing: ParsedDrawing;
@@ -39,6 +46,14 @@ interface Props {
   onCycleSystem?: (key: string, current: PanelSystem | undefined) => void;
   /** beams designed under sloped walls, apart from the grid */
   slopedBeams?: import("../engine/slopedBeams").SlopedBeamDesign[];
+  /** the editor: the selected element, and what a click on an element or on empty plan selects */
+  picked?: Picked | null;
+  onPick?: (p: Picked | null) => void;
+  layers?: Partial<CanvasLayers>;
+  /** how strongly the original drawing shows under the model, 0…1 */
+  archOpacity?: number;
+  /** the pointer's place on the plan, mm (null when it leaves) — called on every move, so it must not re-render the plan */
+  onCursor?: (p: Pt | null) => void;
 }
 
 type Drag =
@@ -46,8 +61,11 @@ type Drag =
   | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [] }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, onPick, layers, archOpacity = 1, onCursor }: Props) {
   const { t } = useI18n();
+  const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
+  /** the measuring tool: the first point, then the second */
+  const [meas, setMeas] = useState<{ a: Pt; b?: Pt } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
@@ -134,7 +152,22 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
     (e.target as Element).setPointerCapture?.(e.pointerId);
     setDrag({ kind: "grid", axis, index, pos: axis === "X" ? xs[index] : ys[index] });
   };
+  /** a point caught by what is near it: a column, a crossing of two axes — else the point itself, to the centimetre */
+  const snap = (w: Pt): Pt => {
+    const reach = u * 1.2;
+    let best: Pt | null = null, bd = reach;
+    const tryPt = (p: Pt) => { const d = Math.hypot(p.x - w.x, p.y - w.y); if (d < bd) { bd = d; best = p; } };
+    for (const c of layout.columns) tryPt(c.at);
+    for (const x of xs) for (const y of ys) tryPt({ x, y });
+    for (const b of slopedBeams) { tryPt(b.a); tryPt(b.b); }
+    return best ?? { x: Math.round(w.x / 10) * 10, y: Math.round(w.y / 10) * 10 };
+  };
   const onPointerMove = (e: React.PointerEvent) => {
+    if (onCursor || tool === "measure") {
+      const w = toWorld(e.clientX, e.clientY);
+      onCursor?.(w);
+      if (tool === "measure") setHover(snap(w));
+    }
     if (tool === "addX" || tool === "addY") {
       const w = toWorld(e.clientX, e.clientY);
       setHover({ x: Math.round(w.x / 50) * 50, y: Math.round(w.y / 50) * 50 });
@@ -169,9 +202,22 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
       const w = toWorld(e.clientX, e.clientY);
       onAddAxis(tool === "addX" ? "X" : "Y", Math.round((tool === "addX" ? w.x : w.y) / 50) * 50);
     }
+    if (d?.kind === "pan" && !d.moved && tool === "measure") {
+      const p = snap(toWorld(e.clientX, e.clientY));
+      setMeas((m) => (!m || m.b ? { a: p } : { a: m.a, b: p }));
+    }
+    // a click on the plan itself (columns and beams take their own clicks): the slab there, or nothing
+    if (d?.kind === "pan" && !d.moved && tool === "pick" && onPick) {
+      const w = toWorld(e.clientX, e.clientY);
+      const s = L.slabs ? layout.slabs.find((p) => w.x >= xs[p.xi] && w.x <= xs[p.xi2] && w.y >= ys[p.yi] && w.y <= ys[p.yi2]) : undefined;
+      onPick(s ? { kind: "slab", id: s.id } : null);
+    }
     setDrag(null);
   };
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
+  // leaving the measuring tool clears what was measured
+  const measuring = tool === "measure";
+  const shownMeas = measuring ? meas : null;
 
   // Grid positions including a line being dragged.
   const gx = xs.map((p, i) => (drag?.kind === "grid" && drag.axis === "X" && drag.index === i ? drag.pos : p));
@@ -190,18 +236,18 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         ref={svgRef}
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         className="h-full w-full touch-none select-none bg-[#f7fafb] dark:bg-slate-950"
-        style={{ cursor: tool === "addX" ? "col-resize" : tool === "addY" ? "row-resize" : drag?.kind === "pan" && drag.moved ? "grabbing" : "grab" }}
+        style={{ cursor: tool === "addX" ? "col-resize" : tool === "addY" ? "row-resize" : drag?.kind === "pan" && drag.moved ? "grabbing" : tool === "measure" ? "crosshair" : tool === "pick" ? "default" : "grab" }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={() => { setHover(null); onCursor?.(null); }}
         role="img"
         aria-label={t("st.step.result")}
       >
         {/* architectural reference */}
-        {showArch && (
-          <g className="stroke-slate-300 dark:stroke-slate-700" strokeWidth={u * 0.12} fill="none">
+        {showArch && L.arch && (
+          <g className="stroke-slate-300 dark:stroke-slate-700" strokeWidth={u * 0.12} fill="none" opacity={archOpacity}>
             {drawing.segments.map((s, i) => (
               <line key={i} x1={s.a.x} y1={-s.a.y} x2={s.b.x} y2={-s.b.y} />
             ))}
@@ -209,7 +255,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         )}
 
         {/* walls (detected) */}
-        <g className="fill-slate-300/70 dark:fill-slate-700/70">
+        <g className="fill-slate-300/70 dark:fill-slate-700/70" display={L.walls ? undefined : "none"}>
           {walls.map((w, i) =>
             w.orientation === "H" ? (
               <rect key={i} x={Math.min(w.a.x, w.b.x)} y={-w.a.y - w.thickness / 2} width={Math.abs(w.b.x - w.a.x)} height={w.thickness} />
@@ -220,7 +266,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         </g>
 
         {/* slab panels */}
-        {layout.slabs.map((p) => {
+        {L.slabs && layout.slabs.map((p) => {
           const x0 = gx[p.xi], x1 = gx[p.xi2], y0 = gy[p.yi], y1 = gy[p.yi2];
           // the "system" tool: each slab coloured by its system, clicked to change it
           if (tool === "system" && mode === "layout") {
@@ -242,13 +288,15 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
               y={-y1}
               width={x1 - x0}
               height={y1 - y0}
-              fill={mode === "slab" ? "rgba(25,100,129,0.07)" : "rgba(25,100,129,0.035)"}
+              fill={picked?.kind === "slab" && picked.id === p.id ? "rgba(245,158,11,0.22)" : mode === "slab" ? "rgba(25,100,129,0.07)" : "rgba(25,100,129,0.035)"}
+              stroke={picked?.kind === "slab" && picked.id === p.id ? PICK : undefined}
+              strokeWidth={picked?.kind === "slab" && picked.id === p.id ? u * 0.25 : undefined}
             />
           );
         })}
 
         {/* where a sloped wall is the slab's edge: the piece of slab outside the grid, and the part of a panel beyond the wall */}
-        {(layout.edgeCells ?? []).map((c) => {
+        {L.slabs && (layout.edgeCells ?? []).map((c) => {
           const pts = (c.inside ? c.cutPoly : c.poly).map((p) => `${p.x},${-p.y}`).join(" ");
           return (
             <polygon
@@ -264,8 +312,15 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         })}
 
         {/* beams under sloped walls: the beam, its name, and what each end rests on */}
-        {mode === "layout" && slopedBeams.map((b) => (
-          <g key={b.id} pointerEvents="none">
+        {mode === "layout" && L.beams && slopedBeams.map((b) => (
+          <g
+            key={b.id}
+            pointerEvents={tool === "pick" ? undefined : "none"}
+            className={tool === "pick" ? "cursor-pointer" : undefined}
+            onPointerDown={(e) => tool === "pick" && e.stopPropagation()}
+            onClick={() => tool === "pick" && onPick?.({ kind: "sloped", id: b.id })}
+          >
+            {picked?.kind === "sloped" && picked.id === b.id && <line x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke={PICK} strokeWidth={u * 1.1} strokeLinecap="round" opacity={0.7} />}
             <line x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke="#7c3aed" strokeWidth={u * 0.45} strokeLinecap="round" opacity={0.85} />
             {b.supports.map((s, i) =>
               s.kind === "new" ? (
@@ -281,7 +336,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         ))}
 
         {/* balconies (cantilever slabs) */}
-        {(layout.cantilevers ?? []).map((c) => (
+        {L.special && (layout.cantilevers ?? []).map((c) => (
           <g key={c.id}>
             <rect x={c.min.x} y={-c.max.y} width={c.max.x - c.min.x} height={c.max.y - c.min.y} fill="rgba(5,150,105,0.14)" stroke="#047857" strokeWidth={u * 0.15} strokeDasharray={`${u * 0.6} ${u * 0.3}`} />
             <text x={(c.min.x + c.max.x) / 2} y={-(c.min.y + c.max.y) / 2} fontSize={textH * 0.9} textAnchor="middle" dominantBaseline="middle" fill="#065f46" fontWeight={700}>
@@ -291,18 +346,18 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         ))}
 
         {/* round stairs (a hole in the floor) and minarets (a tower of their own) */}
-        {(layout.roundStairs ?? []).map((s, k) => (
+        {L.special && (layout.roundStairs ?? []).map((s, k) => (
           <g key={`rs${k}`}>
             <circle cx={s.c.x} cy={-s.c.y} r={s.outer} fill="rgba(217,119,6,0.12)" stroke="#b45309" strokeWidth={u * 0.15} strokeDasharray={`${u * 0.6} ${u * 0.3}`} />
             <circle cx={s.c.x} cy={-s.c.y} r={s.inner} fill="none" stroke="#b45309" strokeWidth={u * 0.1} />
           </g>
         ))}
-        {(layout.minarets ?? []).map((m, k) => (
+        {L.special && (layout.minarets ?? []).map((m, k) => (
           <circle key={`mn${k}`} cx={m.c.x} cy={-m.c.y} r={m.r} fill="none" stroke="#7c3aed" strokeWidth={u * 0.25} strokeDasharray={`${u * 0.8} ${u * 0.4}`} />
         ))}
 
         {/* stairs found on the plan: box, flights, name */}
-        {(layout.stairs ?? []).map((s) => (
+        {L.special && (layout.stairs ?? []).map((s) => (
           <g key={s.id}>
             <rect x={s.min.x} y={-s.max.y} width={s.max.x - s.min.x} height={s.max.y - s.min.y} fill="rgba(217,119,6,0.10)" stroke="#b45309" strokeWidth={u * 0.15} strokeDasharray={`${u * 0.6} ${u * 0.3}`} />
             {s.flights.map((f, k) => (
@@ -315,7 +370,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         ))}
 
         {/* grid */}
-        <g stroke={COPPER} strokeWidth={u * 0.1} strokeDasharray={`${u * 1.5} ${u * 0.6} ${u * 0.3} ${u * 0.6}`}>
+        <g stroke={COPPER} strokeWidth={u * 0.1} strokeDasharray={`${u * 1.5} ${u * 0.6} ${u * 0.3} ${u * 0.6}`} display={L.grid ? undefined : "none"}>
           {gx.map((x, i) => (
             <line key={`gx${i}`} x1={x} y1={-(Y1 + gridExt)} x2={x} y2={-(Y0 - gridExt)} />
           ))}
@@ -324,7 +379,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           ))}
         </g>
         {/* grid spacing */}
-        <g className="fill-slate-500 dark:fill-slate-400" fontSize={textH * 0.75} textAnchor="middle">
+        <g className="fill-slate-500 dark:fill-slate-400" fontSize={textH * 0.75} textAnchor="middle" display={L.grid ? undefined : "none"}>
           {gx.slice(1).map((x, i) => (
             <text key={`dx${i}`} x={(gx[i] + x) / 2} y={-(Y1 + gridExt * 0.55)}>
               {((x - gx[i]) / 1000).toFixed(2)}
@@ -344,6 +399,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
 
         {/* beams */}
         {mode === "layout" &&
+          L.beams &&
           layout.beams.map((bm) => {
             const d = beamDesign.get(bm.id);
             const hw = (d?.b ?? 250) / 2;
@@ -354,7 +410,15 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             const label = d ? `${d.type} ${d.b}×${d.h}` : bm.id;
             const failed = d && !d.ok;
             return (
-              <g key={bm.id}>
+              <g
+                key={bm.id}
+                className={tool === "pick" ? "cursor-pointer" : undefined}
+                onPointerDown={(e) => tool === "pick" && e.stopPropagation()}
+                onClick={() => tool === "pick" && onPick?.({ kind: "beam", id: bm.id })}
+              >
+                {picked?.kind === "beam" && picked.id === bm.id && (
+                  <line x1={bm.skew ? bm.a.x : ax} y1={-(bm.skew ? bm.a.y : ay)} x2={bm.skew ? bm.b.x : bx} y2={-(bm.skew ? bm.b.y : by)} stroke={PICK} strokeWidth={2 * hw + u * 0.7} strokeLinecap="round" opacity={0.75} />
+                )}
                 <title>{d ? `${d.type}: ${d.b}×${d.h} — ${t("st.col.bottom")} ${d.bottom.label} / ${t("st.col.top")} ${d.top.label} / ${d.stirrups}` : bm.id}</title>
                 {bm.skew && !drag ? (
                   <line x1={bm.a.x} y1={-bm.a.y} x2={bm.b.x} y2={-bm.b.y} stroke={failed ? "rgba(225,29,72,.35)" : "rgba(25,100,129,.28)"} strokeWidth={2 * hw} />
@@ -525,7 +589,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           )}
 
         {/* columns */}
-        {layout.columns.map((c) => {
+        {L.columns && layout.columns.map((c) => {
           const d = colDesign.get(c.id);
           if (!d) return null;
           const at = { ...c, at: c.onSloped && !drag ? c.at : { x: gx[c.xi], y: gy[c.yi] } };
@@ -535,8 +599,11 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
               key={c.id}
               className={mode === "layout" ? "cursor-pointer" : undefined}
               onPointerDown={(e) => mode === "layout" && e.stopPropagation()}
-              onClick={() => mode === "layout" && tool === "select" && onToggleColumn(c.xi, c.yi)}
+              onClick={() => mode === "layout" && (tool === "pick" ? onPick?.({ kind: "column", id: c.id }) : tool === "select" && onToggleColumn(c.xi, c.yi))}
             >
+              {picked?.kind === "column" && picked.id === c.id && (
+                <circle cx={(r.minX + r.maxX) / 2} cy={-(r.minY + r.maxY) / 2} r={Math.max(r.maxX - r.minX, r.maxY - r.minY) / 2 + u * 0.7} fill="rgba(245,158,11,0.25)" stroke={PICK} strokeWidth={u * 0.2} />
+              )}
               <title>{`${d.type}: ${d.b}×${d.t} — ${d.bars.label}, ${d.ties} — Pu ${Math.round(d.pu)} kN`}</title>
               <rect
                 x={r.minX}
@@ -559,7 +626,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         })}
 
         {/* grid bubbles (draggable) */}
-        {gx.map((x, i) => {
+        {L.grid && gx.map((x, i) => {
           const off = stagger(gx)[i] * bubbleR * 2.3;
           const cy = -(Y1 + gridExt + bubbleR + off);
           return (
@@ -572,7 +639,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             </g>
           );
         })}
-        {gy.map((y, j) => {
+        {L.grid && gy.map((y, j) => {
           const off = stagger(gy)[j] * bubbleR * 2.3;
           const cx = X0 - gridExt - bubbleR - off;
           return (
@@ -585,6 +652,27 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             </g>
           );
         })}
+        {/* measuring: the first point, the line to the pointer or to the second point, its length and angle */}
+        {measuring && (() => {
+          const a = shownMeas?.a, b = shownMeas?.b ?? (shownMeas && hover ? hover : undefined);
+          const dot = (p: Pt, k: string) => <circle key={k} cx={p.x} cy={-p.y} r={u * 0.35} fill="#fff" stroke="#dc2626" strokeWidth={u * 0.15} pointerEvents="none" />;
+          if (!a) return hover ? dot(hover, "h") : null;
+          if (!b) return dot(a, "a");
+          const len = Math.hypot(b.x - a.x, b.y - a.y);
+          let ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+          if (ang < 0) ang += 360;
+          const label = `${(len / 1000).toFixed(3)} m · ${ang.toFixed(1)}°`;
+          const mx = (a.x + b.x) / 2, my = -(a.y + b.y) / 2;
+          return (
+            <g pointerEvents="none">
+              <line x1={a.x} y1={-a.y} x2={b.x} y2={-b.y} stroke="#dc2626" strokeWidth={u * 0.14} strokeDasharray={shownMeas?.b ? undefined : `${u * 0.5} ${u * 0.3}`} />
+              {dot(a, "a")}
+              {dot(b, "b")}
+              <rect x={mx - label.length * textH * 0.28} y={my - textH * 1.6} width={label.length * textH * 0.56} height={textH * 1.3} rx={textH * 0.25} fill="#fff" stroke="#dc2626" strokeWidth={u * 0.06} />
+              <text x={mx} y={my - textH * 0.65} fontSize={textH * 0.85} textAnchor="middle" fill="#b91c1c" fontWeight={700} direction="ltr">{label}</text>
+            </g>
+          );
+        })()}
       </svg>
 
       <div className="absolute bottom-3 end-3 flex flex-col gap-1">

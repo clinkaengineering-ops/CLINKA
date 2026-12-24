@@ -50,6 +50,7 @@ import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { resolveFreeColumns } from "../engine/freeElements";
+import { EditorWorkspace } from "./EditorWorkspace";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
@@ -224,6 +225,8 @@ export function StructuralAssistantPage() {
     redoRef.current = redo;
   });
   const [tool, setTool] = useState<EditTool>("select");
+  /** the structural editor: the plan, the concrete building and the analysis model in one full-screen window */
+  const [editorOpen, setEditorOpen] = useState(false);
   const [mode, setMode] = useState<CanvasMode>("layout");
   const [showArch, setShowArch] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1155,6 +1158,34 @@ export function StructuralAssistantPage() {
 
       {rateAsk && <StructuralRating context={feedbackContext} onClose={() => setRateAsk(false)} />}
       {dialog && <GateDialog kind={dialog} ent={ent} onClose={closeDialog} onConfirm={confirmCount} />}
+      {editorOpen && stage === "result" && loaded && layout && design && (
+        <EditorWorkspace
+          drawing={loaded.drawing}
+          walls={loaded.walls}
+          layout={layout}
+          design={design}
+          inputs={inputs}
+          title={project.trim() || baseName}
+          floorTitle={loaded.sheetTitle || t("st.sheet.untitled", { n: 1 })}
+          tool={tool}
+          onTool={setTool}
+          onToggleColumn={toggleColumn}
+          onMoveGrid={moveGrid}
+          onToggleBeam={toggleBeam}
+          onCycleSystem={cycleSystem}
+          onAddAxis={(axis, pos) => { placeAxis(axis, pos); setTool("pick"); }}
+          onDeleteAxis={(axis, index) => { removeAxis(axis, index); setTool("pick"); }}
+          slopedBeams={slopedBeams}
+          footings={drawingSet?.footings}
+          raft={drawingSet?.raft ?? null}
+          canUndo={history.length > 0}
+          canRedo={future.length > 0}
+          onUndo={undo}
+          onRedo={redo}
+          redesigning={redesigning}
+          onClose={() => { setEditorOpen(false); setTool("select"); }}
+        />
+      )}
 
       {error && (
         <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
@@ -1839,6 +1870,10 @@ export function StructuralAssistantPage() {
                 )}
               </div>
             )}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-brand-teal/5 px-4 py-2.5 dark:border-slate-800">
+              <span className="text-xs text-slate-600 dark:text-slate-300">{t("st.ed.open.hint")}</span>
+              <Button size="sm" onClick={() => { setTool("pick"); setEditorOpen(true); }}>{t("st.ed.open")}</Button>
+            </div>
             <div className="h-[62vh] min-h-[420px]">
               <PlanCanvas
                 drawing={loaded.drawing}

@@ -1,0 +1,420 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useI18n } from "@/i18n";
+import { cn } from "@/lib/utils";
+import type { DesignInputs, DesignResult, Layout, PanelSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
+import type { FootingDesign, RaftDesign } from "../engine/footings";
+import type { SlopedBeamDesign } from "../engine/slopedBeams";
+import { beamUid, columnUid, slabUid } from "../engine/freeElements";
+import { ALL_LAYERS, PlanCanvas, type CanvasLayers, type CanvasMode, type EditTool, type Picked } from "./PlanCanvas";
+import { ConcreteView3D } from "./ConcreteView3D";
+import { ModelViewer3D } from "./ModelViewer3D";
+
+/**
+ * The structural editor: the plan, the concrete building and the analysis
+ * model in ONE window, with the tools down the side, the selected element's
+ * properties beside the drawing and the state of the work along the bottom.
+ *
+ * It shows and edits the same layout and design as the result page — nothing
+ * of its own: every view here is drawn from that one model.
+ */
+
+type ViewKind = "2d" | "c3d" | "a3d";
+
+interface Props {
+  drawing: ParsedDrawing;
+  walls: Wall[];
+  layout: Layout;
+  design: DesignResult;
+  inputs: DesignInputs;
+  title: string;
+  floorTitle: string;
+  tool: EditTool;
+  onTool: (t: EditTool) => void;
+  onToggleColumn: (xi: number, yi: number) => void;
+  onMoveGrid: (axis: "X" | "Y", index: number, pos: number) => void;
+  onToggleBeam: (key: string, present: boolean) => void;
+  onAddAxis: (axis: "X" | "Y", pos: number) => void;
+  onDeleteAxis: (axis: "X" | "Y", index: number) => void;
+  onCycleSystem: (key: string, current: PanelSystem | undefined) => void;
+  slopedBeams: SlopedBeamDesign[];
+  footings?: FootingDesign[];
+  raft?: RaftDesign | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** an edit was made and the design is being done again: what is on screen is the design before it */
+  redesigning: boolean;
+  onClose: () => void;
+}
+
+/** the tools of this stage: what each is called, its key, and its picture (a path on a 24 × 24 grid) */
+const TOOLS: { k: EditTool; key: string; d: string; group: "pick" | "edit" | "axes" | "measure" }[] = [
+  { k: "pick", key: "V", group: "pick", d: "M5 3l14 7-6 2-2 6z" },
+  { k: "select", key: "T", group: "edit", d: "M4 12h6M7 9v6M14 6h6v6h-6zM14 15h6v3h-6z" },
+  { k: "system", key: "S", group: "edit", d: "M4 4h16v16H4zM4 10h16M4 15h16M10 4v16" },
+  { k: "addX", key: "X", group: "axes", d: "M12 3v18M5 8l-2 4 2 4M19 8l2 4-2 4" },
+  { k: "addY", key: "Y", group: "axes", d: "M3 12h18M8 5l4-2 4 2M8 19l4 2 4-2" },
+  { k: "delAxis", key: "D", group: "axes", d: "M12 3v18M6 7l12 10M18 7L6 17" },
+  { k: "measure", key: "M", group: "measure", d: "M3 17L17 3l4 4L7 21zM8 12l2 2M11 9l2 2M14 6l2 2" },
+];
+const LAYER_KEYS: (keyof CanvasLayers)[] = ["arch", "walls", "grid", "columns", "beams", "slabs", "special"];
+
+const m = (mm: number, digits = 2) => (mm / 1000).toFixed(digits);
+
+export function EditorWorkspace(p: Props) {
+  const { t } = useI18n();
+  const [view, setView] = useState<ViewKind>("2d");
+  const [mode, setMode] = useState<CanvasMode>("layout");
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const [layers, setLayers] = useState<CanvasLayers>(ALL_LAYERS);
+  const [archOpacity, setArchOpacity] = useState(0.6);
+  const [panel, setPanel] = useState<"layers" | "help" | null>(null);
+  const cursorRef = useRef<HTMLSpanElement>(null);
+  const flat = p.inputs.system === "flat";
+  const tools = TOOLS.filter((x) => !(flat && x.k === "system"));
+
+  // the page behind must not scroll under the editor
+  useEffect(() => {
+    const before = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = before; };
+  }, []);
+
+  // one key per tool; Esc: back to selecting (and out of a panel). Undo and redo are the page's own keys.
+  const { onTool, onClose } = p;
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      const tag = (ev.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key === "Escape") {
+        ev.stopImmediatePropagation();
+        if (panel) setPanel(null);
+        else onTool("pick");
+        return;
+      }
+      const hit = TOOLS.find((x) => x.key.toLowerCase() === ev.key.toLowerCase());
+      if (hit && !(flat && hit.k === "system")) { setView("2d"); onTool(hit.k); }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onTool, onClose, panel, flat]);
+
+  // the pointer's place is written straight into the status bar: a re-render of the plan on every move would be slow
+  const onCursor = (w: Pt | null) => {
+    if (cursorRef.current) cursorRef.current.textContent = w ? `X ${m(w.x, 3)}   Y ${m(w.y, 3)}` : "X —   Y —";
+  };
+
+  // an element that is no longer there (deleted, or renumbered by an edit) is no longer selected
+  const live = useMemo(() => {
+    if (!picked) return null;
+    const there =
+      picked.kind === "column" ? p.layout.columns.some((c) => c.id === picked.id)
+      : picked.kind === "beam" ? p.layout.beams.some((b) => b.id === picked.id)
+      : picked.kind === "slab" ? p.layout.slabs.some((s) => s.id === picked.id)
+      : p.slopedBeams.some((b) => b.id === picked.id);
+    return there ? picked : null;
+  }, [picked, p.layout, p.slopedBeams]);
+
+  const checks = useMemo(() => {
+    const sum = { pass: 0, review: 0, fail: 0 };
+    for (const c of [p.design.validation?.counts, p.design.geometry?.counts]) if (c) { sum.pass += c.pass; sum.review += c.review; sum.fail += c.fail; }
+    return sum;
+  }, [p.design]);
+
+  const chip = "rounded-md border px-2.5 py-1 text-sm transition";
+  const on = "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950";
+  const off = "border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800";
+  const groups = ["pick", "edit", "axes", "measure"] as const;
+
+  // on the page's own body: an ancestor that is transformed would hold a "fixed" window inside itself
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100" role="dialog" aria-modal="true" aria-label={t("st.ed.title")}>
+      {/* ───── top bar ───── */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+        <div className="me-2 min-w-0">
+          <p className="truncate text-sm font-bold" dir="auto">{p.title}</p>
+          <p className="truncate text-[11px] text-slate-500" dir="auto">{t("st.ed.floor")}: {p.floorTitle}</p>
+        </div>
+        <span className="mx-1 h-6 w-px bg-slate-200 dark:bg-slate-700" />
+        <button type="button" className={cn(chip, off, "disabled:opacity-40")} onClick={p.onUndo} disabled={!p.canUndo} title="Ctrl+Z">↶ {t("st.tool.undo")}</button>
+        <button type="button" className={cn(chip, off, "disabled:opacity-40")} onClick={p.onRedo} disabled={!p.canRedo} title="Ctrl+Y">↷ {t("st.tool.redo")}</button>
+        <span className="mx-1 h-6 w-px bg-slate-200 dark:bg-slate-700" />
+        <div className="inline-flex rounded-lg border border-slate-300 p-0.5 dark:border-slate-700" role="group" aria-label={t("st.ed.view")}>
+          {(["2d", "c3d", "a3d"] as const).map((v) => (
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={cn("rounded-md px-3 py-1 text-sm font-semibold", view === v ? on : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800")}>
+              {t(`st.ed.view.${v}`)}
+            </button>
+          ))}
+        </div>
+        {view === "2d" && (
+          <div className="inline-flex rounded-lg border border-slate-300 p-0.5 dark:border-slate-700" role="group">
+            {(["layout", "slab"] as const).map((k) => (
+              <button key={k} type="button" aria-pressed={mode === k} onClick={() => setMode(k)} className={cn("rounded-md px-3 py-1 text-sm", mode === k ? "bg-slate-200 font-semibold dark:bg-slate-700" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800")}>
+                {t(`st.ed.mode.${k}`)}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="ms-auto flex items-center gap-2">
+          {view === "2d" && (
+            <button type="button" className={cn(chip, panel === "layers" ? on : off)} onClick={() => setPanel(panel === "layers" ? null : "layers")}>{t("st.ed.layers")}</button>
+          )}
+          <button type="button" className={cn(chip, panel === "help" ? on : off)} onClick={() => setPanel(panel === "help" ? null : "help")}>? {t("st.ed.help")}</button>
+          <button type="button" className={cn(chip, "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900")} onClick={p.onClose}>✕ {t("st.ed.close")}</button>
+        </div>
+      </div>
+
+      <div className="flex min-h-0 flex-1">
+        {/* ───── tools ───── */}
+        <div className="flex w-[84px] shrink-0 flex-col gap-1 overflow-y-auto border-e border-slate-200 bg-white p-1.5 dark:border-slate-800 dark:bg-slate-900" role="toolbar" aria-label={t("st.ed.tools")} aria-orientation="vertical">
+          {groups.map((g) => (
+            <div key={g} className="flex flex-col gap-1 border-b border-slate-100 pb-1.5 last:border-0 dark:border-slate-800">
+              <span className="px-1 text-[10px] font-semibold text-slate-400">{t(`st.ed.group.${g}`)}</span>
+              {tools.filter((x) => x.group === g).map((x) => (
+                <button
+                  key={x.k}
+                  type="button"
+                  aria-pressed={p.tool === x.k && view === "2d"}
+                  disabled={view !== "2d"}
+                  title={`${t(`st.ed.tool.${x.k}.name`)} (${x.key}) — ${t(`st.ed.tool.${x.k}.tip`)}`}
+                  onClick={() => p.onTool(x.k)}
+                  className={cn(
+                    "flex flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-[11px] leading-tight transition disabled:opacity-35",
+                    p.tool === x.k && view === "2d" ? on : "border-transparent text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800",
+                  )}
+                >
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={x.d} /></svg>
+                  <span className="text-center">{t(`st.ed.tool.${x.k}.name`)}</span>
+                  <kbd className="rounded bg-black/10 px-1 text-[9px] dark:bg-white/15">{x.key}</kbd>
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+
+        {/* ───── the drawing ───── */}
+        <div className="relative min-w-0 flex-1">
+          {view === "2d" ? (
+            <PlanCanvas
+              drawing={p.drawing}
+              walls={p.walls}
+              layout={p.layout}
+              design={p.design}
+              mode={mode}
+              showArch
+              tool={p.tool}
+              onToggleColumn={p.onToggleColumn}
+              onMoveGrid={p.onMoveGrid}
+              onToggleBeam={p.onToggleBeam}
+              onAddAxis={p.onAddAxis}
+              onDeleteAxis={p.onDeleteAxis}
+              onCycleSystem={p.onCycleSystem}
+              slopedBeams={p.slopedBeams}
+              picked={live}
+              onPick={setPicked}
+              layers={layers}
+              archOpacity={archOpacity}
+              onCursor={onCursor}
+            />
+          ) : (
+            <div className="h-full overflow-auto p-3">
+              <p className="mb-2 rounded-md bg-slate-100 px-3 py-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{t(`st.ed.note.${view}`)}</p>
+              {view === "c3d" ? (
+                <ConcreteView3D embedded layout={p.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} />
+              ) : (
+                <ModelViewer3D embedded layout={p.layout} design={p.design} inputs={p.inputs} />
+              )}
+            </div>
+          )}
+          {view === "2d" && <p className="pointer-events-none absolute start-3 top-3 max-w-[70%] rounded-md bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm dark:bg-slate-900/90 dark:text-slate-200">{t(`st.ed.tool.${p.tool}.how`)}</p>}
+          {p.redesigning && <p className="absolute end-3 top-3 rounded-md bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-sm dark:bg-amber-500/20 dark:text-amber-100" role="status">{t("st.ed.redesigning")}</p>}
+
+          {/* layers */}
+          {panel === "layers" && view === "2d" && (
+            <div className="absolute end-3 top-12 w-64 rounded-xl border border-slate-200 bg-white p-3 text-sm shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <p className="mb-2 font-semibold">{t("st.ed.layers")}</p>
+              {LAYER_KEYS.map((k) => (
+                <label key={k} className="flex cursor-pointer items-center gap-2 py-0.5">
+                  <input type="checkbox" checked={layers[k]} onChange={(e) => setLayers((l) => ({ ...l, [k]: e.target.checked }))} />
+                  <span>{t(`st.ed.layer.${k}`)}</span>
+                </label>
+              ))}
+              <label className="mt-2 block text-xs text-slate-500">
+                {t("st.ed.archOpacity")} — {Math.round(archOpacity * 100)}%
+                <input type="range" min={10} max={100} step={5} value={Math.round(archOpacity * 100)} onChange={(e) => setArchOpacity(Number(e.target.value) / 100)} className="mt-1 w-full" disabled={!layers.arch} />
+              </label>
+              <p className="mt-2 text-[11px] text-slate-500">{t("st.ed.archLocked")}</p>
+            </div>
+          )}
+
+          {/* the tools' guide */}
+          {panel === "help" && (
+            <div className="absolute inset-y-3 end-3 w-[min(420px,90%)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <p className="mb-1 text-base font-bold">{t("st.ed.help.title")}</p>
+              <p className="mb-3 text-xs text-slate-500">{t("st.ed.help.intro")}</p>
+              {tools.map((x) => (
+                <div key={x.k} className="mb-3 border-b border-slate-100 pb-3 last:border-0 dark:border-slate-800">
+                  <p className="flex items-center gap-2 font-semibold">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={x.d} /></svg>
+                    {t(`st.ed.tool.${x.k}.name`)}
+                    <kbd className="rounded bg-slate-200 px-1.5 text-[11px] dark:bg-slate-700">{x.key}</kbd>
+                  </p>
+                  <p className="mt-1 text-slate-600 dark:text-slate-300">{t(`st.ed.tool.${x.k}.tip`)}</p>
+                  <p className="mt-1 text-xs text-slate-500">{t(`st.ed.tool.${x.k}.how`)}</p>
+                </div>
+              ))}
+              <p className="text-xs text-slate-500">{t("st.ed.help.keys")}</p>
+            </div>
+          )}
+        </div>
+
+        {/* ───── properties ───── */}
+        <aside className="hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm md:block xl:w-[290px] dark:border-slate-800 dark:bg-slate-900" aria-label={t("st.ed.props")}>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.props")}</p>
+          <Properties picked={view === "2d" ? live : null} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} />
+          <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.checks")}</p>
+          <div className="flex gap-2 text-xs">
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200">✓ {checks.pass}</span>
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">⚠ {checks.review}</span>
+            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800 dark:bg-rose-500/15 dark:text-rose-200">✕ {checks.fail}</span>
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.checks.note")}</p>
+        </aside>
+      </div>
+
+      {/* ───── status bar ───── */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+        <span ref={cursorRef} dir="ltr" className="w-[190px] font-mono tabular-nums">X —   Y —</span>
+        <span>{t("st.ed.status.units")}</span>
+        <span>{t("st.ed.status.tool")}: <b>{view === "2d" ? t(`st.ed.tool.${p.tool}.name`) : t(`st.ed.view.${view}`)}</b></span>
+        <span>{t("st.ed.status.selected")}: <b dir="ltr">{view === "2d" && live ? live.id : "—"}</b></span>
+        <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
+        <span>{t("st.ed.status.snap")}: <b>{p.tool === "measure" && view === "2d" ? t("st.ed.on") : t("st.ed.off")}</b></span>
+        <span className={cn("ms-auto font-semibold", p.redesigning ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
+          {p.redesigning ? t("st.ed.state.redesigning") : checks.fail ? t("st.ed.state.fail", { n: checks.fail }) : t("st.ed.state.ok")}
+        </span>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function Row({ k, v, ltr }: { k: string; v: React.ReactNode; ltr?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 border-b border-slate-100 py-1 dark:border-slate-800">
+      <span className="shrink-0 text-slate-500">{k}</span>
+      <span className="text-end font-medium" dir={ltr ? "ltr" : undefined}>{v}</span>
+    </div>
+  );
+}
+
+/** What the selected element is, read from the one model: nothing here is typed in or kept apart from it. */
+function Properties({ picked, layout, design, slopedBeams }: { picked: Picked | null; layout: Layout; design: DesignResult; slopedBeams: SlopedBeamDesign[] }) {
+  const { t } = useI18n();
+  if (!picked) return <p className="text-slate-500">{t("st.ed.props.none")}</p>;
+  const state = (ok: boolean) => <span className={ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}>{ok ? t("st.ed.ok") : t("st.ed.fail")}</span>;
+  const pt = (q: Pt) => `${m(q.x, 3)} , ${m(q.y, 3)}`;
+
+  if (picked.kind === "column") {
+    const c = layout.columns.find((x) => x.id === picked.id), d = design.columns.find((x) => x.id === picked.id);
+    if (!c || !d) return null;
+    const src = c.freeUid ? "free" : c.arch ? "arch" : c.added ? "added" : c.manual ? "manual" : "auto";
+    return (
+      <div>
+        <p className="mb-1 font-bold">{t("st.ed.kind.column")} <span dir="ltr">{d.type}</span></p>
+        <Row k={t("st.ed.p.axes")} v={`${layout.grid.x[c.xi]?.id ?? "?"} / ${layout.grid.y[c.yi]?.id ?? "?"}`} ltr />
+        <Row k={t("st.ed.p.pos")} v={pt(c.at)} ltr />
+        <Row k={t("st.ed.p.size")} v={`${d.b} × ${d.t} mm${c.arch?.round ? " ⌀" : ""}`} ltr />
+        <Row k={t("st.ed.p.angle")} v={`${c.arch?.angle ?? 0}°`} ltr />
+        <Row k={t("st.ed.p.bars")} v={d.bars.label} ltr />
+        <Row k={t("st.ed.p.ties")} v={d.ties} ltr />
+        <Row k={t("st.ed.p.load")} v={`${Math.round(d.pu)} kN`} ltr />
+        <Row k={t("st.ed.p.trib")} v={`${d.tribArea.toFixed(1)} m²`} ltr />
+        <Row k={t("st.ed.p.source")} v={t(`st.ed.src.${src}`)} />
+        <Row k={t("st.ed.p.status")} v={state(d.ok)} />
+        <Row k={t("st.ed.p.key")} v={columnUid(c)} ltr />
+        {d.notes.length > 0 && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{t("st.ed.p.notes", { n: d.notes.length })}</p>}
+      </div>
+    );
+  }
+  if (picked.kind === "beam") {
+    const b = layout.beams.find((x) => x.id === picked.id), d = design.beams.find((x) => x.id === picked.id);
+    if (!b) return null;
+    const line = b.axis === "X" ? layout.grid.y[b.line]?.id : layout.grid.x[b.line]?.id;
+    return (
+      <div>
+        <p className="mb-1 font-bold">{t("st.ed.kind.beam")} <span dir="ltr">{d?.type ?? b.id}</span></p>
+        <Row k={t("st.ed.p.onAxis")} v={line ?? "?"} ltr />
+        <Row k={t("st.ed.p.from")} v={pt(b.a)} ltr />
+        <Row k={t("st.ed.p.to")} v={pt(b.b)} ltr />
+        <Row k={t("st.ed.p.length")} v={`${m(b.length)} m`} ltr />
+        <Row k={t("st.ed.p.dir")} v={b.skew ? t("st.ed.dir.skew") : b.axis === "X" ? t("st.ed.dir.x") : t("st.ed.dir.y")} />
+        {d && (
+          <>
+            <Row k={t("st.ed.p.size")} v={`${d.b} × ${d.h} mm`} ltr />
+            <Row k={t("st.ed.p.bottom")} v={d.bottom.label} ltr />
+            <Row k={t("st.ed.p.top")} v={d.top.label} ltr />
+            <Row k={t("st.ed.p.stirrups")} v={d.stirrups} ltr />
+            <Row k={t("st.ed.p.wu")} v={`${d.wu.toFixed(1)} kN/m`} ltr />
+            <Row k={t("st.ed.p.status")} v={state(d.ok)} />
+          </>
+        )}
+        <Row k={t("st.ed.p.wall")} v={b.carriesWall ? `${b.wallThickness} mm` : t("st.ed.no")} ltr={b.carriesWall} />
+        <Row k={t("st.ed.p.source")} v={t("st.ed.src.auto")} />
+        <Row k={t("st.ed.p.key")} v={beamUid(b)} ltr />
+      </div>
+    );
+  }
+  if (picked.kind === "sloped") {
+    const b = slopedBeams.find((x) => x.id === picked.id);
+    if (!b) return null;
+    return (
+      <div>
+        <p className="mb-1 font-bold">{t("st.ed.kind.sloped")} <span dir="ltr">{b.id}</span></p>
+        <Row k={t("st.ed.p.from")} v={pt(b.a)} ltr />
+        <Row k={t("st.ed.p.to")} v={pt(b.b)} ltr />
+        <Row k={t("st.ed.p.length")} v={`${m(b.length)} m`} ltr />
+        <Row k={t("st.ed.p.angle")} v={`${b.angle}°`} ltr />
+        <Row k={t("st.ed.p.spans")} v={`${b.spans} × ${m(b.span)} m`} ltr />
+        <Row k={t("st.ed.p.size")} v={`${b.b0} × ${b.h} mm`} ltr />
+        <Row k={t("st.ed.p.bottom")} v={b.bottom.label} ltr />
+        <Row k={t("st.ed.p.top")} v={b.top.label} ltr />
+        <Row k={t("st.ed.p.stirrups")} v={b.stirrups} ltr />
+        <Row k={t("st.ed.p.wu")} v={`${b.wu.toFixed(1)} kN/m`} ltr />
+        <Row k={t("st.ed.p.supports")} v={b.supports.map((s) => t(`st.ed.sup.${s.kind}`)).join(" · ")} />
+        <Row k={t("st.ed.p.source")} v={t(b.freeUid ? "st.ed.src.free" : "st.ed.src.wall")} />
+        <Row k={t("st.ed.p.status")} v={state(b.ok)} />
+      </div>
+    );
+  }
+  const s = layout.slabs.find((x) => x.id === picked.id), d = design.slabs.find((x) => x.id === picked.id);
+  if (!s) return null;
+  const w = s.max.x - s.min.x, h = s.max.y - s.min.y;
+  return (
+    <div>
+      <p className="mb-1 font-bold">{t("st.ed.kind.slab")} <span dir="ltr">{s.id}</span></p>
+      <Row k={t("st.ed.p.box")} v={`${m(w)} × ${m(h)} m`} ltr />
+      <Row k={t("st.ed.p.area")} v={`${(s.area ?? (w * h) / 1e6).toFixed(2)} m²`} ltr />
+      <Row k={t("st.ed.p.shape")} v={s.poly ? t("st.ed.shape.poly", { n: s.poly.length }) : t("st.ed.shape.rect")} />
+      <Row k={t("st.ed.p.system")} v={t(`st.psys.${s.system ?? "solid"}`)} />
+      {d && (
+        <>
+          <Row k={t("st.ed.p.thickness")} v={`${d.thickness} mm`} ltr />
+          <Row k={t("st.ed.p.span")} v={t(d.type === "two-way" ? "st.ed.span.two" : "st.ed.span.one")} />
+          <Row k={t("st.ed.p.wu")} v={`${d.wu.toFixed(1)} kN/m²`} ltr />
+          <Row k={t("st.ed.p.bottomShort")} v={d.bottomShort.label} ltr />
+          <Row k={t("st.ed.p.bottomLong")} v={d.bottomLong.label} ltr />
+          <Row k={t("st.ed.p.top")} v={d.top.label} ltr />
+          <Row k={t("st.ed.p.status")} v={state(d.ok)} />
+        </>
+      )}
+      <Row k={t("st.ed.p.openings")} v={String(s.wells?.length ?? 0)} ltr />
+      <Row k={t("st.ed.p.key")} v={slabUid(s)} ltr />
+    </div>
+  );
+}

@@ -31,9 +31,10 @@ const STRIP_WIDTH = 1000;
  * slabs, supports, and the deformed shape under each lateral load. Drag to
  * rotate, wheel to zoom, Shift + drag to pan.
  */
-export function ModelViewer3D({ layout, design, inputs }: Props) {
+export function ModelViewer3D({ layout, design, inputs, embedded }: Props & { /** inside the editor: the view itself, already open, without its card */ embedded?: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  if (embedded) return <Viewer layout={layout} design={design} inputs={inputs} />;
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
