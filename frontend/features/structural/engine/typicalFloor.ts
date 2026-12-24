@@ -5,6 +5,7 @@ import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
 import { cropToSheet, type Sheet } from "./sheets";
 import { detectDoors, detectWalls } from "./walls";
 import { findArchColumns } from "./archColumns";
+import { findOpenings, MAX_WELL } from "./openings";
 import { sheetReading } from "./sheetReading";
 import { levelMarks, roleFromTitle } from "./buildingFloors";
 import type { ParsedDrawing } from "./types";
@@ -33,7 +34,7 @@ const MAX_SHEET_SPAN = 300_000;
 const AXES_SHEET = /محاور|axes|grid|اعمد|أعمد|column/i;
 const PLAN_WORD = /مسقط|مسق_ط|plan/i;
 /** floors that usually differ from the typical one */
-const SPECIAL = /أرضي|ارضي|الأرضى|ارضى|بدروم|بدرون|ميزانين|تجاري|التجارى|محلات|جراج|ground|basement|mezzanine|commercial|parking/i;
+const SPECIAL = /أرضي|ارضي|الأرضى|ارضى|بدروم|بدرون|ميزان|تجاري|التجارى|محلات|جراج|ground|basement|mezzanine|commercial|parking/i;
 /** upper residential floors: first, second … usually the same as the typical one */
 const UPPER = /الأول|الاول|الثاني|الثانى|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|علوي|first|second|third|upper|\d+(st|nd|rd|th)\s*floor/i;
 
@@ -82,6 +83,11 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
   // file, not one floor: used only when there is nothing else.
   const oneBuilding = cands.filter((c) => Math.max(c.s.max.x - c.s.min.x, c.s.max.y - c.s.min.y) <= MAX_SHEET_SPAN);
   if (oneBuilding.length) cands = oneBuilding;
+  // A floor that is a gallery round a hall open to the floor below (a mosque's mezzanine: its plan crosses the hall
+  // with an X) is not the building's footprint: the roof and the foundations follow the whole plan. Designed on
+  // first only when the file has no other plan — it was picked for its few more walls, and the hall got no roof.
+  const whole = cands.filter((c) => !findOpenings(cropToSheet(d, c.s)).some((o) => o.w > MAX_WELL && o.h > MAX_WELL));
+  if (whole.length) cands = whole;
   if (cands.length === 0) return null;
   if (cands.length === 1) return { sheet: cands[0].s, reason: "only-plan", confident: true };
   // a title with "plan" in it first, then the sheet with most walls

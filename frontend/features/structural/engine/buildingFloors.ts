@@ -43,7 +43,7 @@ const NOT_A_FLOOR = /واجه|قطاع|موقع عام|لوحة الموقع|ت�
 const TYPICAL = /متكرر|المتكرر|نموذجي|typical|repeated|typ\.?\s*floor/i;
 const BASEMENT = /بدروم|بدرون|قبو|basement/i;
 const GROUND = /أرضي|ارضي|الأرضى|ارضى|ground/i;
-const MEZZANINE = /ميزاني|مسروق|mezzanin/i; // "ميزاني%%168" (a coded ن) and "MEZZANINIE" are real titles
+const MEZZANINE = /ميزان|مسروق|mezzanin/i; // "ميزاني%%168" (a coded ن), "MEZZANINIE" and "الدور الميزان" (no ين) are real titles
 /** the floor on the roof (a penthouse / annex): a floor to design, above every numbered one */
 const ANNEX = /ملحق|penthouse|add\.?\s*floor|additional floor/i;
 const ROOF = /سطح|السطح|رووف|روف|roof/i;

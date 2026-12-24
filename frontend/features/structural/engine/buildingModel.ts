@@ -18,6 +18,7 @@ import { checkStability } from "./stability";
 import { storeyHeights } from "./storeys";
 import { platePanel } from "./slabPlate";
 import type { Beam, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
+import { MAX_WELL } from "./openings";
 import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type Ends3, type Frame3Result, type Member3, type Node3, type Strip } from "./frame3d";
 import { columnLevels } from "./levels";
 import { roofLayoutOf } from "./design";
@@ -40,6 +41,9 @@ export interface ModelStorey {
   live: number;
   cover: number;
 }
+
+/** a floor with a hall open to the floor below: one of its openings is beyond a well's size both ways (openings.ts) */
+export const isGallery = (lay: Layout): boolean => (lay.openings ?? []).some((o) => o.w > MAX_WELL && o.h > MAX_WELL);
 
 export interface ModelNode extends Node3 {
   id: string; // "N12" …
@@ -135,8 +139,11 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     const h = heights[k - 1] / 1000;
     z += h;
     const roof = k === n;
-    // a roof stands on the top floor: over a different floor it has that floor's plan
-    const of = roof ? seq[n - 2] ?? null : seq[k - 1] ?? null;
+    // a roof stands on the top floor: over a different floor it has that floor's plan — unless that floor is a gallery
+    // round a hall open to the floor below (a mosque's mezzanine): the hall has no floor at that level, and its roof
+    // is the building's own (the design floor's footprint)
+    const top = seq[n - 2] ?? null;
+    const of = roof ? (top !== null && isGallery(others[top].layout) ? null : top) : seq[k - 1] ?? null;
     storeys.push({
       name: roof ? "ROOF" : `F${k}`,
       kind: roof ? "roof" : of === null ? "typical" : "other",
@@ -847,8 +854,13 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       const roofTag = model.storeys[model.storeys.length - 1].name;
       const hasTyp = model.storeys.some((s) => s.kind === "typical");
       const isOther = (id: string) => / O\d+$/.test(id);
-      const beams = raiseBeams(cur.beams, (id) => !isOther(id) && (hasTyp ? !id.endsWith(" " + roofTag) : true));
-      const roof = cur.roof && hasTyp ? { ...cur.roof, beams: raiseBeams(cur.roof.beams, (id) => id.endsWith(" " + roofTag)) } : cur.roof;
+      // The roof's beams are raised from the roof storey whenever the roof has its own design. (With no typical storey
+      // and no roof design — a one-storey building — the design's beams ARE the roof's. A building whose only floor
+      // under the roof is a different one — a mosque: gallery, then roof — has a roof design and no typical storey:
+      // its roof beams were left as designed, 24 comparisons short of the 3-D analysis, one at 23 %.)
+      const ownRoof = !!cur.roof;
+      const beams = raiseBeams(cur.beams, (id) => !isOther(id) && (hasTyp || ownRoof ? !id.endsWith(" " + roofTag) : true));
+      const roof = cur.roof ? { ...cur.roof, beams: raiseBeams(cur.roof.beams, (id) => id.endsWith(" " + roofTag)) } : cur.roof;
       // each different floor's beams from its own storeys of the 3-D model
       const otherFloors = cur.otherFloors?.map((f, k) => ({ ...f, beams: raiseBeams(f.beams, (id) => id.endsWith(` O${k + 1}`), `F${k + 1}-`) }));
       // columns: the axial load of the 3-D analysis at the foot, by type

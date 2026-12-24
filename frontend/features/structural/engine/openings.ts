@@ -77,8 +77,10 @@ export function diagonalLines(d: ParsedDrawing): Line[] {
 
 /**
  * Rectangles crossed by both diagonals: the light wells and shafts of the plan,
- * 0.6 m to 8 m a side (a stair's single break line is not an X).
+ * 0.6 m to 8 m a side (a stair's single break line is not an X) — and the voids of a hall open to the floor below, up to 30 m.
  */
+/** a well or a shaft is no larger than this a side, mm; a hall's void no larger than MAX_VOID */
+export const MAX_WELL = 8000, MAX_VOID = 30000;
 export function findOpenings(d: ParsedDrawing): Opening[] {
   // the joined dashed lines, and the solid diagonals as drawn (a well's X can lie on
   // the same line as a stair's diagonals, and joining would run it past its box)
@@ -96,7 +98,13 @@ export function findOpenings(d: ParsedDrawing): Opening[] {
       if (Math.abs(r.a.x - f.a.x) > tol || Math.abs(r.b.x - f.b.x) > tol || Math.abs(r.a.y - f.b.y) > tol || Math.abs(r.b.y - f.a.y) > tol) continue;
       const x0 = (r.a.x + f.a.x) / 2, x1 = (r.b.x + f.b.x) / 2, y0 = (r.a.y + f.b.y) / 2, y1 = (r.b.y + f.a.y) / 2;
       const w = x1 - x0, h = y1 - y0;
-      if (w < 600 || h < 600 || w > 8000 || h > 8000) continue;
+      // A hall open to the floor below is crossed the same way, and is far larger than a well (a mosque's prayer hall
+      // under its gallery: 18.5 m a side). Beyond a well's size the X must be near square-on — a void's sides are of
+      // the same order — so that two long lines that happen to cross are not read as one.
+      if (w < 600 || h < 600 || w > MAX_VOID || h > MAX_VOID) continue;
+      // (both sides beyond a well's size: on 781 sheets of the offices' projects an X of 8.2 × 3.7 m stood in every shop
+      // bay of a ground plan — a bay's mark, not a void — while the two true hall voids were 18.5 and 20 m square)
+      if ((w > MAX_WELL || h > MAX_WELL) && (Math.min(w, h) <= MAX_WELL || Math.max(w, h) > 3 * Math.min(w, h))) continue;
       const at = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
       if (out.some((o) => Math.hypot(o.at.x - at.x, o.at.y - at.y) < 300)) continue;
       out.push({ at, w, h });
@@ -165,5 +173,21 @@ export function removeVoidPanels(l: Layout): Layout {
     return area > 0 ? inside / area : 0;
   };
   const slabs = l.slabs.filter((p) => covered(p) < 0.7);
-  return slabs.length === l.slabs.length || !slabs.length ? l : { ...l, slabs, warnings: [...l.warnings, `void-panels:${l.slabs.length - slabs.length}`] };
+  if (slabs.length === l.slabs.length || !slabs.length) return l;
+  // A beam with the void on BOTH its sides, along all of it, crosses open air: a hall open to the floor below has no
+  // beam of this floor across it. (A beam with the void on one side is the void's edge beam and stays; so does a beam
+  // on the building's outer wall, void on one side and nothing on the other — it carries the wall.)
+  const gone = l.slabs.filter((p) => !slabs.includes(p));
+  const cellOf = (list: Layout["slabs"]) => { const s = new Set<string>(); for (const p of list) for (let i = p.xi; i < p.xi2; i++) for (let j = p.yi; j < p.yi2; j++) if (l.inside?.[i]?.[j]) s.add(`${i},${j}`); return s; };
+  const voidCell = cellOf(gone), slabCell = cellOf(slabs);
+  const across = (l.beams ?? []).filter((b) => {
+    if (b.skew || b.to <= b.from) return false;
+    for (let k = b.from; k < b.to; k++) {
+      const sides = b.axis === "X" ? [`${k},${b.line - 1}`, `${k},${b.line}`] : [`${b.line - 1},${k}`, `${b.line},${k}`];
+      if (!sides.every((c) => voidCell.has(c) && !slabCell.has(c))) return false;
+    }
+    return true;
+  });
+  const warnings = [...l.warnings, `void-panels:${gone.length}`, ...(across.length ? [`void-beams-out:${across.map((b) => b.id).join("، ")}`] : [])];
+  return { ...l, slabs, beams: across.length ? l.beams.filter((b) => !across.includes(b)) : l.beams, warnings };
 }

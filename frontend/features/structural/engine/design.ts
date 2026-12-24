@@ -472,10 +472,14 @@ export function designColumns(
   const STEP = 500;
   // the real slab of every cell a sloped or curved edge cuts: beyond it there is no floor to carry
   const realOf = new Map((layout.edgeCells ?? []).filter((c) => c.inside).map((c) => [`${c.xi},${c.yi}`, c.poly]));
+  // the cells that carry a slab panel: a cell of the floor whose panel was taken out — a well, a hall open to the floor
+  // below (openings.ts: removeVoidPanels) — has no slab, and puts nothing on the columns
+  const slabCell = new Set<string>();
+  for (const p of layout.slabs) for (let i = p.xi; i < p.xi2; i++) for (let j = p.yi; j < p.yi2; j++) slabCell.add(`${i},${j}`);
   if (cols.length) {
     for (let i = 0; i + 1 < xs.length; i++)
       for (let j = 0; j + 1 < ys.length; j++) {
-        if (!layout.inside[i]?.[j]) continue;
+        if (!layout.inside[i]?.[j] || !slabCell.has(`${i},${j}`)) continue;
         const nx = Math.max(1, Math.round((xs[i + 1] - xs[i]) / STEP)), ny = Math.max(1, Math.round((ys[j + 1] - ys[j]) / STEP));
         const a = ((xs[i + 1] - xs[i]) / 1000 / nx) * ((ys[j + 1] - ys[j]) / 1000 / ny);
         const real = realOf.get(`${i},${j}`);
@@ -934,6 +938,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
       },
     };
   if (other) r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, `other-floors:${other.floors.length}`] };
+  // a different floor was given (a mezzanine's plan) but the number of floors leaves it no slab: it is NOT designed — said,
+  // so that it is not taken as part of the design (a mosque: ground plan + mezzanine plan, floors = 1)
+  else if ((building.otherFloors ?? []).some((o) => o.layout.slabs.length > 0)) r = { ...r, warnings: [...r.warnings, `other-floors-left:${(building.otherFloors ?? []).filter((o) => o.layout.slabs.length > 0).map((o) => o.title).join("، ")}`] };
   if (room) r = { ...r, roofRoom: room, warnings: [...r.warnings, `roof-room:${Object.keys(room.perColumn).join(",")}`] };
   if (special) {
     r = { ...r, special: special.result };
