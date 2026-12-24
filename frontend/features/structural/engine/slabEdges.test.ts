@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { applySlabEdges, findEdgeCells } from "./slabEdges";
+import { applySlabEdges, beamsBeyondEdges, findEdgeCells } from "./slabEdges";
 import { designSlopedBeams, detachedSlopedWalls } from "./slopedBeams";
 import { TEST_INPUTS } from "./testInputs";
-import type { Layout, Pt, Segment, SlabPanel } from "./types";
+import type { Beam, Layout, Pt, Segment, SlabPanel } from "./types";
 
 const seg = (a: Pt, b: Pt): Segment => ({ a, b, layer: "WALL" });
 const ring = (pts: Pt[]) => pts.map((p, i) => seg(p, pts[(i + 1) % pts.length]));
@@ -127,5 +127,52 @@ describe("a sloped edge wall as it is really drawn", () => {
     const onFloor = diamond.map((w) => ({ ...w, a: P(w.a.x - 6500, w.a.y - 6500), b: P(w.b.x - 6500, w.b.y - 6500) }));
     expect(detachedSlopedWalls(one, onFloor)).toHaveLength(0);
     expect(designSlopedBeams(one, 150, inputs, onFloor).length).toBeGreaterThan(0);
+  });
+});
+
+// The grid puts a beam on every outer grid edge. Where the building's real edge is a sloped wall, those beams stand
+// outside it with no slab on either side: on the mosque the engineer deleted twelve of them by hand.
+describe("grid beams left beyond a sloped edge", () => {
+  // all four cells are the building's; its top-right corner is cut off from (10, 5) to (5, 10)
+  const wall = [{ a: P(10000, 5000), b: P(5000, 10000), thickness: 250 }];
+  const outline = ring([P(0, 0), P(10000, 0), P(10000, 5000), P(5000, 10000), P(0, 10000)]);
+  const beam = (id: string, axis: "X" | "Y", line: number, from: number, to: number): Beam => {
+    const pos = [0, 5000, 10000];
+    const a = axis === "X" ? P(pos[from], pos[line]) : P(pos[line], pos[from]), b = axis === "X" ? P(pos[to], pos[line]) : P(pos[line], pos[to]);
+    return { id, a, b, axis, line, from, to, length: 5000, carriesWall: false, wallThickness: 0, contStart: false, contEnd: false };
+  };
+  const withBeams = (): Layout => ({ ...grid([[true, true], [true, true]]), beams: [beam("TOP", "X", 2, 1, 2), beam("RIGHT", "Y", 2, 1, 2), beam("INNER", "X", 1, 1, 2), beam("TOPLEFT", "X", 2, 0, 1), beam("LONG", "X", 2, 0, 2)] });
+
+  it("the two beams on the cut corner's outer sides go; the others stay — and it is said", () => {
+    const out = applySlabEdges(withBeams(), wall, outline, inputs);
+    expect(out.beams.map((b) => b.id)).toEqual(["INNER", "TOPLEFT", "LONG"]);
+    expect(out.warnings).toContain("edge-beams-out:TOP، RIGHT");
+  });
+
+  it("a beam that also runs along a stretch with slab beside it stays whole", () => {
+    const cells = findEdgeCells(withBeams(), wall, outline);
+    expect(beamsBeyondEdges(withBeams(), cells).map((b) => b.id)).not.toContain("LONG");
+  });
+
+  it("a beam the engineer switched on himself stays", () => {
+    const out = applySlabEdges(withBeams(), wall, outline, inputs, undefined, { "X:2,1": true });
+    expect(out.beams.map((b) => b.id)).toContain("TOP");
+    expect(out.beams.map((b) => b.id)).not.toContain("RIGHT");
+  });
+
+  it("a short stub on the slab's side does not keep the beam: the wall meets the grid a little off the column", () => {
+    // the wall's line moved 0.8 m into the corner: 16 % of each outer beam is now on the slab's side
+    const off = [{ a: P(10000, 5800), b: P(5800, 10000), thickness: 250 }];
+    const out5 = ring([P(0, 0), P(10000, 0), P(10000, 5800), P(5800, 10000), P(0, 10000)]);
+    expect(applySlabEdges(withBeams(), off, out5, inputs).beams.map((b) => b.id)).toEqual(["INNER", "TOPLEFT", "LONG"]);
+    // half of it on the slab's side: it is a beam the slab stands on, and stays
+    const half = [{ a: P(10000, 7500), b: P(7500, 10000), thickness: 250 }];
+    const out7 = ring([P(0, 0), P(10000, 0), P(10000, 7500), P(7500, 10000), P(0, 10000)]);
+    expect(applySlabEdges(withBeams(), half, out7, inputs).beams).toHaveLength(5);
+  });
+
+  it("with no sloped edge nothing is touched", () => {
+    const L = withBeams();
+    expect(applySlabEdges(L, [], ring([P(0, 0), P(10000, 0), P(10000, 10000), P(0, 10000)]), inputs).beams).toBe(L.beams);
   });
 });

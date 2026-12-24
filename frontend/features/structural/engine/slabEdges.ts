@@ -19,7 +19,7 @@
 //    area beyond the wall is reported;
 //  · both are kept on the layout so the beam under the sloped wall takes its
 //    share of the slab (slopedBeams.ts) and the plan shows the real edge.
-import type { DesignInputs, Layout, Pt, Segment, Wall } from "./types";
+import type { Beam, DesignInputs, Layout, Pt, Segment, Wall } from "./types";
 import type { OffAxisWall } from "./unread";
 import { clippedLength, rayHits } from "./layout";
 import { clipHalfPlane, pointInPolygon, polygonArea as outlineArea, shapeName } from "./polygon";
@@ -46,6 +46,8 @@ const PIECE_THICKNESS = 0.2; // m: the piece's own weight, on the safe side for 
 const CONCRETE = 25; // kN/m³
 const LIVE_AS_DEAD = 1.35; // the live load carried in a dead-load field: its factor over the dead load's
 const MIN_AREA = 0.5; // m²: smaller is drawing noise
+/** a grid beam is beyond a sloped edge when no more than this share of it is on the slab's side */
+const BEYOND_STUB = 0.35;
 
 const polyArea = (p: Pt[]) => Math.abs(p.reduce((s, q, i) => s + q.x * p[(i + 1) % p.length].y - p[(i + 1) % p.length].x * q.y, 0)) / 2;
 const centroid = (p: Pt[]): Pt => ({ x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length });
@@ -144,10 +146,48 @@ export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Seg
 }
 
 /**
+ * The grid beams that stand wholly beyond a sloped edge: along every grid edge they run on, neither side has slab —
+ * no floor there at all, or a cell the edge cuts with the beam on the side cut away. The beam under the sloped wall
+ * is the edge beam (slopedBeams.ts: it takes its share of the slab in every cell the edge runs through), and the
+ * columns' loads go by the slab's area, so nothing these beams carried is lost. A beam the engineer switched on
+ * himself (`keep`: his beam overrides) stays.
+ */
+export function beamsBeyondEdges(layout: Layout, cells: EdgeCell[], keep?: Record<string, boolean>): Beam[] {
+  if (!cells.some((c) => c.inside)) return [];
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const cellAt = new Map(cells.map((c) => [`${c.xi},${c.yi}`, c]));
+  const panelCell = new Set<string>();
+  for (const p of layout.slabs) for (let i = p.xi; i < p.xi2; i++) for (let j = p.yi; j < p.yi2; j++) if (layout.inside[i]?.[j]) panelCell.add(`${i},${j}`);
+  /** slab in cell (i, j) along the stretch a → b of its boundary */
+  const slabAt = (i: number, j: number, a: Pt, b: Pt): boolean => {
+    const c = cellAt.get(`${i},${j}`);
+    if (!c) return panelCell.has(`${i},${j}`);
+    const d = (t: number) => (a.x + (b.x - a.x) * t - c.line.a.x) * c.line.nx + (a.y + (b.y - a.y) * t - c.line.a.y) * c.line.ny;
+    // beyond the wall at its middle and along nearly all of it. A wall's centre line meets the grid a little off the
+    // column that stands on it, so the beam's first stretch (on the mosque 15 to 30 % of it) is on the slab's side:
+    // a stub the slab does not need — its edge there is on the beam under the wall.
+    let on = 0;
+    for (let s = 0; s < 11; s++) if (d(0.05 + s * 0.09) > 50) on++;
+    return !(d(0.5) < -150 && on <= BEYOND_STUB * 11);
+  };
+  return layout.beams.filter((bm) => {
+    if (bm.skew || bm.grid || bm.to <= bm.from) return false;
+    for (let k = bm.from; k < bm.to; k++) {
+      if (keep?.[`${bm.axis}:${bm.line},${k}`] === true) return false;
+      const a = bm.axis === "X" ? { x: xs[k], y: ys[bm.line] } : { x: xs[bm.line], y: ys[k] };
+      const b = bm.axis === "X" ? { x: xs[k + 1], y: ys[bm.line] } : { x: xs[bm.line], y: ys[k + 1] };
+      const sides = bm.axis === "X" ? [[k, bm.line - 1], [k, bm.line]] : [[bm.line - 1, k], [bm.line, k]];
+      if (sides.some(([i, j]) => slabAt(i, j, a, b))) return false;
+    }
+    return true;
+  });
+}
+
+/**
  * Marks the cells a sloped edge cuts, and puts the weight of every piece of
  * slab outside the grid on the panel beside it.
  */
-export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], inputs: DesignInputs, walls?: Wall[]): Layout {
+export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], inputs: DesignInputs, walls?: Wall[], keepBeams?: Record<string, boolean>): Layout {
   const cells = findEdgeCells(layout, offAxis, edges, walls);
   if (!cells.length) return markOutlines(layout);
   const perM2 = PIECE_THICKNESS * CONCRETE + inputs.floorCover + LIVE_AS_DEAD * inputs.liveLoad; // kN/m², as a dead load
@@ -186,7 +226,11 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
   const warnings = [...layout.warnings];
   if (pieces.length) warnings.push(`edge-pieces:${sum(pieces, (c) => c.area)}`);
   if (cuts.length) warnings.push(`edge-cut:${sum(cuts, (c) => c.cut)}`);
-  return markOutlines({ ...layout, slabs, warnings, edgeCells: cells });
+  // the grid's beams left standing beyond the edge: out, and said
+  const beyond = beamsBeyondEdges(layout, cells, keepBeams);
+  if (beyond.length) warnings.push(`edge-beams-out:${beyond.map((b) => b.id).join("، ")}`);
+  const beams = beyond.length ? layout.beams.filter((b) => !beyond.includes(b)) : layout.beams;
+  return markOutlines({ ...layout, beams, slabs, warnings, edgeCells: cells });
 }
 
 /**

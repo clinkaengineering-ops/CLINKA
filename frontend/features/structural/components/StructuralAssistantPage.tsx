@@ -132,7 +132,7 @@ function roomNames(drawing: ParsedDrawing) {
 }
 
 /** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
-function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeElements): Layout {
+function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeElements, keepBeams?: Record<string, boolean>): Layout {
   // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
   const st = splitOutsideStairs(ld.stairs, l);
   // a round stair inside the building leaves a hole in the floor; a tight one in a mosque or a hall is a minaret's
@@ -142,7 +142,7 @@ function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeEl
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round)], free), roundStairs: round, minarets, stairs: st.inside, steps: ld.steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
-  return { ...applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls), free?.cuts), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
+  return { ...applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
 
 function download(name: string, content: string, mime: string) {
@@ -628,6 +628,7 @@ export function StructuralAssistantPage() {
       loaded,
       inputs,
       edits.free,
+      drawn.edits.beams,
     );
     // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
     return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
