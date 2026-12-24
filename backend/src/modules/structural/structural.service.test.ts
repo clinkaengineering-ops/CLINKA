@@ -125,7 +125,19 @@ describe("usage", () => {
     expect(r.counted).toBe(true);
     // counted with what ties it to the person: the mailbox and the browser
     expect(m.structuralUsage.create).toHaveBeenCalledWith({
-      data: { userId: "u1", projectKey: "new.dwg|10|90", free: true, emailKey: "ahmed@gmail.com", deviceId: "d".repeat(32) },
+      data: { userId: "u1", projectKey: "new.dwg|10|90", free: true, emailKey: "ahmed@gmail.com", deviceId: "d".repeat(32), ipKey: null },
+    });
+  });
+  it("free projects counted from the same network in the last 30 days use the same allowance", async () => {
+    counts(0, 3);
+    const e = await getEntitlement("u7", NOW, { ipKey: "i".repeat(32) });
+    expect(e).toMatchObject({ plan: "FREE", remaining: 0, sharedUsed: 3 });
+    expect(m.structuralUsage.count).toHaveBeenCalledWith({
+      where: {
+        free: true,
+        userId: { not: "u7" },
+        OR: [{ emailKey: "ahmed@gmail.com" }, { ipKey: "i".repeat(32), createdAt: { gte: new Date("2026-11-21T10:00:00Z") } }],
+      },
     });
   });
   it("402 when the quota is used up", async () => {

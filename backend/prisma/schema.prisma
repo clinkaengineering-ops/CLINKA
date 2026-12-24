@@ -971,11 +971,14 @@ model StructuralUsage {
   emailKey   String?
   /// the browser it was counted from (a random id in a cookie)
   deviceId   String?
+  /// the network it was counted from: a keyed hash of the address, never the address itself
+  ipKey      String?
 
   @@unique([userId, projectKey])
   @@index([userId, createdAt])
   @@index([emailKey])
   @@index([deviceId])
+  @@index([ipKey, createdAt])
 }
 
 /// Discount codes for the structural assistant's plans.

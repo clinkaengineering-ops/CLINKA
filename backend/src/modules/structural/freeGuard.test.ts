@@ -1,4 +1,4 @@
-import { emailKey, readDeviceId, newDeviceId, DEVICE_COOKIE } from "./freeGuard";
+import { emailKey, readDeviceId, newDeviceId, DEVICE_COOKIE, ipKey } from "./freeGuard";
 import { isDisposableEmail } from "../../utils/disposableEmail";
 
 describe("the mailbox behind an address", () => {
@@ -18,6 +18,24 @@ describe("the browser id", () => {
     expect(readDeviceId({ [DEVICE_COOKIE]: id })).toBe(id);
     expect(readDeviceId({ [DEVICE_COOKIE]: "x; drop table" })).toBeNull();
     expect(readDeviceId(undefined)).toBeNull();
+  });
+});
+
+describe("the network address as stored", () => {
+  it("is a hash, the same for the same address and never the address itself", () => {
+    const k = ipKey("156.214.10.7");
+    expect(k).toMatch(/^[a-f0-9]{32}$/);
+    expect(k).toBe(ipKey("::ffff:156.214.10.7"));
+    expect(k).not.toBe(ipKey("156.214.10.8"));
+  });
+  it("IPv6: one line (/64) is one network whatever the device part", () => {
+    expect(ipKey("2a01:0db8:12:34:aaaa:bbbb:cccc:dddd")).toBe(ipKey("2a01:db8:12:34::1"));
+    expect(ipKey("2a01:db8:12:34::1")).not.toBe(ipKey("2a01:db8:12:35::1"));
+  });
+  it("the machine itself and an empty address are no network", () => {
+    expect(ipKey("::1")).toBeNull();
+    expect(ipKey("127.0.0.1")).toBeNull();
+    expect(ipKey(undefined)).toBeNull();
   });
 });
 

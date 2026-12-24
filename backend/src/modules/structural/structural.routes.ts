@@ -20,7 +20,7 @@ import { AiReadingRequest, aiReadingConfigured, readDrawingWithAi } from "./aiRe
 import { createUserIdRateLimit } from "../../middlewares/rateLimit";
 import ApiError from "../../utils/ApiError";
 import { authCookieOptions } from "../../config/cookies";
-import { DEVICE_COOKIE, newDeviceId, readDeviceId } from "./freeGuard";
+import { DEVICE_COOKIE, ipKey, newDeviceId, readDeviceId } from "./freeGuard";
 
 /**
  * The browser's id (a random value in a cookie, set the first time a signed-in
@@ -35,6 +35,9 @@ function deviceOf(req: Request, res: Response): string {
   return id;
 }
 
+/** what ties a request to the other accounts of the same person */
+const tiesOf = (req: Request, res: Response) => ({ deviceId: deviceOf(req, res), ipKey: ipKey(req.ip || req.socket?.remoteAddress) });
+
 /** Structural assistant plans — mounted at /api/structural. */
 const router = Router();
 
@@ -47,12 +50,12 @@ router.get("/plans", t4AccountRateLimit, wrap(async (_req, res) => {
 }));
 
 router.get("/entitlement", authenticate, t4AccountRateLimit, wrap(async (req, res) => {
-  const data = await getEntitlement(String(req.user!.userId), new Date(), { deviceId: deviceOf(req, res) });
+  const data = await getEntitlement(String(req.user!.userId), new Date(), tiesOf(req, res));
   res.status(200).json(ApiResponse(200, "Entitlement", data));
 }));
 
 router.post("/usage", authenticate, t4AccountRateLimit, wrap(async (req, res) => {
-  const data = await recordUsage(String(req.user!.userId), req.body?.projectKey, { deviceId: deviceOf(req, res) });
+  const data = await recordUsage(String(req.user!.userId), req.body?.projectKey, tiesOf(req, res));
   res.status(200).json(ApiResponse(200, data.counted ? "Project counted" : "Project already counted", data));
 }));
 

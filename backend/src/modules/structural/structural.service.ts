@@ -10,11 +10,13 @@ import {
   addMonths,
   currentCycle,
 } from "./structural.plans";
-import { emailKey } from "./freeGuard";
+import { emailKey, FREE_IP_DAYS } from "./freeGuard";
 
-/** what ties this request to other accounts of the same person: the browser it comes from */
+/** what ties this request to other accounts of the same person: the browser and the network it comes from */
 export interface UsageContext {
   deviceId?: string | null;
+  /** the network address, already hashed (freeGuard.ipKey) */
+  ipKey?: string | null;
 }
 
 export interface Entitlement {
@@ -36,14 +38,17 @@ const normCode = (c: unknown) => String(c ?? "").trim().toUpperCase();
 
 /**
  * Free projects counted on OTHER accounts that are this person's: the same
- * mailbox under another spelling, or the same browser. Only projects counted on
+ * mailbox under another spelling, the same browser, or (for FREE_IP_DAYS) the
+ * same network. Only projects counted on
  * the free plan — a colleague's paid work on a shared computer takes nothing.
  */
-async function freeUsedElsewhere(userId: string, ctx: UsageContext): Promise<number> {
+async function freeUsedElsewhere(userId: string, ctx: UsageContext, now: Date): Promise<number> {
   const user = await db.user.findUnique({ where: { id: userId }, select: { email: true } });
-  const ties: Array<{ emailKey: string } | { deviceId: string }> = [];
+  const ties: Array<{ emailKey: string } | { deviceId: string } | { ipKey: string; createdAt: { gte: Date } }> = [];
   if (user?.email) ties.push({ emailKey: emailKey(user.email) });
   if (ctx.deviceId) ties.push({ deviceId: ctx.deviceId });
+  // the same network, for a limited time only (an address changes hands)
+  if (ctx.ipKey && FREE_IP_DAYS > 0) ties.push({ ipKey: ctx.ipKey, createdAt: { gte: new Date(now.getTime() - FREE_IP_DAYS * 86400000) } });
   if (!ties.length) return 0;
   return db.structuralUsage.count({ where: { free: true, userId: { not: userId }, OR: ties } });
 }
@@ -82,7 +87,7 @@ export async function getEntitlement(userId: string, now: Date = new Date(), ctx
     };
   }
 
-  const [own, sharedUsed] = await Promise.all([db.structuralUsage.count({ where: { userId } }), freeUsedElsewhere(userId, ctx)]);
+  const [own, sharedUsed] = await Promise.all([db.structuralUsage.count({ where: { userId } }), freeUsedElsewhere(userId, ctx, now)]);
   const used = own + sharedUsed;
   const quota = STRUCTURAL_PLANS.FREE.projects;
   return {
@@ -119,7 +124,7 @@ export async function recordUsage(userId: string, projectKeyRaw: unknown, ctx: U
   const user = await db.user.findUnique({ where: { id: userId }, select: { email: true } });
   try {
     await db.structuralUsage.create({
-      data: { userId, projectKey, free: ent.plan === "FREE", emailKey: user?.email ? emailKey(user.email) : null, deviceId: ctx.deviceId ?? null },
+      data: { userId, projectKey, free: ent.plan === "FREE", emailKey: user?.email ? emailKey(user.email) : null, deviceId: ctx.deviceId ?? null, ipKey: ctx.ipKey ?? null },
     });
   } catch (e: unknown) {
     // A double click raced us: the project is already counted.
