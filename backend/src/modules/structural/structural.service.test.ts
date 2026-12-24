@@ -33,7 +33,7 @@ jest.mock("../../config/db", () => ({
       update: jest.fn(),
       updateMany: jest.fn(),
     },
-    user: { findMany: jest.fn().mockResolvedValue([]) },
+    user: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
   },
 }));
 
@@ -41,13 +41,19 @@ const m = db as unknown as {
   structuralSubscription: Record<string, jest.Mock>;
   structuralUsage: Record<string, jest.Mock>;
   structuralPromoCode: Record<string, jest.Mock>;
+  user: Record<string, jest.Mock>;
 };
+
+/** projects counted on this account, and free ones counted on other accounts of the same person or device */
+const counts = (own: number, elsewhere = 0) =>
+  m.structuralUsage.count.mockImplementation(({ where }: { where: { free?: boolean } }) => Promise.resolve(where.free ? elsewhere : own));
 
 const NOW = new Date("2026-12-21T10:00:00Z");
 
 beforeEach(() => {
   jest.clearAllMocks();
   m.structuralSubscription.findFirst.mockResolvedValue(null);
+  m.user.findUnique.mockResolvedValue({ email: "a.hmed+work@gmail.com" });
 });
 
 describe("plans", () => {
@@ -70,10 +76,19 @@ describe("plans", () => {
 
 describe("entitlement", () => {
   it("free = 3 projects for life", async () => {
-    m.structuralUsage.count.mockResolvedValue(1);
+    counts(1);
     const e = await getEntitlement("u1", NOW);
     expect(e).toMatchObject({ plan: "FREE", quota: 3, used: 1, remaining: 2 });
     expect(m.structuralUsage.count).toHaveBeenCalledWith({ where: { userId: "u1" } });
+  });
+  it("free projects counted on another account of the same mailbox or browser use the same allowance", async () => {
+    counts(1, 2);
+    const e = await getEntitlement("u2", NOW, { deviceId: "d".repeat(32) });
+    expect(e).toMatchObject({ plan: "FREE", quota: 3, used: 3, remaining: 0, sharedUsed: 2 });
+    // the same Gmail mailbox whatever its dots and "+tag", or the same browser; other accounts' FREE projects only
+    expect(m.structuralUsage.count).toHaveBeenCalledWith({
+      where: { free: true, userId: { not: "u2" }, OR: [{ emailKey: "ahmed@gmail.com" }, { deviceId: "d".repeat(32) }] },
+    });
   });
   it("active plan = its projects within the period", async () => {
     m.structuralSubscription.findFirst.mockImplementation(({ where }: { where: { status: string } }) =>
@@ -88,30 +103,41 @@ describe("entitlement", () => {
         : null,
     );
     m.structuralUsage.count.mockResolvedValue(30);
-    const e = await getEntitlement("u1", NOW);
+    const e = await getEntitlement("u1", NOW, { deviceId: "d".repeat(32) });
     expect(e).toMatchObject({ plan: "PRO", quota: 30, used: 30, remaining: 0 });
+    // a paid plan is counted on its own account only
+    expect(m.structuralUsage.count).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("usage", () => {
   it("the same project again is free", async () => {
     m.structuralUsage.findUnique.mockResolvedValue({ id: 1 });
-    m.structuralUsage.count.mockResolvedValue(3);
+    counts(3);
     const r = await recordUsage("u1", "plan.dwg|42|180");
     expect(r.alreadyCounted).toBe(true);
     expect(m.structuralUsage.create).not.toHaveBeenCalled();
   });
   it("a new project is counted while quota remains", async () => {
     m.structuralUsage.findUnique.mockResolvedValue(null);
-    m.structuralUsage.count.mockResolvedValue(2);
-    const r = await recordUsage("u1", "new.dwg|10|90");
+    counts(2);
+    const r = await recordUsage("u1", "new.dwg|10|90", { deviceId: "d".repeat(32) });
     expect(r.counted).toBe(true);
-    expect(m.structuralUsage.create).toHaveBeenCalledWith({ data: { userId: "u1", projectKey: "new.dwg|10|90" } });
+    // counted with what ties it to the person: the mailbox and the browser
+    expect(m.structuralUsage.create).toHaveBeenCalledWith({
+      data: { userId: "u1", projectKey: "new.dwg|10|90", free: true, emailKey: "ahmed@gmail.com", deviceId: "d".repeat(32) },
+    });
   });
   it("402 when the quota is used up", async () => {
     m.structuralUsage.findUnique.mockResolvedValue(null);
-    m.structuralUsage.count.mockResolvedValue(3);
+    counts(3);
     await expect(recordUsage("u1", "x")).rejects.toMatchObject({ statusCode: 402 });
+  });
+  it("402 for a fresh account when the free projects were used on another account of the same browser", async () => {
+    m.structuralUsage.findUnique.mockResolvedValue(null);
+    counts(0, 3);
+    await expect(recordUsage("u9", "x", { deviceId: "d".repeat(32) })).rejects.toMatchObject({ statusCode: 402 });
+    expect(m.structuralUsage.create).not.toHaveBeenCalled();
   });
   it("rejects an empty key", async () => {
     await expect(recordUsage("u1", "  ")).rejects.toMatchObject({ statusCode: 400 });

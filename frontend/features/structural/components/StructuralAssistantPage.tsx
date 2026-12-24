@@ -249,11 +249,13 @@ export function StructuralAssistantPage() {
   const finishedRef = useRef(false);
   const [rateAsk, setRateAsk] = useState(false);
   const onFinished = useMemo(() => () => { finishedRef.current = true; }, []);
-  const { gate, ent, dialog, confirm: confirmCount, closeDialog } = useDownloadGate(onFinished);
+  const { gate, ent, dialog, confirm: confirmCount, closeDialog, isCounted } = useDownloadGate(onFinished);
   /** the built-in sample villa is a demo: its downloads are free and never count as a project */
   const sampleRef = useRef(false);
+  const [sampleLoaded, setSampleLoaded] = useState(false);
   const askRatingIfDone = () => {
     sampleRef.current = false;
+    setSampleLoaded(false);
     if (finishedRef.current) {
       finishedRef.current = false;
       setRateAsk(true);
@@ -1180,7 +1182,7 @@ export function StructuralAssistantPage() {
               <Button size="lg" onClick={() => fileRef.current?.click()} disabled={busy} icon={<IconFile width={18} height={18} />}>
                 {busy ? t("st.upload.reading") : t("st.upload.choose")}
               </Button>
-              <Button size="lg" variant="outline" onClick={() => { sampleRef.current = true; load("sample-villa.dxf", sampleVillaDxf()); }} icon={<IconLayers width={18} height={18} />}>
+              <Button size="lg" variant="outline" onClick={() => { sampleRef.current = true; setSampleLoaded(true); load("sample-villa.dxf", sampleVillaDxf()); }} icon={<IconLayers width={18} height={18} />}>
                 {t("st.upload.sample")}
               </Button>
             </div>
@@ -1976,7 +1978,7 @@ export function StructuralAssistantPage() {
             </label>
           </Card>
         )}
-        {drawingSet && !blocked && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} outLang={outLang} onOutLang={setOutLang} />}
+        {drawingSet && !blocked && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
         {drawingSet && blocked && <p className="text-sm text-red-700 dark:text-red-300">{t("st.anom.blocked")}</p>}
 
           <UnreadNotice unread={unread} />

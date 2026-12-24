@@ -15,6 +15,8 @@ export interface Entitlement {
   renewsAt: string | null;
   periodEnd: string | null;
   pending: { id: number; plan: string; billing: string; createdAt: string } | null;
+  /** free plan: projects counted on other accounts of the same person or device (they use the same allowance) */
+  sharedUsed?: number;
 }
 
 export interface UsageResult {

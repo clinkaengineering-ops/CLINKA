@@ -10,6 +10,12 @@ import {
   addMonths,
   currentCycle,
 } from "./structural.plans";
+import { emailKey } from "./freeGuard";
+
+/** what ties this request to other accounts of the same person: the browser it comes from */
+export interface UsageContext {
+  deviceId?: string | null;
+}
 
 export interface Entitlement {
   plan: StructuralPlanId;
@@ -22,11 +28,27 @@ export interface Entitlement {
   periodEnd: string | null;
   /** A request waiting for the admin, if any. */
   pending: { id: number; plan: string; billing: string; createdAt: string } | null;
+  /** free plan: projects counted on other accounts of the same person or device (they use the same allowance) */
+  sharedUsed?: number;
 }
 
 const normCode = (c: unknown) => String(c ?? "").trim().toUpperCase();
 
-export async function getEntitlement(userId: string, now: Date = new Date()): Promise<Entitlement> {
+/**
+ * Free projects counted on OTHER accounts that are this person's: the same
+ * mailbox under another spelling, or the same browser. Only projects counted on
+ * the free plan — a colleague's paid work on a shared computer takes nothing.
+ */
+async function freeUsedElsewhere(userId: string, ctx: UsageContext): Promise<number> {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { email: true } });
+  const ties: Array<{ emailKey: string } | { deviceId: string }> = [];
+  if (user?.email) ties.push({ emailKey: emailKey(user.email) });
+  if (ctx.deviceId) ties.push({ deviceId: ctx.deviceId });
+  if (!ties.length) return 0;
+  return db.structuralUsage.count({ where: { free: true, userId: { not: userId }, OR: ties } });
+}
+
+export async function getEntitlement(userId: string, now: Date = new Date(), ctx: UsageContext = {}): Promise<Entitlement> {
   const [active, pending] = await Promise.all([
     db.structuralSubscription.findFirst({
       where: { userId, status: "ACTIVE", periodStart: { lte: now }, periodEnd: { gt: now } },
@@ -60,17 +82,19 @@ export async function getEntitlement(userId: string, now: Date = new Date()): Pr
     };
   }
 
-  const used = await db.structuralUsage.count({ where: { userId } });
+  const [own, sharedUsed] = await Promise.all([db.structuralUsage.count({ where: { userId } }), freeUsedElsewhere(userId, ctx)]);
+  const used = own + sharedUsed;
   const quota = STRUCTURAL_PLANS.FREE.projects;
   return {
     plan: "FREE",
     billing: null,
     quota,
-    used,
+    used: Math.min(quota, used),
     remaining: Math.max(0, quota - used),
     renewsAt: null,
     periodEnd: null,
     pending: pend,
+    sharedUsed,
   };
 }
 
@@ -78,7 +102,7 @@ export async function getEntitlement(userId: string, now: Date = new Date()): Pr
  * Counts a project on its first final download. The same project again is free;
  * a new one needs quota left, else 402.
  */
-export async function recordUsage(userId: string, projectKeyRaw: unknown) {
+export async function recordUsage(userId: string, projectKeyRaw: unknown, ctx: UsageContext = {}) {
   const projectKey = String(projectKeyRaw ?? "").trim();
   if (!projectKey || projectKey.length > 200) throw new ApiError(400, "Invalid projectKey");
 
@@ -86,20 +110,23 @@ export async function recordUsage(userId: string, projectKeyRaw: unknown) {
     where: { userId_projectKey: { userId, projectKey } },
   });
   if (existing) {
-    return { counted: false, alreadyCounted: true, entitlement: await getEntitlement(userId) };
+    return { counted: false, alreadyCounted: true, entitlement: await getEntitlement(userId, new Date(), ctx) };
   }
-  const ent = await getEntitlement(userId);
+  const ent = await getEntitlement(userId, new Date(), ctx);
   if (ent.remaining <= 0) {
     throw new ApiError(402, "Project quota used up — upgrade your plan");
   }
+  const user = await db.user.findUnique({ where: { id: userId }, select: { email: true } });
   try {
-    await db.structuralUsage.create({ data: { userId, projectKey } });
+    await db.structuralUsage.create({
+      data: { userId, projectKey, free: ent.plan === "FREE", emailKey: user?.email ? emailKey(user.email) : null, deviceId: ctx.deviceId ?? null },
+    });
   } catch (e: unknown) {
     // A double click raced us: the project is already counted.
     if ((e as { code?: string })?.code !== "P2002") throw e;
-    return { counted: false, alreadyCounted: true, entitlement: await getEntitlement(userId) };
+    return { counted: false, alreadyCounted: true, entitlement: await getEntitlement(userId, new Date(), ctx) };
   }
-  return { counted: true, alreadyCounted: false, entitlement: await getEntitlement(userId) };
+  return { counted: true, alreadyCounted: false, entitlement: await getEntitlement(userId, new Date(), ctx) };
 }
 
 export async function checkPromo(codeRaw: unknown, now: Date = new Date()) {

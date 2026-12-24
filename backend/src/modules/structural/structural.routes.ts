@@ -19,6 +19,21 @@ import { STRUCTURAL_PLANS, YEARLY_DISCOUNT_PCT } from "./structural.plans";
 import { AiReadingRequest, aiReadingConfigured, readDrawingWithAi } from "./aiReading.service";
 import { createUserIdRateLimit } from "../../middlewares/rateLimit";
 import ApiError from "../../utils/ApiError";
+import { authCookieOptions } from "../../config/cookies";
+import { DEVICE_COOKIE, newDeviceId, readDeviceId } from "./freeGuard";
+
+/**
+ * The browser's id (a random value in a cookie, set the first time a signed-in
+ * engineer asks for the plan): the free allowance is shared by the accounts
+ * opened from one browser.
+ */
+function deviceOf(req: Request, res: Response): string {
+  const known = readDeviceId(req.cookies);
+  if (known) return known;
+  const id = newDeviceId();
+  res.cookie(DEVICE_COOKIE, id, { ...authCookieOptions(req.headers.origin), maxAge: 2 * 365 * 24 * 60 * 60 * 1000 });
+  return id;
+}
 
 /** Structural assistant plans — mounted at /api/structural. */
 const router = Router();
@@ -32,12 +47,12 @@ router.get("/plans", t4AccountRateLimit, wrap(async (_req, res) => {
 }));
 
 router.get("/entitlement", authenticate, t4AccountRateLimit, wrap(async (req, res) => {
-  const data = await getEntitlement(String(req.user!.userId));
+  const data = await getEntitlement(String(req.user!.userId), new Date(), { deviceId: deviceOf(req, res) });
   res.status(200).json(ApiResponse(200, "Entitlement", data));
 }));
 
 router.post("/usage", authenticate, t4AccountRateLimit, wrap(async (req, res) => {
-  const data = await recordUsage(String(req.user!.userId), req.body?.projectKey);
+  const data = await recordUsage(String(req.user!.userId), req.body?.projectKey, { deviceId: deviceOf(req, res) });
   res.status(200).json(ApiResponse(200, data.counted ? "Project counted" : "Project already counted", data));
 }));
 

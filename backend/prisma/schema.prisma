@@ -965,9 +965,17 @@ model StructuralUsage {
   userId     String
   projectKey String
   createdAt  DateTime @default(now())
+  /// counted on the free plan (the free allowance is shared by the accounts of one person and of one device)
+  free       Boolean  @default(false)
+  /// the mailbox behind the account's address when it was counted (Gmail dots and "+tag" removed)
+  emailKey   String?
+  /// the browser it was counted from (a random id in a cookie)
+  deviceId   String?
 
   @@unique([userId, projectKey])
   @@index([userId, createdAt])
+  @@index([emailKey])
+  @@index([deviceId])
 }
 
 /// Discount codes for the structural assistant's plans.

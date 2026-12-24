@@ -22,6 +22,7 @@ import {
 import { cacheDel, cacheGet, cacheSet } from "../../config/redis";
 import { deleteUploadFiles } from "../../config/upload";
 import { generateProfileSlug } from "../../utils/slug";
+import { DISPOSABLE_EMAIL_MESSAGE, isDisposableEmail } from "../../utils/disposableEmail";
 import {
   MIN_ENGINEER_PORTFOLIO,
   hasCompleteEngineerApplication,
@@ -75,6 +76,7 @@ export async function checkRegistrationEmail(email: string) {
 
 export async function registerClient(data: clientRegisterInput) {
   const { name, email, password } = data;
+  if (isDisposableEmail(email)) throw new ApiError(400, DISPOSABLE_EMAIL_MESSAGE);
 
   const existingUser = await db.user.findUnique({ where: { email } });
   if (existingUser) {
@@ -130,6 +132,7 @@ export async function registerEngineer(
   portfolioUrls: string[] = [],
 ) {
   const { name, email, password, specialty, bio, nationality } = data;
+  if (isDisposableEmail(email)) throw new ApiError(400, DISPOSABLE_EMAIL_MESSAGE);
 
   if (portfolioUrls.length < MIN_ENGINEER_PORTFOLIO) {
     throw new ApiError(400, "Upload at least 3 portfolio work samples");
@@ -579,6 +582,7 @@ export async function requestEmailChange(userId: string, newEmail: string) {
   if (user.email === newEmail) {
     throw new ApiError(400, "New email is the same as your current email");
   }
+  if (isDisposableEmail(newEmail)) throw new ApiError(400, DISPOSABLE_EMAIL_MESSAGE);
 
   const taken = await db.user.findUnique({ where: { email: newEmail } });
   if (taken) throw new ApiError(400, "Email already in use");

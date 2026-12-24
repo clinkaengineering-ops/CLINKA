@@ -2841,5 +2841,10 @@
   "st.area.zoomIn": "Zoom in",
   "st.area.zoomOut": "Zoom out",
   "st.area.zoomAll": "Show the whole file",
-  "st.area.zoomHint": "Zoom with the mouse wheel over the sheet you want, then draw the rectangle."
+  "st.area.zoomHint": "Zoom with the mouse wheel over the sheet you want, then draw the rectangle.",
+  "stplan.gate.unreachableTitle": "Your plan could not be checked",
+  "stplan.gate.unreachableBody": "We could not reach the plans service to count the project, so nothing was downloaded and nothing was counted. Check your internet connection, then press download again. Your work on the page is kept.",
+  "stplan.gate.sharedBody": "The free projects are three per engineer, and they were used from another account on this device or with the same mailbox.",
+  "st.sheets.previewMark": "PREVIEW — NOT FOR USE",
+  "st.sheets.previewNote": "This is a marked preview for review only. The clean sheets (DXF and PDF) come with the final download, and then show here unmarked."
 }
