@@ -54,7 +54,8 @@ export interface PlatePanel {
 
 /** Is this panel one the rectangle coefficients do not fit? */
 export function isPlatePanel(p: SlabPanel): boolean {
-  return !!p.poly && p.poly.length >= 3 && (p.cutFactor !== undefined || !!p.irregular) && shapeName(p.poly) !== "rectangle";
+  // a rectangle with a free edge is not the rectangle the coefficients are for (those are held on four sides)
+  return !!p.poly && p.poly.length >= 3 && (p.cutFactor !== undefined || !!p.irregular) && (shapeName(p.poly) !== "rectangle" || !!p.edgeFree?.some(Boolean));
 }
 
 const CACHE = new WeakMap<Pt[], Map<string, PlatePanel | null>>();
@@ -82,7 +83,7 @@ function exceeded(values: { v: number; w: number }[], share: number): number {
  */
 export function platePanel(p: SlabPanel, openings: { at: Pt; w: number; h: number }[] = []): PlatePanel | null {
   if (!p.poly) return null;
-  const key = `${(p.edgeCont ?? []).map((c) => (c ? 1 : 0)).join("")}|${openings.map((o) => `${Math.round(o.at.x)},${Math.round(o.at.y)},${Math.round(o.w)},${Math.round(o.h)}`).join(";")}`;
+  const key = `${(p.edgeCont ?? []).map((c) => (c ? 1 : 0)).join("")}/${(p.edgeFree ?? []).map((c) => (c ? 1 : 0)).join("")}|${openings.map((o) => `${Math.round(o.at.x)},${Math.round(o.at.y)},${Math.round(o.w)},${Math.round(o.h)}`).join(";")}`;
   let per = CACHE.get(p.poly);
   if (!per) CACHE.set(p.poly, (per = new Map()));
   if (per.has(key)) return per.get(key)!;
@@ -137,7 +138,7 @@ function analyse(p: SlabPanel, openings: { at: Pt; w: number; h: number }[]): Pl
   const known = !!p.edgeCont && p.edgeCont.length === sides.length;
   const run = (fixed: (side: number) => boolean): PlateResult | null =>
     // D = 1 kN·m: E t³ / (12 (1 − ν²)) = 1
-    solvePlate({ mesh, t: 1000, E: 12 * (1 - NU * NU), nu: NU, q: 1, support: (a, b) => { const k = sideOf(a, b); return k < 0 ? "free" : fixed(k) ? "fixed" : "simple"; } });
+    solvePlate({ mesh, t: 1000, E: 12 * (1 - NU * NU), nu: NU, q: 1, support: (a, b) => { const k = sideOf(a, b); return k < 0 || p.edgeFree?.[k] ? "free" : fixed(k) ? "fixed" : "simple"; } });
   const simple = run(() => false);
   const cont = run((k) => (known ? p.edgeCont![k] : true));
   if (!simple || !cont) return null;
@@ -160,7 +161,7 @@ function analyse(p: SlabPanel, openings: { at: Pt; w: number; h: number }[]): Pl
   const area = simple.load; // q = 1 kN/m²: the load is the area in m²
   return {
     shape: shapeName(poly), area: Math.round(area * 100) / 100, sagX, sagY, hog,
-    sides: sides.map((sd, k) => ({ ...sd, length: Math.hypot(sd.b.x - sd.a.x, sd.b.y - sd.a.y), support: (known ? p.edgeCont![k] : false) ? "fixed" : "simple", share: known ? (s1[k] + s2[k]) / 2 : s1[k] })),
+    sides: sides.map((sd, k) => ({ ...sd, length: Math.hypot(sd.b.x - sd.a.x, sd.b.y - sd.a.y), support: p.edgeFree?.[k] ? "free" : (known ? p.edgeCont![k] : false) ? "fixed" : "simple", share: known ? (s1[k] + s2[k]) / 2 : s1[k] })),
     wUnit: simple.wMax / 1000, equilibrium: Math.min(simple.equilibrium, cont.equilibrium), triangles: mesh.tris.length, continuityKnown: known,
   };
 }

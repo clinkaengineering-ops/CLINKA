@@ -51,6 +51,7 @@ import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { applyFreeOpenings, newUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
 import { EditorWorkspace, type DeleteOp } from "./EditorWorkspace";
+import { applySlabCuts } from "../engine/slabCuts";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
@@ -140,7 +141,8 @@ function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeEl
   const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.steps?.length ? [`steps-found:${ld.steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round)], free), roundStairs: round, minarets, stairs: st.inside, steps: ld.steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
-  return { ...applySlabEdges(done, ld.offAxis, ld.edges, inputs), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
+  // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
+  return { ...applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs), free?.cuts), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
 
 function download(name: string, content: string, mime: string) {
@@ -919,6 +921,7 @@ export function StructuralAssistantPage() {
   const drawColumn = (at: Pt, o: Pick<FreeColumn, "w" | "h" | "angle" | "round">) => setEdits((e) => withFree(e, (f) => ({ ...f, columns: [...(f.columns ?? []), { uid: newUid("fc"), at, ...o }] })));
   const drawOpening = (min: Pt, max: Pt, src?: { layer: string }) =>
     setEdits((e) => withFree(e, (f) => ({ ...f, openings: [...(f.openings ?? []), { uid: newUid("fo"), at: { x: Math.round((min.x + max.x) / 2), y: Math.round((min.y + max.y) / 2) }, w: Math.round(max.x - min.x), h: Math.round(max.y - min.y), ...(src ? { src } : {}) }] })));
+  const drawCut = (poly: Pt[]) => setEdits((e) => withFree(e, (f) => ({ ...f, cuts: [...(f.cuts ?? []), { uid: newUid("sc"), poly: poly.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) })) }] })));
   const updateFreeBeam = (uid: string, patch: Partial<FreeBeam>) => setEdits((e) => withFree(e, (f) => ({ ...f, beams: (f.beams ?? []).map((b) => (b.uid === uid ? { ...b, ...patch } : b)) })));
   const updateFreeColumn = (uid: string, patch: Partial<FreeColumn>) => setEdits((e) => withFree(e, (f) => ({ ...f, columns: (f.columns ?? []).map((c) => (c.uid === uid ? { ...c, ...patch } : c)) })));
   const removeFree = (uid: string) =>
@@ -951,6 +954,7 @@ export function StructuralAssistantPage() {
           beams: (f.beams ?? []).filter((b) => !uids.has(b.uid)),
           columns: (f.columns ?? []).filter((c) => !uids.has(c.uid)),
           openings: (f.openings ?? []).filter((o) => !uids.has(o.uid) && !ownOpen.has(o.uid)),
+          cuts: (f.cuts ?? []).filter((c) => !uids.has(c.uid)),
           removedOpenings: [...new Set([...(f.removedOpenings ?? []), ...readOpen])],
           removedSloped: [...new Set([...(f.removedSloped ?? []), ...sloped])],
         },
@@ -1309,6 +1313,7 @@ export function StructuralAssistantPage() {
           onDrawBeam={drawBeam}
           onDrawColumn={drawColumn}
           onDrawOpening={drawOpening}
+          onDrawCut={drawCut}
           onUpdateFreeBeam={updateFreeBeam}
           onUpdateFreeColumn={updateFreeColumn}
           onRemoveFree={removeFree}

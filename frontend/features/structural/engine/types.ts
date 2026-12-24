@@ -233,6 +233,11 @@ export interface SlabPanel {
   shape?: import("./polygon").ShapeName;
   /** per side of `poly` (side k runs from corner k to corner k + 1): does the slab run on past it into a neighbouring panel? */
   edgeCont?: boolean[];
+  /**
+   * per side of `poly`: nothing holds the slab along it (a side made by the engineer's cut with no beam and no wall
+   * under it). A free edge takes no load and lets the slab deflect; the other sides are held as before.
+   */
+  edgeFree?: boolean[];
   /** wells and shafts inside the panel (not taking it up): holes of its plate analysis */
   wells?: { at: Pt; w: number; h: number }[];
 }
@@ -276,6 +281,8 @@ export interface Layout {
   freeBeams?: import("./freeElements").FreeBeam[];
   /** beams under sloped walls the engineer took out, by slopedKey (freeElements.ts): not designed, the wall stays on the slab */
   skipSloped?: string[];
+  /** the pieces the engineer cut out of the slabs (slabCuts.ts): no slab there, and none is expected by the checks */
+  slabCuts?: import("./slabCuts").SlabCut[];
   /** halls divided by a beam grid ("auto" system): their rectangles and the grid's column / beam settings */
   halls?: { rects: { min: Pt; max: Pt }[]; columns: Record<string, boolean>; beams: Record<string, boolean> };
 }

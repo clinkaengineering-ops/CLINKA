@@ -3179,5 +3179,22 @@
   "st.pending.auto": "Design again after every edit",
   "st.pending.auto.tip": "The last design took {s} s. The platform designs again by itself while that is under 1.5 s; for larger buildings it shows the edit at once and waits for “Apply”. You can change that here.",
   "st.ed.notTested": "Not tested ({n}):",
-  "st.ed.notTested.always": "Never tested by the platform, and yours to review: reinforced-concrete walls (not in the model), connection details, construction stages and the effect of neighbouring buildings."
+  "st.ed.notTested.always": "Never tested by the platform, and yours to review: reinforced-concrete walls (not in the model), connection details, construction stages and the effect of neighbouring buildings.",
+  "st.ed.tool.cut.name": "Cut slab",
+  "st.ed.tool.cut.tip": "Draw the piece to take out of the slab: a triangle or any polygon.",
+  "st.ed.tool.cut.how": "Click the corners of the piece to take away, one after another, then click the first corner (the white dot) or double-click to close it. The right button takes back the last corner; Esc cancels. What is left becomes the slab's real outline: its area, its load, its analysis, the 3-D view and the sheets. The side the cut makes is a free edge unless you draw a beam along it.",
+  "st.ed.opt.cutHint": "Click the corners in order and close on the first one. Right button: take back the last corner.",
+  "st.ed.kind.cut": "Piece cut out of a slab",
+  "st.ed.cut.note": "No slab in this piece. Delete it and the slab is as it was.",
+  "st.ed.freeEdge": "This slab has {n} free edge(s) (a side made by your cut with no beam and no wall under it). A free edge carries no load and adds deflection, and the analysis takes it so. Draw a beam along the side to hold it.",
+  "st.lg.cut": "Piece cut out of a slab",
+  "st.lg.cut.d": "Faint red dashed polygon: no slab here.",
+  "st.lg.freeEdge": "Free edge",
+  "st.lg.freeEdge.d": "Red dashed line on a slab's side: no beam and no wall under it.",
+  "st.warn.slab-cut": "You cut {id} piece(s) out of the slabs: each cut slab is designed on its real outline by plate analysis, and its load on the beams comes from that analysis' reactions.",
+  "st.warn.slab-free-edge": "Slabs with a free edge: {id}. The side made by the cut has no beam and no wall under it, so it is taken as free (it carries no load and adds deflection). Draw a beam along it to hold it, and review the reinforcement of the free edge.",
+  "st.warn.slab-cut-gone": "The cut removed whole slabs: {id}. The beams round them stay.",
+  "st.warn.slab-cut-unsupported": "{id} cut(s) not made: a cut that leaves the slab in two pieces, or a cut inside the slab that is not a rectangle along the axes. The slab is as it was. Draw it as two cuts from the edge, or as a rectangular opening.",
+  "st.warn.slab-cut-missed": "{id} cut(s) touch no slab: nothing changed.",
+  "st.warn.slab-cut-invalid": "{id} cut(s) not valid (sides that cross, or no area): not made."
 }

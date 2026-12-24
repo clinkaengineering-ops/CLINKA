@@ -31,7 +31,7 @@ const STRIP_WIDTH = 1000;
  * slabs, supports, and the deformed shape under each lateral load. Drag to
  * rotate, wheel to zoom, Shift + drag to pan.
  */
-type Pick3 = { kind: "column" | "beam" | "sloped" | "slab" | "opening"; id: string };
+type Pick3 = { kind: "column" | "beam" | "sloped" | "slab" | "opening" | "cut"; id: string };
 interface EditorLink {
   /** inside the editor: the view itself, already open, without its card */
   embedded?: boolean;
