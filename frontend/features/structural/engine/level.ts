@@ -61,6 +61,7 @@ export function rotateDrawing(d: ParsedDrawing, deg: number): ParsedDrawing {
     arcs: d.arcs.map((a) => ({ ...a, c: R(a.c), start: turn(a.start), end: turn(a.end) })),
     texts: d.texts.map((t) => ({ ...t, at: R(t.at) })),
     fills: d.fills?.map((f) => ({ ...f, pts: f.pts.map(R) })),
+    ...(d.dims ? { dims: d.dims.map((m) => { const o = R({ x: 0, y: 0 }), v = R(m.dir); return { ...m, a: R(m.a), b: R(m.b), dir: { x: v.x - o.x, y: v.y - o.y } }; }) } : {}),
     bounds,
     leveledBy: deg,
   };

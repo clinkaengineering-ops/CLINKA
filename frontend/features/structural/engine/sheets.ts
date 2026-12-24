@@ -168,12 +168,17 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
     layer: s.layer,
   }));
   if (boxes.length === 0) return [];
+  // a polyline's curved sides are part of the drawing as its straight ones are
+  for (const a of d.arcs) if (a.side) {
+    const [p, q] = [a.start, a.end].map((g) => ({ x: a.c.x + a.r * Math.cos((g * Math.PI) / 180), y: a.c.y + a.r * Math.sin((g * Math.PI) / 180) }));
+    boxes.push({ lo: { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y) }, hi: { x: Math.max(p.x, q.x), y: Math.max(p.y, q.y) }, layer: a.layer });
+  }
   const all = bbox(boxes);
   const span = Math.max(all.hi.x - all.lo.x, all.hi.y - all.lo.y);
   const groups: Box[][] = [];
   cut(boxes, Math.max(span * 0.004, 300), 0, groups);
 
-  const minSegs = Math.max(30, d.segments.length * 0.01);
+  const minSegs = Math.max(30, boxes.length * 0.01);
   const keyCoded = fileUsesKeyCodedArabic(d.texts);
   const texts = d.texts.map((t) => ({ ...t, text: decodeArabic(t.text, keyCoded).trim() })).filter((t) => t.text);
 
@@ -335,6 +340,7 @@ export function cropToSheet(d: ParsedDrawing, s: Pick<Sheet, "min" | "max">): Pa
     arcs: d.arcs.filter((a) => inside(a.c)),
     texts: d.texts.filter((t) => inside(t.at)),
     fills: d.fills?.filter((f) => f.pts.every(inside)),
+    ...(d.dims ? { dims: d.dims.filter((m) => inside(m.a) && inside(m.b)) } : {}),
     bounds: { min: { ...s.min }, max: { ...s.max } },
   };
   // a plan drawn at an angle as a whole is turned onto the axes; the angle is found once a sheet

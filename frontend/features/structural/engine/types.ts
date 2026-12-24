@@ -23,6 +23,8 @@ export interface Arc {
   start: number;
   end: number;
   layer: string;
+  /** a side of a polyline (its bulge), not an arc of its own */
+  side?: boolean;
 }
 
 export interface DrawingText {
@@ -45,11 +47,25 @@ export interface ParsedDrawing {
   wallLayersSet?: boolean;
   /** the plan was drawn at this angle (degrees) and has been turned onto the axes (level.ts) */
   leveledBy?: number;
-  /** filled shapes (SOLID / TRACE): architects often draw columns this way */
+  /** filled shapes (SOLID, TRACE, HATCH): architects often draw columns this way */
   fills?: Fill[];
+  /** the lengths the architect wrote (DIMENSION): his own word on how far things are apart */
+  dims?: Dimension[];
 }
 
-/** A filled 3- or 4-corner shape (DXF SOLID / TRACE). */
+/** A length dimension: from a to b, measured along `dir` (a unit vector). */
+export interface Dimension {
+  a: Pt;
+  b: Pt;
+  dir: Pt;
+  /** the number the CAD program measured, in the drawing's own units (NaN when the file does not keep it) */
+  shown: number;
+  /** what the architect typed over it ("" or "<>": nothing, the measured number shows) */
+  text: string;
+  layer: string;
+}
+
+/** A filled shape: its corners (DXF SOLID / TRACE), or one outline of a HATCH. */
 export interface Fill {
   pts: Pt[];
   layer: string;

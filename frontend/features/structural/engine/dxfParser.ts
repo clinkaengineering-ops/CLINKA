@@ -1,26 +1,16 @@
 // Minimal ASCII DXF reader for architectural plans (AutoCAD "Save As → DXF").
-// Reads LINE, LWPOLYLINE, POLYLINE/VERTEX, ARC, CIRCLE, TEXT/MTEXT, SOLID/TRACE, HATCH (extent) and expands
-// INSERT block references (doors, windows, furniture) with their transform.
+// Reads LINE, LWPOLYLINE and POLYLINE (with their arcs), MLINE, ARC, CIRCLE, ELLIPSE, SPLINE, TEXT/MTEXT/ATTRIB,
+// SOLID/TRACE, HATCH (its outlines), DIMENSION, and expands INSERT block references (doors, windows, furniture; rows
+// and columns of them) with their transform, mirrored ones included. The shapes themselves are in dxfShapes.ts.
 // Everything is converted to millimetres.
 import "./readingModel"; // the platform's own layer model: on wherever a drawing is read
-import type { Arc, DrawingText, Fill, ParsedDrawing, Pt, Segment } from "./types";
-
-type Pair = { code: number; value: string };
+import { BEHIND, IDENTITY, apply, bowIn, bowPoints, bulgeBow, chain, corners, ellipsePoints, hatchOutlines, move, multiline, scale, splinePoints, sweepOf, turn, type Bow, type Corner, type Frame, type Pair } from "./dxfShapes";
+import type { Arc, Dimension, DrawingText, Fill, ParsedDrawing, Pt, Segment } from "./types";
 
 interface RawEntity {
   type: string;
   pairs: Pair[];
 }
-
-interface Transform {
-  dx: number;
-  dy: number;
-  sx: number;
-  sy: number;
-  rot: number; // radians
-}
-
-const IDENTITY: Transform = { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0 };
 
 export class DxfError extends Error {}
 
@@ -111,19 +101,12 @@ const num = (e: RawEntity, code: number, def = 0) => {
 };
 const str = (e: RawEntity, code: number, def = "") => e.pairs.find((q) => q.code === code)?.value ?? def;
 
-function apply(t: Transform, p: Pt): Pt {
-  const x = p.x * t.sx;
-  const y = p.y * t.sy;
-  const c = Math.cos(t.rot);
-  const s = Math.sin(t.rot);
-  return { x: x * c - y * s + t.dx, y: x * s + y * c + t.dy };
-}
-
-function compose(outer: Transform, inner: Transform): Transform {
-  // apply inner first, then outer
-  const o = apply(outer, { x: inner.dx, y: inner.dy });
-  return { dx: o.x, dy: o.y, sx: outer.sx * inner.sx, sy: outer.sy * inner.sy, rot: outer.rot + inner.rot };
-}
+/** a bulge sweeping less than this is drawn as short lines: curved.ts and unread.ts look for arcs from here up */
+const SHALLOW = 25;
+/** an ellipse or a spline smaller than this (mm) is decoration */
+const BIG_CURVE = 2000;
+/** copies one block reference may make (rows × columns) */
+const MAX_COPIES = 2500;
 
 /** $INSUNITS → mm factor. 0 = unitless. */
 const UNIT_TO_MM: Record<number, number> = { 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 };
@@ -292,16 +275,39 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
   const arcs: Arc[] = [];
   const texts: DrawingText[] = [];
   const fills: Fill[] = [];
+  const dims: Dimension[] = [];
+  /** ellipses and splines as points: what becomes of them waits for the drawing's unit */
+  const curves: { pts: Pt[]; layer: string; src: string }[] = [];
   const layers = new Set<string>();
 
   // the handle of the entity of the drawing a line came from (the block reference's, for a line inside a block):
   // what ties a wall, and whatever is built on it, back to the architect's file
   let src = "";
-  const addSeg = (t: Transform, a: Pt, b: Pt, layer: string) => {
+  const addSeg = (t: Frame, a: Pt, b: Pt, layer: string) => {
     segments.push(src ? { a: apply(t, a), b: apply(t, b), layer, src } : { a: apply(t, a), b: apply(t, b), layer });
   };
 
-  function walk(entities: RawEntity[], t: Transform, depth: number, parentLayer?: string) {
+  const addArc = (t: Frame, w: Bow, layer: string, side = false) => { arcs.push({ ...bowIn(t, w), layer, ...(side ? { side } : {}) }); };
+  /** the sides of a polyline: straight ones as lines, bulged ones as arcs */
+  const addSides = (t: Frame, pts: Corner[], closed: boolean, layer: string) => {
+    // a ring of two half circles is a circle (a filled dot, a round column)
+    if (closed && pts.length === 2 && pts.every((p) => Math.abs(Math.abs(p.bulge) - 1) < 1e-3) && pts[0].bulge * pts[1].bulge > 0) {
+      const w = bulgeBow(pts[0], pts[1], pts[0].bulge);
+      if (w) return addArc(t, { c: w.c, r: w.r, start: 0, end: 360 }, layer, true);
+    }
+    const n = closed && pts.length > 2 ? pts.length : closed && pts.length === 2 && pts[1].bulge ? 2 : pts.length - 1;
+    for (let k = 0; k < n; k++) {
+      const p = pts[k], q = pts[(k + 1) % pts.length], w = bulgeBow(p, q, p.bulge);
+      if (!w) addSeg(t, p, q, layer);
+      else if (sweepOf(w) >= SHALLOW) addArc(t, w, layer, true);
+      else addPath(t, bowPoints(w, 6), layer);
+    }
+  };
+  const addPath = (t: Frame, pts: Pt[], layer: string) => { for (let k = 0; k + 1 < pts.length; k++) addSeg(t, pts[k], pts[k + 1], layer); };
+
+  const addCurve = (t: Frame, pts: Pt[], layer: string) => { if (pts.length > 1) curves.push({ pts: pts.map((p) => apply(t, p)), layer, src }); };
+
+  function walk(entities: RawEntity[], t: Frame, depth: number, parentLayer?: string) {
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
       if (depth === 0) src = str(e, 5, "");
@@ -309,100 +315,81 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
       if (layer === "0" && parentLayer) layer = parentLayer; // block entities on layer 0 inherit
       layers.add(layer);
       const base = (e as RawEntity & { base?: Pt }).base ?? { x: 0, y: 0 };
-      const local = (p: Pt): Pt => ({ x: p.x - base.x, y: p.y - base.y });
+      // world coordinates (LINE, MTEXT, MLINE, ELLIPSE, SPLINE, DIMENSION) and the entity's own plane (the rest):
+      // the same, except on a plane seen from behind — what AutoCAD's mirror leaves in many files
+      const world = chain(t, move(-base.x, -base.y));
+      const behind = num(e, 230, 1) < -0.99, own = behind ? chain(world, BEHIND) : world;
       switch (e.type) {
         case "LINE":
-          addSeg(t, local({ x: num(e, 10), y: num(e, 20) }), local({ x: num(e, 11), y: num(e, 21) }), layer);
+          addSeg(world, { x: num(e, 10), y: num(e, 20) }, { x: num(e, 11), y: num(e, 21) }, layer);
           break;
-        case "LWPOLYLINE": {
-          const xs = e.pairs.filter((p) => p.code === 10).map((p) => parseFloat(p.value));
-          const ys = e.pairs.filter((p) => p.code === 20).map((p) => parseFloat(p.value));
-          const closed = (num(e, 70) & 1) === 1;
-          const pts = xs.map((x, k) => local({ x, y: ys[k] ?? 0 }));
-          for (let k = 0; k + 1 < pts.length; k++) addSeg(t, pts[k], pts[k + 1], layer);
-          if (closed && pts.length > 2) addSeg(t, pts[pts.length - 1], pts[0], layer);
+        case "LWPOLYLINE":
+          addSides(own, corners(e.pairs), (num(e, 70) & 1) === 1, layer);
           break;
-        }
         case "POLYLINE": {
-          const closed = (num(e, 70) & 1) === 1;
-          const pts: Pt[] = [];
+          const pts: Corner[] = [];
           let j = i + 1;
           while (j < entities.length && entities[j].type === "VERTEX") {
-            pts.push(local({ x: num(entities[j], 10), y: num(entities[j], 20) }));
+            pts.push({ x: num(entities[j], 10), y: num(entities[j], 20), bulge: num(entities[j], 42) });
             j++;
           }
           if (entities[j]?.type === "SEQEND") j++;
-          for (let k = 0; k + 1 < pts.length; k++) addSeg(t, pts[k], pts[k + 1], layer);
-          if (closed && pts.length > 2) addSeg(t, pts[pts.length - 1], pts[0], layer);
+          addSides(own, pts, (num(e, 70) & 1) === 1, layer);
           i = j - 1;
           break;
         }
-        case "ARC":
-        case "CIRCLE": {
-          const c = apply(t, local({ x: num(e, 10), y: num(e, 20) }));
-          const r = num(e, 40) * Math.abs(t.sx);
-          const rotDeg = (t.rot * 180) / Math.PI;
-          arcs.push({
-            c,
-            r,
-            start: e.type === "ARC" ? num(e, 50) + rotDeg : 0,
-            end: e.type === "ARC" ? num(e, 51) + rotDeg : 360,
-            layer,
-          });
+        case "MLINE":
+          for (const [a, b] of multiline(e.pairs)) addSeg(world, a, b, layer);
+          break;
+        case "ELLIPSE":
+          addCurve(world, ellipsePoints(e.pairs, behind), layer);
+          break;
+        case "SPLINE":
+          addCurve(world, splinePoints(e.pairs), layer);
+          break;
+        case "DIMENSION": {
+          const kind = num(e, 70) & 7;
+          if (kind > 1) break; // an angle, a diameter, a radius or a level: not a length between two points
+          const a = apply(world, { x: num(e, 13), y: num(e, 23) }), b = apply(world, { x: num(e, 14), y: num(e, 24) });
+          const g = num(e, 50) / 57.29577951308232, run = kind === 1 ? { x: b.x - a.x, y: b.y - a.y } : { x: world.a * Math.cos(g) + world.c * Math.sin(g), y: world.b * Math.cos(g) + world.d * Math.sin(g) };
+          const L = Math.hypot(run.x, run.y);
+          if (L > 1e-9) dims.push({ a, b, dir: { x: run.x / L, y: run.y / L }, shown: num(e, 42, NaN), text: plainText(str(e, 1)), layer });
           break;
         }
+        case "ARC":
+          addArc(own, { c: { x: num(e, 10), y: num(e, 20) }, r: num(e, 40), start: num(e, 50), end: num(e, 51) }, layer);
+          break;
+        case "CIRCLE":
+          addArc(own, { c: { x: num(e, 10), y: num(e, 20) }, r: num(e, 40), start: 0, end: 360 }, layer);
+          break;
+        case "ATTRIB":
+          if (num(e, 70) & 1) break; // hidden
+        // falls through
         case "TEXT":
         case "MTEXT": {
-          const raw = str(e, 1);
-          texts.push({
-            at: apply(t, local({ x: num(e, 10), y: num(e, 20) })),
-            text: plainText(raw),
-            height: num(e, 40) * Math.abs(t.sy),
-            layer,
-          });
+          const f = e.type === "MTEXT" ? world : own;
+          texts.push({ at: apply(f, { x: num(e, 10), y: num(e, 20) }), text: plainText(str(e, 1)), height: num(e, 40) * Math.hypot(f.c, f.d), layer });
           break;
         }
         case "SOLID":
         case "TRACE": {
           // corners come in zig-zag order (1, 2, 4, 3); a triangle repeats its 3rd corner
-          const c = [10, 11, 12, 13].map((k) => local({ x: num(e, k), y: num(e, k + 10) }));
+          const c = [10, 11, 12, 13].map((k) => ({ x: num(e, k), y: num(e, k + 10) }));
           const ring = [c[0], c[1], c[3], c[2]].filter((p, k, a) => k === 0 || Math.hypot(p.x - a[k - 1].x, p.y - a[k - 1].y) > 1e-9);
-          if (ring.length >= 3) fills.push({ pts: ring.map((p) => apply(t, p)), layer });
+          if (ring.length >= 3) fills.push({ pts: ring.map((p) => apply(own, p)), layer });
           break;
         }
-        case "HATCH": {
-          // boundary points only: each path starts at code 92 and ends at 97
-          // (the elevation point before and the seed points after are skipped)
-          const xs: number[] = [], ys: number[] = [];
-          let inPath = false;
-          for (let k = 0; k + 1 < e.pairs.length; k++) {
-            const p = e.pairs[k], q = e.pairs[k + 1];
-            if (p.code === 92) inPath = true;
-            else if (p.code === 97 || p.code === 75) inPath = false;
-            else if (inPath && ((p.code === 10 && q.code === 20) || (p.code === 11 && q.code === 21))) {
-              xs.push(parseFloat(p.value)); ys.push(parseFloat(q.value));
-            }
-          }
-          if (xs.length >= 3) {
-            const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-            fills.push({ pts: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }].map((p) => apply(t, local(p))), layer });
-          }
+        case "HATCH":
+          for (const ring of hatchOutlines(e.pairs)) fills.push({ pts: ring.map((p) => apply(own, p)), layer });
           break;
-        }
         case "INSERT": {
           if (depth > 4) break;
           const name = str(e, 2);
           const block = blocks.get(name);
           if (!block) break;
-          const inner: Transform = {
-            dx: num(e, 10) - base.x,
-            dy: num(e, 20) - base.y,
-            sx: num(e, 41, 1),
-            sy: num(e, 42, 1),
-            rot: (num(e, 50) * Math.PI) / 180,
-          };
-          const before = segments.length;
-          walk(block, compose(t, inner), depth + 1, layer);
+          const at = chain(own, move(num(e, 10), num(e, 20)), turn((num(e, 50) * Math.PI) / 180)), size = scale(num(e, 41, 1), num(e, 42, 1));
+          const nx = Math.max(1, num(e, 70, 1)), ny = Math.max(1, num(e, 71, 1)), before = segments.length;
+          for (let k = 0; k < Math.min(nx * ny, MAX_COPIES); k++) walk(block, chain(at, move((k % nx) * num(e, 44), Math.floor(k / nx) * num(e, 45)), size), depth + 1, layer);
           // "*X…" anonymous blocks are hatches saved the old way: their lines fill a region
           if (/^\*X/i.test(name) && segments.length > before) {
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -444,12 +431,20 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
   }
 
   const k = unitScale;
+  // A curve the size of a room's side or more can be a wall's face, a slab's edge or a stair's. A smaller one is the
+  // drawing's decoration — taps, grilles, shutters, thousands of them in one block — and says nothing of the building.
+  for (const { pts, layer, src } of curves) {
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    if (Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * k < BIG_CURVE) continue;
+    for (let i = 0; i + 1 < pts.length; i++) segments.push({ a: pts[i], b: pts[i + 1], layer, ...(src ? { src } : {}) });
+  }
   const sc = (p: Pt): Pt => ({ x: p.x * k, y: p.y * k });
   return {
     segments: segments.map((s) => (s.src ? { a: sc(s.a), b: sc(s.b), layer: s.layer, src: s.src } : { a: sc(s.a), b: sc(s.b), layer: s.layer })),
     arcs: arcs.map((a) => ({ ...a, c: sc(a.c), r: a.r * k })),
     texts: texts.map((tx) => ({ ...tx, at: sc(tx.at), height: tx.height * k })),
     fills: fills.map((f) => ({ ...f, pts: f.pts.map(sc) })),
+    ...(dims.length ? { dims: dims.map((m) => ({ ...m, a: sc(m.a), b: sc(m.b) })) } : {}),
     layers: [...layers],
     unitScale: k,
     unitSource,

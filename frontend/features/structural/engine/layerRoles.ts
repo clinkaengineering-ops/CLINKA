@@ -147,6 +147,7 @@ export function applyLayerRoles(d: ParsedDrawing, roles: Record<string, LayerRol
     arcs: d.arcs.map(re),
     texts: d.texts.map(re),
     fills: d.fills?.map(re),
+    ...(d.dims ? { dims: d.dims.map(re) } : {}),
     layers: [...new Set(d.layers.map((l) => map.get(l) ?? l))],
     wallLayersSet: Object.values(roles).includes("wall") || d.wallLayersSet,
   };

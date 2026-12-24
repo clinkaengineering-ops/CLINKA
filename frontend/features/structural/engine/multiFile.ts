@@ -19,6 +19,7 @@ export function combineDrawings(items: { title: string; drawing: ParsedDrawing }
     for (const a of d.arcs) out.arcs.push({ ...a, c: P(a.c) });
     for (const t of d.texts) out.texts.push({ ...t, at: P(t.at) });
     for (const f of d.fills ?? []) out.fills!.push({ ...f, pts: f.pts.map(P) });
+    for (const m of d.dims ?? []) (out.dims ??= []).push({ ...m, a: P(m.a), b: P(m.b) });
     d.layers.forEach((l) => layers.add(l));
     sheets.push({ id: i, min: { x, y: 0 }, max: { x: x + w, y: h }, title, segments: d.segments.length, plan: true });
     minY = Math.min(minY, 0);

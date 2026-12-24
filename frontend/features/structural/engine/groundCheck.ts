@@ -47,6 +47,7 @@ export function shiftDrawing(d: ParsedDrawing, dx: number, dy: number): ParsedDr
     arcs: d.arcs.map((a) => ({ ...a, c: s(a.c) })),
     texts: d.texts.map((t) => ({ ...t, at: s(t.at) })),
     fills: d.fills?.map((f) => ({ ...f, pts: f.pts.map(s) })),
+    ...(d.dims ? { dims: d.dims.map((m) => ({ ...m, a: s(m.a), b: s(m.b) })) } : {}),
     bounds: { min: s(d.bounds.min), max: s(d.bounds.max) },
   };
 }

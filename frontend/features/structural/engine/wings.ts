@@ -139,6 +139,7 @@ export function wingDrawing(d: ParsedDrawing, wing: Wing): ParsedDrawing {
     arcs: turned.arcs.filter((a) => inside(a.c)),
     texts: turned.texts.filter((t) => inside(t.at)),
     fills: turned.fills?.filter((f) => f.pts.every(inside)),
+    ...(turned.dims ? { dims: turned.dims.filter((m) => inside(m.a) && inside(m.b)) } : {}),
     bounds: { min, max },
   };
 }
@@ -153,5 +154,6 @@ export function withoutWings(d: ParsedDrawing, wings: Wing[]): ParsedDrawing {
     arcs: d.arcs.filter((a) => !inWing(a.c)),
     texts: d.texts.filter((t) => !inWing(t.at)),
     fills: d.fills?.filter((f) => !f.pts.every(inWing)),
+    ...(d.dims ? { dims: d.dims.filter((m) => !(inWing(m.a) && inWing(m.b))) } : {}),
   };
 }

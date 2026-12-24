@@ -2,6 +2,7 @@
 // they do, the structural proposal starts from them instead of guessing.
 import type { ParsedDrawing, Pt, Segment } from "./types";
 import { findOpenings } from "./openings";
+import { bowPoints, sweepOf } from "./dxfShapes";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
 export interface ArchColumn {
@@ -53,6 +54,16 @@ export function columnLayers(d: ParsedDrawing): string[] {
 const columnSized = (w: number, h: number) =>
   Math.min(w, h) >= 150 && Math.max(w, h) <= 2000 && Math.max(w, h) / Math.min(w, h) <= 6 && !(w > 1200 && h > 1200);
 
+/** the outer sides of a shape filled in pieces: a side two pieces share (a rectangle filled as two triangles) is inside it */
+function outerSides(rings: Pt[][]): Segment[] {
+  const key = (p: Pt) => `${Math.round(p.x / 5)},${Math.round(p.y / 5)}`, by = new Map<string, Segment[]>();
+  for (const r of rings) r.forEach((a, i) => {
+    const b = r[(i + 1) % r.length], k = [key(a), key(b)].sort().join("|");
+    by.set(k, [...(by.get(k) ?? []), { a, b, layer: "" }]);
+  });
+  return [...by.values()].filter((s) => s.length === 1).flat();
+}
+
 /** Layers whose filled shapes can never be columns, whatever their size. */
 const NOT_COLUMN_FILL = /text|txt|tag|dim|hatch|axis|grid|furn|fern|fixt|sanit|stair|title|frame|border|نص|اثاث|أثاث/i;
 
@@ -65,21 +76,30 @@ function fillColumns(d: ParsedDrawing, colLayers: Set<string>): ArchColumn[] {
   const fills = d.fills ?? [];
   if (!fills.length) return [];
   // two triangles (or a shape cut in pieces) make one column: merge touching boxes per layer
-  const boxes = new Map<string, { x0: number; y0: number; x1: number; y1: number }[]>();
+  type Box = { x0: number; y0: number; x1: number; y1: number; rings: Pt[][] };
+  const boxes = new Map<string, Box[]>();
   for (const f of fills) {
     if (NOT_COLUMN_FILL.test(f.layer)) continue;
-    const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const b: Box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, rings: [f.pts] };
     for (const p of f.pts) { b.x0 = Math.min(b.x0, p.x); b.y0 = Math.min(b.y0, p.y); b.x1 = Math.max(b.x1, p.x); b.y1 = Math.max(b.y1, p.y); }
     const list = boxes.get(f.layer) ?? [];
     const touch = list.find((o) => b.x0 <= o.x1 + 20 && b.x1 >= o.x0 - 20 && b.y0 <= o.y1 + 20 && b.y1 >= o.y0 - 20);
     if (touch) {
       touch.x0 = Math.min(touch.x0, b.x0); touch.y0 = Math.min(touch.y0, b.y0);
       touch.x1 = Math.max(touch.x1, b.x1); touch.y1 = Math.max(touch.y1, b.y1);
+      touch.rings.push(f.pts);
     } else list.push(b);
     boxes.set(f.layer, list);
   }
-  type Box = { x0: number; y0: number; x1: number; y1: number };
-  const toColumn = (b: Box): ArchColumn => ({ at: { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, w: Math.round((b.x1 - b.x0) / 10) * 10, h: Math.round((b.y1 - b.y0) / 10) * 10 });
+  const toColumn = (b: Box): ArchColumn => {
+    // one outline that fills the whole box says it alone (drawn twice, its own sides would look shared); else the pieces together
+    const span = (r: Pt[], k: "x" | "y") => Math.max(...r.map((p) => p[k])) - Math.min(...r.map((p) => p[k]));
+    const whole = b.rings.find((r) => span(r, "x") >= b.x1 - b.x0 - 30 && span(r, "y") >= b.y1 - b.y0 - 30);
+    const t = (whole && turnedRect(outerSides([whole]))) ?? turnedRect(outerSides(b.rings));
+    return t && columnSized(t.w, t.h)
+      ? { at: t.at, w: Math.round(t.w / 10) * 10, h: Math.round(t.h / 10) * 10, angle: t.angle }
+      : { at: { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, w: Math.round((b.x1 - b.x0) / 10) * 10, h: Math.round((b.y1 - b.y0) / 10) * 10 };
+  };
   const out: ArchColumn[] = [];
   // a layer named "column" is trusted as it is
   for (const [layer, list] of boxes) {
@@ -108,6 +128,11 @@ function fillColumns(d: ParsedDrawing, colLayers: Set<string>): ArchColumn[] {
 export function findArchColumns(d: ParsedDrawing): ArchColumn[] {
   const layers = new Set(columnLayers(d));
   const segs = d.segments.filter((s) => layers.has(s.layer));
+  // a column with rounded corners or a round end: its curved sides close its outline
+  for (const a of d.arcs) if (a.side && layers.has(a.layer) && sweepOf(a) < 300) {
+    const pts = bowPoints(a, 45);
+    for (let k = 0; k + 1 < pts.length; k++) segs.push({ a: pts[k], b: pts[k + 1], layer: a.layer });
+  }
   if (segs.length < 8) return fillColumns(d, layers);
 
   // union-find over segments sharing an endpoint (snap 20 mm)
