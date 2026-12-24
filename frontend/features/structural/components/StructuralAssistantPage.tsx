@@ -50,7 +50,7 @@ import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { applyFreeOpenings, newUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
-import { EditorWorkspace } from "./EditorWorkspace";
+import { EditorWorkspace, type DeleteOp } from "./EditorWorkspace";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
@@ -592,6 +592,7 @@ export function StructuralAssistantPage() {
           beamOverrides: drawn.edits.beams,
           ...(Object.keys(drawn.sizes).length ? { columnSizes: drawn.sizes } : {}),
           ...(edits.free?.beams?.length ? { freeBeams: edits.free.beams } : {}),
+          ...(edits.free?.removedSloped?.length ? { skipSloped: edits.free.removedSloped } : {}),
         },
         auto,
       ),
@@ -889,6 +890,36 @@ export function StructuralAssistantPage() {
   /** an opening taken out: the engineer's own is deleted, one read from the drawing is listed as removed */
   const removeOpening = (key: string) =>
     setEdits((e) => withFree(e, (f) => ((f.openings ?? []).some((o) => openingKey(o) === key) ? { ...f, openings: (f.openings ?? []).filter((o) => openingKey(o) !== key) } : { ...f, removedOpenings: [...(f.removedOpenings ?? []), key] })));
+  /**
+   * Everything deleted together is ONE edit (one step of undo): grid columns and grid beams are switched off, the
+   * engineer's own elements are dropped, an opening read from the drawing is listed as removed, and a beam under a
+   * sloped wall is listed as not wanted (its wall stays on the slab).
+   */
+  const deleteElements = (ops: DeleteOp[]) =>
+    setEdits((e) => {
+      const columns = { ...e.columns }, beams = { ...e.beams };
+      const f = e.free ?? {};
+      const uids = new Set(ops.filter((o) => o.t === "free").map((o) => (o as { uid: string }).uid));
+      const openKeys = new Set(ops.filter((o) => o.t === "opening").map((o) => (o as { key: string }).key));
+      const ownOpen = new Set((f.openings ?? []).filter((o) => openKeys.has(openingKey(o))).map((o) => o.uid));
+      const readOpen = [...openKeys].filter((k) => !(f.openings ?? []).some((o) => openingKey(o) === k));
+      const sloped = ops.filter((o) => o.t === "sloped").map((o) => (o as { key: string }).key);
+      for (const o of ops) {
+        if (o.t === "col") columns[`${o.xi},${o.yi}`] = false;
+        if (o.t === "beam") for (let k = o.from; k < Math.max(o.to, o.from + 1); k++) beams[`${o.axis}:${o.line},${k}`] = false;
+      }
+      return {
+        ...e, columns, beams,
+        free: {
+          ...f,
+          beams: (f.beams ?? []).filter((b) => !uids.has(b.uid)),
+          columns: (f.columns ?? []).filter((c) => !uids.has(c.uid)),
+          openings: (f.openings ?? []).filter((o) => !uids.has(o.uid) && !ownOpen.has(o.uid)),
+          removedOpenings: [...new Set([...(f.removedOpenings ?? []), ...readOpen])],
+          removedSloped: [...new Set([...(f.removedSloped ?? []), ...sloped])],
+        },
+      };
+    });
   /** a beam of the grid taken out: every grid edge it runs over, in one edit */
   const removeGridBeam = (bm: { axis: "X" | "Y"; line: number; from: number; to: number }) =>
     setEdits((e) => ({ ...e, beams: { ...e.beams, ...Object.fromEntries(Array.from({ length: Math.max(1, bm.to - bm.from) }, (_, k) => [`${bm.axis}:${bm.line},${bm.from + k}`, false])) } }));
@@ -1230,6 +1261,7 @@ export function StructuralAssistantPage() {
           onRemoveFree={removeFree}
           onRemoveOpening={removeOpening}
           onRemoveBeam={removeGridBeam}
+          onDelete={deleteElements}
           onClose={() => { setEditorOpen(false); setTool("select"); }}
         />
       )}

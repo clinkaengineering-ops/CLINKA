@@ -58,9 +58,21 @@ export interface FreeElements {
   openings?: FreeOpening[];
   /** openings the platform read from the drawing that the engineer took out, by openingKey */
   removedOpenings?: string[];
+  /**
+   * beams under sloped walls that the engineer took out, by slopedKey. The WALL stays: its weight is on the slab
+   * panel it stands on, as before — only the beam under it is no longer designed. The design says so.
+   */
+  removedSloped?: string[];
 }
 
-export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length || f?.openings?.length || f?.removedOpenings?.length);
+export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length || f?.openings?.length || f?.removedOpenings?.length || f?.removedSloped?.length);
+
+/** the key of a beam under a sloped wall: its two ends, to the centimetre (the wall's run does not change with edits elsewhere) */
+export const slopedKey = (b: { a: Pt; b: Pt }): string => {
+  const c = (v: number) => Math.round(v / 10);
+  const [p, q] = b.a.x < b.b.x || (b.a.x === b.b.x && b.a.y <= b.b.y) ? [b.a, b.b] : [b.b, b.a];
+  return `sb:${c(p.x)},${c(p.y)}-${c(q.x)},${c(q.y)}`;
+};
 
 type Opening = { at: Pt; w: number; h: number; kind?: "shaft" | "well"; uid?: string };
 /** an opening's key: where its centre is, to the millimetre */

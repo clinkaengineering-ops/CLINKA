@@ -22,7 +22,8 @@ export type CanvasMode = "layout" | "slab";
 /** select: columns, beams and axis drags; addX / addY: click to place an axis; delAxis: click an axis bubble */
 /** pick: click an element to select it (the editor); measure: two clicks give a distance and an angle */
 /** beam: two clicks draw a beam in any direction; column: a click places one; opening: two corners cut a hole in the slab */
-export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure" | "beam" | "column" | "opening" | "paste";
+/** erase: a click on an element asks for its deletion */
+export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure" | "beam" | "column" | "opening" | "paste" | "erase";
 /** an element selected on the plan: its kind and its label (C3, B12, S4, SB2), an opening by its key */
 export interface Picked { kind: "column" | "beam" | "slab" | "sloped" | "opening"; id: string }
 /** what caught the pointer */
@@ -53,7 +54,12 @@ interface Props {
   slopedBeams?: import("../engine/slopedBeams").SlopedBeamDesign[];
   /** the editor: the selected element, and what a click on an element or on empty plan selects */
   picked?: Picked | null;
-  onPick?: (p: Picked | null) => void;
+  /** the other elements selected with it (Shift + click) */
+  also?: Picked[];
+  /** a click on an element or on empty plan; `add` when Shift was held (add to / take from the selection) */
+  onPick?: (p: Picked | null, add?: boolean) => void;
+  /** a right-click on an element: where, for a menu of what can be done with it */
+  onMenu?: (p: Picked, x: number, y: number) => void;
   layers?: Partial<CanvasLayers>;
   /** how strongly the original drawing shows under the model, 0…1 */
   archOpacity?: number;
@@ -76,9 +82,14 @@ type Drag =
   | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, onPick, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec }: Props) {
   const { t } = useI18n();
   const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
+  /** the tools in which a click on an element is about that element */
+  const picking = tool === "pick" || tool === "erase";
+  const isSel = (kind: Picked["kind"], id: string) => (picked?.kind === kind && picked.id === id) || !!also?.some((q) => q.kind === kind && q.id === id);
+  /** a right-click on an element opens its menu (and never the browser's) */
+  const menu = (e: React.MouseEvent, q: Picked) => { if (!picking || !onMenu) return; e.preventDefault(); e.stopPropagation(); onMenu(q, e.clientX, e.clientY); };
   /** the measuring tool: the first point, then the second */
   const [meas, setMeas] = useState<{ a: Pt; b?: Pt } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -266,10 +277,11 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
       }
     }
     // a click on the plan itself (columns and beams take their own clicks): the slab there, or nothing
-    if (d?.kind === "pan" && !d.moved && tool === "pick" && onPick) {
+    if (d?.kind === "pan" && !d.moved && picking && onPick) {
       const w = toWorld(e.clientX, e.clientY);
       const s = L.slabs ? layout.slabs.find((p) => w.x >= xs[p.xi] && w.x <= xs[p.xi2] && w.y >= ys[p.yi] && w.y <= ys[p.yi2]) : undefined;
-      onPick(s ? { kind: "slab", id: s.id } : null);
+      // the erase tool is about what can be deleted: a slab is not, so a click on one is a click on nothing
+      onPick(s && tool === "pick" ? { kind: "slab", id: s.id } : null, e.shiftKey);
     }
     setDrag(null);
   };
@@ -299,12 +311,13 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         ref={svgRef}
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         className="h-full w-full touch-none select-none bg-[#f7fafb] dark:bg-slate-950"
-        style={{ cursor: tool === "addX" ? "col-resize" : tool === "addY" ? "row-resize" : drag?.kind === "pan" && drag.moved ? "grabbing" : DRAWS.includes(tool) ? "crosshair" : tool === "pick" ? "default" : "grab" }}
+        style={{ cursor: tool === "addX" ? "col-resize" : tool === "addY" ? "row-resize" : drag?.kind === "pan" && drag.moved ? "grabbing" : DRAWS.includes(tool) ? "crosshair" : tool === "erase" ? "not-allowed" : picking ? "default" : "grab" }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onPointerLeave={() => { setHover(null); onCursor?.(null); }}
+        onContextMenu={(e) => picking && e.preventDefault()}
         role="img"
         aria-label={t("st.step.result")}
       >
@@ -351,9 +364,9 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
               y={-y1}
               width={x1 - x0}
               height={y1 - y0}
-              fill={picked?.kind === "slab" && picked.id === p.id ? "rgba(245,158,11,0.22)" : mode === "slab" ? "rgba(25,100,129,0.07)" : "rgba(25,100,129,0.035)"}
-              stroke={picked?.kind === "slab" && picked.id === p.id ? PICK : undefined}
-              strokeWidth={picked?.kind === "slab" && picked.id === p.id ? u * 0.25 : undefined}
+              fill={isSel("slab", p.id) ? "rgba(245,158,11,0.22)" : mode === "slab" ? "rgba(25,100,129,0.07)" : "rgba(25,100,129,0.035)"}
+              stroke={isSel("slab", p.id) ? PICK : undefined}
+              strokeWidth={isSel("slab", p.id) ? u * 0.25 : undefined}
             />
           );
         })}
@@ -378,22 +391,34 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         {mode === "layout" && L.beams && slopedBeams.map((b) => (
           <g
             key={b.id}
-            pointerEvents={tool === "pick" ? undefined : "none"}
-            className={tool === "pick" ? "cursor-pointer" : undefined}
-            onPointerDown={(e) => tool === "pick" && e.stopPropagation()}
-            onClick={() => tool === "pick" && onPick?.({ kind: "sloped", id: b.id })}
+            pointerEvents={picking ? undefined : "none"}
+            className={picking ? "cursor-pointer" : undefined}
+            onPointerDown={(e) => picking && e.stopPropagation()}
+            onClick={(e) => picking && onPick?.({ kind: "sloped", id: b.id }, e.shiftKey)}
+            onContextMenu={(e) => menu(e, { kind: "sloped", id: b.id })}
           >
-            {picked?.kind === "sloped" && picked.id === b.id && <line x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke={PICK} strokeWidth={u * 1.1} strokeLinecap="round" opacity={0.7} />}
-            <line x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke="#7c3aed" strokeWidth={u * 0.45} strokeLinecap="round" opacity={0.85} />
+            <title>{`${b.id} — ${t(b.freeUid ? "st.lg.beamDrawn" : "st.lg.beamSloped")} — ${b.b0}×${b.h} — ${(b.length / 1000).toFixed(2)} m${b.ok ? "" : ` — ${t("st.lg.failed")}`}`}</title>
+            {isSel("sloped", b.id) && <line x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke={PICK} strokeWidth={u * 1.3} strokeLinecap="round" opacity={0.75} />}
+            {/* the beam is a thin line: a wide unseen one under the pointer makes it easy to click */}
+            <line x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke="transparent" strokeWidth={u * 1.8} strokeLinecap="round" />
+            {/* a beam the engineer drew is a long-dashed line; one under a sloped wall is solid; one that fails is red */}
+            <line x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke={b.ok ? "#7c3aed" : "#dc2626"} strokeWidth={u * 0.45} strokeLinecap={b.freeUid ? "butt" : "round"} strokeDasharray={b.freeUid ? `${u * 1.6} ${u * 0.35}` : undefined} opacity={0.9} />
             {b.supports.map((s, i) =>
               s.kind === "new" ? (
-                <rect key={i} x={s.at.x - u * 0.45} y={-s.at.y - u * 0.45} width={u * 0.9} height={u * 0.9} fill="#fff" stroke="#dc2626" strokeWidth={u * 0.18} />
+                // an end that rests on nothing: a warning sign, named
+                <g key={i}>
+                  <title>{t("st.lg.noSupport")}</title>
+                  <path d={`M${s.at.x} ${-s.at.y - u * 0.75} l${u * 0.7} ${u * 1.25} h${-u * 1.4} z`} fill="#fef2f2" stroke="#dc2626" strokeWidth={u * 0.16} strokeLinejoin="round" />
+                  <text x={s.at.x} y={-s.at.y + u * 0.36} fontSize={textH * 0.75} textAnchor="middle" fill="#b91c1c" fontWeight={800}>!</text>
+                </g>
               ) : (
-                <circle key={i} cx={s.at.x} cy={-s.at.y} r={u * 0.3} fill={s.kind === "column" ? "#7c3aed" : "#fff"} stroke="#7c3aed" strokeWidth={u * 0.15} />
+                <circle key={i} cx={s.at.x} cy={-s.at.y} r={u * 0.3} fill={s.kind === "column" ? "#7c3aed" : "#fff"} stroke="#7c3aed" strokeWidth={u * 0.15}>
+                  <title>{t(s.kind === "column" ? "st.lg.onColumn" : "st.lg.onBeam")}</title>
+                </circle>
               ),
             )}
-            <text x={(b.a.x + b.b.x) / 2} y={-(b.a.y + b.b.y) / 2 - u * 0.5} fontSize={textH * 0.85} textAnchor="middle" fill="#6d28d9" fontWeight={700}>
-              {b.id}
+            <text x={(b.a.x + b.b.x) / 2} y={-(b.a.y + b.b.y) / 2 - u * 0.5} fontSize={textH * 0.85} textAnchor="middle" fill={b.ok ? "#6d28d9" : "#b91c1c"} fontWeight={700}>
+              {b.id}{b.freeUid ? " ✎" : ""}{b.ok ? "" : " ✕"}
             </text>
           </g>
         ))}
@@ -434,16 +459,18 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
 
         {/* openings through the slab: read from the drawing, or drawn by the engineer */}
         {L.special && (layout.openings ?? []).map((o) => {
-          const key = openingKey(o), sel = picked?.kind === "opening" && picked.id === key;
+          const key = openingKey(o), sel = isSel("opening", key);
           const x0 = o.at.x - o.w / 2, y0 = -(o.at.y + o.h / 2);
           return (
             <g
               key={key}
-              pointerEvents={tool === "pick" ? undefined : "none"}
-              className={tool === "pick" ? "cursor-pointer" : undefined}
-              onPointerDown={(e) => tool === "pick" && e.stopPropagation()}
-              onClick={() => tool === "pick" && onPick?.({ kind: "opening", id: key })}
+              pointerEvents={picking ? undefined : "none"}
+              className={picking ? "cursor-pointer" : undefined}
+              onPointerDown={(e) => picking && e.stopPropagation()}
+              onClick={(e) => picking && onPick?.({ kind: "opening", id: key }, e.shiftKey)}
+              onContextMenu={(e) => menu(e, { kind: "opening", id: key })}
             >
+              <title>{`${t(o.uid ? "st.lg.openDrawn" : o.kind === "shaft" ? "st.lg.shaft" : "st.lg.openRead")} — ${(o.w / 1000).toFixed(2)} × ${(o.h / 1000).toFixed(2)} m`}</title>
               <rect x={x0} y={y0} width={o.w} height={o.h} fill={sel ? "rgba(245,158,11,0.3)" : "rgba(255,255,255,0.75)"} stroke={sel ? PICK : o.uid ? "#be123c" : "#475569"} strokeWidth={u * (sel ? 0.25 : 0.12)} strokeDasharray={o.uid ? undefined : `${u * 0.5} ${u * 0.3}`} />
               <path d={`M${x0} ${y0} l${o.w} ${o.h} M${x0 + o.w} ${y0} l${-o.w} ${o.h}`} stroke={o.uid ? "#be123c" : "#475569"} strokeWidth={u * 0.08} fill="none" />
             </g>
@@ -493,11 +520,12 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             return (
               <g
                 key={bm.id}
-                className={tool === "pick" ? "cursor-pointer" : undefined}
-                onPointerDown={(e) => tool === "pick" && e.stopPropagation()}
-                onClick={() => tool === "pick" && onPick?.({ kind: "beam", id: bm.id })}
+                className={picking ? "cursor-pointer" : undefined}
+                onPointerDown={(e) => picking && e.stopPropagation()}
+                onClick={(e) => picking && onPick?.({ kind: "beam", id: bm.id }, e.shiftKey)}
+                onContextMenu={(e) => menu(e, { kind: "beam", id: bm.id })}
               >
-                {picked?.kind === "beam" && picked.id === bm.id && (
+                {isSel("beam", bm.id) && (
                   <line x1={bm.skew ? bm.a.x : ax} y1={-(bm.skew ? bm.a.y : ay)} x2={bm.skew ? bm.b.x : bx} y2={-(bm.skew ? bm.b.y : by)} stroke={PICK} strokeWidth={2 * hw + u * 0.7} strokeLinecap="round" opacity={0.75} />
                 )}
                 <title>{d ? `${d.type}: ${d.b}×${d.h} — ${t("st.col.bottom")} ${d.bottom.label} / ${t("st.col.top")} ${d.top.label} / ${d.stirrups}` : bm.id}</title>
@@ -508,9 +536,12 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
                 ) : (
                   <rect x={ax - hw} y={-by} width={2 * hw} height={by - ay} fill={failed ? "rgba(225,29,72,.35)" : "rgba(25,100,129,.28)"} stroke={TEAL} strokeWidth={u * 0.08} />
                 )}
+                {/* a wide unseen target along the beam, for the pointer */}
+                {picking && <line x1={bm.skew ? bm.a.x : ax} y1={-(bm.skew ? bm.a.y : ay)} x2={bm.skew ? bm.b.x : bx} y2={-(bm.skew ? bm.b.y : by)} stroke="transparent" strokeWidth={Math.max(2 * hw, u * 1.3)} />}
+                {failed && <line x1={ax} y1={-ay} x2={bx} y2={-by} stroke="#dc2626" strokeWidth={u * 0.12} strokeDasharray={`${u * 0.4} ${u * 0.25}`} pointerEvents="none" />}
                 {bm.axis === "X" ? (
-                  <text x={(ax + bx) / 2} y={-ay - hw - u * 0.5} fontSize={textH * 0.7} textAnchor="middle" className="fill-slate-700 dark:fill-slate-300">
-                    {label}
+                  <text x={(ax + bx) / 2} y={-ay - hw - u * 0.5} fontSize={textH * 0.7} textAnchor="middle" className={failed ? "fill-red-700 dark:fill-red-300" : "fill-slate-700 dark:fill-slate-300"} fontWeight={failed ? 700 : undefined}>
+                    {label}{failed ? " ✕" : ""}
                   </text>
                 ) : (
                   <text
@@ -680,12 +711,13 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
               key={c.id}
               className={mode === "layout" ? "cursor-pointer" : undefined}
               onPointerDown={(e) => mode === "layout" && !DRAWS.includes(tool) && e.stopPropagation()}
-              onClick={() => mode === "layout" && (tool === "pick" ? onPick?.({ kind: "column", id: c.id }) : tool === "select" && onToggleColumn(c.xi, c.yi))}
+              onClick={(e) => mode === "layout" && (picking ? onPick?.({ kind: "column", id: c.id }, e.shiftKey) : tool === "select" && onToggleColumn(c.xi, c.yi))}
+              onContextMenu={(e) => menu(e, { kind: "column", id: c.id })}
             >
-              {picked?.kind === "column" && picked.id === c.id && (
+              {isSel("column", c.id) && (
                 <circle cx={(r.minX + r.maxX) / 2} cy={-(r.minY + r.maxY) / 2} r={Math.max(r.maxX - r.minX, r.maxY - r.minY) / 2 + u * 0.7} fill="rgba(245,158,11,0.25)" stroke={PICK} strokeWidth={u * 0.2} />
               )}
-              <title>{`${d.type}: ${d.b}×${d.t} — ${d.bars.label}, ${d.ties} — Pu ${Math.round(d.pu)} kN`}</title>
+              <title>{`${d.type} (${c.id}) — ${t(c.freeUid ? "st.lg.colDrawn" : c.added ? "st.lg.colAdded" : c.inRoom ? "st.lg.colInRoom" : c.arch ? "st.lg.colArch" : "st.lg.col")} — ${d.b}×${d.t} — ${d.bars.label}, ${d.ties} — Pu ${Math.round(d.pu)} kN${d.ok ? "" : ` — ${t("st.lg.failed")}`}`}</title>
               <rect
                 x={r.minX}
                 y={-r.maxY}
@@ -700,7 +732,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
                 transform={c.arch?.angle ? `rotate(${-c.arch.angle} ${(r.minX + r.maxX) / 2} ${-(r.minY + r.maxY) / 2})` : undefined}
               />
               <text x={r.maxX + u * 0.4} y={-r.maxY - u * 0.3} fontSize={textH * 0.75} className="fill-slate-800 dark:fill-slate-200" fontWeight={700}>
-                {d.type}
+                {d.type}{c.freeUid ? " ✎" : c.added ? " ?" : ""}{d.ok ? "" : " ✕"}
               </text>
             </g>
           );

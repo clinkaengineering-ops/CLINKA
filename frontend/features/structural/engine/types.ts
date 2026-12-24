@@ -274,6 +274,8 @@ export interface Layout {
   slopedWalls?: { a: Pt; b: Pt; thickness: number; curved?: boolean }[];
   /** beams the engineer drew anywhere on the plan: designed with the beams under sloped walls */
   freeBeams?: import("./freeElements").FreeBeam[];
+  /** beams under sloped walls the engineer took out, by slopedKey (freeElements.ts): not designed, the wall stays on the slab */
+  skipSloped?: string[];
   /** halls divided by a beam grid ("auto" system): their rectangles and the grid's column / beam settings */
   halls?: { rects: { min: Pt; max: Pt }[]; columns: Record<string, boolean>; beams: Record<string, boolean> };
 }

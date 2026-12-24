@@ -23,6 +23,7 @@ import { shareFloorSlabs, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
 import { designSlopedBeams } from "./slopedBeams";
+import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
 import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type GravityAnalysis } from "./frameAnalysis";
@@ -995,7 +996,13 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // A beam under every sloped wall (slopedBeams.ts). Designed here — it used to be added by the page after the
   // design was finished, so the beams stood on the sheets and in the bar schedule and in neither the analysis
   // model nor the 3-D view (a mosque: ten of them, the longest 9.4 m).
-  const slopedBeams = layout.slopedWalls?.length || layout.freeBeams?.length ? designSlopedBeams(layout, r.slabThickness, inputs, layout.slopedWalls ?? [], layout.freeBeams ?? []) : [];
+  const everySloped = layout.slopedWalls?.length || layout.freeBeams?.length ? designSlopedBeams(layout, r.slabThickness, inputs, layout.slopedWalls ?? [], layout.freeBeams ?? []) : [];
+  // The beams under sloped walls the engineer took out: not designed, not in the model, not on the sheets. The walls
+  // stay — their weight is on the slab panels they stand on, as it always was — and the design says which were left
+  // without a beam. The others keep their names (SB3 stays SB3).
+  const skip = new Set(layout.skipSloped ?? []);
+  const slopedBeams = skip.size ? everySloped.filter((b) => b.freeUid || !skip.has(slopedKey(b))) : everySloped;
+  if (slopedBeams.length < everySloped.length) warnings.push(`sloped-beam-removed:${everySloped.filter((b) => !slopedBeams.includes(b)).map((b) => b.id).join("، ")}`);
   const underWalls = slopedBeams.filter((b) => !b.freeUid).length, drawnBeams = slopedBeams.filter((b) => b.freeUid);
   // the engineer's own beams: listed, and what they do not carry said (the slab is not divided by them)
   if (drawnBeams.length) warnings.push(`free-beams:${drawnBeams.map((b) => b.id).join("، ")}`);

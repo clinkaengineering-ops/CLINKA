@@ -7,7 +7,15 @@ import { cn } from "@/lib/utils";
 import type { DesignInputs, DesignResult, Layout, PanelSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
 import type { FootingDesign, RaftDesign } from "../engine/footings";
 import type { SlopedBeamDesign } from "../engine/slopedBeams";
-import { beamUid, columnUid, openingKey, slabUid, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
+import { beamUid, columnUid, openingKey, slabUid, slopedKey, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
+
+/** one thing to take out of the model; a list of them is deleted in one edit (one step of undo) */
+export type DeleteOp =
+  | { t: "col"; xi: number; yi: number }
+  | { t: "beam"; axis: "X" | "Y"; line: number; from: number; to: number }
+  | { t: "free"; uid: string }
+  | { t: "opening"; key: string }
+  | { t: "sloped"; key: string };
 import { ALL_LAYERS, PlanCanvas, type CanvasLayers, type CanvasMode, type EditTool, type Picked } from "./PlanCanvas";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { ModelViewer3D } from "./ModelViewer3D";
@@ -63,6 +71,8 @@ interface Props {
   onRemoveFree: (uid: string) => void;
   onRemoveOpening: (key: string) => void;
   onRemoveBeam: (bm: { axis: "X" | "Y"; line: number; from: number; to: number }) => void;
+  /** everything in the list is taken out in one edit */
+  onDelete: (ops: DeleteOp[]) => void;
   onClose: () => void;
 }
 
@@ -72,6 +82,7 @@ const TOOLS: { k: EditTool; key: string; d: string; group: "pick" | "draw" | "ed
   { k: "beam", key: "B", group: "draw", d: "M4 19L20 5M3 17l4 4M17 3l4 4" },
   { k: "column", key: "C", group: "draw", d: "M8 4h8v16H8zM8 9h8M8 15h8" },
   { k: "opening", key: "O", group: "draw", d: "M5 5h14v14H5zM5 5l14 14M19 5L5 19" },
+  { k: "erase", key: "E", group: "edit", d: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6" },
   { k: "select", key: "T", group: "edit", d: "M4 12h6M7 9v6M14 6h6v6h-6zM14 15h6v3h-6z" },
   { k: "system", key: "S", group: "edit", d: "M4 4h16v16H4zM4 10h16M4 15h16M10 4v16" },
   { k: "addX", key: "X", group: "axes", d: "M12 3v18M5 8l-2 4 2 4M19 8l2 4-2 4" },
@@ -92,14 +103,20 @@ export function EditorWorkspace(p: Props) {
   const [picked, setPicked] = useState<Picked | null>(null);
   const [layers, setLayers] = useState<CanvasLayers>(ALL_LAYERS);
   const [archOpacity, setArchOpacity] = useState(0.6);
-  const [panel, setPanel] = useState<"layers" | "help" | null>(null);
+  const [panel, setPanel] = useState<"layers" | "help" | "legend" | null>(null);
   /** what is typed in the tool guide's search */
   const [helpQ, setHelpQ] = useState("");
   // what the drawing tools draw with: typed in the bar under the top bar
   const [beamOpt, setBeamOpt] = useState({ width: "", depth: "", wall: "", length: "", angle: "" });
   const [colOpt, setColOpt] = useState({ w: "300", h: "600", angle: "0", round: false });
-  /** the element a delete was asked for: it is deleted on the second ask */
-  const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  /** the other elements selected with the first (Shift + click) */
+  const [multi, setMulti] = useState<Picked[]>([]);
+  /** a delete waiting for a yes: only asked when something rests on what is deleted, or when several go at once */
+  const [confirm, setConfirm] = useState<{ list: Picked[]; lines: string[] } | null>(null);
+  /** what was just deleted, shown for a few seconds with an undo beside it */
+  const [toast, setToast] = useState<string | null>(null);
+  /** the right-click menu of an element */
+  const [menu, setMenu] = useState<{ q: Picked; x: number; y: number } | null>(null);
   /**
    * A copy or a move in hand: the next click on the plan puts it down. A column is put down with the column tool (it
    * carries its size), a beam with the paste tool (it carries its length and direction). A move changes the drawn
@@ -109,6 +126,8 @@ export function EditorWorkspace(p: Props) {
   const [note, setNote] = useState<string | null>(null);
   /** the delete of the moment, for the key handler (set after every render) */
   const askRef = useRef<() => void>(() => undefined);
+  const yesRef = useRef<() => void>(() => undefined);
+  const confirmRef = useRef(false), menuRef = useRef(false);
   const carryRef = useRef<(mode: "copy" | "move") => void>(() => undefined);
   const cursorRef = useRef<HTMLSpanElement>(null);
   const flat = p.inputs.system === "flat";
@@ -132,13 +151,15 @@ export function EditorWorkspace(p: Props) {
       if (ev.ctrlKey || ev.metaKey) return;
       if (ev.key === "Escape") {
         ev.stopImmediatePropagation();
+        if (menuRef.current) { setMenu(null); return; }
+        if (confirmRef.current) { setConfirm(null); return; }
         if (panel) setPanel(null);
         else onTool("pick");
-        setConfirmDel(null);
         setCarry(null);
         return;
       }
       if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); askRef.current(); return; }
+      if (ev.key === "Enter" && confirmRef.current) { ev.preventDefault(); yesRef.current(); return; }
       const hit = TOOLS.find((x) => x.key.toLowerCase() === ev.key.toLowerCase());
       if (hit && !(flat && hit.k === "system")) { setView("2d"); onTool(hit.k); }
     };
@@ -174,32 +195,96 @@ export function EditorWorkspace(p: Props) {
   const off = "border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800";
   const groups = ["pick", "draw", "edit", "axes", "measure"] as const;
 
-  /** takes the selected element out of the model (a slab is not deleted: it is what its beams enclose) */
-  const canDelete = !!live && live.kind !== "slab" && !(live.kind === "sloped" && !p.slopedBeams.find((b) => b.id === live.id)?.freeUid);
-  const deleteLive = () => {
-    if (!live || !canDelete) return;
-    if (live.kind === "column") {
-      const c = p.layout.columns.find((x) => x.id === live.id);
-      if (c?.freeUid) p.onRemoveFree(c.freeUid);
-      else if (c) p.onToggleColumn(c.xi, c.yi);
-    } else if (live.kind === "beam") {
-      const b = p.layout.beams.find((x) => x.id === live.id);
-      if (b) p.onRemoveBeam(b);
-    } else if (live.kind === "sloped") {
-      const b = p.slopedBeams.find((x) => x.id === live.id);
-      if (b?.freeUid) p.onRemoveFree(b.freeUid);
-    } else if (live.kind === "opening") p.onRemoveOpening(live.id);
+  // ── selection: one element, or several with Shift ──
+  const exists = (q: Picked) =>
+    q.kind === "column" ? p.layout.columns.some((c) => c.id === q.id)
+    : q.kind === "beam" ? p.layout.beams.some((b) => b.id === q.id)
+    : q.kind === "slab" ? p.layout.slabs.some((s) => s.id === q.id)
+    : q.kind === "opening" ? (p.layout.openings ?? []).some((o) => openingKey(o) === q.id)
+    : p.slopedBeams.some((b) => b.id === q.id);
+  const same = (a: Picked, b: Picked) => a.kind === b.kind && a.id === b.id;
+  const others = live ? multi.filter((q) => exists(q) && !same(q, live)) : [];
+  const selection: Picked[] = live ? [live, ...others] : [];
+  const nameOf = (q: Picked) => (q.kind === "opening" ? t("st.ed.kind.opening") : q.id);
+  const pick = (q: Picked | null, add = false) => {
+    setMenu(null);
+    setConfirm(null);
+    if (p.tool === "erase") { if (q) requestDelete([q]); return; }
+    if (!add || !q || !live) { setPicked(q); setMulti([]); return; }
+    // Shift + click: in if it was out, out if it was in
+    if (same(q, live)) { setPicked(others[0] ?? null); setMulti(others.slice(1)); return; }
+    setMulti(others.some((o) => same(o, q)) ? others.filter((o) => !same(o, q)) : [...others, q]);
+  };
+
+  // ── delete: at once when nothing rests on the element; asked, with what rests on it by name, when something does ──
+  /** a slab is not deleted: it is what its beams enclose (an opening over it takes it out) */
+  const deletable = (q: Picked) => q.kind !== "slab";
+  const opOf = (q: Picked): DeleteOp | null => {
+    if (q.kind === "column") { const c = p.layout.columns.find((x) => x.id === q.id); return c ? (c.freeUid ? { t: "free", uid: c.freeUid } : { t: "col", xi: c.xi, yi: c.yi }) : null; }
+    if (q.kind === "beam") { const b = p.layout.beams.find((x) => x.id === q.id); return b ? { t: "beam", axis: b.axis, line: b.line, from: b.from, to: b.to } : null; }
+    if (q.kind === "sloped") { const b = p.slopedBeams.find((x) => x.id === q.id); return b ? (b.freeUid ? { t: "free", uid: b.freeUid } : { t: "sloped", key: slopedKey(b) }) : null; }
+    if (q.kind === "opening") return { t: "opening", key: q.id };
+    return null;
+  };
+  /** what deleting it changes for the rest of the structure — nothing for an element nothing rests on */
+  const consequences = (q: Picked): string[] => {
+    const out: string[] = [];
+    const near = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y) < 5;
+    if (q.kind === "column") {
+      const c = p.layout.columns.find((x) => x.id === q.id);
+      if (!c) return out;
+      const beams = p.layout.beams.filter((b) => near(b.a, c.at) || near(b.b, c.at)).map((b) => b.id);
+      const sloped = p.slopedBeams.filter((b) => b.supports.some((s) => s.kind === "column" && s.ref === c.id)).map((b) => b.id);
+      if (beams.length || sloped.length) out.push(t("st.ed.dep.column", { id: c.id, list: [...beams, ...sloped].join("، ") }));
+    } else if (q.kind === "beam") {
+      const b = p.layout.beams.find((x) => x.id === q.id);
+      if (!b) return out;
+      const slabs = p.layout.slabs.filter((s) => (b.axis === "X" ? (s.yi === b.line || s.yi2 === b.line) && s.xi < b.to && s.xi2 > b.from : (s.xi === b.line || s.xi2 === b.line) && s.yi < b.to && s.yi2 > b.from)).map((s) => s.id);
+      const sloped = p.slopedBeams.filter((x) => x.supports.some((s) => s.kind === "beam" && s.ref === b.id)).map((x) => x.id);
+      if (slabs.length) out.push(t("st.ed.dep.beamSlabs", { id: b.id, list: slabs.join("، ") }));
+      if (b.carriesWall) out.push(t("st.ed.dep.beamWall", { id: b.id }));
+      if (sloped.length) out.push(t("st.ed.dep.beamSloped", { id: b.id, list: sloped.join("، ") }));
+    } else if (q.kind === "sloped") {
+      const b = p.slopedBeams.find((x) => x.id === q.id);
+      if (!b) return out;
+      const on = p.slopedBeams.filter((x) => x.id !== b.id && x.supports.some((s) => (s.kind === "sloped" || s.kind === "shared") && s.ref === b.id)).map((x) => x.id);
+      if (on.length) out.push(t("st.ed.dep.beamSloped", { id: b.id, list: on.join("، ") }));
+      if (!b.freeUid) out.push(t("st.ed.dep.wallStays", { id: b.id }));
+    }
+    return out;
+  };
+  const doDelete = (list: Picked[]) => {
+    const ops = list.map(opOf).filter((o): o is DeleteOp => !!o);
+    if (!ops.length) return;
+    p.onDelete(ops);
+    setToast(t("st.ed.deleted", { list: list.map(nameOf).join("، ") }));
     setPicked(null);
-    setConfirmDel(null);
+    setMulti([]);
+    setConfirm(null);
+    setMenu(null);
   };
-  const askDelete = () => {
-    if (!live || !canDelete) return;
-    const id = `${live.kind}:${live.id}`;
-    if (confirmDel === id) deleteLive();
-    else setConfirmDel(id);
-  };
-  const deleteAsked = !!live && confirmDel === `${live.kind}:${live.id}`;
-  useEffect(() => { askRef.current = askDelete; });
+  function requestDelete(asked: Picked[]) {
+    const list = asked.filter((q) => deletable(q) && exists(q));
+    if (!list.length) return;
+    const lines = list.flatMap(consequences);
+    // several at once are always asked about, with what they are
+    if (list.length > 1) lines.unshift(t("st.ed.dep.many", { n: list.length, list: list.map(nameOf).join("، ") }));
+    if (lines.length) setConfirm({ list, lines });
+    else doDelete(list);
+  }
+  const canDelete = selection.some(deletable);
+  useEffect(() => {
+    askRef.current = () => requestDelete(selection);
+    yesRef.current = () => { if (confirm) doDelete(confirm.list); };
+    confirmRef.current = !!confirm;
+    menuRef.current = !!menu;
+  });
+  // what was deleted is said for a few seconds, with an undo beside it
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [toast]);
   /** what is carried is only carried while its tool is in hand */
   const carried = carry && ((carry.kind === "column" && p.tool === "column") || (carry.kind === "beam" && p.tool === "paste")) ? carry : null;
 
@@ -301,6 +386,10 @@ export function EditorWorkspace(p: Props) {
           {view === "2d" && (
             <button type="button" className={cn(chip, panel === "layers" ? on : off)} onClick={() => setPanel(panel === "layers" ? null : "layers")}>{t("st.ed.layers")}</button>
           )}
+          <button type="button" className={cn(chip, "border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-35 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-500/10")} disabled={view !== "2d" || !canDelete} title="Delete" onClick={() => requestDelete(selection)}>
+            🗑 {t("st.ed.delBtn")}{selection.length > 1 ? ` (${selection.filter(deletable).length})` : ""}
+          </button>
+          <button type="button" className={cn(chip, panel === "legend" ? on : off)} onClick={() => setPanel(panel === "legend" ? null : "legend")}>{t("st.lg.title")}</button>
           <button type="button" className={cn(chip, panel === "help" ? on : off)} onClick={() => setPanel(panel === "help" ? null : "help")}>? {t("st.ed.help")}</button>
           <button type="button" className={cn(chip, "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900")} onClick={p.onClose}>✕ {t("st.ed.close")}</button>
         </div>
@@ -383,7 +472,9 @@ export function EditorWorkspace(p: Props) {
               onCycleSystem={p.onCycleSystem}
               slopedBeams={p.slopedBeams}
               picked={live}
-              onPick={(q) => { setPicked(q); setConfirmDel(null); }}
+              also={others}
+              onPick={pick}
+              onMenu={(q, x, y) => { if (!selection.some((s) => same(s, q))) { setPicked(q); setMulti([]); } setConfirm(null); setMenu({ q, x, y }); }}
               onDrawBeam={(a, b) => {
                 if (p.tool === "paste") {
                   // what is carried is put down: a move changes the drawn beam's place, a copy draws another like it
@@ -410,14 +501,52 @@ export function EditorWorkspace(p: Props) {
             <div className="h-full overflow-auto p-3">
               <p className="mb-2 rounded-md bg-slate-100 px-3 py-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{t(`st.ed.note.${view}`)}</p>
               {view === "c3d" ? (
-                <ConcreteView3D embedded layout={p.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} picked={live} onPick={(q) => { setPicked(q); setConfirmDel(null); }} />
+                <ConcreteView3D embedded layout={p.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} picked={live} onPick={(q) => { setPicked(q); setMulti([]); setConfirm(null); }} />
               ) : (
-                <ModelViewer3D embedded layout={p.layout} design={p.design} inputs={p.inputs} picked={live} onPick={(q) => { setPicked(q); setConfirmDel(null); }} />
+                <ModelViewer3D embedded layout={p.layout} design={p.design} inputs={p.inputs} picked={live} onPick={(q) => { setPicked(q); setMulti([]); setConfirm(null); }} />
               )}
             </div>
           )}
           {view === "2d" && <p className="pointer-events-none absolute start-3 top-3 max-w-[70%] rounded-md bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm dark:bg-slate-900/90 dark:text-slate-200">{carried ? t(`st.ed.carry.${carried.mode}.${carried.kind}`) : t(`st.ed.tool.${p.tool}.how`)}</p>}
           {p.redesigning && <p className="absolute end-3 top-3 rounded-md bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-sm dark:bg-amber-500/20 dark:text-amber-100" role="status">{t("st.ed.redesigning")}</p>}
+
+          {/* a delete that changes the rest of the structure: asked once, with what it changes */}
+          {confirm && (
+            <div role="alertdialog" aria-label={t("st.ed.dep.title")} className="absolute start-1/2 top-14 z-20 w-[min(440px,92%)] -translate-x-1/2 rounded-xl border border-rose-300 bg-white p-4 text-sm shadow-2xl rtl:translate-x-1/2 dark:border-rose-500/40 dark:bg-slate-900">
+              <p className="font-bold text-rose-800 dark:text-rose-200">{t("st.ed.dep.title")}</p>
+              <ul className="mt-2 list-disc space-y-1 ps-5 text-slate-700 dark:text-slate-200">
+                {confirm.lines.map((l, k) => <li key={k}>{l}</li>)}
+              </ul>
+              <p className="mt-2 text-xs text-slate-500">{t("st.ed.dep.note")}</p>
+              <div className="mt-3 flex gap-2">
+                <button type="button" autoFocus className="rounded-md bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700" onClick={() => doDelete(confirm.list)}>{t("st.ed.dep.yes")}</button>
+                <button type="button" className={cn(chip, off)} onClick={() => setConfirm(null)}>{t("st.ed.dep.no")}</button>
+              </div>
+            </div>
+          )}
+          {toast && (
+            <div role="status" className="absolute bottom-4 start-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white shadow-xl rtl:translate-x-1/2 dark:bg-slate-100 dark:text-slate-900">
+              <span>{toast}</span>
+              <button type="button" className="font-bold underline" onClick={() => { p.onUndo(); setToast(null); }}>{t("st.tool.undo")}</button>
+            </div>
+          )}
+          {menu && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }} />
+              <div role="menu" className="fixed z-40 min-w-[170px] overflow-hidden rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-2xl dark:border-slate-700 dark:bg-slate-900" style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 220) }}>
+                <p className="border-b border-slate-100 px-3 py-1 text-xs font-semibold text-slate-500 dark:border-slate-800" dir="ltr">{selection.length > 1 ? t("st.ed.menu.many", { n: selection.length }) : nameOf(menu.q)}</p>
+                {selection.length <= 1 && canCopy && <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-start hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => { setMenu(null); startCarry("copy"); }}>{t("st.ed.copy")}</button>}
+                {selection.length <= 1 && canMove && <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-start hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => { setMenu(null); startCarry("move"); }}>{t("st.ed.move")}</button>}
+                {selection.length <= 1 && canExtend && <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-start hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => { setMenu(null); extendLive(); }}>{t("st.ed.extend")}</button>}
+                {canDelete ? (
+                  <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-start font-semibold text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-500/10" onClick={() => { setMenu(null); requestDelete(selection); }}>{t("st.ed.del")}</button>
+                ) : (
+                  <p className="px-3 py-1.5 text-xs text-slate-500">{t("st.ed.menu.slab")}</p>
+                )}
+              </div>
+            </>
+          )}
+          {panel === "legend" && <Legend onClose={() => setPanel(null)} />}
 
           {/* layers */}
           {panel === "layers" && view === "2d" && (
@@ -481,15 +610,14 @@ export function EditorWorkspace(p: Props) {
             </div>
           )}
           {note && <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">{note}</p>}
+          {others.length > 0 && <p className="mt-3 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">{t("st.ed.multi", { n: selection.length, list: selection.map(nameOf).join("، ") })}</p>}
           {view === "2d" && live && canDelete && (
             <div className="mt-3">
-              <button type="button" onClick={askDelete} className={cn("w-full rounded-md border px-3 py-1.5 text-sm font-semibold", deleteAsked ? "border-rose-600 bg-rose-600 text-white" : "border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-500/10")}>
-                {t(deleteAsked ? "st.ed.del.confirm" : "st.ed.del")}
+              <button type="button" onClick={() => requestDelete(selection)} className="w-full rounded-md border border-rose-300 px-3 py-1.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-500/10">
+                🗑 {t("st.ed.del")}{selection.filter(deletable).length > 1 ? ` (${selection.filter(deletable).length})` : ""}
               </button>
-              {deleteAsked && <p className="mt-1 text-[11px] leading-relaxed text-rose-700 dark:text-rose-300">{t("st.ed.del.warn")}</p>}
             </div>
           )}
-          {view === "2d" && live && !canDelete && live.kind !== "slab" && <p className="mt-3 text-[11px] text-slate-500">{t("st.ed.del.wall")}</p>}
           <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.checks")}</p>
           <div className="flex gap-2 text-xs">
             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200">✓ {checks.pass}</span>
@@ -505,7 +633,7 @@ export function EditorWorkspace(p: Props) {
         <span ref={cursorRef} dir="ltr" className="w-[190px] font-mono tabular-nums">X —   Y —</span>
         <span>{t("st.ed.status.units")}</span>
         <span>{t("st.ed.status.tool")}: <b>{view === "2d" ? (carried ? t(`st.ed.${carried.mode}`) : t(`st.ed.tool.${p.tool}.name`)) : t(`st.ed.view.${view}`)}</b></span>
-        <span>{t("st.ed.status.selected")}: <b dir="ltr">{live ? live.id : "—"}</b></span>
+        <span>{t("st.ed.status.selected")}: <b dir="ltr">{selection.length > 1 ? `${selection.length}` : live ? nameOf(live) : "—"}</b></span>
         <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
         <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste"].includes(p.tool) && view === "2d" ? t("st.ed.on") : t("st.ed.off")}</b></span>
         <span>{t("st.rv.title")}: <b>{t(p.review.approved ? "st.rv.s7" : p.review.done ? "st.rv.s5" : "st.rv.s4")}</b></span>
@@ -540,6 +668,58 @@ function FreeForm({ fields, onApply }: { fields: [string, string, string][]; onA
       {bad && <p className="text-[11px] text-rose-700 dark:text-rose-300">{t("st.ed.f.bad")}</p>}
       <p className="text-[11px] leading-relaxed text-slate-500">{t("st.ed.f.note")}</p>
     </form>
+  );
+}
+
+/** one symbol of the legend, on a 48 × 24 field */
+const S = ({ children }: { children: React.ReactNode }) => <svg viewBox="0 0 48 24" width="48" height="24" className="shrink-0" aria-hidden="true">{children}</svg>;
+
+/** every symbol the plan draws, with what it means: drawn here as it is drawn there */
+function Legend({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
+  const rows: [string, React.ReactNode][] = [
+    ["col", <S key="a"><rect x="18" y="6" width="12" height="12" fill="#0f3d50" className="dark:fill-[#5fb3d1]" /></S>],
+    ["colArch", <S key="b"><rect x="17" y="4" width="14" height="16" fill="#0f3d50" className="dark:fill-[#5fb3d1]" transform="rotate(-18 24 12)" /></S>],
+    ["colInRoom", <S key="c"><rect x="18" y="6" width="12" height="12" fill="#c97a51" /></S>],
+    ["colAdded", <S key="d"><rect x="18" y="6" width="12" height="12" fill="#c97a51" stroke="#7a3d12" strokeDasharray="2 1.5" /><text x="34" y="11" fontSize="9" fill="currentColor">?</text></S>],
+    ["colDrawn", <S key="e"><rect x="18" y="6" width="12" height="12" fill="#0f3d50" className="dark:fill-[#5fb3d1]" /><text x="33" y="11" fontSize="9" fill="currentColor">✎</text></S>],
+    ["beam", <S key="f"><rect x="4" y="9" width="40" height="6" fill="rgba(25,100,129,.28)" stroke="#196481" strokeWidth="0.8" /></S>],
+    ["beamSloped", <S key="g"><line x1="5" y1="19" x2="43" y2="5" stroke="#7c3aed" strokeWidth="3" strokeLinecap="round" /></S>],
+    ["beamDrawn", <S key="h"><line x1="5" y1="19" x2="43" y2="5" stroke="#7c3aed" strokeWidth="3" strokeDasharray="9 2.5" /><text x="34" y="20" fontSize="9" fill="currentColor">✎</text></S>],
+    ["onColumn", <S key="i"><circle cx="24" cy="12" r="4" fill="#7c3aed" stroke="#7c3aed" /></S>],
+    ["onBeam", <S key="j"><circle cx="24" cy="12" r="4" fill="#fff" stroke="#7c3aed" strokeWidth="1.5" /></S>],
+    ["noSupport", <S key="k"><path d="M24 3 l8 15 h-16 z" fill="#fef2f2" stroke="#dc2626" strokeWidth="1.5" strokeLinejoin="round" /><text x="24" y="16" fontSize="9" textAnchor="middle" fill="#b91c1c" fontWeight="800">!</text></S>],
+    ["slab", <S key="l"><rect x="6" y="4" width="36" height="16" fill="rgba(25,100,129,0.12)" /></S>],
+    ["slabCut", <S key="m"><path d="M6 20 V4 H42 L30 20 Z" fill="rgba(13,148,136,0.22)" stroke="#0f766e" strokeDasharray="3 2" /></S>],
+    ["openRead", <S key="n"><rect x="14" y="4" width="20" height="16" fill="#fff" stroke="#475569" strokeDasharray="3 2" /><path d="M14 4 L34 20 M34 4 L14 20" stroke="#475569" strokeWidth="0.7" /></S>],
+    ["openDrawn", <S key="o"><rect x="14" y="4" width="20" height="16" fill="#fff" stroke="#be123c" /><path d="M14 4 L34 20 M34 4 L14 20" stroke="#be123c" strokeWidth="0.7" /></S>],
+    ["stair", <S key="p"><rect x="8" y="4" width="32" height="16" fill="rgba(217,119,6,0.14)" stroke="#b45309" strokeDasharray="3 2" /></S>],
+    ["balcony", <S key="q"><rect x="8" y="4" width="32" height="16" fill="rgba(5,150,105,0.14)" stroke="#047857" strokeDasharray="3 2" /></S>],
+    ["minaret", <S key="r"><circle cx="24" cy="12" r="8" fill="none" stroke="#7c3aed" strokeWidth="1.5" strokeDasharray="4 2" /></S>],
+    ["wall", <S key="s"><rect x="4" y="9" width="40" height="6" fill="#cbd5e1" /></S>],
+    ["cad", <S key="t"><line x1="4" y1="8" x2="44" y2="8" stroke="#94a3b8" strokeWidth="0.8" /><line x1="4" y1="16" x2="44" y2="16" stroke="#94a3b8" strokeWidth="0.8" /></S>],
+    ["grid", <S key="u"><line x1="2" y1="12" x2="34" y2="12" stroke="#c97a51" strokeDasharray="7 3 2 3" /><circle cx="40" cy="12" r="6" fill="#fff" stroke="#c97a51" /><text x="40" y="15" fontSize="7" textAnchor="middle" fill="#c97a51" fontWeight="700">A</text></S>],
+    ["cross", <S key="v"><circle cx="24" cy="12" r="6" fill="none" stroke="#94a3b8" strokeDasharray="2 2" /></S>],
+    ["selected", <S key="w"><line x1="5" y1="12" x2="43" y2="12" stroke="#f59e0b" strokeWidth="8" strokeLinecap="round" opacity="0.75" /><line x1="5" y1="12" x2="43" y2="12" stroke="#196481" strokeWidth="2" /></S>],
+    ["failed", <S key="x"><rect x="4" y="9" width="40" height="6" fill="rgba(225,29,72,.35)" stroke="#dc2626" strokeDasharray="3 2" /><text x="40" y="8" fontSize="8" fill="#dc2626" fontWeight="700">✕</text></S>],
+  ];
+  return (
+    <div className="absolute inset-y-3 end-3 z-10 w-[min(400px,90%)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-xl dark:border-slate-700 dark:bg-slate-900">
+      <div className="mb-2 flex items-center justify-between">
+        <p className="text-base font-bold">{t("st.lg.title")}</p>
+        <button type="button" className="text-slate-500 hover:text-slate-900 dark:hover:text-white" onClick={onClose} aria-label={t("st.ed.close")}>✕</button>
+      </div>
+      <p className="mb-3 text-xs text-slate-500">{t("st.lg.intro")}</p>
+      <ul className="space-y-1.5">
+        {rows.map(([k, icon]) => (
+          <li key={k} className="flex items-center gap-3">
+            {icon}
+            <span><b className="font-semibold">{t(`st.lg.${k}`)}</b><span className="block text-xs text-slate-500">{t(`st.lg.${k}.d`)}</span></span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-500 dark:border-slate-800">{t("st.lg.notDrawn")}</p>
+    </div>
   );
 }
 

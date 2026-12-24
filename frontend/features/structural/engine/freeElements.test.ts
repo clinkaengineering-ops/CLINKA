@@ -11,7 +11,7 @@ import { concreteSolids } from "./solids";
 import { checkModelsAgree } from "./modelAgreement";
 import { TEST_INPUTS } from "./testInputs";
 import { NO_EDITS, isEdited, type LayoutEdits } from "./edits";
-import { applyFreeOpenings, beamUid, columnUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn } from "./freeElements";
+import { applyFreeOpenings, beamUid, columnUid, openingKey, resolveFreeColumns, slopedKey, type FreeBeam, type FreeColumn } from "./freeElements";
 import type { DesignInputs, Pt, Segment, Wall } from "./types";
 import { slabShareOfDrawnBeam } from "./slopedBeams";
 
@@ -227,6 +227,38 @@ describe("openings the engineer draws or takes out", () => {
     const out = removeVoidPanels({ ...base, openings: applyFreeOpenings([], { openings: [big] }) });
     expect(out.slabs).toHaveLength(base.slabs.length - 1);
     expect(out.warnings.some((w) => w.startsWith("void-panels:"))).toBe(true);
+  });
+});
+
+describe("a beam under a sloped wall, taken out by the engineer", () => {
+  const off = [{ a: { x: 4000, y: 0 }, b: { x: 8000, y: 8000 }, thickness: 250 }, { a: { x: 8000, y: 0 }, b: { x: 12000, y: 8000 }, thickness: 250 }];
+  const edges = [...hall.map(seg), ...off.map(seg)];
+  const make = (skip: string[] = []) => {
+    const L = applySlabEdges(proposeLayout(hall, [], inputs, { edges, offAxisWalls: off, ...(skip.length ? { skipSloped: skip } : {}) }), off, edges, inputs);
+    const r = designStructure(L, inputs);
+    return { L, r, model: buildModel(L, r, inputs) };
+  };
+  const all = make();
+
+  it("with nothing taken out, every sloped wall has its beam", () => {
+    expect(all.r.slopedBeams!.length).toBe(2);
+    expect(all.r.warnings.some((w) => w.startsWith("sloped-beam-removed:"))).toBe(false);
+  });
+
+  it("the one taken out is no longer designed nor in the analysis model; the other keeps its name", () => {
+    const [first, second] = all.r.slopedBeams!;
+    const less = make([slopedKey(first)]);
+    expect(less.r.slopedBeams!.map((b) => b.id)).toEqual([second.id]);
+    expect(less.model.members.some((m) => m.ref === first.id)).toBe(false);
+    expect(less.model.members.some((m) => m.ref === second.id)).toBe(true);
+    expect(less.r.warnings).toContain(`sloped-beam-removed:${first.id}`);
+    expect(Math.abs(less.r.model3d!.equilibrium - 1)).toBeLessThan(0.001);
+  });
+
+  it("the wall is still there: the slab and the columns carry what they carried", () => {
+    const less = make([slopedKey(all.r.slopedBeams![0])]);
+    expect(less.L.slabs.map((s) => [s.id, s.wallLoad])).toEqual(all.L.slabs.map((s) => [s.id, s.wallLoad]));
+    expect(less.r.slabs.map((s) => [s.id, s.wu])).toEqual(all.r.slabs.map((s) => [s.id, s.wu]));
   });
 });
 
