@@ -155,3 +155,22 @@ describe("the hall's columns pass the gallery's level unheld", () => {
     expect(r.model3d?.equilibrium).toBeCloseTo(1, 3);
   });
 });
+
+// A side room on the ground plan and under the roof, that the gallery's plan does not reach: its columns were left out
+// of the storey below the gallery and hung from the roof.
+describe("a column the gallery does not reach, with the roof on it", () => {
+  const corner = base.columns.find((c) => c.at.x === 20000 && c.at.y === 15000)!;
+  const ids = Object.fromEntries(gallery.columns.filter((c) => c.xi !== corner.xi || c.yi !== corner.yi).map((c) => [c.id, base.columns.find((b) => b.xi === c.xi && b.yi === c.yi)!.id]));
+  const others = [{ title: "mezzanine", count: 1, below: true, layout: gallery, ids, ended: [corner.id] }];
+  const r = designStructure(base, inputs, { otherFloors: others });
+  it("goes down to the foundation in the model", () => {
+    const m = buildModel(base, r, inputs);
+    expect(m.members.filter((q) => q.kind === "column" && q.ref === corner.id).map((q) => q.storey).sort()).toEqual([0, 1]);
+    // no column hangs: every column's foot is the base or the head of the same column below
+    for (const q of m.members.filter((x) => x.kind === "column" && x.storey > 0)) expect(m.members.some((x) => x.kind === "column" && x.ref === q.ref && x.storey === q.storey - 1)).toBe(true);
+  });
+  it("is designed on its whole height: nothing holds it at the gallery's level", () => {
+    expect(unbracedHeights(base.columns, [inputs.floorHeight, inputs.floorHeight], others).get(corner.id)).toBe(2 * inputs.floorHeight);
+    expect(r.columns.find((c) => c.id === corner.id)!.notes).toContain("double-height");
+  });
+});

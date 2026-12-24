@@ -8,6 +8,7 @@
 //  · round stairs (treads fanning out of one centre — found by specialElements.ts, which leaves a hole for them);
 // and tells when most of the plan is turned by one angle (a building set to a
 // street or to the qibla), which the engineer can fix by rotating the drawing.
+import { NOT_WALL } from "./walls";
 import type { ParsedDrawing, Segment } from "./types";
 import { findRoundStairs } from "./specialElements";
 
@@ -89,7 +90,7 @@ function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<num
 function wallLines(d: ParsedDrawing): Line[] {
   const lines: Line[] = [];
   for (const s of d.segments) {
-    if (IGNORE_LAYER.test(s.layer)) continue;
+    if (s.layer.startsWith(NOT_WALL) || IGNORE_LAYER.test(s.layer)) continue;
     const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
     const len = Math.hypot(dx, dy);
     if (len < 600) continue;

@@ -35,6 +35,8 @@ import { ConcreteView3D } from "./ConcreteView3D";
 import { FoundationCard } from "./FoundationCard";
 import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
+import { ReadingReview, groupAsks, type ReviewFloor } from "./ReadingReview";
+import { applyAnswers, reviewReading, type Answers } from "../engine/readingReview";
 import { SlopedBeamsCard } from "./SlopedBeamsCard";
 import { applySlabEdges } from "../engine/slabEdges";
 import { levelDrawing } from "../engine/level";
@@ -126,6 +128,27 @@ function timedDesign(...args: Parameters<typeof designStructure>) {
 const editsKey = (name: string, walls: number) => `clinka.st.edits:${name}:${walls}`;
 
 const UNIT_NAMES: Record<number, string> = { 1: "mm", 10: "cm", 1000: "m", 25.4: "in", 304.8: "ft" };
+
+/** Everything read on one plan. */
+function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawing): Loaded {
+  // every stair the plan shows: those between floors, round ones, steps up to an entrance — and what stands on
+  // the architect's stairs layer that is none of them
+  const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
+  return {
+    name, sheetTitle, drawing,
+    walls: detectWalls(drawing),
+    doors: detectDoors(drawing),
+    archColumns: findArchColumns(drawing),
+    edges: outlineEdges(drawing),
+    offAxis: offAxisWalls(drawing),
+    openings: findShafts(drawing),
+    stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),
+    rooms: roomNames(drawing),
+    axes: findAxes(drawing),
+  };
+}
+/** where the engineer's answers about the reading of one file are kept in this browser */
+const answersKey = (name: string, lines: number) => `clinka.st.reading:${name}:${lines}`;
 
 /** Room names from the plan, decoded from old Arabic CAD fonts. */
 function roomNames(drawing: ParsedDrawing) {
@@ -293,37 +316,51 @@ export function StructuralAssistantPage() {
   };
 
   /** Reads one sheet (or the whole drawing) as the floor to design. */
-  const pickSheet = (name: string, whole: ParsedDrawing, sheetTitle: string, auto: TypicalPick | null = null) => {
+  // The reading review (readingReview.ts): the design plan as the file has it, and what the engineer said of each plan.
+  // Answers are applied to the drawing before it is read; keyed by the sheet's place in the file.
+  const [plain, setPlain] = useState<{ key: string; drawing: ParsedDrawing } | null>(null);
+  const [answers, setAnswers] = useState<Record<string, Answers>>({});
+  const [reviewTab, setReviewTab] = useState("");
+  const answersOf = useRef("");
+  const answerReading = (key: string, next: Answers) => {
+    const all = { ...answers, [key]: next };
+    if (!Object.keys(next).length) delete all[key];
+    if (plain && loaded && key === plain.key) {
+      const again = readPlan(loaded.name, loaded.sheetTitle, applyAnswers(plain.drawing, next));
+      if (again.walls.length < 3) { setError(t("st.chk.tooFew")); return; }
+      setLoaded(again);
+    }
+    setError(null);
+    setAnswers(all);
+    try {
+      if (Object.keys(all).length) localStorage.setItem(answersOf.current, JSON.stringify(all));
+      else localStorage.removeItem(answersOf.current);
+    } catch {
+      /* storage blocked: the answers last as long as the page */
+    }
+  };
+
+  const pickSheet = (name: string, whole: ParsedDrawing, sheetTitle: string, auto: TypicalPick | null = null, place?: string) => {
     // a plan drawn at an angle as a whole is turned onto the axes first
     setBase({ name, whole, title: sheetTitle, auto });
     const drawing = levelDrawing(applyLayerRoles(whole, rolesRef.current));
     setAutoPick(auto ? { reason: auto.reason, confident: auto.confident } : null);
-    const walls = detectWalls(drawing);
-    if (walls.length < 3) {
+    // what the engineer said of this file's reading the last time comes back
+    const key = place ?? (plain && loaded?.name === name ? plain.key : "0");
+    answersOf.current = answersKey(name, (raw?.drawing ?? whole).segments.length);
+    let said: Record<string, Answers> = {};
+    try { said = JSON.parse(localStorage.getItem(answersOf.current) ?? "{}") as Record<string, Answers>; } catch { /* storage blocked or bad data */ }
+    let plan = readPlan(name, sheetTitle, applyAnswers(drawing, said[key]));
+    if (plan.walls.length < 3 && said[key]) { said = {}; plan = readPlan(name, sheetTitle, drawing); }
+    if (plan.walls.length < 3) {
       setError(t("st.err.noWalls"));
       return;
     }
-    const archColumns = findArchColumns(drawing);
-    setUseArch(archColumns.length >= 4);
-    setLoaded({
-      name,
-      sheetTitle,
-      drawing,
-      walls,
-      doors: detectDoors(drawing),
-      archColumns,
-      edges: outlineEdges(drawing),
-      offAxis: offAxisWalls(drawing),
-      openings: findShafts(drawing),
-      ...(() => {
-        // every stair the plan shows: those between floors, round ones, steps up to an entrance — and what stands on
-        // the architect's stairs layer that is none of them
-        const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
-        return { stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]) };
-      })(),
-      rooms: roomNames(drawing),
-      axes: findAxes(drawing),
-    });
+    setAnswers(said);
+    setPlain({ key, drawing });
+    setReviewTab(key);
+    setUseArch(plan.archColumns.length >= 4);
+    setLoaded(plan);
     setEditsRaw(NO_EDITS);
     setHistory([]);
     setFuture([]);
@@ -705,11 +742,12 @@ export function StructuralAssistantPage() {
   const confirmSheets = () => {
     if (!raw || refSheet === null) return;
     const s = raw.sheets[refSheet];
-    pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title, pendingPick && pendingPick.sheet === s && refPick === null ? pendingPick : null);
+    pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title, pendingPick && pendingPick.sheet === s && refPick === null ? pendingPick : null, String(refSheet));
   };
 
   // Every floor of the building: which are the same, and each column on each floor.
   const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets, planSheets, refSheet) : []), [raw, planSheets, refSheet]);
+  const loadedTitle = loaded?.sheetTitle ?? "";
   const designFloor = useMemo(
     () => (raw && loaded ? floors.findIndex((f) => raw.sheets[f.sheet]?.title === loaded.sheetTitle) : -1),
     [floors, raw, loaded],
@@ -724,10 +762,10 @@ export function StructuralAssistantPage() {
       loaded.walls,
       checkedFloors.map((f) => {
         const same = f.sameAs === kind;
-        return { title: f.title, same, drawing: same ? null : cropToSheet(raw.drawing, raw.sheets[f.sheet]) };
+        return { title: f.title, same, drawing: same ? null : applyAnswers(cropToSheet(raw.drawing, raw.sheets[f.sheet]), answers[String(f.sheet)]) };
       }),
     );
-  }, [raw, loaded, layout, floors, checkedFloors, designFloor]);
+  }, [raw, loaded, layout, floors, checkedFloors, designFloor, answers]);
   /**
    * The floors designed from their own plan: the first of each kind that differs
    * from the design floor and carries a suspended slab (not the ground floor or
@@ -797,6 +835,22 @@ export function StructuralAssistantPage() {
   // parts of the building laid out in another direction: each is designed as a block on its own axes
   const wings = useMemo(() => (loaded ? findWings(loaded.drawing) : []), [loaded]);
   const slopedBeams = useMemo(() => design?.slopedBeams ?? [], [design]);
+  // the reading put to the engineer: the design plan, and every plan that differs from it — each as the file has it
+  const reviewFloors = useMemo<ReviewFloor[]>(() => {
+    if (!plain || stage !== "inputs") return [];
+    const of = (key: string, title: string, d: ParsedDrawing): ReviewFloor => ({ key, title, drawing: d, review: reviewReading({ drawing: d, walls: detectWalls(d), offAxis: offAxisWalls(d), archColumns: findArchColumns(d), openings: findShafts(d), stairs: [...findStairs(d), ...findSteps(d)] }) });
+    const out = [of(plain.key, loadedTitle || t("st.auto.untitled"), plain.drawing)];
+    if (raw && raw.sheets.length > 1)
+      floors.forEach((f, i) => { if (f.sameAs === i && String(f.sheet) !== plain.key && f.sameAs !== floors[designFloor]?.sameAs) out.push(of(String(f.sheet), f.title || t("st.auto.untitled"), cropToSheet(raw.drawing, raw.sheets[f.sheet]))); });
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plain, stage, raw, floors, designFloor, loadedTitle]);
+  // a suspended floor with a plan of its own (a mezzanine) needs a slab in the number of floors entered
+  const ownFloors = floors.filter((f, i) => designFloor >= 0 && f.sameAs === i && f.sameAs !== floors[designFloor].sameAs && f.kind !== "ground" && f.kind !== "basement" && f.kind !== "roof");
+  const floorsAsk = ownFloors.length > 0 && inputs.floors < ownFloors.length + 1
+    ? { names: ownFloors.map((f) => f.title).join("، "), should: ownFloors.length + 1, onSet: () => setInputs((s) => ({ ...s, floors: ownFloors.length + 1 })) }
+    : null;
+  const readingOpen = reviewFloors.reduce((n, f) => n + groupAsks(f.review.asks).filter((g) => g.marks.some((m) => answers[f.key]?.[m.id] === undefined)).length, floorsAsk ? 1 : 0);
 
   // ---- the AI's reading of the sheets: what each one is
   const sheetRoleOfKind = (k: AiSheetKind): SheetRole => (k === "plan" || k === "elevation" || k === "section" ? k : "other");
@@ -1757,7 +1811,7 @@ export function StructuralAssistantPage() {
               {t("st.leveled", { a: loaded?.drawing.leveledBy ?? 0 })}
             </p>
           )}
-          <UnreadNotice unread={unread} className="mt-5" />
+          <ReadingReview floors={reviewFloors} active={reviewTab} onActive={setReviewTab} answers={answers} onAnswer={answerReading} floorsAsk={floorsAsk} />
           {loaded && wings.length > 0 && (
             <div role="status" className="mt-5 rounded-xl border border-violet-300 bg-violet-50 p-4 text-sm text-violet-950 dark:border-violet-700/60 dark:bg-violet-500/10 dark:text-violet-100">
               <p className="font-semibold">{t("st.wings.title", { n: wings.length })}</p>
@@ -1874,9 +1928,16 @@ export function StructuralAssistantPage() {
             <Button variant="ghost" onClick={() => setStage(raw ? "sheet" : "upload")}>
               {t("st.back")}
             </Button>
-            <Button size="lg" onClick={run}>
-              {t("st.in.run")}
-            </Button>
+            <span className="flex flex-wrap items-center gap-3">
+              {readingOpen > 0 && (
+                <button type="button" className="text-sm text-amber-700 underline underline-offset-2 dark:text-amber-300" onClick={() => document.getElementById("reading-review")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                  {t("st.chk.beforeRun", { n: readingOpen })}
+                </button>
+              )}
+              <Button size="lg" onClick={run}>
+                {t("st.in.run")}
+              </Button>
+            </span>
           </div>
         </Card>
       )}

@@ -41,7 +41,21 @@ function classify(s: Segment): { axis: Axis; seg: AxSeg } | null {
 }
 
 /** Segments that are likely to be wall faces. */
-export function wallCandidateSegments(d: ParsedDrawing): Segment[] {
+/**
+ * A line the engineer said is not a wall (readingReview.ts) keeps its layer's name behind this: every reader of walls
+ * passes it over, and a reader of something else — a stair's treads — still finds it.
+ */
+export const NOT_WALL = "clinka-not-wall:";
+const WITHOUT = new WeakMap<ParsedDrawing, ParsedDrawing>();
+/** the drawing as the readers of walls see it (the same one when nothing was said) */
+export function forWalls(d: ParsedDrawing): ParsedDrawing {
+  let q = WITHOUT.get(d);
+  if (!q) { q = d.segments.some((s) => s.layer.startsWith(NOT_WALL)) ? { ...d, segments: d.segments.filter((s) => !s.layer.startsWith(NOT_WALL)) } : d; WITHOUT.set(d, q); }
+  return q;
+}
+
+export function wallCandidateSegments(d0: ParsedDrawing): Segment[] {
+  const d = forWalls(d0);
   const byWallLayer = d.segments.filter((s) => WALL_LAYER.test(s.layer) && !/curtain/i.test(s.layer));
   // the engineer said which layers are the walls: those, and nothing else
   if (d.wallLayersSet && byWallLayer.length) return byWallLayer;
@@ -325,7 +339,8 @@ const OPENING_LAYER = /^(d|w|dr|win)$|door|window|wind|glaz|glass|opening|باب
  * Lines that close the building outline: walls plus the windows, doors and
  * columns that interrupt them on the façades. Used to tell inside from outside.
  */
-export function outlineEdges(d: ParsedDrawing): Segment[] {
+export function outlineEdges(d0: ParsedDrawing): Segment[] {
+  const d = forWalls(d0);
   const walls = wallCandidateSegments(d);
   const openings = d.segments.filter((s) => OPENING_LAYER.test(s.layer));
   // Layers named only by numbers or letters ("2", "4", "H") say nothing about what
@@ -416,7 +431,8 @@ export function dropLadders(segs: AxSeg[]): AxSeg[] {
   return drop.size ? segs.filter((s) => !drop.has(s)) : segs;
 }
 
-export function detectWalls(d: ParsedDrawing): Wall[] {
+export function detectWalls(d0: ParsedDrawing): Wall[] {
+  const d = forWalls(d0);
   let h: AxSeg[] = [];
   let v: AxSeg[] = [];
   const segs = wallCandidateSegments(d);

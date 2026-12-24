@@ -5,6 +5,7 @@
 // not reach — a set-back), and its beams, slabs and wall loads come from its
 // own plan. The designer then counts it among the floor slabs instead of the
 // design floor (design.ts → otherFloors).
+import { MAX_WELL } from "./openings";
 import type { DesignInputs, Layout, ParsedDrawing } from "./types";
 import type { GroundCheck } from "./groundCheck";
 import { detectDoors, outlineEdges } from "./walls";
@@ -66,13 +67,19 @@ export function unbracedHeights(columns: { id: string }[], heights: number[], ot
       const of = k < n ? seq[k - 1] : null;
       // the roof, the design floor's own slabs, and a floor the column does not reach: the run ends there
       const at = of === null ? null : on[of].get(c.id);
-      const held = of === null || !at || heldAt(others[of].layout, at);
+      // (a floor that does not reach the column does not hold it, when the building goes on above it: under a gallery the
+      // roof is the building's own, so the column is still there)
+      const passes = of !== null && !at && galleryFloor(others[of].layout);
+      const held = of === null || (!at && !passes) || (!!at && heldAt(others[of].layout, at));
       if (held) { worst = Math.max(worst, run); run = 0; }
     }
     if (worst > Math.max(...heights) + 1) out.set(c.id, worst);
   }
   return out;
 }
+
+/** a floor with a hall open to the floor below: one of its openings is beyond a well's size both ways (openings.ts) */
+export const galleryFloor = (lay: Layout): boolean => (lay.openings ?? []).some((o) => o.w > MAX_WELL && o.h > MAX_WELL);
 
 export interface OtherFloorLayout {
   title: string;

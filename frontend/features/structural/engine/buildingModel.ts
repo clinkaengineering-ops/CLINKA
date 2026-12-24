@@ -252,6 +252,8 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   const members: ModelMember[] = [];
   const levels = columnLevels(layout, design, inputs);
   const designCol = new Map(design.columns.map((c) => [c.id, c]));
+  // the columns that start in mid-air on a transfer beam designed for them (transferBeams.ts)
+  const onTransfer = new Set((design.transfers ?? []).map((q) => q.column));
   for (const c of layout.columns) {
     const d = designCol.get(c.id);
     if (!d) continue;
@@ -260,8 +262,10 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     storeys.forEach((st, si) => {
       // floor numbering of the schedule: 1 = the lowest storey above the foundation (a basement storey shares it)
       // a set-back: the floor does not reach this column, so there is no column under its slab
-      const reach = variant(st).cols;
-      if (reach && !reach.has(c.id)) return;
+      // — unless a storey above stands on it: then it passes this floor and goes down to the foundation. (A mosque's
+      // side room, on the ground plan and under the roof but not on the gallery's plan: its columns hung from the roof.)
+      const has = (k: number) => { const reach = variant(storeys[k]).cols; return !reach || reach.has(c.id); };
+      if (!has(si) && (onTransfer.has(c.id) || !storeys.some((_, k) => k > si && has(k)))) return;
       const floor = Math.max(1, bm ? si : si + 1);
       const l = lv?.levels.find((v) => v.fromFloor <= floor && floor <= v.toFloor) ?? { b: d.b, t: d.t };
       const lo = Math.min(l.b, l.t), hi = Math.max(l.b, l.t);
