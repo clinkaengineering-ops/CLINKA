@@ -13,6 +13,7 @@ import { TEST_INPUTS } from "./testInputs";
 import { NO_EDITS, isEdited, type LayoutEdits } from "./edits";
 import { applyFreeOpenings, beamUid, columnUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn } from "./freeElements";
 import type { DesignInputs, Pt, Segment, Wall } from "./types";
+import { slabShareOfDrawnBeam } from "./slopedBeams";
 
 const wall = (x0: number, y0: number, x1: number, y1: number): Wall => ({ a: { x: x0, y: y0 }, b: { x: x1, y: y1 }, thickness: 250, orientation: y0 === y1 ? "H" : "V" });
 const seg = (w: { a: Pt; b: Pt }): Segment => ({ a: w.a, b: w.b, layer: "WALL" });
@@ -98,10 +99,37 @@ describe("a beam drawn by the engineer, in any direction", () => {
     expect(b.agree.ok).toBe(true);
   });
 
-  it("is said to the engineer, with what it does not carry", () => {
+  it("is said to the engineer, and carries its share of the slab", () => {
     expect(b.r.warnings.some((w) => w.startsWith("free-beams:"))).toBe(true);
-    // inside the floor the slab is not divided by it: no slab on it
-    expect(sb!.slab).toBe(0);
+    // the slab nearer to it than to the grid's beams and columns is on it
+    expect(sb!.slab).toBeGreaterThan(1);
+    const bare = (0.25 * (sb!.h - b.r.slabThickness)) / 1000 * 25 * 1.4;
+    expect(sb!.wu).toBeGreaterThan(bare + 2);
+  });
+
+  it("its share is the slab nearer to it than to the panel's other supports (the 45° rule)", () => {
+    const plain = build();
+    const p = plain.L.slabs[0];
+    const w = p.max.x - p.min.x, h = p.max.y - p.min.y, mid = (p.min.y + p.max.y) / 2;
+    // across the panel at mid-height, parallel to X: by hand the band is h/4 deep each side, cut at 45° at the ends
+    const got = slabShareOfDrawnBeam(plain.L, { x: p.min.x, y: mid }, { x: p.max.x, y: mid });
+    const byHand = (h * h / 8 + (w - h / 2) * (h / 2)) / 1e6;
+    expect(w).toBeGreaterThanOrEqual(h / 2);
+    expect(Math.abs(got - byHand) / byHand).toBeLessThan(0.06);
+    // never more than the panel
+    expect(got).toBeLessThan((w * h) / 1e6);
+    // two drawn beams side by side share it: neither takes what is nearer to the other
+    const up = { a: { x: p.min.x, y: mid + h / 6 }, b: { x: p.max.x, y: mid + h / 6 } }, down = { a: { x: p.min.x, y: mid - h / 6 }, b: { x: p.max.x, y: mid - h / 6 } };
+    const s1 = slabShareOfDrawnBeam(plain.L, up.a, up.b, [down]), s2 = slabShareOfDrawnBeam(plain.L, down.a, down.b, [up]);
+    expect(Math.abs(s1 - s2)).toBeLessThan(0.05 * s1);
+    expect(s1 + s2).toBeLessThan((w * h) / 1e6);
+  });
+
+  it("the grid's beams, the slab and the columns are not lightened by it (its share is carried twice, on the safe side)", () => {
+    const plain = build();
+    expect(b.r.beams.map((x) => [x.id, x.wu])).toEqual(plain.r.beams.map((x) => [x.id, x.wu]));
+    expect(b.r.slabs.map((x) => [x.id, x.thickness, x.wu])).toEqual(plain.r.slabs.map((x) => [x.id, x.thickness, x.wu]));
+    expect(b.r.columns.map((x) => [x.id, Math.round(x.pu)])).toEqual(plain.r.columns.map((x) => [x.id, Math.round(x.pu)]));
   });
 
   it("the rest of the floor is as it was: the same columns, grid beams and slabs", () => {

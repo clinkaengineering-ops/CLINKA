@@ -25,6 +25,7 @@ import { beamDeflection } from "./deflection";
 import { clippedLength } from "./layout";
 import { PRACTICE_MIN_BEAM_DEPTH } from "./codes/assumptions";
 import type { FreeBeam } from "./freeElements";
+import { pointInPolygon } from "./polygon";
 
 export interface SlopedRun { a: Pt; b: Pt; thickness: number; length: number }
 
@@ -126,6 +127,45 @@ function distToSeg(p: Pt, a: Pt, b: Pt): number {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
+/**
+ * The slab a beam drawn inside the floor carries, m²: in every panel it runs through, the part of the panel that is
+ * nearer to it than to any other support of that panel — the panel's sides that have a beam, the columns at its
+ * corners, and the other drawn beams. (The rule a designer draws by hand as 45° lines from the corners.)
+ *
+ * This is the load the DRAWN beam is designed for. The panel itself and the grid's beams are still designed as if
+ * the drawn beam were not there — they carry the whole panel, as before — so nothing is taken off them: the drawn
+ * beam's share is carried twice, on the safe side. Dividing the slab at the beam (thinner slab, lighter grid beams)
+ * is not done.
+ */
+export function slabShareOfDrawnBeam(layout: Layout, a: Pt, b: Pt, others: { a: Pt; b: Pt }[] = []): number {
+  let area = 0; // mm²
+  for (const p of layout.slabs) {
+    const x0 = p.min.x, x1 = p.max.x, y0 = p.min.y, y1 = p.max.y;
+    if (clippedLength(a, b, x0, y0, x1, y1) < 300) continue;
+    // the panel's own supports: each side that has a beam of the grid on it, and the columns at or on its outline
+    const sides: [Pt, Pt][] = [];
+    const has = (axis: "X" | "Y", line: number, from: number, to: number) => layout.beams.some((bm) => bm.axis === axis && bm.line === line && bm.from < to && bm.to > from);
+    if (has("X", p.yi, p.xi, p.xi2)) sides.push([{ x: x0, y: y0 }, { x: x1, y: y0 }]);
+    if (has("X", p.yi2, p.xi, p.xi2)) sides.push([{ x: x0, y: y1 }, { x: x1, y: y1 }]);
+    if (has("Y", p.xi, p.yi, p.yi2)) sides.push([{ x: x0, y: y0 }, { x: x0, y: y1 }]);
+    if (has("Y", p.xi2, p.yi, p.yi2)) sides.push([{ x: x1, y: y0 }, { x: x1, y: y1 }]);
+    const cols = layout.columns.filter((c) => c.at.x >= x0 - 1 && c.at.x <= x1 + 1 && c.at.y >= y0 - 1 && c.at.y <= y1 + 1).map((c) => c.at);
+    const step = Math.max(100, Math.min(x1 - x0, y1 - y0) / 40);
+    for (let x = x0 + step / 2; x < x1; x += step)
+      for (let y = y0 + step / 2; y < y1; y += step) {
+        const q = { x, y };
+        if (p.poly && !pointInPolygon(q, p.poly)) continue;
+        const mine = distToSeg(q, a, b);
+        let other = Infinity;
+        for (const [s, e] of sides) other = Math.min(other, distToSeg(q, s, e));
+        for (const c of cols) other = Math.min(other, dist(q, c));
+        for (const o of others) other = Math.min(other, distToSeg(q, o.a, o.b));
+        if (mine < other) area += step * step;
+      }
+  }
+  return area / 1e6;
+}
+
 const COLUMN_REACH = 800; // mm: a column this near the beam's end holds it
 const BEAM_REACH = 500; // mm: a grid beam this near holds it
 const MIN_RUN = 1500; // mm: a shorter sloped piece is a splay, carried by the slab
@@ -191,6 +231,8 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       if (len < 300) continue;
       trib += Math.min(c.area, (len / 1000) * (Math.min(cx1 - cx0, cy1 - cy0) / 1000)) / 2;
     }
+    // a beam the engineer drew inside the floor takes the slab nearer to it than to the panel's other supports
+    if (r.free) trib += slabShareOfDrawnBeam(layout, r.a, r.b, drawn.filter((o) => o !== r));
     const perM = trib / (r.length / 1000); // m² of slab on a metre of beam
     const slabDead = perM * ((slabT / 1000) * CONCRETE_UNIT + inputs.floorCover), slabLive = perM * inputs.liveLoad;
     const b0 = r.free?.width ?? (span > 7000 ? 300 : 250);

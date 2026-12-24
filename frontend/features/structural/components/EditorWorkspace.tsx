@@ -93,8 +93,16 @@ export function EditorWorkspace(p: Props) {
   const [colOpt, setColOpt] = useState({ w: "300", h: "600", angle: "0", round: false });
   /** the element a delete was asked for: it is deleted on the second ask */
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  /**
+   * A copy or a move in hand: the next click on the plan puts it down. A column is put down with the column tool (it
+   * carries its size), a beam with the paste tool (it carries its length and direction). A move changes the drawn
+   * element's place; a copy draws a new one.
+   */
+  const [carry, setCarry] = useState<{ mode: "copy" | "move"; kind: "column" | "beam"; uid?: string; vec?: Pt; beam?: Pick<FreeBeam, "width" | "depth" | "wall"> } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   /** the delete of the moment, for the key handler (set after every render) */
   const askRef = useRef<() => void>(() => undefined);
+  const carryRef = useRef<(mode: "copy" | "move") => void>(() => undefined);
   const cursorRef = useRef<HTMLSpanElement>(null);
   const flat = p.inputs.system === "flat";
   const tools = TOOLS.filter((x) => !(flat && x.k === "system"));
@@ -111,12 +119,16 @@ export function EditorWorkspace(p: Props) {
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const tag = (ev.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ev.altKey) return;
+      // Ctrl+C: the selected element is in hand, and the next click puts a copy down
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "c") { ev.preventDefault(); carryRef.current("copy"); return; }
+      if (ev.ctrlKey || ev.metaKey) return;
       if (ev.key === "Escape") {
         ev.stopImmediatePropagation();
         if (panel) setPanel(null);
         else onTool("pick");
         setConfirmDel(null);
+        setCarry(null);
         return;
       }
       if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); askRef.current(); return; }
@@ -181,6 +193,68 @@ export function EditorWorkspace(p: Props) {
   };
   const deleteAsked = !!live && confirmDel === `${live.kind}:${live.id}`;
   useEffect(() => { askRef.current = askDelete; });
+  /** what is carried is only carried while its tool is in hand */
+  const carried = carry && ((carry.kind === "column" && p.tool === "column") || (carry.kind === "beam" && p.tool === "paste")) ? carry : null;
+
+  /** copy or move the selected element: a column of any source is copied as a drawn column of the same size */
+  const startCarry = (mode: "copy" | "move") => {
+    if (!live) return;
+    if (live.kind === "column") {
+      const c = p.layout.columns.find((x) => x.id === live.id), d = p.design.columns.find((x) => x.id === live.id);
+      if (!c || !d) return;
+      const f = c.freeUid ? p.free.columns?.find((x) => x.uid === c.freeUid) : undefined;
+      if (mode === "move" && !f) return;
+      setColOpt({ w: String(f?.w ?? c.arch?.w ?? d.b), h: String(f?.h ?? c.arch?.h ?? d.t), angle: String(f?.angle ?? c.arch?.angle ?? 0), round: !!(f?.round ?? c.arch?.round) });
+      setCarry({ mode, kind: "column", uid: f?.uid });
+      p.onTool("column");
+    } else if (live.kind === "sloped") {
+      const b = p.slopedBeams.find((x) => x.id === live.id);
+      const f = b?.freeUid ? p.free.beams?.find((x) => x.uid === b.freeUid) : undefined;
+      if (!b || (mode === "move" && !f)) return;
+      setCarry({ mode, kind: "beam", uid: f?.uid, vec: { x: b.b.x - b.a.x, y: b.b.y - b.a.y }, beam: { width: f?.width, depth: f?.depth, wall: f?.wall } });
+      p.onTool("paste");
+    }
+    setNote(null);
+  };
+  useEffect(() => { carryRef.current = startCarry; });
+  const canCopy = !!live && (live.kind === "column" || live.kind === "sloped");
+  const canMove = !!live && ((live.kind === "column" && !!p.layout.columns.find((x) => x.id === live.id)?.freeUid) || (live.kind === "sloped" && !!p.slopedBeams.find((x) => x.id === live.id)?.freeUid));
+
+  /**
+   * Runs an end of a drawn beam that rests on nothing along the beam's own line, to the first beam it meets or the
+   * first column beside that line, within 5 m. The direction is the engineer's; only the length changes — and only
+   * when he asks.
+   */
+  const extendLive = () => {
+    const b = live?.kind === "sloped" ? p.slopedBeams.find((x) => x.id === live.id) : undefined;
+    const f = b?.freeUid ? p.free.beams?.find((x) => x.uid === b.freeUid) : undefined;
+    if (!b || !f) return;
+    const L = Math.hypot(f.b.x - f.a.x, f.b.y - f.a.y) || 1, ux = (f.b.x - f.a.x) / L, uy = (f.b.y - f.a.y) / L;
+    const reach = (from: Pt, dx: number, dy: number): Pt | null => {
+      let best = 5000, hit: Pt | null = null;
+      const cross = (c: Pt, d: Pt) => {
+        const sx = d.x - c.x, sy = d.y - c.y, den = dx * sy - dy * sx;
+        if (Math.abs(den) < 1e-9) return;
+        const s = ((c.x - from.x) * sy - (c.y - from.y) * sx) / den, v = ((c.x - from.x) * dy - (c.y - from.y) * dx) / den;
+        if (s > 50 && s < best && v >= -0.001 && v <= 1.001) { best = s; hit = { x: Math.round(from.x + dx * s), y: Math.round(from.y + dy * s) }; }
+      };
+      for (const g of p.layout.beams) cross(g.a, g.b);
+      for (const g of p.slopedBeams) if (g.id !== b.id) cross(g.a, g.b);
+      for (const c of p.layout.columns) {
+        const s = (c.at.x - from.x) * dx + (c.at.y - from.y) * dy, off = Math.abs((c.at.x - from.x) * -dy + (c.at.y - from.y) * dx);
+        if (off <= 400 && s > 50 && s < best + 400) { best = Math.min(best, s); hit = c.at; }
+      }
+      return hit;
+    };
+    const first = b.supports[0], last = b.supports[b.supports.length - 1];
+    const a2 = first?.kind === "new" ? reach(f.a, -ux, -uy) : null, b2 = last?.kind === "new" ? reach(f.b, ux, uy) : null;
+    if (!a2 && !b2) { setNote(t("st.ed.extend.none")); return; }
+    setNote(null);
+    p.onUpdateFreeBeam(f.uid, { ...(a2 ? { a: a2 } : {}), ...(b2 ? { b: b2 } : {}) });
+  };
+  const liveSloped = live?.kind === "sloped" ? p.slopedBeams.find((x) => x.id === live.id) : undefined;
+  const canExtend = !!liveSloped?.freeUid && (liveSloped.supports[0]?.kind === "new" || liveSloped.supports[liveSloped.supports.length - 1]?.kind === "new");
+
   const beamDraw = { width: num(beamOpt.width), depth: num(beamOpt.depth), wall: num(beamOpt.wall) };
   const exact = { length: num(beamOpt.length) !== undefined ? num(beamOpt.length)! * 1000 : undefined, angle: num(beamOpt.angle) };
   const ghost = { w: Math.max(150, num(colOpt.w) ?? 300), h: colOpt.round ? Math.max(150, num(colOpt.w) ?? 300) : Math.max(150, num(colOpt.h) ?? 300), angle: num(colOpt.angle) || 0, round: colOpt.round };
@@ -300,8 +374,21 @@ export function EditorWorkspace(p: Props) {
               slopedBeams={p.slopedBeams}
               picked={live}
               onPick={(q) => { setPicked(q); setConfirmDel(null); }}
-              onDrawBeam={(a, b) => p.onDrawBeam(a, b, { ...(beamDraw.width ? { width: beamDraw.width } : {}), ...(beamDraw.depth ? { depth: beamDraw.depth } : {}), ...(beamDraw.wall ? { wall: beamDraw.wall } : {}) })}
-              onDrawColumn={(at) => p.onDrawColumn(at, { w: ghost.w, h: ghost.h, ...(ghost.angle ? { angle: ghost.angle } : {}), ...(ghost.round ? { round: true } : {}) })}
+              onDrawBeam={(a, b) => {
+                if (p.tool === "paste") {
+                  // what is carried is put down: a move changes the drawn beam's place, a copy draws another like it
+                  if (carried?.mode === "move" && carried.uid) p.onUpdateFreeBeam(carried.uid, { a, b });
+                  else p.onDrawBeam(a, b, { ...(carried?.beam?.width ? { width: carried.beam.width } : {}), ...(carried?.beam?.depth ? { depth: carried.beam.depth } : {}), ...(carried?.beam?.wall ? { wall: carried.beam.wall } : {}) });
+                  if (carried?.mode === "move") { setCarry(null); p.onTool("pick"); }
+                  return;
+                }
+                p.onDrawBeam(a, b, { ...(beamDraw.width ? { width: beamDraw.width } : {}), ...(beamDraw.depth ? { depth: beamDraw.depth } : {}), ...(beamDraw.wall ? { wall: beamDraw.wall } : {}) });
+              }}
+              onDrawColumn={(at) => {
+                if (carried?.mode === "move" && carried.uid) { p.onUpdateFreeColumn(carried.uid, { at }); setCarry(null); p.onTool("pick"); return; }
+                p.onDrawColumn(at, { w: ghost.w, h: ghost.h, ...(ghost.angle ? { angle: ghost.angle } : {}), ...(ghost.round ? { round: true } : {}) });
+              }}
+              pasteVec={carried?.kind === "beam" ? carried.vec : undefined}
               onDrawOpening={p.onDrawOpening}
               ghost={ghost}
               exact={exact}
@@ -319,7 +406,7 @@ export function EditorWorkspace(p: Props) {
               )}
             </div>
           )}
-          {view === "2d" && <p className="pointer-events-none absolute start-3 top-3 max-w-[70%] rounded-md bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm dark:bg-slate-900/90 dark:text-slate-200">{t(`st.ed.tool.${p.tool}.how`)}</p>}
+          {view === "2d" && <p className="pointer-events-none absolute start-3 top-3 max-w-[70%] rounded-md bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm dark:bg-slate-900/90 dark:text-slate-200">{carried ? t(`st.ed.carry.${carried.mode}.${carried.kind}`) : t(`st.ed.tool.${p.tool}.how`)}</p>}
           {p.redesigning && <p className="absolute end-3 top-3 rounded-md bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-sm dark:bg-amber-500/20 dark:text-amber-100" role="status">{t("st.ed.redesigning")}</p>}
 
           {/* layers */}
@@ -365,6 +452,14 @@ export function EditorWorkspace(p: Props) {
         <aside className="hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm md:block xl:w-[290px] dark:border-slate-800 dark:bg-slate-900" aria-label={t("st.ed.props")}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.props")}</p>
           <Properties picked={view === "2d" ? live : null} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} />
+          {view === "2d" && live && (canCopy || canExtend) && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {canCopy && <button type="button" className={cn(chip, off, "flex-1")} title="Ctrl+C" onClick={() => startCarry("copy")}>{t("st.ed.copy")}</button>}
+              {canMove && <button type="button" className={cn(chip, off, "flex-1")} onClick={() => startCarry("move")}>{t("st.ed.move")}</button>}
+              {canExtend && <button type="button" className={cn(chip, off, "w-full")} onClick={extendLive}>{t("st.ed.extend")}</button>}
+            </div>
+          )}
+          {note && <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">{note}</p>}
           {view === "2d" && live && canDelete && (
             <div className="mt-3">
               <button type="button" onClick={askDelete} className={cn("w-full rounded-md border px-3 py-1.5 text-sm font-semibold", deleteAsked ? "border-rose-600 bg-rose-600 text-white" : "border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-500/10")}>
@@ -388,10 +483,10 @@ export function EditorWorkspace(p: Props) {
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
         <span ref={cursorRef} dir="ltr" className="w-[190px] font-mono tabular-nums">X —   Y —</span>
         <span>{t("st.ed.status.units")}</span>
-        <span>{t("st.ed.status.tool")}: <b>{view === "2d" ? t(`st.ed.tool.${p.tool}.name`) : t(`st.ed.view.${view}`)}</b></span>
+        <span>{t("st.ed.status.tool")}: <b>{view === "2d" ? (carried ? t(`st.ed.${carried.mode}`) : t(`st.ed.tool.${p.tool}.name`)) : t(`st.ed.view.${view}`)}</b></span>
         <span>{t("st.ed.status.selected")}: <b dir="ltr">{view === "2d" && live ? live.id : "—"}</b></span>
         <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
-        <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening"].includes(p.tool) && view === "2d" ? t("st.ed.on") : t("st.ed.off")}</b></span>
+        <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste"].includes(p.tool) && view === "2d" ? t("st.ed.on") : t("st.ed.off")}</b></span>
         <span className={cn("ms-auto font-semibold", p.redesigning ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
           {p.redesigning ? t("st.ed.state.redesigning") : checks.fail ? t("st.ed.state.fail", { n: checks.fail }) : t("st.ed.state.ok")}
         </span>

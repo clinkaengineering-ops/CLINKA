@@ -22,12 +22,12 @@ export type CanvasMode = "layout" | "slab";
 /** select: columns, beams and axis drags; addX / addY: click to place an axis; delAxis: click an axis bubble */
 /** pick: click an element to select it (the editor); measure: two clicks give a distance and an angle */
 /** beam: two clicks draw a beam in any direction; column: a click places one; opening: two corners cut a hole in the slab */
-export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure" | "beam" | "column" | "opening";
+export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure" | "beam" | "column" | "opening" | "paste";
 /** an element selected on the plan: its kind and its label (C3, B12, S4, SB2), an opening by its key */
 export interface Picked { kind: "column" | "beam" | "slab" | "sloped" | "opening"; id: string }
 /** what caught the pointer */
 export type SnapKind = "column" | "cross" | "end" | "mid" | "axis" | "free";
-const DRAWS: EditTool[] = ["measure", "beam", "column", "opening"];
+const DRAWS: EditTool[] = ["measure", "beam", "column", "opening", "paste"];
 /** what the plan shows */
 export interface CanvasLayers { arch: boolean; walls: boolean; grid: boolean; columns: boolean; beams: boolean; slabs: boolean; special: boolean }
 export const ALL_LAYERS: CanvasLayers = { arch: true, walls: true, grid: true, columns: true, beams: true, slabs: true, special: true };
@@ -67,6 +67,8 @@ interface Props {
   ghost?: { w: number; h: number; angle?: number; round?: boolean };
   /** typed values the second point of a beam must keep: its length (mm) and its angle from X (degrees) */
   exact?: { length?: number; angle?: number };
+  /** the "paste" tool: a beam of this length and direction follows the pointer by its start; a click puts it down */
+  pasteVec?: Pt;
 }
 
 type Drag =
@@ -74,7 +76,7 @@ type Drag =
   | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, onPick, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, onPick, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec }: Props) {
   const { t } = useI18n();
   const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
   /** the measuring tool: the first point, then the second */
@@ -248,6 +250,10 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
       setMeas((m) => (!m || m.b ? { a: p } : { a: m.a, b: p }));
     }
     // the drawing tools: a click is a point of what is being drawn
+    if (d?.kind === "pan" && !d.moved && tool === "paste" && pasteVec) {
+      const p = aim(e).p;
+      onDrawBeam?.(p, { x: p.x + pasteVec.x, y: p.y + pasteVec.y });
+    }
     if (d?.kind === "pan" && !d.moved && (tool === "beam" || tool === "opening" || tool === "column")) {
       const p = aim(e).p;
       if (tool === "column") onDrawColumn?.(p);
@@ -728,6 +734,13 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           );
         })}
         {/* the drawing tools: what would be drawn if the engineer clicked now, and what caught the pointer */}
+        {tool === "paste" && pasteVec && hover && (
+          <g pointerEvents="none">
+            <line x1={hover.x} y1={-hover.y} x2={hover.x + pasteVec.x} y2={-(hover.y + pasteVec.y)} stroke="#be123c" strokeWidth={u * 0.45} strokeLinecap="round" opacity={0.6} />
+            <circle cx={hover.x} cy={-hover.y} r={u * 0.3} fill="#be123c" />
+            {caught !== "free" && <text x={hover.x + u * 0.8} y={-hover.y - u * 0.7} fontSize={textH * 0.7} fill="#15803d" fontWeight={700}>{t(`st.snap.${caught}`)}</text>}
+          </g>
+        )}
         {(tool === "beam" || tool === "column" || tool === "opening") && hover && (() => {
           const a = anchorNow, b = hover;
           const mark = caught === "free" ? null : (
