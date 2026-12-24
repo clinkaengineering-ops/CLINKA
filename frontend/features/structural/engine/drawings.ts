@@ -29,11 +29,18 @@ export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
   | "FOOTING" | "PC" | "STEEL" | "TABLE" | "TEXT" | "ARCH";
 
-export type Item =
+/**
+ * A detail drawn on the sheet at a scale of its own (a beam section at 1:20 on a sheet whose plan is 1:100): the
+ * scale it is drawn at, and the paper point it is drawn about. On paper it is where it is; in the CAD file, where
+ * the sheet is laid out at true size, the detail is drawn about that point at ITS scale, so that it measures true.
+ */
+export interface DetailScale { ds?: number; dorg?: Pt }
+export type Item = DetailScale & (
   | { k: "line"; a: Pt; b: Pt; layer: Layer; dash?: boolean; w?: number }
   | { k: "rect"; x: number; y: number; w: number; h: number; layer: Layer; fill?: boolean; dash?: boolean }
   | { k: "circle"; c: Pt; r: number; layer: Layer; fill?: boolean }
-  | { k: "text"; at: Pt; h: number; en: string; ar?: string; layer: Layer; align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number; ltr?: boolean };
+  | { k: "text"; at: Pt; h: number; en: string; ar?: string; layer: Layer; align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number; ltr?: boolean }
+);
 
 export interface DrawingSheet {
   no: string; // S-01…
@@ -149,19 +156,23 @@ class Pen {
    * drawn on the STEEL layer must lie inside one of them (checked by the tests).
    */
   concrete: Pt[][] = [];
+  /** the detail being drawn: every item pushed between begin() and end() carries its scale */
+  private scope: DetailScale = {};
+  begin(scale: number, origin: Pt) { this.scope = { ds: scale, dorg: origin }; }
+  end() { this.scope = {}; }
   solid(poly: Pt[]) { this.concrete.push(poly); }
   solidRect(x: number, y: number, w: number, h: number) {
     this.concrete.push([{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]);
   }
-  line(a: Pt, b: Pt, layer: Layer, dash = false) { this.items.push({ k: "line", a, b, layer, dash }); }
+  line(a: Pt, b: Pt, layer: Layer, dash = false) { this.items.push({ k: "line", a, b, layer, dash, ...this.scope }); }
   rect(x: number, y: number, w: number, h: number, layer: Layer, o: { fill?: boolean; dash?: boolean } = {}) {
-    this.items.push({ k: "rect", x, y, w, h, layer, ...o });
+    this.items.push({ k: "rect", x, y, w, h, layer, ...o, ...this.scope });
   }
-  circle(c: Pt, r: number, layer: Layer, fill = false) { this.items.push({ k: "circle", c, r, layer, fill }); }
+  circle(c: Pt, r: number, layer: Layer, fill = false) { this.items.push({ k: "circle", c, r, layer, fill, ...this.scope }); }
   // arRight: for left-aligned paragraphs, where the Arabic version is right-aligned instead.
   // ltr: an engineering label ("ك٢ (٢٥×٧٠)", "٥Φ١٠/م") read left to right even in Arabic.
   text(at: Pt, h: number, en: string, ar: string | undefined, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number; ltr?: boolean } = {}) {
-    this.items.push({ k: "text", at, h, en, ar, layer, align: o.align ?? "c", rot: o.rot, bold: o.bold, arRight: o.arRight, ltr: o.ltr });
+    this.items.push({ k: "text", at, h, en, ar, layer, align: o.align ?? "c", rot: o.rot, bold: o.bold, arRight: o.arRight, ltr: o.ltr, ...this.scope });
   }
   /** An engineering label: Arabic version from arLabel, always left to right. */
   label(at: Pt, h: number, en: string, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean } = {}) {
@@ -746,6 +757,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       shown.forEach((t, i) => {
         const bw = t.b * ks, bh = t.h * ks;
         const sx = x + slot * i + slot / 2 - bw / 2, sy = top0 - bh;
+        pen.begin(20, { x: sx, y: sy });
         pen.rect(sx, sy, bw, bh, "BEAM");
         pen.solidRect(sx, sy, bw, bh);
         pen.rect(sx + 1.2, sy + 1.2, bw - 2.4, bh - 2.4, "STEEL");
@@ -758,6 +770,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         pen.label({ x: sx + bw / 2, y: sy - 2.8 }, 1.9, t.bottom.label, "STEEL");
         pen.label({ x: sx + bw + 1, y: sy + bh / 2 }, 1.8, t.stirrups, "STEEL", { align: "l" });
         pen.text({ x: sx + bw / 2, y: top0 - tallest - 7 }, 2.2, `SECTION ${t.type} ${t.b / 10}×${t.h / 10}`, `قطاع في الميدة ${arLabel(t.type)} ${t.b / 10}×${t.h / 10}`, "TEXT", { bold: true });
+        pen.end();
       });
       y = top0 - tallest - 10;
     }
@@ -1767,6 +1780,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     const t0 = tt[0], ks = 1 / 20;
     const bw = t0.b * ks, bh = t0.h * ks;
     const sx = x + tieW / 2 - bw / 2, sy = y - 20 - bh;
+    pen.begin(20, { x: sx, y: sy });
     pen.rect(sx, sy, bw, bh, "BEAM");
     pen.solidRect(sx, sy, bw, bh);
     pen.rect(sx + 1.5, sy + 1.5, bw - 3, bh - 3, "STEEL");
@@ -1776,6 +1790,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     dots(Math.min(t0.bottom.count, 5), sy + 2.5);
     dots(Math.min(t0.top.count, 5), sy + bh - 2.5);
     pen.text({ x: sx + bw / 2, y: sy - 4 }, 2.4, `${t0.type} ${t0.b / 10}×${t0.h / 10} — 1:20`, `${t0.type} ${t0.b / 10}×${t0.h / 10} — 1:20`, "TEXT", { bold: true });
+    pen.end();
     const notes = [
       v("Tie beams join every two neighbouring footings at their top; their bars run into the column starter zone a lap length.", "الميدات تربط كل قاعدتين متجاورتين من الأعلى؛ ويمتد تسليحها داخل منطقة قضبان انتظار العمود بطول وصلة."),
       v("ROLE: a beam under a ground-floor wall (سمل) carries that wall as well as tying the footings; a tie (شداد) only ties them. Its width follows the wall on it.", "الوظيفة: السمل تحت حائط الدور الأرضي يحمل الحائط ويربط القواعد؛ والشداد يربط القواعد فقط. وعرض السمل يتبع الحائط الذي فوقه."),
@@ -2456,6 +2471,7 @@ function ribDetail(pen: Pen, design: DesignResult, x: number, top: number, w: nu
   const n = 3; // blocks
   const totalW = n * bw + (n + 1) * rw;
   const x0 = x + (w - totalW) / 2;
+  pen.begin(10, { x: x0, y: y0 });
   pen.line({ x: x0 - 4, y: y0 + t }, { x: x0 + totalW + 4, y: y0 + t }, "BEAM"); // top of topping
   pen.line({ x: x0 - 4, y: y0 + hb }, { x: x0 + totalW + 4, y: y0 + hb }, "BEAM"); // underside of topping
   for (let i = 0; i < n; i++) {
@@ -2478,6 +2494,7 @@ function ribDetail(pen: Pen, design: DesignResult, x: number, top: number, w: nu
   pen.text({ x: x0 + rw + bw / 2, y: y0 + hb / 2 - 1 }, 2.2, `block ${rib.blockH / 10}×40`, `بلوك ${rib.blockH / 10}×40`, "TEXT");
   pen.text({ x: x0 + totalW + 6, y: y0 + t / 2 }, 2.2, `${s.thickness / 10} cm`, `${s.thickness / 10} سم`, "DIM", { align: "l" });
   pen.text({ x: x0 + rw / 2, y: y0 - 8 }, 2.2, "rib 10", "عصب 10", "DIM");
+  pen.end();
   pen.text({ x: x + 2, y: y0 - 14 }, 2.4, "Ribs 10 cm @ 50 cm; 5 cm topping; blocks stop 30 cm before beams (solid zone).", "أعصاب 10 سم كل 50 سم، وبلاطة علوية 5 سم، ويتوقف البلوك 30 سم قبل الكمرات (منطقة مصمتة).", "TEXT", { align: "l", arRight: x + w - 2 });
   const topRibs = [...new Set(design.slabs.map((q) => q.rib?.top).filter((v): v is string => !!v))];
   if (topRibs.length) {
@@ -2534,6 +2551,8 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
   // one beam type a row: a large elevation with the bar curtailment, and two
   // sections (A at the support, B at mid-span) on the right
   const lap = lapDiameters(inputs);
+  /** the scales of the elevations on this sheet: the sheet is laid out in the CAD file at the largest, so no detail grows over its neighbour */
+  const scalesUsed: number[] = [25];
   const secW = 70;
   const rowH = (y - 6 - AREA.y0) / Math.max(1, Math.min(types.length, 4));
   const elevW = W - secW * 2 - 12;
@@ -2551,6 +2570,8 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     const len = b.maxLength / ds, hh = b.h / ds, sw = sup / ds;
     // centred in the row: the title above, labels and dimensions below
     const ex = AREA.x0 + 10 + (elevW - 20 - (len + 2 * sw)) / 2, ey = top - Math.max(14, (rowH - hh) / 2 - 4); // top of the beam
+    scalesUsed.push(ds);
+    pen.begin(ds, { x: ex, y: ey });
     // supports (columns cut above and below) and the beam with the slab on top
     pen.rect(ex, ey - hh - 8, sw, hh + 16, "COLUMN", { fill: true });
     pen.rect(ex + sw + len, ey - hh - 8, sw, hh + 16, "COLUMN", { fill: true });
@@ -2607,12 +2628,14 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     mark(ex + sw + Math.min(q / 2, 8), "A");
     mark(ex + sw + len / 2 + 6, "B");
     pen.text({ x: ex + sw + len / 2, y: ey + 14 }, 3.4, `${b.type}  ${b.b / 10}×${b.h / 10} cm  (${b.count})  1:${ds}`, `${arLabel(b.type)}  ${b.b / 10}×${b.h / 10} سم  (عدد ${b.count})  1:${ds}`, "TEXT", { bold: true });
+    pen.end();
     // the two sections
     const cs = [10, 15, 20, 25].find((v) => b.h / v <= rowH - 26 && b.b / v <= secW - 16) ?? 25;
     const bw = b.b / cs, bh = b.h / cs;
     const section = (sx: number, which: "A" | "B") => {
       const sy = top - Math.max(10, (rowH - bh) / 2 - 4);
       const slabT = Math.min(design.slabThickness, b.h) / cs;
+      pen.begin(cs, { x: sx, y: sy });
       pen.rect(sx - 10, sy - slabT, bw + 20, slabT, "BEAM");
       pen.rect(sx, sy - bh, bw, bh, "BEAM");
       pen.solidRect(sx - 10, sy - slabT, bw + 20, slabT);
@@ -2650,11 +2673,12 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
       pen.text({ x: sx + bw / 2, y: sy - bh - 4 }, 2.8, `${which}-${which}  1:${cs}`, `${which}-${which}  1:${cs}`, "TEXT", { bold: true, ltr: true });
       pen.text({ x: sx + bw / 2, y: sy - bh - 8 }, 2.1, which === "A" ? `top ${b.top.label} + ${BEAM_HANGERS.label}` : `top ${BEAM_HANGERS.label}`, which === "A" ? `علوي ${arLabel(b.top.label)} + ${BEAM_HANGERS.label}` : `علوي ${BEAM_HANGERS.label}`, "TEXT");
       pen.text({ x: sx + bw / 2, y: sy - bh - 11.5 }, 2.1, `bottom ${b.bottom.label}`, `سفلي ${arLabel(b.bottom.label)}`, "TEXT");
+      pen.end();
     };
     section(AREA.x1 - 2 * secW + (secW - bw) / 2, "A");
     section(AREA.x1 - secW + (secW - bw) / 2, "B");
   });
-  return { no, title, scale: 25, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: Math.max(...scalesUsed), items: pen.items, concrete: pen.concrete };
 }
 
 /** concrete and steel notes in the terms of the code in force */

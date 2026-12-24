@@ -107,7 +107,12 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
   const planScale = sheets.find((s) => s.scale > 1)?.scale ?? 100;
   for (const sheet of sheets) {
     const k = sheet.scale > 1 ? sheet.scale : planScale; // paper mm → real mm
-    const P = (p: Pt) => ({ x: ox + p.x * k, y: p.y * k });
+    const P0 = (p: Pt) => ({ x: ox + p.x * k, y: p.y * k });
+    // the item being written: a detail with a scale of its own is drawn about its point at THAT scale (it measures
+    // true); everything else at the sheet's scale
+    let cur: { ds?: number; dorg?: Pt } = {};
+    const P = (p: Pt) => (cur.ds && cur.dorg ? { x: ox + cur.dorg.x * k + (p.x - cur.dorg.x) * cur.ds, y: cur.dorg.y * k + (p.y - cur.dorg.y) * cur.ds } : P0(p));
+    const K = () => cur.ds ?? k;
     const line = (a: Pt, b: Pt, layer: Layer, dash?: boolean) => {
       const A = P(a), B = P(b);
       if (!dash) {
@@ -116,7 +121,7 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
       }
       // dashes drawn as real segments so every CAD shows them the same
       const len = Math.hypot(B.x - A.x, B.y - A.y);
-      const on = 3 * k, off = 1.2 * k;
+      const on = 3 * K(), off = 1.2 * K();
       for (let s = 0; s < len; s += on + off) {
         const e = Math.min(len, s + on);
         const f = (u: number) => ({ x: A.x + ((B.x - A.x) * u) / len, y: A.y + ((B.y - A.y) * u) / len });
@@ -124,7 +129,14 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
         out.push(`0\nLINE\n8\n${layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0\n11\n${q.x.toFixed(1)}\n21\n${q.y.toFixed(1)}\n31\n0`);
       }
     };
+    // the sheet's name and scale under it, so the file says what each sheet is and how to read it
+    {
+      const hasDetails = (sheet.items as Item[]).some((i) => i.ds && i.ds !== k);
+      const label = `${sheet.no}  ${lang === "ar" ? sheet.title.ar : sheet.title.en}  1:${sheet.scale > 1 ? sheet.scale : "-"}${hasDetails ? "  (details at their own scale, true size)" : ""}`;
+      out.push(`0\nTEXT\n8\nTITLE\n10\n${ox.toFixed(1)}\n20\n${(-12 * k).toFixed(1)}\n30\n0\n40\n${(5 * k).toFixed(1)}\n1\n${cadEscape(cadClean(/[\u0600-\u06FF]/.test(label) ? `${sheet.no}  1:${sheet.scale > 1 ? sheet.scale : "-"}` : label))}\n7\nAR`);
+    }
     for (const it of sheet.items as Item[]) {
+      cur = it;
       switch (it.k) {
         case "line":
           line(it.a, it.b, it.layer, it.dash);
@@ -141,7 +153,7 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
         }
         case "circle": {
           const c = P(it.c);
-          out.push(`0\nCIRCLE\n8\n${it.layer}\n10\n${c.x.toFixed(1)}\n20\n${c.y.toFixed(1)}\n30\n0\n40\n${(it.r * k).toFixed(1)}`);
+          out.push(`0\nCIRCLE\n8\n${it.layer}\n10\n${c.x.toFixed(1)}\n20\n${c.y.toFixed(1)}\n30\n0\n40\n${(it.r * K()).toFixed(1)}`);
           break;
         }
         case "text": {
@@ -152,7 +164,7 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
           const text = (at: Pt, str: string, h72: number) => {
             const p = P(at);
             const second = h72 ? `\n72\n${h72}\n11\n${p.x.toFixed(1)}\n21\n${p.y.toFixed(1)}\n31\n0` : "";
-            out.push(`0\nTEXT\n8\n${it.layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0\n40\n${(cap * k).toFixed(1)}\n1\n${cadEscape(str)}\n50\n${rot}\n7\nAR${second}`);
+            out.push(`0\nTEXT\n8\n${it.layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0\n40\n${(cap * K()).toFixed(1)}\n1\n${cadEscape(str)}\n50\n${rot}\n7\nAR${second}`);
           };
           if (!/[\u0600-\u06FF]/.test(s)) {
             text(it.at, s, it.align === "l" ? 0 : it.align === "r" ? 2 : 1);
@@ -180,7 +192,9 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
   const layerTable = LAYERS.map(([n, c]) => `0\nLAYER\n2\n${n}\n70\n0\n62\n${c}\n6\nCONTINUOUS`).join("\n");
   return [
     "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC",
-    `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n${LAYERS.length}\n${layerTable}\n0\nENDTAB\n` +
+    // the line type the layers name is defined in the file (a reader that checks it — a DWG converter — warned without it)
+    `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n0\nENDTAB\n` +
+    `0\nTABLE\n2\nLAYER\n70\n${LAYERS.length}\n${layerTable}\n0\nENDTAB\n` +
       `0\nTABLE\n2\nSTYLE\n70\n1\n0\nSTYLE\n2\nAR\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\narial.ttf\n4\n\n0\nENDTAB\n0\nENDSEC`,
     "0\nSECTION\n2\nENTITIES",
     ...out,
