@@ -36,7 +36,7 @@ export interface BbsRow {
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
-  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter" | "cross-tie";
+  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter" | "cross-tie" | "hanger-stirrup";
   dia: number;
   shape: BarShape;
   /** bars of this row in one member, members of this mark */
@@ -223,6 +223,23 @@ function barScheduleImpl(
     // the top steel along the outer edges (slabDetailing.ts: what the slab sheet shows): hooked at both ends
     for (const e of edgeTops(panel, s))
       add({ element: "slab", mark: s.id, bar: "top-outer", dia: e.bars.dia, shape: "hooked", perMember: perWidth(e.bars, e.edge / 1000), members: 1, length: e.reach / 1000 + (2 * HOOK * e.bars.dia) / 1000 });
+  }
+  // ---- hanger stirrups where a beam off the grid rests on a beam: closed, the size of the carrying beam
+  for (const sb of design.slopedBeams ?? []) for (const s of sb.supports) {
+    if (!s.hangers) continue;
+    const carrier = s.kind === "beam" ? design.beams.find((x) => x.id === s.ref) : (design.slopedBeams ?? []).find((x) => x.id === s.ref);
+    const cb = carrier ? ("b0" in carrier ? carrier.b0 : carrier.b) : 250, ch = carrier?.h ?? 600;
+    add({ element: "beam", mark: `${sb.id}→${s.ref ?? ""}`, bar: "hanger-stirrup", dia: s.hangers.dia, shape: "stirrup", perMember: s.hangers.count, members: 1, length: (2 * (cb + ch) - 8 * COVER) / 1000 + (2 * HOOK * s.hangers.dia) / 1000, dims: `${cb - 2 * COVER}×${ch - 2 * COVER}` });
+  }
+  // ---- the stairs' landing beams: bottom and top bars its whole span, stirrups along it
+  for (const st of design.stairs ?? []) {
+    const lb = st.landingBeam;
+    if (!lb?.ok) continue;
+    const L = lb.span / 1000, anchor = (dia: number) => (lap * dia) / 1000, mark = `${st.id}-LB`;
+    add({ element: "stair", mark, bar: "bottom", dia: lb.bottom.dia, shape: "hooked", perMember: lb.bottom.count, members: 1, length: L + anchor(lb.bottom.dia) + (2 * HOOK * lb.bottom.dia) / 1000 });
+    add({ element: "stair", mark, bar: "top", dia: lb.top.dia, shape: "hooked", perMember: lb.top.count, members: 1, length: L + anchor(lb.top.dia) + (2 * HOOK * lb.top.dia) / 1000 });
+    const sq = stirrupOf(lb.stirrups);
+    add({ element: "stair", mark, bar: "stirrup", dia: sq.dia, shape: "stirrup", perMember: Math.ceil(sq.perM * L) + 1, members: 1, length: (2 * (lb.b + lb.h) - 8 * COVER) / 1000 + (2 * HOOK * sq.dia) / 1000, dims: `${lb.b - 2 * COVER}×${lb.h - 2 * COVER}` });
   }
   // ---- stairs: per flight, main bars along the slope, distribution across, top at both ends
   for (const st of design.stairs ?? []) {

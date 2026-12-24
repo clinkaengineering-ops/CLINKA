@@ -30,7 +30,7 @@ import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type Gr
 import { FrameError } from "./frame2d";
 import { afterWallsLimit, beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
-import { cantileverBeamLoads, designCantilever } from "./cantilevers";
+import { cantileverBeamLoads, designCantilever, balconyBacked } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
 import { PRACTICE_MIN_BEAM_DEPTH, PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
 import { roofRoomLoads } from "./roofRoom";
@@ -1010,8 +1010,12 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   if (stairs.some((s) => s.notes.includes("stair-riser"))) warnings.push("stair-riser");
   if (stairs.some((s) => !s.ok)) warnings.push("stair-thicken");
   // balconies: their slabs (their loads are already on the beams and columns)
-  const cantilevers = (layout.cantilevers ?? []).map((c) => designCantilever(c, r.slabThickness, inputs));
+  const cantilevers = (layout.cantilevers ?? []).map((c) => ({ ...designCantilever(c, r.slabThickness, inputs), backed: balconyBacked(c, layout) }));
   if (cantilevers.length) warnings.push(`cantilevers-found:${cantilevers.length}`);
+  // a balcony with no slab behind its beam twists the beam: found and said — torsion is not designed here
+  { const twist = cantilevers.filter((c) => !c.backed).map((c) => `${c.id} (${c.beamId})`);
+    if (twist.length) warnings.push(`balcony-torsion:${twist.join("، ")}`); }
+  if (stairs.some((s) => s.notes.includes("stair-landing-beam"))) warnings.push("stair-landing-beam");
   if (cantilevers.some((c) => !c.ok)) warnings.push("cantilever-thicken");
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);

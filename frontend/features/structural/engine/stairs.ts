@@ -17,6 +17,7 @@
 //     word, and so was anything on the stairs layer the platform could not
 //     read: both are listed now, for the engineer to see and decide.
 import type { BarSet, DesignInputs, ParsedDrawing, Pt } from "./types";
+import { designLandingBeam } from "./landingBeam";
 import { CONCRETE_UNIT, STAIR, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 
@@ -37,6 +38,11 @@ export interface StairDesign {
   top: BarSet; // over the supports
   ok: boolean;
   notes: string[];
+  /** service loads on plan, kN/m²: dead (waist on its slope, steps, finishes) and live */
+  wd: number;
+  wl: number;
+  /** the beam at the landing that carries the flights' far end (landingBeam.ts) */
+  landingBeam: import("./landingBeam").LandingBeamDesign;
 }
 
 /**
@@ -71,9 +77,14 @@ export function designStair(s: Stair, inputs: DesignInputs): StairDesign {
   const main = slabBars(Math.max(as ?? asMin * 3, asMin));
   const distribution = slabBars(Math.max(0.2 * main.area, asMin * 0.5));
   const top = slabBars(Math.max(0.5 * main.area, asMin));
+  // the landing beam spans across the stair: its flights side by side and the well between them
+  const across = Math.max(f.width, f.dir === "X" ? s.max.y - s.min.y : s.max.x - s.min.x);
+  const landingBeam = designLandingBeam({ span, wd: dead, wl: live }, across, inputs);
+  if (!landingBeam.ok) notes.push("stair-landing-beam");
   return {
     id: s.id, span: Math.round(span), t, risers: totalRisers, riser: Math.round(riser), going: f.going, width: f.width,
     wu: Math.round(wu * 100) / 100, mu: Math.round(mu * 10) / 10, main, distribution, top, ok: as !== null, notes,
+    wd: Math.round(dead * 100) / 100, wl: Math.round(live * 100) / 100, landingBeam,
   };
 }
 

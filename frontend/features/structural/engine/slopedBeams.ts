@@ -27,6 +27,7 @@ import { PRACTICE_MIN_BEAM_DEPTH } from "./codes/assumptions";
 import type { FreeBeam } from "./freeElements";
 import { pointInPolygon } from "./polygon";
 import { slopedKey } from "./freeElements";
+import { hangerStirrups } from "./landingBeam";
 
 export interface SlopedRun { a: Pt; b: Pt; thickness: number; length: number }
 
@@ -41,6 +42,11 @@ export interface SlopedSupport {
   ref?: string;
   /** ultimate reaction of one floor, kN */
   reaction: number;
+  /**
+   * resting on another beam ("beam" / "sloped"): the closed stirrups that hang this reaction up into the carrying
+   * beam, placed at the crossing beside that beam's own stirrups (landingBeam.ts: hangerStirrups)
+   */
+  hangers?: import("./landingBeam").Hangers;
 }
 
 export interface SlopedBeamDesign {
@@ -353,6 +359,8 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       if (on) { s.kind = "sloped"; s.ref = on.id; }
     }
   }
+  // a beam resting on a beam hangs from it: the stirrups that lift its reaction
+  for (const o of out) for (const s of o.supports) if ((s.kind === "beam" || s.kind === "sloped") && s.reaction > 0) s.hangers = hangerStirrups(s.reaction);
   return out;
 }
 

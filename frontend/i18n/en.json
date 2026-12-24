@@ -3227,5 +3227,8 @@
   "st.warn.free-slab-rough": "{id} part(s) of a drawn slab's bays could not be taken out: the slab there is counted as the whole bay, more than you drew (the safe side for load). Review its outline.",
   "st.sheets.dwg": "Download DWG",
   "st.sheets.dwgBusy": "Preparing DWG…",
-  "st.sheets.dwgFailed": "The DWG file could not be prepared now. Use the DXF file: it opens in AutoCAD directly."
+  "st.sheets.dwgFailed": "The DWG file could not be prepared now. Use the DXF file: it opens in AutoCAD directly.",
+  "st.bbs.b.hanger-stirrup": "Hanger stirrups (beam on beam)",
+  "st.warn.balcony-torsion": "Balconies with no slab behind their beam: {id}. The balcony's top bars find no slab to run back into, so the balcony's moment twists the beam (equilibrium torsion). The platform does not design torsion: the engineer designs the beam for it, or continues a slab behind it.",
+  "st.warn.stair-landing-beam": "A stair's landing beam is not carried by a section up to 1 m deep: review its span or add a support at its middle."
 }

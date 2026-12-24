@@ -6,6 +6,7 @@
 // the U shape of a balcony on the plan. The slab cantilevers from the outer
 // beam, which carries it (and its moment goes into the floor slab behind).
 import type { BarSet, DesignInputs, Layout, ParsedDrawing, Pt } from "./types";
+import { pointInPolygon } from "./polygon";
 import { CANTILEVER, CONCRETE_UNIT, DEAD_FACTOR, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 
@@ -40,6 +41,12 @@ export interface CantileverDesign {
   /** length the top bars run back into the floor slab from the beam, mm */
   anchorBack: number;
   ok: boolean;
+  /**
+   * false: no floor slab behind the beam for the balcony's top bars to run back into (a stair, an opening, the
+   * outside). The balcony's moment then twists its beam — equilibrium torsion, which the platform does not design.
+   * Left out when not examined.
+   */
+  backed?: boolean;
 }
 
 const NOT_EDGE = /text|txt|dim|axis|axes|grid|cen|hatch|title|frame|border|furn|اثاث|أثاث|نص|ابعاد|أبعاد|محور/i;
@@ -125,6 +132,28 @@ export function cantileverBeamLoads(layout: Layout, floorT: number, inputs: Desi
  * anchored back into the floor slab, a bottom mesh. Thickness ≥ L/10 and
  * not less than the floor slab.
  */
+/**
+ * Is there floor slab behind the balcony's beam, along at least two thirds of the balcony? Looked at 60 cm inside
+ * the beam line, at five points along it: in a slab panel, and in no stair and no opening.
+ */
+export function balconyBacked(c: Cantilever, layout: Layout): boolean {
+  const alongX = c.side === "+X" || c.side === "-X", sign = c.side.startsWith("+") ? 1 : -1;
+  const beamAt = alongX ? (sign > 0 ? c.min.x : c.max.x) : (sign > 0 ? c.min.y : c.max.y);
+  const inner = beamAt - sign * 600;
+  const lo = alongX ? c.min.y : c.min.x, hi = alongX ? c.max.y : c.max.x;
+  let hit = 0;
+  const pts = [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => lo + (hi - lo) * f);
+  for (const v of pts) {
+    const p = alongX ? { x: inner, y: v } : { x: v, y: inner };
+    const inRect = (r: { min: Pt; max: Pt }) => p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y;
+    const slab = layout.slabs.some((s) => inRect(s) && (!s.poly || pointInPolygon(p, s.poly)));
+    const stair = (layout.stairs ?? []).some(inRect);
+    const hole = (layout.openings ?? []).some((o) => Math.abs(p.x - o.at.x) <= o.w / 2 && Math.abs(p.y - o.at.y) <= o.h / 2);
+    if (slab && !stair && !hole) hit++;
+  }
+  return hit >= 4;
+}
+
 export function designCantilever(c: Cantilever, floorT: number, inputs: DesignInputs): CantileverDesign {
   const L = c.projection / 1000;
   const t = Math.max(floorT, CANTILEVER.minThickness, Math.ceil(c.projection / CANTILEVER.spanDepth / 10) * 10);

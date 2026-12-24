@@ -1106,6 +1106,7 @@ function slabSheet(
       else pen.label({ x: dm.x, y: dm.y + 0.7 }, 1.8, d.bottom.label, "SLAB-BOT");
       const tag = q(beamAt + sign * c.projection * 0.25, lo + (hi - lo) * 0.82);
       pen.text(tag, 1.9, `${c.id} t=${d.t / 10}${d.ok ? "" : " !"}`, `${c.id} ت=${d.t / 10}${d.ok ? "" : " !"}`, "TEXT", { bold: true, ltr: true });
+      if (d.backed === false) pen.text(q(beamAt + sign * c.projection * 0.8, lo + (hi - lo) * 0.5), 1.9, "NO SLAB BEHIND: BEAM IN TORSION — NOT DESIGNED", "لا بلاطة خلف الكمرة: الكمرة تحت لَيّ — غير مصمَّم", "SLAB-TOP", { bold: true, rot: alongX ? 90 : 0 });
     }
   }
   // ---- beams off the grid (under sloped walls, or drawn by the engineer): in their place on this sheet too, by
@@ -1852,6 +1853,8 @@ function stairSheet(meta: SheetMeta, design: DesignResult, no: string, page = 0,
     const rise = (treads + 1) * s.riser * k;
     const t = s.t * k;
     const beam = 250 * k, beamH = 500 * k;
+    // the landing beam as designed (never drawn shallower than the bars' legs in it need)
+    const lbH = Math.max(500, s.landingBeam?.h ?? 500) * k;
     const total = run + landing + 2 * beam;
     const x0 = secX0 + Math.max(0, (secW - total) / 2) + beam;
     // centred in its slot (slots stack from the top of the sheet)
@@ -1879,13 +1882,22 @@ function stairSheet(meta: SheetMeta, design: DesignResult, no: string, page = 0,
     pen.line({ x: x0, y: soffitAt(x0) }, { x: knee, y: soffitAt(knee) }, "COLUMN");
     // supports: floor beam at the foot, landing beam at the far end
     pen.rect(x0 - beam, y0 - beamH, beam, beamH, "BEAM");
-    pen.rect(x0 + run + landing, top - beamH, beam, beamH, "BEAM");
+    pen.rect(x0 + run + landing, top - lbH, beam, lbH, "BEAM");
+    if (s.landingBeam) {
+      const lb = s.landingBeam, lx = x0 + run + landing + beam + 2;
+      const lines: [string, string][] = [
+        [`LANDING BEAM ${lb.b / 10}×${lb.h / 10}, span ${(lb.span / 1000).toFixed(2)} m${lb.ok ? "" : " !"}`, `كمرة البسطة ${lb.b / 10}×${lb.h / 10}، بحر ${(lb.span / 1000).toFixed(2)} م${lb.ok ? "" : " !"}`],
+        [`bottom ${lb.bottom.label} — top ${lb.top.label}`, `سفلي ${arLabel(lb.bottom.label)} — علوي ${arLabel(lb.top.label)}`],
+        [`stirrups ${lb.stirrups} — end reaction ${Math.round(lb.vu)} kN`, `كانات ${arLabel(lb.stirrups)} — رد فعل الطرف ${Math.round(lb.vu)} ك.ن`],
+      ];
+      lines.forEach(([en, ar], i) => pen.text({ x: lx, y: top - 4 - i * 3.4 }, 2.1, en, ar, "TEXT", { align: "l" }));
+    }
     pen.line({ x: x0 - beam - 15, y: y0 }, { x: x0, y: y0 }, "COLUMN");
     pen.text({ x: x0 - beam - 8, y: y0 + 1.5 }, 2.4, "floor", "الدور", "TEXT");
     // the concrete: the two beams, and the flight with its steps and the landing as one outline
     const xR = x0 + run + landing + beam; // far face of the landing beam
     pen.solidRect(x0 - beam, y0 - beamH, beam, beamH);
-    pen.solidRect(x0 + run + landing, top - beamH, beam, beamH);
+    pen.solidRect(x0 + run + landing, top - lbH, beam, lbH);
     {
       const poly: Pt[] = [{ x: x0, y: soffitAt(x0) }, { x: x0, y: y0 }];
       let qx = x0, qy = y0;
@@ -1965,6 +1977,8 @@ function stairSheet(meta: SheetMeta, design: DesignResult, no: string, page = 0,
     v("Flight and landing act as one waist slab simply supported between the floor beam and the landing beam (wL²/8, on the safe side).", "الشاحط والبسطة بلاطة واحدة بسيطة الارتكاز بين كمرة الدور وكمرة البسطة (wL²/8 في جانب الأمان)."),
     v("At the knee the bottom bars of the flight and of the landing cross and continue a development length — never bend one bar around the inner corner.", "عند الكسرة يتقاطع التسليح السفلي للشاحط والبسطة ويمتد كلٌّ منهما طول تماسك — ويُمنع ثني السيخ حول الركن الداخلي."),
     v(`Steps cast with the waist; live load ${STAIR.liveMin} kN/m² at least.`, `تُصبّ الدرجات مع البلاطة؛ الحمل الحي ${STAIR.liveMin} كن/م² على الأقل.`),
+    v("The landing beam spans across the stair and carries half of each flight's load (taken over its whole length, on the safe side). Its two ends stand, at mid-height of the storey, on columns of the stair core or on walls: the plan of a floor does not show them — the engineer confirms these supports and carries the end reaction given down to the foundation.", "كمرة البسطة تمتد بعرض السلم وتحمل نصف حمل كل قلبة (مأخوذاً على طولها كله في جانب الأمان). ويرتكز طرفاها، عند منتصف ارتفاع الدور، على أعمدة بيت السلم أو على حوائط: مسقط الدور لا يُظهرها — يتأكد المهندس من هذه الركائز وينقل رد فعل الطرف المذكور إلى الأساسات."),
+    v(`The floor beam at the foot of the flight is a beam of the floor (see the slab sheet). The floor's design loads the stair's bay as an ordinary slab, not as a stair: the engineer checks that beam for the flight's reaction, ${Math.max(...types.map((s) => Math.round((s.wu * s.span) / 2000)))} kN per metre of flight width (ultimate).`, `كمرة الدور عند بداية القلبة من كمرات الدور (انظر لوحة السقف). تصميم الدور يحمّل باكية السلم كبلاطة عادية لا كسلم: يراجع المهندس هذه الكمرة على رد فعل القلبة، ${Math.max(...types.map((s) => Math.round((s.wu * s.span) / 2000)))} ك.ن لكل متر من عرض القلبة (أقصى).`),
   ];
   if (types.length > 2) notes.push(v("Sections drawn for the first two types; the others follow the schedule.", "القطاعات لأول نوعين، والباقي حسب الجدول."));
   if (types.some((s) => !s.ok)) notes.unshift(v("Types marked ! need a thicker waist slab.", "الأنواع المعلَّمة بعلامة ! تحتاج إلى سُمك أكبر."));
@@ -2892,7 +2906,7 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     for (const s of b.supports) {
       const ref = s.ref ?? "";
       const t = s.kind === "column" ? w(ref, arLabel(ref))
-        : s.kind === "beam" || s.kind === "sloped" ? w(`${ref} (${s.reaction} kN)`, `${arLabel(ref)} (${s.reaction} ك.ن)`)
+        : s.kind === "beam" || s.kind === "sloped" ? w(`${ref} (${s.reaction} kN${s.hangers ? `, hangers ${s.hangers.label}` : ""})`, `${arLabel(ref)} (${s.reaction} ك.ن${s.hangers ? `، تعليق ${s.hangers.label}` : ""})`)
         : s.kind === "shared" ? w(`=${ref}`, `=${arLabel(ref)}`)
         : w(`NEW COL. (${s.reaction} kN)`, `عمود جديد (${s.reaction} ك.ن)`);
       en.push(t.en); ar.push(t.ar);
@@ -2905,7 +2919,7 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     w("SCHEDULE OF BEAMS UNDER SLOPED WALLS", "جدول كمرات الحوائط المائلة"));
   const notes = [
     w("Each beam carries the wall on it and its own weight; top and bottom bars run its whole length. Length / number of spans.", "كل كمرة تحمل الحائط الذي فوقها ووزنها الذاتي، والتسليح العلوي والسفلي بطولها كله. الطول / عدد البحور."),
-    w("Where a beam rests on another beam, the point load (kN, ultimate, one floor) is given: the carrying beam is to be checked for it.", "حيث ترتكز الكمرة على كمرة أخرى ذُكر الحمل المركز (ك.ن، أقصى، لدور واحد): تُراجَع الكمرة الحاملة عليه."),
+    w("Where a beam rests on another beam, the point load (kN, ultimate, one floor) is given, and the HANGERS: closed two-leg stirrups that hang the whole of it up into the carrying beam, placed at the crossing within the resting beam's width and half the carrying beam's depth each side, in addition to the carrying beam's own stirrups.", "حيث ترتكز الكمرة على كمرة أخرى ذُكر الحمل المركز (ك.ن، أقصى، لدور واحد) وكانات التعليق: كانات مقفولة بفرعين ترفع الحمل كله إلى الكمرة الحاملة، وتوضع عند التقاطع في عرض الكمرة المرتكزة ونصف عمق الكمرة الحاملة من كل جانب، زيادةً على كانات الكمرة الحاملة."),
     w("NEW COL.: no column or beam under this support — a column and its footing are to be added by the engineer (dashed square on the plan).", "عمود جديد: لا يوجد عمود ولا كمرة تحت هذه الركيزة — يضيف المهندس عموداً وقاعدته (المربع المتقطع على المسقط)."),
   ];
   notes.forEach((nt, i) => pen.text({ x, y: y - 3 - i * 6 }, 2.6, `${i + 1}. ${nt.en}`, `${i + 1}. ${nt.ar}`, "TEXT", { align: "l", arRight: x + panelW }));
