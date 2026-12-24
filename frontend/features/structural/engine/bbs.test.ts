@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildDrawingSet } from "./drawings";
-import { barSchedule, barScheduleCsv, kgPerM } from "./bbs";
+import { barSchedule, barScheduleCsv, kgPerM, MAX_BAR, supplied } from "./bbs";
+import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { designStructure } from "./design";
 import { columnLevels } from "./levels";
 import { lapDiameters } from "./drawings";
@@ -77,14 +78,45 @@ describe("bar bending schedule", () => {
     expect(row.weight).toBeCloseTo(row.perMember * row.members * row.length * kgPerM(row.dia), 6);
   });
 
-  it("column bars per group of floors: storeys × height + one lap; ties at their spacing", () => {
+  it("column bars are spliced above every floor: a bar a storey, one storey high plus its lap", () => {
     const { layout, r, levels } = villa();
     const s = barSchedule(layout, r, inputs, levels);
     const v = s.rows.find((k) => k.element === "column" && k.bar === "vertical")!;
     const l = levels[0].levels[0];
     const storeys = l.toFloor - l.fromFloor + 1;
-    expect(v.length).toBeCloseTo(storeys * 3 + (lapDiameters(inputs) * l.bars.dia) / 1000, 2);
+    expect(v.length).toBeCloseTo(3 + (lapDiameters(inputs) * l.bars.dia) / 1000, 2);
+    expect(v.perMember).toBe(l.bars.count * storeys);
     expect(v.members).toBe(levels[0].count);
+  });
+
+  it("no bar in the schedule is longer than the 12 m that is supplied", () => {
+    const { layout, r, levels } = villa();
+    const s = barSchedule(layout, r, inputs, levels);
+    expect(s.rows.filter((k) => k.length > MAX_BAR + 1e-6).map((k) => `${k.element} ${k.mark} ${k.bar} ${k.length}`)).toEqual([]);
+  });
+
+  it("a run longer than 12 m is several bars lapped, and no steel is lost", () => {
+    expect(supplied(9, 0.8)).toEqual({ pieces: 1, each: 9 });
+    const two = supplied(15, 0.8);
+    expect(two.pieces).toBe(2);
+    expect(two.each).toBeCloseTo((15 + 0.8) / 2, 6);
+    const three = supplied(30, 0.8);
+    expect(three.pieces).toBe(3);
+    expect(three.each).toBeLessThanOrEqual(MAX_BAR);
+    expect(three.pieces * three.each).toBeCloseTo(30 + 2 * 0.8, 6);
+  });
+
+  it("the hangers and the side bars are the ones the sheets show", () => {
+    expect(sideBarsOf(700)).toBeNull();
+    expect(sideBarsOf(800)).toEqual({ count: 4, dia: 10, label: "4Φ10" });
+    expect(sideBarsOf(1100)).toEqual({ count: 6, dia: 10, label: "6Φ10" });
+    const { layout, r, levels } = villa();
+    const s = barSchedule(layout, r, inputs, levels);
+    const h = s.rows.find((k) => k.element === "beam" && k.bar === "hanger")!;
+    expect([h.dia, h.perMember % BEAM_HANGERS.count]).toEqual([BEAM_HANGERS.dia, 0]);
+    // a side-bar row for every beam deeper than 70 cm, and for no other
+    const deep = new Set(r.beams.filter((b) => b.h > 700 && !b.hidden).map((b) => b.type));
+    expect(new Set(s.rows.filter((k) => k.bar === "side").map((k) => k.mark))).toEqual(deep);
   });
 
   it("totals add up and land near the design's own steel quantity", () => {

@@ -12,6 +12,7 @@
 // The cut lengths are for ordering and checking quantities; the engineer
 // adjusts them on the final shop drawings.
 import { statusLines, type CheckStatus } from "./checkStatus";
+import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { withCode } from "./codes/active";
 import type { ColumnTypeLevels } from "./levels";
@@ -26,7 +27,7 @@ export interface BbsRow {
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
-  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "rib";
+  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "rib" | "side";
   dia: number;
   shape: BarShape;
   /** bars of this row in one member, members of this mark */
@@ -54,6 +55,18 @@ export interface BarSchedule {
 export const kgPerM = (dia: number) => (dia * dia) / 162;
 const COVER = 25; // mm, to the stirrup / tie
 const HOOK = 10; // hook legs, in diameters
+/** the longest bar the mills supply, m */
+export const MAX_BAR = 12;
+/**
+ * A run of steel as bars that can be supplied: a run longer than 12 m is made of several bars lapped, so its cut
+ * length grows by one lap for every splice. Returns the number of bars in the run and the length of each (equal).
+ */
+export function supplied(run: number, lap: number): { pieces: number; each: number } {
+  if (run <= MAX_BAR) return { pieces: 1, each: run };
+  // n bars cover the run with n − 1 laps: n·12 − (n − 1)·lap ≥ run
+  const n = Math.max(2, Math.ceil((run - lap) / (MAX_BAR - lap)));
+  return { pieces: n, each: (run + (n - 1) * lap) / n };
+}
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
 const stirrupOf = (label: string) => {
@@ -99,10 +112,17 @@ function barScheduleImpl(
   for (const { mark, n, L, b, cs, ce } of beamGroups.values()) {
     const bars = (s: BarSet) => s.count;
     const anchor = (dia: number) => (lap * dia) / 1000; // m
+    // a bar longer than 12 m cannot be supplied: such a run is several bars, lapped
+    const run = (dia: number) => supplied(L + anchor(dia) + (2 * HOOK * dia) / 1000, anchor(dia));
     // bottom: continuous through the supports, half a lap each side of the centre line
-    add({ element: "beam", mark, bar: "bottom", dia: b.bottom.dia, shape: "hooked", perMember: bars(b.bottom), members: n, length: L + anchor(b.bottom.dia) + (2 * HOOK * b.bottom.dia) / 1000 });
-    // hangers 2Φ12 full length
-    add({ element: "beam", mark, bar: "hanger", dia: 12, shape: "hooked", perMember: 2, members: n, length: L + anchor(12) + (2 * HOOK * 12) / 1000 });
+    const bot = run(b.bottom.dia);
+    add({ element: "beam", mark, bar: "bottom", dia: b.bottom.dia, shape: "hooked", perMember: bars(b.bottom) * bot.pieces, members: n, length: bot.each });
+    // hangers, full length (beamDetailing.ts: the same two bars the sheets show)
+    const hang = run(BEAM_HANGERS.dia);
+    add({ element: "beam", mark, bar: "hanger", dia: BEAM_HANGERS.dia, shape: "hooked", perMember: BEAM_HANGERS.count * hang.pieces, members: n, length: hang.each });
+    // side bars of a deep beam, full length (the SIDE column of the beam schedule)
+    const side = sideBarsOf(b.h);
+    if (side && !b.hidden) { const s = supplied(L + anchor(side.dia), anchor(side.dia)); add({ element: "beam", mark, bar: "side", dia: side.dia, shape: "straight", perMember: side.count * s.pieces, members: n, length: s.each }); }
     // top bars over the supports: L/4 into this span at continuous ends, L/5 at the ends, + anchorage
     if (!b.hidden || b.top.area > 0) {
       const ends = [cs ? L / 4 : L / 5, ce ? L / 4 : L / 5];
@@ -133,7 +153,9 @@ function barScheduleImpl(
       const storeys = l.toFloor - l.fromFloor + 1;
       const mark = `${t.type} (${l.fromFloor}–${l.toFloor})`;
       const before = rows.length;
-      add({ element: "column", mark, bar: "vertical", dia: l.bars.dia, shape: "straight", perMember: l.bars.count, members: t.count, length: storeys * H + (lap * l.bars.dia) / 1000 });
+      // the column's bars are spliced above every floor: one bar a storey, a storey high plus its lap — a bar
+      // through several storeys would be longer than the 12 m that is supplied, and could not be stood up
+      add({ element: "column", mark, bar: "vertical", dia: l.bars.dia, shape: "straight", perMember: l.bars.count * storeys, members: t.count, length: H + (lap * l.bars.dia) / 1000 });
       const tie = tieOf(l.ties);
       const perStorey = Math.ceil((H * 1000) / tie.s) + 2; // two more at each slab
       const perim = (2 * (l.b + l.t) - 8 * COVER) / 1000 + (2 * HOOK * tie.dia) / 1000;

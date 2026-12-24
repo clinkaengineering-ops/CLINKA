@@ -102,8 +102,11 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
   const measure = opts.measure ?? estimateWidth;
   const out: string[] = [];
   let ox = 0;
+  // sheets with no single scale (general notes, special elements) are laid out at the scale of the first plan, so
+  // that they stand beside the others the size of a sheet — not shrunk to a point (scale 0) or to paper size (1)
+  const planScale = sheets.find((s) => s.scale > 1)?.scale ?? 100;
   for (const sheet of sheets) {
-    const k = sheet.scale; // paper mm → real mm
+    const k = sheet.scale > 1 ? sheet.scale : planScale; // paper mm → real mm
     const P = (p: Pt) => ({ x: ox + p.x * k, y: p.y * k });
     const line = (a: Pt, b: Pt, layer: Layer, dash?: boolean) => {
       const A = P(a), B = P(b);

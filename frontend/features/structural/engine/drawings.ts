@@ -15,6 +15,8 @@ import { checkDesignInputs } from "./codes/basis";
 import { roofLayoutOf } from "./design";
 import { STAIR, TIE_BEAM, codeNames, family, lapDiameters as codeLap, withCode } from "./codes/active";
 import { designTieBeams, type TieBeamDesign } from "./tieBeams";
+import { pointInPolygon } from "./polygon";
+import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 
 export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
@@ -951,6 +953,93 @@ function slabSheet(
       pen.text(at, 1.9, `${bars} TRIMMER`, `${bars} فواتير`, "SLAB-BOT", s.horizontal ? {} : { rot: 90 });
     }
   }
+  // ---- balconies (cantilever slabs): the outline, the main TOP bars from the tip back into the floor slab by their
+  // anchorage, the distribution bars along the beam, the thickness. They are designed (cantilevers.ts) and counted
+  // in the bar schedule; a sheet without them left the most dangerous steel of the building undrawn.
+  {
+    const cd = new Map((design.cantilevers ?? []).map((c) => [c.id, c]));
+    for (const c of layout.cantilevers ?? []) {
+      const d = cd.get(c.id);
+      const a = m.P(c.min), b = m.P(c.max);
+      const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+      pen.rect(x0, y0, x1 - x0, y1 - y0, "BEAM");
+      if (!d) continue;
+      const alongX = c.side === "+X" || c.side === "-X", sign = c.side.startsWith("+") ? 1 : -1;
+      // the beam line and the tip, along the direction the balcony projects
+      const beamAt = alongX ? (sign > 0 ? c.min.x : c.max.x) : (sign > 0 ? c.min.y : c.max.y);
+      const tip = beamAt + sign * c.projection, back = beamAt - sign * d.anchorBack;
+      const midAcross = alongX ? (c.min.y + c.max.y) / 2 : (c.min.x + c.max.x) / 2;
+      const q = (along: number, across: number) => m.P(alongX ? { x: along, y: across } : { x: across, y: along });
+      const t0 = q(tip - sign * 50, midAcross), t1 = q(back, midAcross);
+      pen.line(t0, t1, "SLAB-TOP");
+      // bent down at the tip, hooked at the inner end
+      const hk = 1.3;
+      pen.line(t0, alongX ? { x: t0.x, y: t0.y - hk } : { x: t0.x - hk, y: t0.y }, "SLAB-TOP");
+      pen.line(t1, alongX ? { x: t1.x, y: t1.y - hk } : { x: t1.x - hk, y: t1.y }, "SLAB-TOP");
+      const L = ((c.projection + d.anchorBack) / 1000).toFixed(2);
+      const lab = `${d.top.label} TOP L=${L}`;
+      const lm = { x: (t0.x + t1.x) / 2, y: (t0.y + t1.y) / 2 };
+      const labAr = `${arLabel(d.top.label)} علوي ط=${L}`;
+      if (alongX) pen.text({ x: lm.x, y: lm.y + 0.8 }, 2, lab, labAr, "SLAB-TOP", { bold: true, ltr: true });
+      else pen.text({ x: lm.x + 2.6, y: lm.y }, 2, lab, labAr, "SLAB-TOP", { bold: true, rot: 90, ltr: true });
+      // distribution bars along the beam, at mid-projection
+      const dAlong = beamAt + sign * c.projection * 0.55;
+      const lo = alongX ? c.min.y : c.min.x, hi = alongX ? c.max.y : c.max.x;
+      const d0 = q(dAlong, lo + (hi - lo) * 0.1), d1 = q(dAlong, hi - (hi - lo) * 0.1);
+      pen.line(d0, d1, "SLAB-BOT");
+      const dm = q(dAlong, lo + (hi - lo) * 0.28);
+      if (alongX) pen.label({ x: dm.x + 2.4, y: dm.y }, 1.8, d.bottom.label, "SLAB-BOT", { rot: 90 });
+      else pen.label({ x: dm.x, y: dm.y + 0.7 }, 1.8, d.bottom.label, "SLAB-BOT");
+      const tag = q(beamAt + sign * c.projection * 0.25, lo + (hi - lo) * 0.82);
+      pen.text(tag, 1.9, `${c.id} t=${d.t / 10}${d.ok ? "" : " !"}`, `${c.id} ت=${d.t / 10}${d.ok ? "" : " !"}`, "TEXT", { bold: true, ltr: true });
+    }
+  }
+  // ---- beams off the grid (under sloped walls, or drawn by the engineer): in their place on this sheet too, by
+  // their width, dashed, with their name and section; their steel is on the sheet of beams under sloped walls
+  for (const sb of design.slopedBeams ?? []) {
+    const len = Math.hypot(sb.b.x - sb.a.x, sb.b.y - sb.a.y) || 1;
+    const nx = (-(sb.b.y - sb.a.y) / len) * (sb.b0 / 2), ny = ((sb.b.x - sb.a.x) / len) * (sb.b0 / 2);
+    pen.line(m.P({ x: sb.a.x + nx, y: sb.a.y + ny }), m.P({ x: sb.b.x + nx, y: sb.b.y + ny }), "BEAM", true);
+    pen.line(m.P({ x: sb.a.x - nx, y: sb.a.y - ny }), m.P({ x: sb.b.x - nx, y: sb.b.y - ny }), "BEAM", true);
+    const mid = m.P({ x: (sb.a.x + sb.b.x) / 2, y: (sb.a.y + sb.b.y) / 2 });
+    let ang = (Math.atan2(sb.b.y - sb.a.y, sb.b.x - sb.a.x) * 180) / Math.PI;
+    if (ang > 90) ang -= 180;
+    if (ang <= -90) ang += 180;
+    const up = { x: -Math.sin((ang * Math.PI) / 180) * 1.6, y: Math.cos((ang * Math.PI) / 180) * 1.6 };
+    pen.label({ x: mid.x + up.x, y: mid.y + up.y }, 2.2, `${sb.id} (${sb.b0 / 10}×${sb.h / 10})`, "BEAM", { rot: Math.round(ang), bold: true });
+  }
+  // ---- free edges: a side of a slab with no beam and no wall under it (made by the engineer's cut, or the side of
+  // a slab he drew that is on no axis). Marked on the edge itself, with the edge steel to place along it.
+  let freeEdges = 0;
+  for (const p of layout.slabs) {
+    if (!p.poly || !p.edgeFree?.some(Boolean)) continue;
+    const pc = { x: p.poly.reduce((s, q) => s + q.x, 0) / p.poly.length, y: p.poly.reduce((s, q) => s + q.y, 0) / p.poly.length };
+    p.poly.forEach((qa, k) => {
+      if (!p.edgeFree![k]) return;
+      const qb = p.poly![(k + 1) % p.poly!.length];
+      const A = m.P(qa), B = m.P(qb), C = m.P(pc);
+      const len = Math.hypot(B.x - A.x, B.y - A.y) || 1;
+      // a second line just inside the slab, and short ticks between the two: the edge reads as a band
+      let ox = -(B.y - A.y) / len, oy = (B.x - A.x) / len;
+      if ((C.x - A.x) * ox + (C.y - A.y) * oy < 0) { ox = -ox; oy = -oy; }
+      const off = 0.9;
+      pen.line(A, B, "SLAB-TOP");
+      pen.line({ x: A.x + ox * off, y: A.y + oy * off }, { x: B.x + ox * off, y: B.y + oy * off }, "SLAB-TOP");
+      for (let s = 1.5; s < len; s += 3) { const f = s / len, u = { x: A.x + (B.x - A.x) * f, y: A.y + (B.y - A.y) * f }; pen.line(u, { x: u.x + ox * off, y: u.y + oy * off }, "SLAB-TOP"); }
+      let ang = (Math.atan2(B.y - A.y, B.x - A.x) * 180) / Math.PI;
+      if (ang > 90) ang -= 180;
+      if (ang <= -90) ang += 180;
+      const mid = { x: (A.x + B.x) / 2 + ox * 2.6, y: (A.y + B.y) / 2 + oy * 2.6 };
+      if (len > 12) pen.text(mid, 1.9, "FREE EDGE", "حافة حرة", "SLAB-TOP", { rot: Math.round(ang), bold: true });
+      freeEdges++;
+    });
+  }
+  if (freeEdges) {
+    pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 14.5 }, 2.4,
+      `FREE EDGE (${freeEdges}): no beam and no wall under this side of the slab. Along it: U-bars of the slab's main bars (same diameter and spacing), legs 50 cm each face, and 2Φ12 inside the bend, top and bottom. Typical edge detail — the engineer confirms it, or puts a beam under the edge.`,
+      `حافة حرة (${freeEdges}): لا كمرة ولا حائط تحت هذا الضلع من البلاطة. يوضع بطولها: كانات على شكل U بقطر وتقسيط التسليح الرئيسي للبلاطة، طول كل فرع 50 سم، و2Φ12 داخل الثنية علوي وسفلي. تفصيلة حافة نمطية — يعتمدها المهندس أو يضع كمرة تحت الحافة.`,
+      "TEXT", { align: "l", arRight: AREA.x1 - 2, bold: true });
+  }
   // the stair on the plan, as the engineers draw it: its outline, the treads, the
   // walking arrow, the main bottom bars along each flight and the top bars over
   // the supports, with a pointer to the stair detail sheet
@@ -1022,7 +1111,7 @@ function slabSheet(
         ? { en: `FLAT SLAB t = ${t10} cm`, ar: `فلات سلاب سمك ${t10} سم` }
         : { en: `SLAB t = ${t10} cm`, ar: `سمك البلاطة ${t10} سم` };
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 8 }, 5, `${title.en}  1:${m.scale} — ${sysNote.en}`, `${title.ar}  1:${m.scale} — ${sysNote.ar}`, "TEXT", { bold: true });
-  pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams with their length L (m)", "الأزرق: تسليح سفلي — البرتقالي: تسليح علوي فوق الكمرات بطوله ط (م)", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
+  pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams and balcony top bars, with their length L (m) — dashed double line off the axes: a beam under a sloped wall or drawn by the engineer", "الأزرق: تسليح سفلي — البرتقالي: تسليح علوي فوق الكمرات وتسليح البلكونات العلوي بطوله ط (م) — الخط المزدوج المتقطع خارج المحاور: كمرة تحت حائط مائل أو مرسومة", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   if (o.extraNote) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 5.5 }, 2.4, o.extraNote.en, o.extraNote.ar, "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
@@ -1171,13 +1260,18 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
  * mesh, the column with its starter bars hooked on the mesh, the tie beam
  * meeting it), then the tie beam schedule and a typical tie beam section.
  */
-function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, footings: FootingDesign[], ties: TieBeamDesign[], no: string, piles: PileFoundation | null = null): DrawingSheet {
+/** footing types detailed on one sheet */
+const FOOTINGS_PER_SHEET = 6;
+function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, footings: FootingDesign[], tiesAll: TieBeamDesign[], no: string, piles: PileFoundation | null = null, page = 0, pages = 1): DrawingSheet {
   const pen = new Pen();
-  const title = piles ? { en: "PILE CAPS & TIE BEAMS DETAILS", ar: "تفاصيل هامات الخوازيق والميدات" } : { en: "FOOTINGS & TIE BEAMS DETAILS", ar: "تفاصيل تسليح القواعد والميدات" };
+  const part = pages > 1 ? ` (${page + 1}/${pages})` : "";
+  // the tie beams are on the first of these sheets
+  const ties = page === 0 ? tiesAll : [];
+  const title = piles ? { en: `PILE CAPS & TIE BEAMS DETAILS${part}`, ar: `تفاصيل هامات الخوازيق والميدات${part}` } : { en: `FOOTINGS & TIE BEAMS DETAILS${part}`, ar: `تفاصيل تسليح القواعد والميدات${part}` };
   // under a pile cap: 10 cm of blinding instead of the plain-concrete footing
   const PCP = piles ? 100 : PC_PROJECTION, PCT = piles ? 100 : PC_THICKNESS;
   const capOf = new Map((piles?.caps ?? []).map((c) => [c.id, c]));
-  const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true })).slice(0, 6);
+  const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true })).slice(page * FOOTINGS_PER_SHEET, (page + 1) * FOOTINGS_PER_SHEET);
   const colOf = new Map(design.columns.map((c) => [c.id, c]));
   const W = AREA.x1 - AREA.x0, H = AREA.y1 - AREA.y0;
   const tieW = ties.length ? W * 0.3 : 0;
@@ -1323,9 +1417,20 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
  * with the steps, the bottom bars along the soffit crossing at the knee, top
  * bars over both supports and the distribution bars; and the stair schedule.
  */
-function stairSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingSheet {
+function stairTypes(design: DesignResult) {
+  const seen = new Set<string>();
+  return (design.stairs ?? []).filter((s) => {
+    const key = `${s.span}|${s.t}|${s.main.label}|${s.going}|${s.riser}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+const STAIRS_PER_SHEET = 2;
+function stairSheet(meta: SheetMeta, design: DesignResult, no: string, page = 0, pages = 1): DrawingSheet {
   const pen = new Pen();
-  const title = { en: "STAIR DETAILS", ar: "تفاصيل السلالم" };
+  const part = pages > 1 ? ` (${page + 1}/${pages})` : "";
+  const title = { en: `STAIR DETAILS${part}`, ar: `تفاصيل السلالم${part}` };
   // one section per different design
   const seen = new Set<string>();
   const types = (design.stairs ?? []).filter((s) => {
@@ -1334,7 +1439,8 @@ function stairSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingS
     seen.add(key);
     return true;
   });
-  const shown = types.slice(0, 2);
+  const first = page * STAIRS_PER_SHEET;
+  const shown = types.slice(first, first + STAIRS_PER_SHEET);
   const tableW = (AREA.x1 - AREA.x0) * 0.42;
   const secX0 = AREA.x0 + tableW + 20;
   const secW = AREA.x1 - secX0 - 10;
@@ -1345,7 +1451,7 @@ function stairSheet(meta: SheetMeta, design: DesignResult, no: string): DrawingS
   frame(pen, meta, no, title, `1:${sc}`);
   const k = 1 / sc;
   shown.forEach((s, idx) => {
-    const name = `ST${idx + 1}`;
+    const name = `ST${first + idx + 1}`;
     const treads = Math.max(1, Math.round((s.span - s.width) / s.going));
     const run = treads * s.going * k, landing = (s.span - treads * s.going) * k;
     const rise = (treads + 1) * s.riser * k;
@@ -1584,8 +1690,17 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
   // no blocks in an elevator shaft or light well (plus a solid ring around it)
   const inOpening = (ax: number, ay: number, bx: number, by: number) =>
     openings.some((o) => ax < o.at.x + o.w / 2 + 300 && bx > o.at.x - o.w / 2 - 300 && ay < o.at.y + o.h / 2 + 300 && by > o.at.y - o.h / 2 - 300);
+  // a panel that is not its rectangle (a sloped wall or the engineer cut it): a block only where it lies wholly in
+  // the outline, and the solid zone away from the outline's own edges as from the beams
+  const outline = p.poly && p.poly.length >= 3 ? p.poly : null;
+  const awayFromEdges = (q: Pt) => !outline || outline.every((u, k) => {
+    const v = outline[(k + 1) % outline.length], dx = v.x - u.x, dy = v.y - u.y, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((q.x - u.x) * dx + (q.y - u.y) * dy) / l2)) : 0;
+    return Math.hypot(q.x - (u.x + t * dx), q.y - (u.y + t * dy)) >= solid - 1;
+  });
   const rect = (ax: number, ay: number, bx: number, by: number) => {
     if (inOpening(ax, ay, bx, by)) return;
+    if (outline && ![{ x: ax, y: ay }, { x: bx, y: ay }, { x: bx, y: by }, { x: ax, y: by }].every((q) => pointInPolygon(q, outline) && awayFromEdges(q))) return;
     const a = m.P({ x: ax, y: ay }), b = m.P({ x: bx, y: by });
     pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "SLAB-BOT");
   };
@@ -1640,24 +1755,29 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
  * continuous and a simple beam showing where each bar goes.
  */
 function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: number) {
-  const types = beamSchedule(design).slice(0, 14);
+  const allTypes = beamSchedule(design);
+  const types = allTypes.slice(0, 14);
   let y = yTop;
   y -= pen.table(
     x, y,
     // the Egyptian beam schedule: bars lettered as on the typical beams below —
     // bottom (أ) main, (ب) extra; top (ج) hangers, (د) over the supports
-    [w * 0.12, w * 0.14, w * 0.17, w * 0.1, w * 0.13, w * 0.17, w * 0.17],
+    [w * 0.13, w * 0.14, w * 0.17, w * 0.12, w * 0.17, w * 0.12, w * 0.15],
     [
-      { en: "TYPE", ar: "نموذج" }, { en: "b×h (cm)", ar: "القطاع (سم)" }, { en: "BOTTOM a", ar: "سفلي (أ)" }, { en: "BOTTOM b", ar: "سفلي (ب)" },
-      { en: "TOP c", ar: "علوي (ج)" }, { en: "TOP d", ar: "علوي (د)" }, { en: "STIRRUPS", ar: "الكانات" },
+      { en: "TYPE", ar: "نموذج" }, { en: "b×h (cm)", ar: "القطاع (سم)" }, { en: "BOTTOM a", ar: "سفلي (أ)" },
+      { en: "HANGERS b", ar: "علاقات (ب)" }, { en: "TOP c", ar: "علوي (ج)" }, { en: "SIDE", ar: "جانبي" }, { en: "STIRRUPS", ar: "الكانات" },
     ],
     types.map((b) =>
       b.ok
-        ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, "—", "2Φ12", b.top.label, b.stirrups]
-        : [b.type, `${b.b / 10}×${b.h / 10}`, { en: "span too long", ar: "البحر كبير" }, "—", "—", { en: "add column", ar: "يلزم عمود" }, "—"],
+        ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h)?.label ?? "—", b.stirrups]
+        : [b.type, `${b.b / 10}×${b.h / 10}`, { en: "span too long", ar: "البحر كبير" }, "—", { en: "add column", ar: "يلزم عمود" }, "—", "—"],
     ),
     { en: "BEAMS REINFORCEMENT SCHEDULE", ar: "جدول تسليح الكمرات" },
   );
+  if (allTypes.length > types.length) {
+    pen.text({ x: x + 2, y: y - 1 }, 2.4, `${types.length} of ${allTypes.length} beam types listed here; every type is in the schedules of the beam detail sheets.`, `المذكور هنا ${types.length} من ${allTypes.length} نموذج كمرات؛ كل النماذج في جداول لوحات تفاصيل الكمرات.`, "TEXT", { align: "l", arRight: x + w - 2, bold: true });
+    y -= 6;
+  }
 
   // typical longitudinal sections
   const diagram = (top: number, continuous: boolean) => {
@@ -1706,9 +1826,9 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     }
     // labels
     pen.text({ x: bx0 + sup + span / 2, y: by - 4 }, 2.6, "(a) Bottom bars (see schedule)", "(أ) تسليح سفلي (حسب الجدول)", "TEXT");
-    pen.text({ x: bx0 + sup + span / 2, y: by + h + 2 }, 2.6, "(c) Hangers 2Φ12", "(ج) علاقات 2Φ12", "TEXT");
+    pen.text({ x: bx0 + sup + span / 2, y: by + h + 2 }, 2.6, `(b) Hangers ${BEAM_HANGERS.label}`, `(ب) علاقات ${BEAM_HANGERS.label}`, "TEXT");
     if (continuous) {
-      pen.text({ x: bx0 + span + sup * 1.5, y: by + h + 7 }, 2.6, "(d) Top bars over support (see schedule): L/4 each side", "(د) تسليح علوي فوق الركيزة (حسب الجدول): ربع البحر من كل جانب", "SLAB-TOP");
+      pen.text({ x: bx0 + span + sup * 1.5, y: by + h + 7 }, 2.6, "(c) Top bars over support (see schedule): L/4 each side", "(ج) تسليح علوي فوق الركيزة (حسب الجدول): ربع البحر من كل جانب", "SLAB-TOP");
     }
     pen.text({ x: bx0 + sup + span / 2, y: by - 9 }, 2.4, "Stirrups (see schedule); closer in the first and last quarter", "كانات (حسب الجدول) وتُقلل المسافة في الربع الأول والأخير", "TEXT");
     return top - 52;
@@ -1721,7 +1841,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
   } else {
     y = diagram(y - 2, false);
   }
-  pen.text({ x: x + 2, y: y - 4 }, 2.4, "Beams deeper than 70 cm: 2Φ10 side bars every 30 cm.", "الكمرات التي يزيد عمقها عن 70 سم: تسليح جانبي 2Φ10 كل 30 سم.", "TEXT", { align: "l", arRight: x + w - 2 });
+  pen.text({ x: x + 2, y: y - 4 }, 2.4, "SIDE: side bars of beams deeper than 70 cm, 2Φ10 every 30 cm of depth (in the schedule and in the bar schedule).", "جانبي: برندات الكمرات التي يزيد عمقها عن 70 سم، 2Φ10 كل 30 سم من العمق (في الجدول وفي حصر الحديد).", "TEXT", { align: "l", arRight: x + w - 2 });
   return y - 8;
 }
 
@@ -1998,16 +2118,16 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
   let y = AREA.y1 - 4;
   y -= pen.table(
     AREA.x0, y,
-    [W * 0.08, W * 0.08, W * 0.14, W * 0.1, W * 0.2, W * 0.2, W * 0.2],
+    [W * 0.08, W * 0.07, W * 0.12, W * 0.09, W * 0.17, W * 0.1, W * 0.17, W * 0.1, W * 0.1],
     [
       { en: "TYPE", ar: "النوع" }, { en: "No.", ar: "العدد" }, { en: "b×h (cm)", ar: "القطاع (سم)" },
-      { en: "SPAN (m)", ar: "البحر (م)" }, { en: "BOTTOM", ar: "تسليح سفلي" }, { en: "TOP (at supports)", ar: "تسليح علوي (عند الركائز)" },
-      { en: "STIRRUPS", ar: "الكانات" },
+      { en: "SPAN (m)", ar: "البحر (م)" }, { en: "BOTTOM", ar: "تسليح سفلي" }, { en: "HANGERS", ar: "علاقات" }, { en: "TOP (at supports)", ar: "تسليح علوي (عند الركائز)" },
+      { en: "SIDE", ar: "جانبي" }, { en: "STIRRUPS", ar: "الكانات" },
     ],
     types.map((b) =>
       b.ok
-        ? [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, b.top.label, b.stirrups]
-        : [`${b.type} ⚠`, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), { en: "SPAN TOO LONG", ar: "البحر كبير جداً" }, { en: "add a column", ar: "يلزم عمود وسطي" }, "—"],
+        ? [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h)?.label ?? "—", b.stirrups]
+        : [`${b.type} ⚠`, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), { en: "SPAN TOO LONG", ar: "البحر كبير جداً" }, "—", { en: "add a column", ar: "يلزم عمود وسطي" }, "—", "—"],
     ),
     { en: "BEAMS SCHEDULE", ar: "جدول الكمرات" },
   );
@@ -2068,7 +2188,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     pen.label({ x: ex + sw + len / 2, y: yb + 1 }, 2.4, `${b.bottom.label}`, "STEEL", { bold: true });
     pen.label({ x: ex + sw + q / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
     pen.label({ x: ex + sw + len - q / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
-    pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, "2Φ12", "STEEL");
+    pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, BEAM_HANGERS.label, "STEEL");
     pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${b.stirrups} — laps ${lap}Φ`, `كانات ${arLabel(b.stirrups)} — وصلات ${lap}Φ`, "TEXT");
     // section marks on the elevation
     const mark = (x: number, t: string) => {
@@ -2104,7 +2224,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
       const topBars = which === "A" ? Math.min(Math.max(2, b.top.count), perLayer) : 2;
       dot(topBars, sy - c2 - 1.2, which === "A" ? b.top.dia : 12);
       pen.text({ x: sx + bw / 2, y: sy - bh - 4 }, 2.8, `${which}-${which}  1:${cs}`, `${which}-${which}  1:${cs}`, "TEXT", { bold: true, ltr: true });
-      pen.text({ x: sx + bw / 2, y: sy - bh - 8 }, 2.1, which === "A" ? `top ${b.top.label} + 2Φ12` : "top 2Φ12", which === "A" ? `علوي ${arLabel(b.top.label)} + 2Φ12` : "علوي 2Φ12", "TEXT");
+      pen.text({ x: sx + bw / 2, y: sy - bh - 8 }, 2.1, which === "A" ? `top ${b.top.label} + ${BEAM_HANGERS.label}` : `top ${BEAM_HANGERS.label}`, which === "A" ? `علوي ${arLabel(b.top.label)} + ${BEAM_HANGERS.label}` : `علوي ${BEAM_HANGERS.label}`, "TEXT");
       pen.text({ x: sx + bw / 2, y: sy - bh - 11.5 }, 2.1, `bottom ${b.bottom.label}`, `سفلي ${arLabel(b.bottom.label)}`, "TEXT");
     };
     section(AREA.x1 - 2 * secW + (secW - bw) / 2, "A");
@@ -2472,7 +2592,11 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs, ties, piles),
   ];
   const next = () => `S-${String(sheets.length + 1).padStart(2, "0")}`;
-  if (!raft && footings.length) sheets.push(footingDetailSheet(meta, design, inputs, footings, ties, next(), piles));
+  if (!raft && footings.length) {
+    // every footing type has its detail: six a sheet
+    const fPages = Math.max(1, Math.ceil(new Set(footings.map((f) => f.type)).size / FOOTINGS_PER_SHEET));
+    for (let p = 0; p < fPages; p++) sheets.push(footingDetailSheet(meta, design, inputs, footings, ties, next(), piles, p, fPages));
+  }
   // column details, six types a sheet
   const colPages = Math.ceil(levels.length / 6);
   for (let p = 0; p < colPages; p++) sheets.push(columnDetailSheet(meta, levels.slice(p * 6, p * 6 + 6), inputs, next(), p + 1, colPages));
@@ -2502,7 +2626,11 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     const ft = beamSchedule(fd);
     for (let i = 0; i * 4 < Math.max(1, ft.length); i++) sheets.push(beamSheet(meta, fd, inputs, next(), i + 1, ft.slice(i * 4, i * 4 + 4), name));
   }
-  if (design.stairs?.length) sheets.push(stairSheet(meta, design, next()));
+  if (design.stairs?.length) {
+    // a section for every stair type: two a sheet
+    const sPages = Math.max(1, Math.ceil(stairTypes(design).length / STAIRS_PER_SHEET));
+    for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, design, next(), p, sPages));
+  }
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
   if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
