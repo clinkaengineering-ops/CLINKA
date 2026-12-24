@@ -134,6 +134,12 @@ export function analyzeGravityFrames(
     const line = chain[0].line;
     const idx = [chain[0].from, ...chain.map((b) => b.to)];
     const pos = idx.map((k) => (dir === "X" ? xs[k] : ys[k]));
+    // an end taken to a sloped edge beam is where the beam really ends, not at the axis
+    const firstB = chain[0], lastB = chain[chain.length - 1];
+    const mm = (p: { x: number; y: number }) => (dir === "X" ? p.x : p.y) / 1000;
+    const tip = [false, false];
+    if (firstB.onSloped) { const lo = mm(firstB.a) <= mm(firstB.b) ? "a" : "b"; if (firstB.onSloped[lo]) { pos[0] = mm(firstB[lo]); tip[0] = firstB.onSloped[lo] === "holds"; } }
+    if (lastB.onSloped) { const hi = mm(lastB.a) <= mm(lastB.b) ? "b" : "a"; if (lastB.onSloped[hi]) { pos[pos.length - 1] = mm(lastB[hi]); tip[1] = lastB.onSloped[hi] === "holds"; } }
     const cols: (Column | undefined)[] = idx.map((k) => colAt.get(dir === "X" ? `${k},${line}` : `${line},${k}`));
     const girders = idx.map((k, n) => (cols[n] ? undefined : girderAt(dir, line, k)));
     if (!cols.some(Boolean) && !girders.some(Boolean)) continue; // nothing holds this line up
@@ -174,7 +180,7 @@ export function analyzeGravityFrames(
       for (const top of [false, true]) {
         // nodes: the beam joints, then column far ends
         // column joints free, girder joints on springs, other ends held (flagged by the layout)
-        const nodes: FrameNode[] = pos.map((p, k) => ({ x: p, y: 0, fix: [true, !cols[k] && !girders[k], false], spring: girders[k] ? springs[k] : undefined }));
+        const nodes: FrameNode[] = pos.map((p, k) => ({ x: p, y: 0, fix: [true, !cols[k] && !girders[k] && !(k === 0 && tip[0]) && !(k === pos.length - 1 && tip[1]), false], spring: girders[k] ? springs[k] : undefined }));
         const colMembers: { k: number; member: number; id: string }[] = [];
         const members: FrameMember[] = chain.map((b, k) => {
           const d = dById.get(b.id)!;

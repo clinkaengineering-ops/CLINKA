@@ -96,11 +96,16 @@ export function buildingQuantities(
   if (design.roof) addFloor(design.roof.slabs, design.roof.beams, 1);
   for (const o of others) addFloor(o.slabs, o.beams, o.count);
   // beams off the grid, every floor
-  for (const sb of design.slopedBeams ?? []) {
-    const below = Math.max(0, sb.h - design.slabThickness) / 1000, L = sb.length / 1000, w = sb.b0 / 1000;
-    sum.beamC += w * below * L * n;
-    sum.beamF += (2 * below + w) * L * n;
-  }
+  const offGrid = (list: NonNullable<DesignResult["slopedBeams"]>, slab: number, times: number) => {
+    for (const sb of list) {
+      const below = Math.max(0, sb.h - slab) / 1000, L = sb.length / 1000, w = sb.b0 / 1000;
+      sum.beamC += w * below * L * times;
+      sum.beamF += (2 * below + w) * L * times;
+    }
+  };
+  // a different floor has its own sloped walls and its own beams under them
+  offGrid(design.slopedBeams ?? [], design.slabThickness, Math.max(0, n - nOther));
+  for (const o of others) offGrid(o.slopedBeams ?? [], o.slabThickness, o.count);
 
   // columns: each type's section at each group of floors × the storeys' heights
   const hs = storeyHeights(inputs);

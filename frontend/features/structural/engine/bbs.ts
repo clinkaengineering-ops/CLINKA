@@ -268,6 +268,9 @@ function barScheduleImpl(
   const others = roof ? design.otherFloors ?? [] : [];
   const otherSlabs = others.reduce((s, f) => s + f.count, 0);
   for (const r of rows) r.times = r.element === "column" ? 1 : r.element === "stair" ? floors : roof ? Math.max(0, floors - 1 - otherSlabs) : floors;
+  // the beams off the grid are on every floor with this plan, the roof too (it has no rows of its own for them)
+  const offGrid = new Set((design.slopedBeams ?? []).flatMap((sb) => [sb.id, ...sb.supports.map((s) => `${sb.id}→${s.ref ?? ""}`)]));
+  for (const r of rows) if (r.element === "beam" && offGrid.has(r.mark)) r.times = Math.max(0, floors - otherSlabs);
   if (roof) {
     const rs = barSchedule(layout, { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, otherFloors: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of rs.rows) rows.push({ ...r, mark: `R-${r.mark}`, times: 1 });
@@ -276,7 +279,7 @@ function barScheduleImpl(
   others.forEach((f, k) => {
     const fs = barSchedule(
       f.layout,
-      { ...design, slabs: f.slabs, beams: f.beams, slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, basement: undefined, otherFloors: undefined },
+      { ...design, slabs: f.slabs, beams: f.beams, slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, stairs: [], cantilevers: [], slopedBeams: f.slopedBeams, roof: undefined, basement: undefined, otherFloors: undefined },
       { ...inputs, floors: 1 },
       [],
     );

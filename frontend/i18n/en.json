@@ -3236,5 +3236,7 @@
   "st.warn.void-beams-out": "Beams {id} crossed a void open to the floor below (no slab on either side): they were taken out. The beams on the void's edge and on the outer walls stay.",
   "st.warn.other-floors-left": "The file holds a different floor's plan ({id}) but it was NOT designed: the number of floors entered leaves it no slab. For a ground floor with a mezzanine and a roof, set the number of floors the columns carry to 2 (the mezzanine's slab and the roof's) and design again.",
   "st.warn.column-double-height": "Columns {id} pass the gallery's level with no beam and no slab holding them (a hall open to the floor below): designed on their whole unbraced height (the storeys together), not one storey's.",
-  "st.warn.column-very-slender": "Columns {id}: slenderness on their whole unbraced height is more than twice the short-column limit — check the code's maximum slenderness and enlarge the section, or tie the column with a beam at the gallery's level."
+  "st.warn.column-very-slender": "Columns {id}: slenderness on their whole unbraced height is more than twice the short-column limit — check the code's maximum slenderness and enlarge the section, or tie the column with a beam at the gallery's level.",
+  "st.warn.edge-beams-fitted": "Beams {id} had an end hanging at the sloped wall (past it or short of it): run on or cut back along their own line to rest on the beam under the sloped wall.",
+  "st.warn.edge-bracket": "Beams {id} are brackets from their columns carrying the end of a sloped wall's beam where no column stands: designed as such; the engineer checks their deflection, or adds a column at the corner."
 }

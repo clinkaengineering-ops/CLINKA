@@ -1,5 +1,6 @@
 "use client";
 
+import { edgePieces } from "../engine/solids";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
@@ -172,17 +173,17 @@ function Viewer({ layout, design, inputs, picked, onPick }: Props & EditorLink) 
 
     // slabs (structure view): translucent panels, far ones first
     if (!deformed) {
-      const quads = model.panels
+      const quads = [
+        // each slab by its own outline (a slab a sloped wall cuts, an L-shaped one), else its box
+        ...model.panels.map((p) => ({ storey: p.storey, poly: p.panel.poly && p.panel.poly.length >= 3 ? p.panel.poly : [{ x: p.panel.min.x, y: p.panel.min.y }, { x: p.panel.max.x, y: p.panel.min.y }, { x: p.panel.max.x, y: p.panel.max.y }, { x: p.panel.min.x, y: p.panel.max.y }] })),
+        // …and the pieces of slab outside the grid, up to a sloped wall
+        ...model.storeys.flatMap((st, storey) => edgePieces(layout, design, st.floor).map((q) => ({ storey, poly: q.poly }))),
+      ]
         .filter((p) => visible(p.storey))
         .map((p) => {
           const z = model.storeys[p.storey].z;
-          const pts = [
-            [p.panel.min.x, p.panel.min.y],
-            [p.panel.max.x, p.panel.min.y],
-            [p.panel.max.x, p.panel.max.y],
-            [p.panel.min.x, p.panel.max.y],
-          ].map(([x, y]) => proj(x / 1000, y / 1000, z));
-          return { pts, depth: pts.reduce((a, q) => a + q[2], 0) / 4 };
+          const pts = p.poly.map((q) => proj(q.x / 1000, q.y / 1000, z));
+          return { pts, depth: pts.reduce((a, q) => a + q[2], 0) / pts.length };
         })
         .sort((a, b) => b.depth - a.depth);
       for (const q of quads) {
@@ -277,7 +278,7 @@ function Viewer({ layout, design, inputs, picked, onPick }: Props & EditorLink) 
     ax(1, 0, 0, "X", "#dc2626");
     ax(0, 1, 0, "Y", "#16a34a");
     ax(0, 0, 1, "Z", "#2563eb");
-  }, [model, size, cam, deformed, top, hover, dark, picked, nodesOn, namesOn]);
+  }, [model, layout, design, size, cam, deformed, top, hover, dark, picked, nodesOn, namesOn]);
 
   // mouse: drag rotates, Shift + drag pans, wheel zooms; hover finds the nearest member
   const drag = useRef<{ x: number; y: number; pan: boolean } | null>(null);

@@ -23,7 +23,7 @@ import type { Beam, DesignInputs, Layout, Pt, Segment, Wall } from "./types";
 import type { OffAxisWall } from "./unread";
 import { clippedLength, rayHits } from "./layout";
 import { clipHalfPlane, pointInPolygon, polygonArea as outlineArea, shapeName } from "./polygon";
-import { SLOPED_WALL_GAP, slopedRuns } from "./slopedBeams";
+import { SLOPED_WALL_GAP, beamRuns, slopedRuns, touchesFloor } from "./slopedBeams";
 
 export interface EdgeCell {
   xi: number;
@@ -66,6 +66,18 @@ function halfPlane(poly: Pt[], a: Pt, nx: number, ny: number, side: 1 | -1): Pt[
     }
   }
   return out;
+}
+
+/** no two sides of the polygon cross */
+function simplePolygon(p: Pt[]): boolean {
+  const side = (a: Pt, b: Pt, c: Pt) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  for (let i = 0; i < p.length; i++)
+    for (let j = i + 2; j < p.length; j++) {
+      if (i === 0 && j === p.length - 1) continue;
+      const a = p[i], b = p[(i + 1) % p.length], c = p[j], d = p[(j + 1) % p.length];
+      if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return false;
+    }
+  return true;
 }
 
 /** enclosed by the outline: a line of it lies in each of the four directions (a narrow fan of rays, for a window drawn as ticks) */
@@ -190,6 +202,77 @@ export function beamsBeyondEdges(layout: Layout, cells: EdgeCell[], keep?: Recor
   });
 }
 
+/** a beam that stops this short of the beam under a sloped wall is run on to it, mm */
+const REACH_EDGE = 1200;
+/** past the sloped beam's centre line by this much, so that the two really cross (inside its width), mm */
+const PAST = 5;
+/** the end of a sloped beam and the grid beam meeting it are one point within this, mm */
+const END_NEAR = 400;
+
+/**
+ * The grid beams whose end hangs in the air at a sloped edge. The grid ends a beam at an axis; the building ends at
+ * the wall. So a beam ran on beyond the wall, or stopped at the last axis before it (on a mosque, four on each
+ * floor). Such an end is taken, along the beam's own line, to the beam under the sloped wall. A beam lying all
+ * along the sloped one within half a metre is the same beam twice, and one with a free end and no slab on either
+ * side carries nothing to anything: both go. A beam the engineer switched on himself is left as he put it.
+ */
+export function fitBeamsToEdges(layout: Layout, runs: { a: Pt; b: Pt }[], keep?: Record<string, boolean>): { beams: Beam[]; fitted: string[]; out: string[] } {
+  const toSeg = (p: Pt, a: Pt, b: Pt) => {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+  };
+  const outlines = layout.slabs.map((p) => p.poly ?? [{ x: p.min.x, y: p.min.y }, { x: p.max.x, y: p.min.y }, { x: p.max.x, y: p.max.y }, { x: p.min.x, y: p.max.y }]);
+  const slabBeside = (a: Pt, b: Pt) => {
+    const L = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = (-(b.y - a.y) / L) * 200, ny = ((b.x - a.x) / L) * 200;
+    return [0.25, 0.5, 0.75].some((t) => [1, -1].some((s) => { const p = { x: a.x + (b.x - a.x) * t + s * nx, y: a.y + (b.y - a.y) * t + s * ny }; return outlines.some((o) => pointInPolygon(p, o)); }));
+  };
+  const held = (p: Pt, bm: Beam, all: Beam[]) => layout.columns.some((c) => Math.hypot(c.at.x - p.x, c.at.y - p.y) < 150) || all.some((o) => o !== bm && toSeg(p, o.a, o.b) < 150) || runs.some((r) => toSeg(p, r.a, r.b) < 150);
+  const kept = (bm: Beam) => { for (let k = bm.from; k < bm.to; k++) if (keep?.[`${bm.axis}:${bm.line},${k}`] === true) return true; return false; };
+  /** how far along from → to the beam's line meets a sloped run (null: it does not) */
+  const meets = (from: Pt, to: Pt, r: { a: Pt; b: Pt }): number | null => {
+    const L = Math.hypot(to.x - from.x, to.y - from.y), ux = (to.x - from.x) / L, uy = (to.y - from.y) / L, sx = r.b.x - r.a.x, sy = r.b.y - r.a.y, den = ux * sy - uy * sx;
+    if (Math.abs(den) < 1e-9) return null;
+    const v = ((r.a.x - from.x) * uy - (r.a.y - from.y) * ux) / den, len = Math.hypot(sx, sy);
+    // (the wall may be read to a little before the beam's line: its end is then the beam's)
+    return v * len < -END_NEAR || (v - 1) * len > END_NEAR ? null : ((r.a.x - from.x) * sy - (r.a.y - from.y) * sx) / den;
+  };
+  /** the sloped beam ends at this point, and no column stands there */
+  const endsAt = (p: Pt, r: { a: Pt; b: Pt }) => [r.a, r.b].some((e) => Math.hypot(e.x - p.x, e.y - p.y) <= END_NEAR && !layout.columns.some((c) => Math.hypot(c.at.x - e.x, c.at.y - e.y) <= 800));
+  let beams = [...layout.beams];
+  const fitted: string[] = [], out: string[] = [];
+  for (const bm of [...beams]) {
+    if (bm.skew || bm.grid || kept(bm)) continue;
+    const freeA = !held(bm.a, bm, beams), freeB = !held(bm.b, bm, beams);
+    if (!freeA && !freeB) continue;
+    const others = beams.filter((o) => o !== bm);
+    // another beam ends on this one: it is needed where it is
+    const carries = others.some((o) => [o.a, o.b].some((p) => toSeg(p, bm.a, bm.b) < 150 && !layout.columns.some((c) => Math.hypot(c.at.x - p.x, c.at.y - p.y) < 150)));
+    let a = bm.a, b = bm.b;
+    const onSloped: NonNullable<Beam["onSloped"]> = {};
+    for (const end of ["a", "b"] as const) {
+      if (end === "a" ? !freeA : !freeB) continue;
+      const from = end === "a" ? a : b, to = end === "a" ? b : a, L = Math.hypot(to.x - from.x, to.y - from.y);
+      const hit = runs.flatMap((r) => { const s = meets(from, to, r); return s !== null && s > -REACH_EDGE && s < L - 300 ? [{ r, s }] : []; })
+        // inward: only when what is cut off has no slab beside it
+        .filter(({ s }) => { if (s <= 0) return true; return !slabBeside(from, { x: from.x + ((to.x - from.x) * s) / L, y: from.y + ((to.y - from.y) * s) / L }); })
+        .sort((p, q) => Math.abs(p.s) - Math.abs(q.s))[0];
+      if (!hit) continue;
+      const s = hit.s - PAST, p = { x: from.x + ((to.x - from.x) * s) / L, y: from.y + ((to.y - from.y) * s) / L };
+      if (end === "a") a = p; else b = p;
+      onSloped[end] = endsAt(p, hit.r) ? "holds" : "rests";
+    }
+    if (a !== bm.a || b !== bm.b) {
+      const nb: Beam = { ...bm, a, b, onSloped, length: Math.round(Math.hypot(b.x - a.x, b.y - a.y)) };
+      beams = beams.map((o) => (o === bm ? nb : o));
+      fitted.push(bm.id);
+      continue;
+    }
+    const twice = runs.some((r) => toSeg(bm.a, r.a, r.b) < 500 && toSeg(bm.b, r.a, r.b) < 500);
+    if (!carries && (twice || !slabBeside(bm.a, bm.b))) { beams = others; out.push(bm.id); }
+  }
+  return { beams, fitted, out };
+}
+
 /**
  * Marks the cells a sloped edge cuts, and puts the weight of every piece of
  * slab outside the grid on the panel beside it.
@@ -209,7 +292,7 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
     let whole = 0;
     for (let i = p.xi; i < p.xi2; i++) for (let j = p.yi; j < p.yi2; j++) if (layout.inside[i]?.[j]) whole += ((xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j])) / 1e6;
     const cutAway = mine.reduce((s, c) => s + c.cut, 0);
-    const area = Math.round((whole - cutAway) * 100) / 100;
+    let area = Math.round((whole - cutAway) * 100) / 100;
     if (!(whole > 0) || area <= 0) return p;
     // its outline, when one polygon holds it: the panel's own outline cut by each wall line in turn —
     // kept only if its area is the area found cell by cell (two walls meeting inside a panel can leave a shape the cuts do not give)
@@ -223,7 +306,12 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
       done.push(key);
       poly = clipHalfPlane(poly, c.line.a, { x: c.line.nx, y: c.line.ny });
     }
-    const sound = poly.length >= 3 && Math.abs(outlineArea(poly) / 1e6 - area) <= Math.max(0.05, 0.005 * area);
+    const own = poly.length >= 3 ? outlineArea(poly) / 1e6 : 0;
+    let sound = poly.length >= 3 && Math.abs(own - area) <= Math.max(0.05, 0.005 * area);
+    // The wall's line also shaves slivers off cells too small to be counted (MIN_AREA): the outline is then a little
+    // less than the sum over the cells, and it is the outline that is right. (A mosque's corner slab lost its shape
+    // to 0.1 m² and was drawn and designed as the box round it.) One wall only: two can leave a shape neither gives.
+    if (!sound && done.length === 1 && poly.length >= 3 && own < area && area - own <= MIN_AREA && simplePolygon(poly)) { sound = true; area = Math.round(own * 100) / 100; }
     const q = { ...p, area, cutFactor: Math.round((area / whole) * 1000) / 1000 };
     if (sound) { q.poly = poly; q.shape = shapeName(poly); } else delete q.poly;
     return q;
@@ -236,8 +324,15 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
   // the grid's beams left standing beyond the edge: out, and said
   const beyond = beamsBeyondEdges(layout, cells, keepBeams);
   if (beyond.length) warnings.push(`edge-beams-out:${beyond.map((b) => b.id).join("، ")}`);
-  const beams = beyond.length ? layout.beams.filter((b) => !beyond.includes(b)) : layout.beams;
-  return markOutlines({ ...layout, beams, slabs, warnings, edgeCells: cells });
+  const left = beyond.length ? layout.beams.filter((b) => !beyond.includes(b)) : layout.beams;
+  // …and those that hang in the air at it: ended on the beam under the sloped wall
+  const shaped: Layout = { ...layout, beams: left, slabs, edgeCells: cells };
+  const fit = fitBeamsToEdges(shaped, beamRuns(shaped, offAxis).filter((r) => r.length >= 1500 && touchesFloor(shaped, r)), keepBeams);
+  if (fit.out.length) warnings.push(`edge-beams-out:${fit.out.join("، ")}`);
+  if (fit.fitted.length) warnings.push(`edge-beams-fitted:${fit.fitted.join("، ")}`);
+  const brackets = fit.beams.filter((b) => b.onSloped?.a === "holds" || b.onSloped?.b === "holds").map((b) => b.id);
+  if (brackets.length) warnings.push(`edge-bracket:${brackets.join("، ")}`);
+  return markOutlines({ ...shaped, beams: fit.fitted.length || fit.out.length ? fit.beams : left, warnings });
 }
 
 /**

@@ -2873,9 +2873,9 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
 }
 
 /** Beams under sloped walls: where they lie on the plan, and their schedule. */
-function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], no: string, beams: NonNullable<DesignResult["slopedBeams"]>, part: number, total: number): DrawingSheet {
+function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], no: string, beams: NonNullable<DesignResult["slopedBeams"]>, part: number, total: number, floor?: string): DrawingSheet {
   const pen = new Pen();
-  const suffix = total > 1 ? ` (${part}/${total})` : "";
+  const suffix = `${floor ? ` — ${floor}` : ""}${total > 1 ? ` (${part}/${total})` : ""}`;
   const title = { en: `BEAMS UNDER SLOPED WALLS${suffix}`, ar: `كمرات الحوائط المائلة${suffix}` };
   // left: the schedule; right: the key plan
   const panelW = (AREA.x1 - AREA.x0) * 0.5;
@@ -2998,7 +2998,7 @@ export function otherFloorAsDesign(design: DesignResult, f: OtherFloorDesign): D
     quantities: f.quantities,
     stairs: [],
     cantilevers: [],
-    slopedBeams: undefined,
+    slopedBeams: f.slopedBeams,
     roof: undefined,
     basement: undefined,
     otherFloors: undefined,
@@ -3088,6 +3088,8 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
         },
       }),
     );
+    const fs = f.slopedBeams ?? [];
+    for (let i = 0; i < fs.length; i += 22) sheets.push(slopedBeamSheet(meta, f.layout, fd, walls, next(), fs.slice(i, i + 22), Math.floor(i / 22) + 1, Math.ceil(fs.length / 22), name));
     const ft = beamSchedule(fd);
     for (let i = 0; i * 4 < Math.max(1, ft.length); i++) sheets.push(beamSheet(meta, fd, inputs, next(), i + 1, ft.slice(i * 4, i * 4 + 4), name, f.layout));
   }

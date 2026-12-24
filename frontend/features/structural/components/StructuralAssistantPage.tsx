@@ -1348,7 +1348,7 @@ export function StructuralAssistantPage() {
           onRemoveOpening={removeOpening}
           onRemoveBeam={removeGridBeam}
           onDelete={deleteElements}
-          onClose={() => { setEditorOpen(false); setTool("select"); }}
+          onClose={() => { if (pending) applyEdits(); setEditorOpen(false); setTool("select"); }}
         />
       )}
 

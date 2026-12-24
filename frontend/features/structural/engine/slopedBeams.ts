@@ -72,6 +72,8 @@ export interface SlopedBeamDesign {
   stirrups: string;
   deflection: { total: number; allowed: number; ok: boolean };
   supports: SlopedSupport[];
+  /** grid beams that end on this one: where, which, and their ultimate reaction, kN */
+  carries?: { at: Pt; ref: string; P: number }[];
   ok: boolean;
   /** drawn by the engineer (freeElements.ts), not found under a wall: the key it was drawn with */
   freeUid?: string;
@@ -221,6 +223,32 @@ export function slopedLoadsOnGrid(layout: Layout, slabT: number, inputs: DesignI
  * an edge beam runs the whole edge, over the windows. A gap that is not on a slab edge is not bridged.
  */
 export function beamRuns(layout: Layout, walls: OffAxisWall[]): SlopedRun[] {
+  return wallRunsOf(layout, walls).map((r) => toColumns(layout, r));
+}
+
+/** how far beyond the wall's end a column may stand and still be where the beam ends, mm */
+const END_REACH = 600;
+/**
+ * A sloped wall is read where its two faces overlap, so its ends stop short of the corner or of the column it runs
+ * into (on a mosque, against the office's own beam sheet: the line, the width and the angle were exact, the ends 36
+ * to 324 mm short). The beam runs on, along its own line, to the column that stands on that line just beyond.
+ */
+function toColumns(layout: Layout, r: SlopedRun): SlopedRun {
+  if (r.length < 1) return r;
+  const ux = (r.b.x - r.a.x) / r.length, uy = (r.b.y - r.a.y) / r.length;
+  let lo = 0, hi = r.length;
+  for (const c of layout.columns) {
+    const dx = c.at.x - r.a.x, dy = c.at.y - r.a.y;
+    if (Math.abs(dx * -uy + dy * ux) > 400) continue;
+    const s = dx * ux + dy * uy;
+    if (s < 0 && s >= -END_REACH) lo = Math.min(lo, s);
+    if (s > r.length && s <= r.length + END_REACH) hi = Math.max(hi, s);
+  }
+  if (lo === 0 && hi === r.length) return r;
+  return { ...r, a: { x: r.a.x + ux * lo, y: r.a.y + uy * lo }, b: { x: r.a.x + ux * hi, y: r.a.y + uy * hi }, length: hi - lo };
+}
+
+function wallRunsOf(layout: Layout, walls: OffAxisWall[]): SlopedRun[] {
   const base = slopedRuns(walls);
   const cells = layout.edgeCells ?? [];
   if (!cells.length) return base;
@@ -245,13 +273,18 @@ export function beamRuns(layout: Layout, walls: OffAxisWall[]): SlopedRun[] {
   return [...out, ...base.filter((r) => !taken.has(r))];
 }
 
-/** the wall touches the floor: a point of it lies in a slab panel's rectangle, or within reach of one */
-function touchesFloor(layout: Layout, r: { a: Pt; b: Pt }): boolean {
+/**
+ * The wall is this floor's: a third of it at least lies in slab panels' rectangles, or within reach of one, or both its ends do (a cut corner). (A 10 m
+ * line of a roof truss, on a mosque's gallery plan, touched the floor with one end only and was given a beam that
+ * hung in the air.)
+ */
+export function touchesFloor(layout: Layout, r: { a: Pt; b: Pt }): boolean {
+  let on = 0, ends = 0;
   for (let k = 0; k <= 8; k++) {
     const p = { x: r.a.x + ((r.b.x - r.a.x) * k) / 8, y: r.a.y + ((r.b.y - r.a.y) * k) / 8 };
-    if (layout.slabs.some((s) => p.x >= s.min.x - FLOOR_REACH && p.x <= s.max.x + FLOOR_REACH && p.y >= s.min.y - FLOOR_REACH && p.y <= s.max.y + FLOOR_REACH)) return true;
+    if (layout.slabs.some((s) => p.x >= s.min.x - FLOOR_REACH && p.x <= s.max.x + FLOOR_REACH && p.y >= s.min.y - FLOOR_REACH && p.y <= s.max.y + FLOOR_REACH)) { on++; if (k === 0 || k === 8) ends++; }
   }
-  return false;
+  return on >= 3 || ends === 2;
 }
 
 /**
@@ -294,7 +327,12 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       const s = (c.at.x - r.a.x) * ux + (c.at.y - r.a.y) * uy;
       if (Math.abs((c.at.x - r.a.x) * -uy + (c.at.y - r.a.y) * ux) <= 400) addStop(s);
     }
+    // a grid beam whose end RESTS on this one loads it, and does not hold it
+    const resting = (bm: Layout["beams"][number]) => (["a", "b"] as const).find((e) => bm.onSloped?.[e] === "rests" && distToSeg(bm[e], r.a, r.b) <= 150);
+    const carries: NonNullable<SlopedBeamDesign["carries"]> = [];
     for (const bm of layout.beams) {
+      const end = resting(bm);
+      if (end) { carries.push({ at: bm[end], ref: bm.id, P: endReaction(layout, bm, slabT, inputs) }); continue; }
       const s = crossing(r.a, r.b, bm.a, bm.b);
       if (s !== null) addStop(s * r.length);
     }
@@ -323,6 +361,11 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     }
     // a beam the engineer drew inside the floor takes the slab nearer to it than to the panel's other supports
     if (r.free) trib += slabShareOfDrawnBeam(layout, r.a, r.b, drawn.filter((o) => o !== r));
+    // the beams resting on it, as the uniform load of the same moment (P·L/4 = w·L²/8) on the span that has the most
+    // of them; its shear, w·L/2 = P, is more than the P/2 to P it gives: on the safe side
+    const along = (p: Pt) => (p.x - r.a.x) * ux + (p.y - r.a.y) * uy;
+    const onSpan = Math.max(0, ...stops.slice(1).map((s, k) => carries.filter((c) => along(c.at) >= stops[k] && along(c.at) <= s).reduce((q, c) => q + c.P, 0)));
+    const restDead = (2 * onSpan) / L / DEAD_FACTOR;
     const perM = trib / (r.length / 1000); // m² of slab on a metre of beam
     const slabDead = perM * ((slabT / 1000) * CONCRETE_UNIT + inputs.floorCover), slabLive = perM * inputs.liveLoad;
     const b0 = r.free?.width ?? (span > 7000 ? 300 : 250);
@@ -335,7 +378,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     let tried: { b0: number; h: number; wu: number; mPos: number; mNeg: number; vu: number } | null = null;
     // (a drawn beam so long that even its first depth is beyond 1.2 m is tried at 1.2 m, so that it is listed and not skipped)
     for (let h = fixedH ?? Math.min(r.free ? 1200 : Infinity, Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50))); h <= (fixedH ?? 1200); h += 50) {
-      const wd = wallKn(h) + (b0 / 1000) * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + slabDead; // service, kN/m
+      const wd = wallKn(h) + (b0 / 1000) * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + slabDead + restDead; // service, kN/m
       const wu = DEAD_FACTOR * wd + LIVE_FACTOR * slabLive;
       const mPos = (wu * L * L) / div, mNeg = n > 1 ? (wu * L * L) / 10 : 0;
       const vu = ((wu * L) / 2) * (n > 1 ? 1.15 : 1);
@@ -398,13 +441,13 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       const reaction = Math.round(res.wu * share * (inner ? (n === 2 ? 1.25 : 1.1) : n > 1 ? 0.9 : 1));
       const col = layout.columns.map((c) => ({ c, d: dist(c.at, at) })).sort((p, q) => p.d - q.d)[0];
       if (col && col.d <= COLUMN_REACH) { supports.push({ at, kind: "column", ref: col.c.id, reaction }); continue; }
-      const bm = layout.beams.map((b) => ({ b, d: distToSeg(at, b.a, b.b) })).sort((p, q) => p.d - q.d)[0];
+      const bm = layout.beams.filter((b) => !resting(b)).map((b) => ({ b, d: distToSeg(at, b.a, b.b) })).sort((p, q) => p.d - q.d)[0];
       if (bm && bm.d <= BEAM_REACH) { supports.push({ at, kind: "beam", ref: bm.b.id, reaction }); continue; }
       supports.push({ at, kind: "new", reaction });
     }
     let angle = (Math.atan2(r.b.y - r.a.y, r.b.x - r.a.x) * 180) / Math.PI;
     if (angle < 0) angle += 180;
-    out.push({ id: `SB${out.length + 1}`, a: r.a, b: r.b, length: Math.round(r.length), span: Math.round(span), spans: n, angle: Math.round(angle), ...res, supports, ...drawnAs });
+    out.push({ id: `SB${out.length + 1}`, a: r.a, b: r.b, length: Math.round(r.length), span: Math.round(span), spans: n, angle: Math.round(angle), ...res, supports, ...(carries.length ? { carries } : {}), ...drawnAs });
   }
   // sloped beams that meet: the later one shares the support the earlier has there,
   // or rests on the earlier beam itself
@@ -423,6 +466,19 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
 }
 
 /** where segment a–b is crossed by c–d: the share of a–b's length (0…1), or null */
+/** the ultimate reaction of a grid beam at an end: half of it with half the slab each side, its web and its wall */
+function endReaction(layout: Layout, bm: Layout["beams"][number], slabT: number, inputs: DesignInputs): number {
+  const g = bm.axis === "X" ? layout.grid.y : layout.grid.x, L = bm.length / 1000;
+  const along = bm.axis === "X" ? layout.grid.x : layout.grid.y;
+  // the cells beside it: the widest on each side
+  const wide = (line: number) => { let w = 0; for (let k = bm.from; k < bm.to; k++) { const [i, j] = bm.axis === "X" ? [k, line] : [line, k]; if (layout.inside[i]?.[j] && along[k + 1]) w = Math.max(w, g[line + 1].pos - g[line].pos); } return w / 1000; };
+  const strip = Math.min(L, ((bm.line > 0 ? wide(bm.line - 1) : 0) + (bm.line + 1 < g.length ? wide(bm.line) : 0)) / 2);
+  const slab = DEAD_FACTOR * ((slabT / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
+  const h = Math.max(PRACTICE_MIN_BEAM_DEPTH, bm.length / 10);
+  const line = DEAD_FACTOR * (0.25 * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + (bm.carriesWall ? (bm.wallThickness / 1000) * (Math.max(0, inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight : 0));
+  return Math.round(((slab * strip + line) * L) / 2);
+}
+
 function crossing(a: Pt, b: Pt, c: Pt, d: Pt): number | null {
   const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y;
   const den = rx * sy - ry * sx;

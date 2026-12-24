@@ -160,13 +160,17 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   // meets (at the nearest point of that beam, which the beam is then split at), or on nothing yet ("new": a
   // column the engineer is to add — the end is left free). Their points join the plan's, so the grid beams they
   // land on get a node there.
-  const slopedPts: { id: string; b: number; h: number; pts: string[] }[] = [];
-  {
-    const colAt = new Map(layout.columns.map((c) => [c.id, c.at]));
-    const beamOf = new Map(layout.beams.map((b) => [b.id, b]));
-    for (const sb of design.slopedBeams ?? []) {
+  type SlopedPts = { id: string; b: number; h: number; pts: string[] }[];
+  const placeSloped = (lay: Layout, list: NonNullable<DesignResult["slopedBeams"]>): SlopedPts => {
+    const slopedPts: SlopedPts = [];
+    const colAt = new Map(lay.columns.map((c) => [c.id, c.at]));
+    const beamOf = new Map(lay.beams.map((b) => [b.id, b]));
+    for (const sb of list) {
       const keys: string[] = [];
-      for (const s of sb.supports) {
+      // its supports, and the ends of the grid beams resting on it, in order along it
+      const far = (p: { x: number; y: number }) => (p.x - sb.a.x) * (sb.b.x - sb.a.x) + (p.y - sb.a.y) * (sb.b.y - sb.a.y);
+      const stations: { at: { x: number; y: number }; kind: string; ref?: string }[] = [...sb.supports, ...(sb.carries ?? []).map((c) => ({ at: c.at, kind: "carries" }))].sort((p, q) => far(p.at) - far(q.at));
+      for (const s of stations) {
         let p = s.at;
         if (s.kind === "column" && s.ref && colAt.has(s.ref)) p = colAt.get(s.ref)!;
         else if (s.kind === "beam" && s.ref && beamOf.has(s.ref)) {
@@ -185,7 +189,11 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       }
       if (keys.length >= 2) slopedPts.push({ id: sb.id, b: sb.b0, h: sb.h, pts: keys });
     }
-  }
+    return slopedPts;
+  };
+  const slopedPts = placeSloped(layout, design.slopedBeams ?? []);
+  // a different floor has its own sloped walls: its own beams under them
+  const slopedOther = others.map((f) => placeSloped(f.layout, f.slopedBeams ?? []));
   const roofLay = roofLayoutOf(layout);
   /** what a storey's slab is made of: its plan, the designed beams and slabs, the walls on it, the columns under it */
   const variant = (st: ModelStorey) => {
@@ -301,14 +309,13 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     }
   });
 
-  // The beams under sloped walls, on every floor that has the design floor's plan (a different floor has its own
-  // walls). They carry their own web's weight here; the wall on them reaches the frame through the slab panel it
+  // The beams under sloped walls: the design floor's on every floor with its plan, a different floor's own on that
+  // floor. They carry their own web's weight here; the wall on them reaches the frame through the slab panel it
   // stands on, as it does in the design (layout.ts) — so nothing is counted twice, and the beam's own design
   // (slopedBeams.ts) is what carries the wall.
-  if (slopedPts.length) {
+  if (slopedPts.length || slopedOther.some((q) => q.length)) {
     storeys.forEach((st, si) => {
-      if (variant(st).exact) return;
-      for (const sb of slopedPts) {
+      for (const sb of st.floor !== undefined ? slopedOther[st.floor] : slopedPts) {
         const s = cracked(rectSection(sb.b / 1000, sb.h / 1000), CRACK.beam);
         for (let q = 0; q + 1 < sb.pts.length; q++) {
           const i = nodeAt.get(`${si}|${sb.pts[q]}`), j = nodeAt.get(`${si}|${sb.pts[q + 1]}`);

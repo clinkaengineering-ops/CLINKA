@@ -274,7 +274,7 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
       const b = beams[i], L = dist(b.a, b.b);
       if (!(L >= TOUCH) || !Number.isFinite(L)) { zero.push(b.id); at.push(b.a); continue; }
       if (beams.slice(0, i).some((o) => (dist(o.a, b.a) <= TOUCH && dist(o.b, b.b) <= TOUCH) || (dist(o.a, b.b) <= TOUCH && dist(o.b, b.a) <= TOUCH))) { twice.push(b.id); at.push(mid(b.a, b.b)); }
-      const ends = [b.a, b.b].filter((p) => !onColumn(p) && !onBeam(p, b));
+      const ends = [b.a, b.b].filter((p, e) => !onColumn(p) && !onBeam(p, b) && !b.onSloped?.[e ? "b" : "a"]); // (an end on the beam under a sloped wall is held, or is a bracket's tip)
       if (!grounded.has(root(i))) { floating.push(b.id); at.push(mid(b.a, b.b)); }
       else if (ends.length === 2) { bothEnds.push(b.id); at.push(mid(b.a, b.b)); }
       else if (ends.length === 1) { oneEnd.push(b.id); at.push(ends[0]); }

@@ -305,7 +305,9 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       slabLoad += share * wHall * trib;
     }
     if (!hall) for (let k = bm.from; k < bm.to; k++) {
-      const seg = bm.axis === "X" ? xs[k + 1] - xs[k] : ys[k + 1] - ys[k];
+      // a beam cut back to a sloped edge carries the slab only along what is left of it
+      const g = bm.axis === "X" ? xs : ys, [e0, e1] = bm.axis === "X" ? [Math.min(bm.a.x, bm.b.x), Math.max(bm.a.x, bm.b.x)] : [Math.min(bm.a.y, bm.b.y), Math.max(bm.a.y, bm.b.y)];
+      const seg = bm.onSloped ? Math.max(0, Math.min(g[k + 1], e1) - Math.max(g[k], e0)) : g[k + 1] - g[k];
       const sides =
         bm.axis === "X"
           ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)]
@@ -860,6 +862,8 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       const id = o.ids[c.id];
       if (id) columnLoads[id] = (columnLoads[id] ?? 0) + (c.perFloor ?? 0);
     }
+    // this floor's own sloped walls have their own beams
+    const sloped = o.layout.slopedWalls?.length ? designSlopedBeams(o.layout, g.slabThickness, inputs, o.layout.slopedWalls, []) : [];
     for (const c of layout.columns) change[c.id] = (change[c.id] ?? 0) + counts[k] * ((columnLoads[c.id] ?? 0) - (typicalLoad.get(c.id) ?? 0));
     floors.push({
       title: o.title,
@@ -876,6 +880,7 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       ended: o.ended,
       layout: o.layout,
       ids: o.ids,
+      ...(sloped.length ? { slopedBeams: sloped } : {}),
       beamWalls: o.layout.beams.filter((b) => b.carriesWall).map((b) => ({ t: b.wallThickness, len: b.length })),
       warnings: g.warnings,
     });
@@ -949,7 +954,11 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
         columnLoads: Object.fromEntries(roofLoad ?? []),
       },
     };
-  if (other) r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, `other-floors:${other.floors.length}`] };
+  if (other) {
+    const bad = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => !b.ok).map((b) => `F${k + 1}-${b.id}`));
+    const open = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => b.supports.some((s) => s.kind === "new")).map((b) => `F${k + 1}-${b.id}`));
+    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, `other-floors:${other.floors.length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
+  }
   // a different floor was given (a mezzanine's plan) but the number of floors leaves it no slab: it is NOT designed — said,
   // so that it is not taken as part of the design (a mosque: ground plan + mezzanine plan, floors = 1)
   else if ((building.otherFloors ?? []).some((o) => o.layout.slabs.length > 0)) r = { ...r, warnings: [...r.warnings, `other-floors-left:${(building.otherFloors ?? []).filter((o) => o.layout.slabs.length > 0).map((o) => o.title).join("، ")}`] };

@@ -431,8 +431,9 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
               </g>
             );
           }
-          // a slab the engineer cut is drawn by the outline that is left, and its free edges are marked
-          if (p.poly && (p.edgeFree !== undefined || (layout.slabCuts ?? []).length > 0 || (layout.freeSlabs ?? []).length > 0)) {
+          // a slab with an outline of its own (cut by a sloped wall or by the engineer, L-shaped) is drawn by it, as in
+          // the 3-D views; its free edges are marked
+          if (p.poly && p.poly.length >= 3) {
             const poly = p.poly!;
             return (
               <g key={p.id}>

@@ -167,6 +167,11 @@ export function EditorWorkspace(input: Props) {
     return () => { document.body.style.overflow = before; };
   }, []);
 
+  // A 3-D view shows the DESIGNED building. Opened with edits waiting it showed the building before them, and changing
+  // the plan seemed to change nothing: looking at the 3-D now applies what is waiting (the design is done again).
+  const { pending: editsWait, onApply: applyNow } = input;
+  useEffect(() => { if (view !== "2d" && editsWait) applyNow(); }, [view, editsWait, applyNow]);
+
   // one key per tool; Esc: back to selecting (and out of a panel). Undo and redo are the page's own keys.
   const { onTool, onClose } = p;
   useEffect(() => {

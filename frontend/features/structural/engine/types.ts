@@ -200,6 +200,11 @@ export interface Beam {
   grid?: boolean;
   /** not along its axis: one of its columns was moved onto a sloped edge wall */
   skew?: boolean;
+  /**
+   * An end taken to the beam under a sloped wall (slabEdges.ts: fitBeamsToEdges). "rests": it lies on that beam, held
+   * there. "holds": the sloped beam ends there with no column — this beam is a bracket carrying it at its tip.
+   */
+  onSloped?: { a?: "rests" | "holds"; b?: "rests" | "holds" };
 }
 
 export interface SlabPanel {
@@ -433,6 +438,8 @@ export interface OtherFloorDesign {
   layout: Layout;
   /** this floor's column id → the building's column id */
   ids: Record<string, string>;
+  /** this floor's own beams under its own sloped walls (slopedBeams.ts) */
+  slopedBeams?: import("./slopedBeams").SlopedBeamDesign[];
   /** the brick walls standing on its beams: thickness and length, mm (for the independent check) */
   beamWalls: { t: number; len: number }[];
   warnings: string[];

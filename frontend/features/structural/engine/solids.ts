@@ -4,6 +4,7 @@
 // floor by floor, with the floors that differ) and the designed foundations.
 import type { BuildingModel } from "./buildingModel";
 import { pointInPolygon } from "./polygon";
+import type { DesignResult, Layout, Pt } from "./types";
 import type { FootingDesign, RaftDesign } from "./footings";
 
 export type SolidKind = "column" | "beam" | "slab" | "footing";
@@ -26,6 +27,12 @@ export interface Solid {
   holes?: { x: number; y: number }[][];
 }
 
+/** the pieces of slab outside the grid at a sloped wall (slabEdges.ts), on the plan a storey has: the design floor's, or a different floor's own */
+export function edgePieces(layout: Layout, design: DesignResult, floor: number | undefined): { panel: string; poly: Pt[] }[] {
+  const lay = floor === undefined ? layout : design.otherFloors?.[floor]?.layout;
+  return (lay?.edgeCells ?? []).filter((c) => !c.inside && c.panel && c.poly.length >= 3).map((c) => ({ panel: c.panel!, poly: c.poly }));
+}
+
 /** an opening of the floor, plan mm (a shaft, a light well, a stair's well) */
 export interface FloorOpening { at: { x: number; y: number }; w: number; h: number }
 
@@ -33,7 +40,7 @@ export interface FloorOpening { at: { x: number; y: number }; w: number; h: numb
  * `model`: the 3-D analysis model. Beams hang below the slab's top surface;
  * a flat slab's strips are not beams and are left out (the slab shows them).
  */
-export function concreteSolids(model: BuildingModel, footings: FootingDesign[] = [], raft: RaftDesign | null = null, openings: FloorOpening[] = []): Solid[] {
+export function concreteSolids(model: BuildingModel, footings: FootingDesign[] = [], raft: RaftDesign | null = null, openings: FloorOpening[] = [], pieces?: (floor: number | undefined) => { panel: string; poly: Pt[] }[]): Solid[] {
   const out: Solid[] = [];
   const N = model.nodes;
   for (const m of model.members) {
@@ -74,6 +81,16 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
       ...(holes.length ? { holes } : {}),
     });
   }
+  // the pieces of slab outside the grid, up to a sloped wall: real slab, carried by the panel beside them
+  if (pieces)
+    model.storeys.forEach((st, storey) => {
+      const t = st.slabThickness / 1000;
+      for (const q of pieces(st.floor)) {
+        const xs = q.poly.map((c) => c.x / 1000), ys = q.poly.map((c) => c.y / 1000);
+        const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+        out.push({ kind: "slab", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: st.z - t / 2, sx: x1 - x0, sy: y1 - y0, sz: t, rot: 0, storey, label: `${q.panel} ${st.slabThickness} mm`, poly: q.poly.map((c) => ({ x: c.x / 1000, y: c.y / 1000 })) });
+      }
+    });
   // the foundations: their top at the columns' feet (z = 0)
   if (raft) {
     const x0 = raft.x0 / 1000, x1 = raft.x1 / 1000, y0 = raft.y0 / 1000, y1 = raft.y1 / 1000;

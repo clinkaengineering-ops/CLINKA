@@ -5,7 +5,7 @@ import { Button, Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import { buildModel, type BuildingModel } from "../engine/buildingModel";
-import { concreteSolids, type Solid, type SolidKind } from "../engine/solids";
+import { edgePieces, concreteSolids, type Solid, type SolidKind } from "../engine/solids";
 import type { FootingDesign, RaftDesign } from "../engine/footings";
 import type { DesignInputs, DesignResult, Layout } from "../engine/types";
 import type { Picked } from "./PlanCanvas";
@@ -68,7 +68,7 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
     }
   }, [layout, design, inputs]);
   // the floor's openings go with it: a slab is drawn with its own outline and the holes through it
-  const solids = useMemo<Solid[]>(() => (model ? concreteSolids(model, footings ?? [], raft ?? null, layout.openings ?? []) : []), [model, footings, raft, layout]);
+  const solids = useMemo<Solid[]>(() => (model ? concreteSolids(model, footings ?? [], raft ?? null, layout.openings ?? [], (floor) => edgePieces(layout, design, floor)) : []), [model, footings, raft, layout, design]);
   const storeys = model?.storeys.length ?? 0;
 
   const [upTo, setUpTo] = useState(Infinity);
