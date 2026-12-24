@@ -22,7 +22,7 @@ import type {
 import { shareFloorSlabs, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
-import { designSlopedBeams, slopedLoadsOnGrid } from "./slopedBeams";
+import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid } from "./slopedBeams";
 import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel, gravityMoments } from "./gravityMoments";
@@ -1031,6 +1031,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const slopedBeams = skip.size ? everySloped.filter((b) => b.freeUid || !skip.has(slopedKey(b))) : everySloped;
   if (slopedBeams.length < everySloped.length) warnings.push(`sloped-beam-removed:${everySloped.filter((b) => !slopedBeams.includes(b)).map((b) => b.id).join("، ")}`);
   const underWalls = slopedBeams.filter((b) => !b.freeUid).length, drawnBeams = slopedBeams.filter((b) => b.freeUid);
+  // sloped walls standing beside the building (a minaret's base): not this floor's, no beam — said
+  const detached = layout.slopedWalls?.length ? detachedSlopedWalls(layout, layout.slopedWalls) : [];
+  if (detached.length) warnings.push(`sloped-detached:${detached.length}`);
   // the engineer's own beams: listed, and what they do not carry said (the slab is not divided by them)
   if (drawnBeams.length) warnings.push(`free-beams:${drawnBeams.map((b) => b.id).join("، ")}`);
   if (slopedBeams.length) {

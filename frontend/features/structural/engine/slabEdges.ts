@@ -19,10 +19,11 @@
 //    area beyond the wall is reported;
 //  · both are kept on the layout so the beam under the sloped wall takes its
 //    share of the slab (slopedBeams.ts) and the plan shows the real edge.
-import type { DesignInputs, Layout, Pt, Segment } from "./types";
+import type { DesignInputs, Layout, Pt, Segment, Wall } from "./types";
 import type { OffAxisWall } from "./unread";
 import { clippedLength, rayHits } from "./layout";
 import { clipHalfPlane, pointInPolygon, polygonArea as outlineArea, shapeName } from "./polygon";
+import { SLOPED_WALL_GAP, slopedRuns } from "./slopedBeams";
 
 export interface EdgeCell {
   xi: number;
@@ -75,11 +76,20 @@ function enclosedStrict(p: Pt, edges: Segment[]): boolean {
   return look(1, 0) && look(-1, 0) && look(0, 1) && look(0, -1);
 }
 
-export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Segment[]): EdgeCell[] {
+/** enclosed by the WALLS alone (their centre lines): a single line drawn beyond the building — a site boundary — is not one */
+function enclosedByWalls(p: Pt, walls: { a: Pt; b: Pt }[]): boolean {
+  const look = (dx: number, dy: number) => walls.some((s) => rayHits(p, dx, dy, s as Segment));
+  return look(1, 0) && look(-1, 0) && look(0, 1) && look(0, -1);
+}
+
+export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], walls?: Wall[]): EdgeCell[] {
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
   const out: EdgeCell[] = [];
   if (!offAxis.length || !edges.length || xs.length < 2 || ys.length < 2) return out;
   const inside = (i: number, j: number) => !!layout.inside[i]?.[j];
+  // the walls as the cells see them: every piece, and every line of pieces joined over its windows
+  const lines: { a: Pt; b: Pt }[] = [...offAxis, ...slopedRuns(offAxis, SLOPED_WALL_GAP)];
+  const wallLines: { a: Pt; b: Pt }[] | null = walls?.length ? [...walls, ...lines] : null;
   const blocked = (c: Pt) =>
     (layout.cantilevers ?? []).some((k) => c.x > k.min.x && c.x < k.max.x && c.y > k.min.y && c.y < k.max.y) ||
     (layout.openings ?? []).some((o) => Math.abs(c.x - o.at.x) < o.w / 2 && Math.abs(c.y - o.at.y) < o.h / 2);
@@ -91,8 +101,8 @@ export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Seg
       const nb = [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]].filter(([a, b]) => inside(a, b));
       if (!isIn && !nb.length) continue;
       // the wall that crosses most of the cell
-      let best: OffAxisWall | null = null, bestLen = 500;
-      for (const w of offAxis) {
+      let best: { a: Pt; b: Pt } | null = null, bestLen = 500;
+      for (const w of lines) {
         const len = clippedLength(w.a, w.b, x0, y0, x1, y1);
         if (len > bestLen) { bestLen = len; best = w; }
       }
@@ -106,7 +116,9 @@ export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Seg
       const rect: Pt[] = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
       const A = halfPlane(rect, best.a, -uy, ux, 1), B = halfPlane(rect, best.a, -uy, ux, -1);
       if (A.length < 3 || B.length < 3) continue;
-      const encA = enclosedStrict(centroid(A), edges), encB = enclosedStrict(centroid(B), edges);
+      let encA = enclosedStrict(centroid(A), edges), encB = enclosedStrict(centroid(B), edges);
+      // both sides look enclosed: lines beyond the building (a site boundary) close the far side too — the walls decide
+      if (encA && encB && wallLines) { encA = enclosedByWalls(centroid(A), wallLines); encB = enclosedByWalls(centroid(B), wallLines); }
       if (encA === encB) continue; // an inner partition, or an outline the rays cannot read
       const real = encA ? A : B, cut = encA ? B : A;
       const line = { a: best.a, nx: encA ? -uy : uy, ny: encA ? ux : -ux };
@@ -135,8 +147,8 @@ export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Seg
  * Marks the cells a sloped edge cuts, and puts the weight of every piece of
  * slab outside the grid on the panel beside it.
  */
-export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], inputs: DesignInputs): Layout {
-  const cells = findEdgeCells(layout, offAxis, edges);
+export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], inputs: DesignInputs, walls?: Wall[]): Layout {
+  const cells = findEdgeCells(layout, offAxis, edges, walls);
   if (!cells.length) return markOutlines(layout);
   const perM2 = PIECE_THICKNESS * CONCRETE + inputs.floorCover + LIVE_AS_DEAD * inputs.liveLoad; // kN/m², as a dead load
   const extra = new Map<string, number>();

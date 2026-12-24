@@ -69,7 +69,7 @@ export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: Design
   const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, columnOverrides, edges, archColumns, offAxisWalls: offAxis });
   const layout = applySlabEdges(
     removeVoidPanels(markWetPanels({ ...base, openings: [...findShafts(d), ...roundStairOpenings(findRoundStairs(d))], stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d))),
-    offAxis, edges, inputs,
+    offAxis, edges, inputs, check.walls,
   );
   const ids: Record<string, string> = {};
   for (const c of layout.columns) {

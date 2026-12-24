@@ -142,7 +142,7 @@ function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeEl
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round)], free), roundStairs: round, minarets, stairs: st.inside, steps: ld.steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
-  return { ...applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs), free?.cuts), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
+  return { ...applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls), free?.cuts), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
 
 function download(name: string, content: string, mime: string) {

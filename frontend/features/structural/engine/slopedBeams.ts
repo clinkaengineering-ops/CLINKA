@@ -84,6 +84,15 @@ const area = (d: number) => (Math.PI * d * d) / 4;
 const stirrupGrade = () => (family === "ACI" ? 420 : family === "EC" ? 500 : 240);
 const dist = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y);
 
+/**
+ * A sloped wall's pieces on one line are one wall across a gap up to this, mm: a window, or a column standing in the
+ * wall. (It was a door's width, 1.5 m: a mosque's side wall with 1.9 and 2.3 m windows came out as three walls, the
+ * slab was not cut along it and its beam stopped at a window with nothing under its end.)
+ */
+export const SLOPED_WALL_GAP = 3000;
+/** how far from a slab a sloped wall may stand and still be this floor's, mm */
+const FLOOR_REACH = 600;
+
 /** Joins sloped wall pieces lying on one line (within 2° and 10 cm) with gaps up to a door's width. */
 export function slopedRuns(walls: OffAxisWall[], maxGap = 1500): SlopedRun[] {
   interface P { ux: number; uy: number; off: number; lo: number; hi: number; t: number; len: number }
@@ -206,6 +215,55 @@ export function slopedLoadsOnGrid(layout: Layout, slabT: number, inputs: DesignI
   return out;
 }
 
+/**
+ * The walls a beam is designed under. Pieces on one line are one wall over a door's width; where the wall is the
+ * slab's EDGE (slabEdges.ts found the slab cut along it) they are one wall over a window too, up to SLOPED_WALL_GAP:
+ * an edge beam runs the whole edge, over the windows. A gap that is not on a slab edge is not bridged.
+ */
+export function beamRuns(layout: Layout, walls: OffAxisWall[]): SlopedRun[] {
+  const base = slopedRuns(walls);
+  const cells = layout.edgeCells ?? [];
+  if (!cells.length) return base;
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const onEdge = (p: Pt) =>
+    cells.some((c) => Math.abs((p.x - c.line.a.x) * c.line.nx + (p.y - c.line.a.y) * c.line.ny) <= 150 && p.x >= xs[c.xi] - 300 && p.x <= xs[c.xi + 1] + 300 && p.y >= ys[c.yi] - 300 && p.y <= ys[c.yi + 1] + 300);
+  const out: SlopedRun[] = [];
+  const taken = new Set<SlopedRun>();
+  for (const w of slopedRuns(walls, SLOPED_WALL_GAP)) {
+    const ux = (w.b.x - w.a.x) / w.length, uy = (w.b.y - w.a.y) / w.length;
+    const along = (p: Pt) => (p.x - w.a.x) * ux + (p.y - w.a.y) * uy, off = (p: Pt) => Math.abs((p.x - w.a.x) * -uy + (p.y - w.a.y) * ux);
+    const parts = base.filter((r) => !taken.has(r) && off(r.a) <= 150 && off(r.b) <= 150 && along(r.a) >= -150 && along(r.b) <= w.length + 150 && along(r.b) >= -150 && along(r.a) <= w.length + 150)
+      .map((r) => ({ r, lo: Math.min(along(r.a), along(r.b)), hi: Math.max(along(r.a), along(r.b)) }))
+      .sort((p, q) => p.lo - q.lo);
+    if (parts.length < 2) continue;
+    // every window between them is on the slab's edge
+    const bridged = parts.slice(1).every((p, k) => { const m = (parts[k].hi + p.lo) / 2; return onEdge({ x: w.a.x + ux * m, y: w.a.y + uy * m }); });
+    if (!bridged) continue;
+    for (const p of parts) taken.add(p.r);
+    out.push(w);
+  }
+  return [...out, ...base.filter((r) => !taken.has(r))];
+}
+
+/** the wall touches the floor: a point of it lies in a slab panel's rectangle, or within reach of one */
+function touchesFloor(layout: Layout, r: { a: Pt; b: Pt }): boolean {
+  for (let k = 0; k <= 8; k++) {
+    const p = { x: r.a.x + ((r.b.x - r.a.x) * k) / 8, y: r.a.y + ((r.b.y - r.a.y) * k) / 8 };
+    if (layout.slabs.some((s) => p.x >= s.min.x - FLOOR_REACH && p.x <= s.max.x + FLOOR_REACH && p.y >= s.min.y - FLOOR_REACH && p.y <= s.max.y + FLOOR_REACH)) return true;
+  }
+  return false;
+}
+
+/**
+ * Sloped walls long enough for a beam that touch no slab of this floor: something standing beside the building
+ * (a minaret's base, a fence, a kiosk). No beam is designed for them — they are not this floor's — and the design
+ * says how many were left.
+ */
+export function detachedSlopedWalls(layout: Layout, walls: OffAxisWall[]): SlopedRun[] {
+  if (!layout.slabs.length) return [];
+  return beamRuns(layout, walls).filter((r) => r.length >= MIN_RUN && !touchesFloor(layout, r));
+}
+
 function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[], free: FreeBeam[]): SlopedBeamDesign[] {
   const out: SlopedBeamDesign[] = [];
   if (!layout.slabs.length) return out;
@@ -214,8 +272,8 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
   const y0 = Math.min(...layout.slabs.map((p) => p.min.y)) - 600, y1 = Math.max(...layout.slabs.map((p) => p.max.y)) + 600;
   const gx = layout.grid.x.map((g) => g.pos), gy = layout.grid.y.map((g) => g.pos);
   const inBox = (p: Pt) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
-  const wallRuns: (SlopedRun & { free?: FreeBeam })[] = slopedRuns(walls)
-    .filter((r) => r.length >= MIN_RUN && inBox(r.a) && inBox(r.b))
+  const wallRuns: (SlopedRun & { free?: FreeBeam })[] = beamRuns(layout, walls)
+    .filter((r) => r.length >= MIN_RUN && inBox(r.a) && inBox(r.b) && touchesFloor(layout, r))
     .sort((p, q) => q.length - p.length);
   // the beams the engineer drew: each exactly as drawn — not joined, not dropped for being short or outside
   const drawn: (SlopedRun & { free?: FreeBeam })[] = free

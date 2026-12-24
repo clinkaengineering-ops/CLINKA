@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applySlabEdges, findEdgeCells } from "./slabEdges";
-import { designSlopedBeams } from "./slopedBeams";
+import { designSlopedBeams, detachedSlopedWalls } from "./slopedBeams";
 import { TEST_INPUTS } from "./testInputs";
 import type { Layout, Pt, Segment, SlabPanel } from "./types";
 
@@ -67,5 +67,65 @@ describe("a slab whose edge is a sloped wall", () => {
     expect(edged.slab).toBeCloseTo(6.3, 1);
     expect(edged.wu).toBeGreaterThan(plain.wu);
     expect(edged.mPos).toBeGreaterThan(plain.mPos);
+  });
+});
+
+// Found on a real mosque: its side wall runs at 71° with windows of 1.9 and 2.3 m in it, a site boundary is drawn
+// beyond the building, and a minaret's diamond base stands beside it.
+describe("a sloped edge wall as it is really drawn", () => {
+  // a 10 × 10 m building with its top-right corner cut off from (10, 3) to (3, 10): a 9.9 m wall, 4.24 m of it in the corner cell
+  const corner = ring([P(0, 0), P(10000, 0), P(10000, 3000), P(3000, 10000), P(0, 10000)]);
+  const all = () => grid([[true, true], [true, true]]);
+  const at = (t: number): Pt => P(10000 - 7000 * t, 3000 + 7000 * t);
+  // two pieces of the wall with a 2.3 m window between them
+  const pieces = [{ a: at(2 / 7), b: at(3.2 / 7), thickness: 250 }, { a: at(4.85 / 7), b: at(5 / 7 + 1.4 / 7), thickness: 250 }];
+
+  it("a wall broken by a window is one wall: the slab is cut along it", () => {
+    const out = applySlabEdges(all(), pieces, corner, inputs);
+    const cut = (out.edgeCells ?? []).find((c) => c.xi === 1 && c.yi === 1);
+    expect(cut).toMatchObject({ inside: true, cut: 20.5, area: 4.5 });
+    expect(out.slabs.find((p) => p.id === "S11")!.poly).toHaveLength(3);
+  });
+
+  it("each piece alone covers too little of its line to be read as the edge — the fault this guards against", () => {
+    // 1.7 m of the 4.24 m the line runs across the cell: under 60 % of it
+    expect(Math.hypot(pieces[0].b.x - pieces[0].a.x, pieces[0].b.y - pieces[0].a.y)).toBeLessThan(0.6 * 4243);
+  });
+
+  it("two walls on one line more than 3 m apart are not joined", () => {
+    const far = [{ a: at(2 / 7), b: at(2.9 / 7), thickness: 250 }, { a: at(6.1 / 7), b: at(1), thickness: 250 }];
+    expect((applySlabEdges(all(), far, corner, inputs).edgeCells ?? []).filter((c) => c.xi === 1 && c.yi === 1)).toHaveLength(0);
+  });
+
+  it("a site boundary drawn beyond the wall does not make the outside look like the building: the walls decide", () => {
+    const whole = [{ a: P(10000, 5000), b: P(5000, 10000), thickness: 250 }];
+    const outline5 = ring([P(0, 0), P(10000, 0), P(10000, 5000), P(5000, 10000), P(0, 10000)]);
+    // the land's boundary: a single line round the building, 3 m away
+    const boundary = ring([P(-3000, -3000), P(13000, -3000), P(13000, 13000), P(-3000, 13000)]);
+    const walls = [[P(0, 0), P(10000, 0)], [P(10000, 0), P(10000, 5000)], [P(0, 0), P(0, 10000)], [P(0, 10000), P(5000, 10000)]].map(([a, b]) => ({ a, b, thickness: 250, orientation: a.y === b.y ? ("H" as const) : ("V" as const) }));
+    // by the outline's lines alone both sides of the wall look enclosed, and nothing is cut
+    expect(findEdgeCells(all(), whole, [...outline5, ...boundary])).toHaveLength(0);
+    const cells = findEdgeCells(all(), whole, [...outline5, ...boundary], walls);
+    expect(cells).toHaveLength(1);
+    expect(cells[0]).toMatchObject({ xi: 1, yi: 1, inside: true, cut: 12.5 });
+  });
+
+  it("a sloped partition inside the building is still not an edge when the walls are given", () => {
+    const square = ring([P(0, 0), P(10000, 0), P(10000, 10000), P(0, 10000)]);
+    const walls = [[P(0, 0), P(10000, 0)], [P(10000, 0), P(10000, 10000)], [P(0, 10000), P(10000, 10000)], [P(0, 0), P(0, 10000)]].map(([a, b]) => ({ a, b, thickness: 250, orientation: a.y === b.y ? ("H" as const) : ("V" as const) }));
+    expect(findEdgeCells(all(), [{ a: P(500, 500), b: P(4500, 4500), thickness: 120 }], square, walls)).toHaveLength(0);
+  });
+
+  it("sloped walls standing clear of the floor — a minaret's base — get no beam, and are counted", () => {
+    // the building is the lower-left cell only; a 2 m diamond stands 3 m beyond it
+    const one = grid([[true, false], [false, false]]);
+    const c = P(9000, 9000), r = 1500;
+    const diamond = [[P(c.x - r, c.y), P(c.x, c.y + r)], [P(c.x, c.y + r), P(c.x + r, c.y)], [P(c.x + r, c.y), P(c.x, c.y - r)], [P(c.x, c.y - r), P(c.x - r, c.y)]].map(([a, b]) => ({ a, b, thickness: 200 }));
+    expect(designSlopedBeams(one, 150, inputs, diamond)).toHaveLength(0);
+    expect(detachedSlopedWalls(one, diamond)).toHaveLength(4);
+    // the same diamond on the floor is the floor's
+    const onFloor = diamond.map((w) => ({ ...w, a: P(w.a.x - 6500, w.a.y - 6500), b: P(w.b.x - 6500, w.b.y - 6500) }));
+    expect(detachedSlopedWalls(one, onFloor)).toHaveLength(0);
+    expect(designSlopedBeams(one, 150, inputs, onFloor).length).toBeGreaterThan(0);
   });
 });
