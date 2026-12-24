@@ -8,6 +8,13 @@ import { buildModel, type BuildingModel } from "../engine/buildingModel";
 import { concreteSolids, type Solid, type SolidKind } from "../engine/solids";
 import type { FootingDesign, RaftDesign } from "../engine/footings";
 import type { DesignInputs, DesignResult, Layout } from "../engine/types";
+import type { Picked } from "./PlanCanvas";
+
+/** the element a solid is a piece of: its label on the plan (C3, B12, SB2, S4) */
+const refOf = (s: Solid) => s.label.split(" ")[0];
+/** a solid as an element of the plan (a footing is not one) */
+const pickedOf = (s: Solid): Picked | null =>
+  s.kind === "column" ? { kind: "column", id: refOf(s) } : s.kind === "beam" ? { kind: /^SB\d/.test(refOf(s)) ? "sloped" : "beam", id: refOf(s) } : s.kind === "slab" ? { kind: "slab", id: refOf(s) } : null;
 
 interface Props {
   layout: Layout;
@@ -17,6 +24,9 @@ interface Props {
   raft?: RaftDesign | null;
   /** inside the editor: the view itself, already open, without its card */
   embedded?: boolean;
+  /** the element selected in the editor — the same one as on the plan — and a click on the building selecting one */
+  picked?: Picked | null;
+  onPick?: (p: Picked | null) => void;
 }
 
 /** concrete greys, a little different per element so the eye tells them apart */
@@ -48,7 +58,7 @@ export function ConcreteView3D(props: Props) {
   );
 }
 
-function Viewer({ layout, design, inputs, footings, raft }: Props) {
+function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Props) {
   const { t } = useI18n();
   const model = useMemo<BuildingModel | null>(() => {
     try {
@@ -63,10 +73,21 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
 
   const [upTo, setUpTo] = useState(Infinity);
   const [slabs, setSlabs] = useState(true);
+  /** only the floor the slider is on, not every floor up to it */
+  const [only, setOnly] = useState(false);
+  /** the concrete seen through */
+  const [ghost, setGhost] = useState(false);
+  /** a cut through the building: across X or across Y, at a share of its length */
+  const [cut, setCut] = useState<{ axis: "none" | "X" | "Y"; at: number }>({ axis: "none", at: 0.5 });
   const [failed, setFailed] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   // what the scene needs to redraw without being rebuilt
-  const api = useRef<{ show: (upTo: number, slabs: boolean) => void; view: (v: "iso" | "top" | "front") => void } | null>(null);
+  const api = useRef<{ show: (upTo: number, slabs: boolean, only: boolean) => void; view: (v: "iso" | "top" | "front") => void; look: (ghost: boolean, axis: "none" | "X" | "Y", at: number) => void; select: (ref: string | null) => void } | null>(null);
+  // the selection and the click handler of the moment, for the scene (built once per model)
+  const pickedRef = useRef<Picked | null>(picked ?? null), onPickRef = useRef(onPick);
+  /** how the building is shown now, for a scene built again after an edit */
+  const shownRef = useRef({ upTo, slabs, only, ghost, cut });
+  useEffect(() => { pickedRef.current = picked ?? null; onPickRef.current = onPick; shownRef.current = { upTo, slabs, only, ghost, cut }; });
 
   useEffect(() => {
     const el = host.current;
@@ -154,11 +175,12 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
           scene.add(mesh);
           shaped.push({ mesh, s });
         }
-        const place = (top: number, withSlabs: boolean) => {
-          for (const { mesh, s } of shaped) mesh.visible = withSlabs && s.storey <= top;
+        const place = (top: number, withSlabs: boolean, onlyTop = false) => {
+          const off = (s: Solid) => (onlyTop ? s.storey !== top : s.storey > top);
+          for (const { mesh, s } of shaped) mesh.visible = withSlabs && !off(s);
           for (const [kind, { mesh, items }] of meshes) {
             items.forEach((s, i) => {
-              const hidden = s.storey > top || (kind === "slab" && !withSlabs);
+              const hidden = off(s) || (kind === "slab" && !withSlabs);
               dummy.position.set(s.cx - cx, s.cz, -(s.cy - cy));
               dummy.rotation.set(0, s.rot, 0);
               // a hidden box is squeezed to nothing (instances cannot be switched off one by one)
@@ -170,6 +192,37 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
           }
         };
         place(Infinity, true);
+
+        // see-through concrete, and a cut through the building (the ground is not cut)
+        const hotMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.8, metalness: 0.02 });
+        const mats = [...[...meshes.values()].map((q) => q.mesh.material as InstanceType<typeof THREE.MeshStandardMaterial>), slabMat, hotMat];
+        const plane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
+        renderer.localClippingEnabled = true;
+        let cutOn = false;
+        const look = (seeThrough: boolean, axis: "none" | "X" | "Y", at: number) => {
+          cutOn = axis !== "none";
+          // kept: what is on the low side of the cut (plan x ≤ the cut, or plan y ≤ the cut; plan y runs to −Z)
+          if (axis === "X") plane.set(new THREE.Vector3(-1, 0, 0), x0 + (x1 - x0) * at - cx);
+          else if (axis === "Y") plane.set(new THREE.Vector3(0, 0, 1), y0 + (y1 - y0) * at - cy);
+          for (const m of mats) {
+            m.transparent = seeThrough;
+            m.opacity = seeThrough ? 0.32 : 1;
+            m.depthWrite = !seeThrough;
+            m.clippingPlanes = axis === "none" ? [] : [plane];
+            m.side = axis === "none" ? THREE.FrontSide : THREE.DoubleSide;
+            m.needsUpdate = true;
+          }
+        };
+        // the selected element: every piece of it, on every floor, in the selection's colour
+        const plain = new THREE.Color(1, 1, 1), hot = new THREE.Color(2.2, 1.25, 0.25);
+        const select = (ref: string | null) => {
+          for (const { mesh, items } of meshes.values()) {
+            items.forEach((s, i) => mesh.setColorAt(i, ref !== null && s.kind !== "footing" && refOf(s) === ref ? hot : plain));
+            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+          }
+          for (const q of shaped) q.mesh.material = ref !== null && refOf(q.s) === ref ? hotMat : slabMat;
+        };
+        select(pickedRef.current?.id ?? null);
 
         const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, span * 40);
         const controls = new OrbitControls(camera, renderer.domElement);
@@ -186,6 +239,31 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
         };
         view("iso");
 
+        // a click (not a drag) on the building selects the element under the pointer
+        const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+        let down: { x: number; y: number } | null = null;
+        const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
+        const onUp = (e: PointerEvent) => {
+          const d = down;
+          down = null;
+          if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || !onPickRef.current) return;
+          const r = renderer.domElement.getBoundingClientRect();
+          ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+          ray.setFromCamera(ndc, camera);
+          const hits = ray.intersectObjects([...[...meshes.values()].map((q) => q.mesh), ...shaped.filter((q) => q.mesh.visible).map((q) => q.mesh)], false);
+          for (const hit of hits) {
+            // what the section cut took away is not there to be clicked
+            if (cutOn && plane.distanceToPoint(hit.point) < 0) continue;
+            const inst = [...meshes.values()].find((q) => q.mesh === hit.object);
+            const s = inst ? (hit.instanceId !== undefined ? inst.items[hit.instanceId] : undefined) : shaped.find((q) => q.mesh === hit.object)?.s;
+            const as = s ? pickedOf(s) : null;
+            if (as) { onPickRef.current(as); return; }
+          }
+          onPickRef.current(null);
+        };
+        renderer.domElement.addEventListener("pointerdown", onDown);
+        renderer.domElement.addEventListener("pointerup", onUp);
+
         let raf = 0;
         const loop = () => {
           controls.update();
@@ -200,8 +278,14 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
           camera.updateProjectionMatrix();
         });
         ro.observe(el);
-        api.current = { show: place, view };
+        // a scene built again (the design changed) is shown as the one before it was
+        place(shownRef.current.upTo, shownRef.current.slabs, shownRef.current.only);
+        look(shownRef.current.ghost, shownRef.current.cut.axis, shownRef.current.cut.at);
+        api.current = { show: place, view, look, select };
         dispose = () => {
+          renderer.domElement.removeEventListener("pointerdown", onDown);
+          renderer.domElement.removeEventListener("pointerup", onUp);
+          hotMat.dispose();
           cancelAnimationFrame(raf);
           ro.disconnect();
           controls.dispose();
@@ -226,8 +310,14 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
   }, [solids]);
 
   useEffect(() => {
-    api.current?.show(upTo, slabs);
-  }, [upTo, slabs]);
+    api.current?.show(upTo, slabs, only);
+  }, [upTo, slabs, only]);
+  useEffect(() => {
+    api.current?.look(ghost, cut.axis, cut.at);
+  }, [ghost, cut]);
+  useEffect(() => {
+    api.current?.select(picked?.id ?? null);
+  }, [picked]);
 
   if (!model || !solids.length) return <p className="mt-3 text-sm text-amber-700 dark:text-amber-300">{t("st.m3d.none")}</p>;
   if (failed) return <p className="mt-3 text-sm text-amber-700 dark:text-amber-300">{t("st.c3d.noWebgl")}</p>;
@@ -256,6 +346,23 @@ function Viewer({ layout, design, inputs, footings, raft }: Props) {
             <b dir="ltr">{model.storeys[top]?.name}</b>
           </label>
         )}
+        {storeys > 1 && (
+          <button type="button" className={cn(chip, only ? on : off)} aria-pressed={only} onClick={() => setOnly((v) => !v)}>
+            {t("st.c3d.only")}
+          </button>
+        )}
+        <button type="button" className={cn(chip, ghost ? on : off)} aria-pressed={ghost} onClick={() => setGhost((v) => !v)}>
+          {t("st.c3d.ghost")}
+        </button>
+        <label className="flex items-center gap-2 text-sm">
+          <span className="text-slate-500">{t("st.c3d.cut")}</span>
+          <select value={cut.axis} onChange={(e) => setCut((c) => ({ ...c, axis: e.target.value as "none" | "X" | "Y" }))} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
+            <option value="none">{t("st.c3d.cut.none")}</option>
+            <option value="X">{t("st.c3d.cut.x")}</option>
+            <option value="Y">{t("st.c3d.cut.y")}</option>
+          </select>
+          {cut.axis !== "none" && <input type="range" min={2} max={98} value={Math.round(cut.at * 100)} onChange={(e) => setCut((c) => ({ ...c, at: Number(e.target.value) / 100 }))} aria-label={t("st.c3d.cut")} />}
+        </label>
       </div>
       <div ref={host} className="w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800" />
       <p className="text-xs text-slate-500">

@@ -31,10 +31,19 @@ const STRIP_WIDTH = 1000;
  * slabs, supports, and the deformed shape under each lateral load. Drag to
  * rotate, wheel to zoom, Shift + drag to pan.
  */
-export function ModelViewer3D({ layout, design, inputs, embedded }: Props & { /** inside the editor: the view itself, already open, without its card */ embedded?: boolean }) {
+type Pick3 = { kind: "column" | "beam" | "sloped" | "slab" | "opening"; id: string };
+interface EditorLink {
+  /** inside the editor: the view itself, already open, without its card */
+  embedded?: boolean;
+  /** the element selected in the editor — the same one as on the plan — and a click on a member selecting its element */
+  picked?: Pick3 | null;
+  onPick?: (p: Pick3 | null) => void;
+}
+
+export function ModelViewer3D({ layout, design, inputs, embedded, picked, onPick }: Props & EditorLink) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  if (embedded) return <Viewer layout={layout} design={design} inputs={inputs} />;
+  if (embedded) return <Viewer layout={layout} design={design} inputs={inputs} picked={picked} onPick={onPick} />;
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -51,8 +60,11 @@ export function ModelViewer3D({ layout, design, inputs, embedded }: Props & { /*
   );
 }
 
-function Viewer({ layout, design, inputs }: Props) {
+function Viewer({ layout, design, inputs, picked, onPick }: Props & EditorLink) {
   const { t } = useI18n();
+  /** the analysis nodes as dots, and every member's name beside it */
+  const [nodesOn, setNodesOn] = useState(false);
+  const [namesOn, setNamesOn] = useState(false);
   const model = useMemo<BuildingModel | null>(() => {
     try {
       return buildModel(layout, design, inputs);
@@ -203,8 +215,10 @@ function Viewer({ layout, design, inputs }: Props) {
     for (const { k, m, a, b } of order) {
       projected.current[k] = { a: [a[0], a[1]], b: [b[0], b[1]] };
       const strip = m.kind === "beam" && m.b >= STRIP_WIDTH;
-      g.strokeStyle = hover?.k === k ? "#f59e0b" : deformed ? C.moved : m.kind === "column" ? C.column : strip ? C.strip : C.beam;
-      g.lineWidth = hover?.k === k ? 4 : m.kind === "column" ? 3 : strip ? 3.5 : 2;
+      // the element selected in the editor: every member of it, on every floor
+      const chosen = !!picked && m.ref === picked.id;
+      g.strokeStyle = hover?.k === k || chosen ? "#f59e0b" : deformed ? C.moved : m.kind === "column" ? C.column : strip ? C.strip : C.beam;
+      g.lineWidth = hover?.k === k ? 4 : chosen ? 5 : m.kind === "column" ? 3 : strip ? 3.5 : 2;
       g.setLineDash(strip && !deformed ? [6, 4] : []);
       g.beginPath();
       g.moveTo(a[0], a[1]);
@@ -212,6 +226,23 @@ function Viewer({ layout, design, inputs }: Props) {
       g.stroke();
     }
     g.setLineDash([]);
+
+    // the nodes of the analysis, and the members' names
+    if (nodesOn) {
+      g.fillStyle = C.support;
+      model.nodes.forEach((n, i) => {
+        if (n.storey > top) return;
+        const [x, y] = at(i);
+        g.beginPath();
+        g.arc(x, y, 2.4, 0, Math.PI * 2);
+        g.fill();
+      });
+    }
+    if (namesOn) {
+      g.font = "10px sans-serif";
+      g.fillStyle = dark ? "#e2e8f0" : "#0f172a";
+      for (const { m, a, b } of order) g.fillText(m.ref, (a[0] + b[0]) / 2 + 3, (a[1] + b[1]) / 2 - 3);
+    }
 
     // fixed supports
     g.fillStyle = C.support;
@@ -246,11 +277,14 @@ function Viewer({ layout, design, inputs }: Props) {
     ax(1, 0, 0, "X", "#dc2626");
     ax(0, 1, 0, "Y", "#16a34a");
     ax(0, 0, 1, "Z", "#2563eb");
-  }, [model, size, cam, deformed, top, hover, dark]);
+  }, [model, size, cam, deformed, top, hover, dark, picked, nodesOn, namesOn]);
 
   // mouse: drag rotates, Shift + drag pans, wheel zooms; hover finds the nearest member
   const drag = useRef<{ x: number; y: number; pan: boolean } | null>(null);
+  /** where the button went down: a release in the same place is a click, not a turn of the model */
+  const pressed = useRef<{ x: number; y: number } | null>(null);
   const onDown = (e: React.PointerEvent) => {
+    pressed.current = { x: e.clientX, y: e.clientY };
     drag.current = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 1 };
     (e.target as Element).setPointerCapture(e.pointerId);
   };
@@ -283,7 +317,15 @@ function Viewer({ layout, design, inputs }: Props) {
     });
     setHover(best >= 0 ? { k: best, x: px, y: py } : null);
   };
-  const onUp = () => (drag.current = null);
+  const onUp = (e: React.PointerEvent) => {
+    drag.current = null;
+    const p0 = pressed.current;
+    pressed.current = null;
+    if (!onPick || !model || !p0 || Math.hypot(e.clientX - p0.x, e.clientY - p0.y) > 4) return;
+    // a click: the member under the pointer, as the element of the plan it is a piece of
+    const m = hover ? model.members[hover.k] : null;
+    onPick(m ? { kind: m.kind === "column" ? "column" : m.sloped ? "sloped" : "beam", id: m.ref } : null);
+  };
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
@@ -339,6 +381,12 @@ function Viewer({ layout, design, inputs }: Props) {
             ))}
           </select>
         )}
+        <button onClick={() => setNodesOn((v) => !v)} aria-pressed={nodesOn} className={cn("rounded-md border px-2.5 py-1", nodesOn ? "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950" : "border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800")}>
+          {t("st.m3d.nodes")}
+        </button>
+        <button onClick={() => setNamesOn((v) => !v)} aria-pressed={namesOn} className={cn("rounded-md border px-2.5 py-1", namesOn ? "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950" : "border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800")}>
+          {t("st.m3d.names")}
+        </button>
         <label className="flex items-center gap-2">
           {t("st.m3d.upTo")}
           <input type="range" min={0} max={storeys - 1} value={top} onChange={(e) => setUpTo(Number(e.target.value))} />

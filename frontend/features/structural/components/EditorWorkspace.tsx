@@ -400,9 +400,9 @@ export function EditorWorkspace(p: Props) {
             <div className="h-full overflow-auto p-3">
               <p className="mb-2 rounded-md bg-slate-100 px-3 py-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{t(`st.ed.note.${view}`)}</p>
               {view === "c3d" ? (
-                <ConcreteView3D embedded layout={p.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} />
+                <ConcreteView3D embedded layout={p.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} picked={live} onPick={(q) => { setPicked(q); setConfirmDel(null); }} />
               ) : (
-                <ModelViewer3D embedded layout={p.layout} design={p.design} inputs={p.inputs} />
+                <ModelViewer3D embedded layout={p.layout} design={p.design} inputs={p.inputs} picked={live} onPick={(q) => { setPicked(q); setConfirmDel(null); }} />
               )}
             </div>
           )}
@@ -451,7 +451,7 @@ export function EditorWorkspace(p: Props) {
         {/* ───── properties ───── */}
         <aside className="hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm md:block xl:w-[290px] dark:border-slate-800 dark:bg-slate-900" aria-label={t("st.ed.props")}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.props")}</p>
-          <Properties picked={view === "2d" ? live : null} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} />
+          <Properties picked={live} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} />
           {view === "2d" && live && (canCopy || canExtend) && (
             <div className="mt-3 flex flex-wrap gap-2">
               {canCopy && <button type="button" className={cn(chip, off, "flex-1")} title="Ctrl+C" onClick={() => startCarry("copy")}>{t("st.ed.copy")}</button>}
@@ -484,7 +484,7 @@ export function EditorWorkspace(p: Props) {
         <span ref={cursorRef} dir="ltr" className="w-[190px] font-mono tabular-nums">X —   Y —</span>
         <span>{t("st.ed.status.units")}</span>
         <span>{t("st.ed.status.tool")}: <b>{view === "2d" ? (carried ? t(`st.ed.${carried.mode}`) : t(`st.ed.tool.${p.tool}.name`)) : t(`st.ed.view.${view}`)}</b></span>
-        <span>{t("st.ed.status.selected")}: <b dir="ltr">{view === "2d" && live ? live.id : "—"}</b></span>
+        <span>{t("st.ed.status.selected")}: <b dir="ltr">{live ? live.id : "—"}</b></span>
         <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
         <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste"].includes(p.tool) && view === "2d" ? t("st.ed.on") : t("st.ed.off")}</b></span>
         <span className={cn("ms-auto font-semibold", p.redesigning ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
