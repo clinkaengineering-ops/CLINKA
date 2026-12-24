@@ -169,7 +169,10 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       if (s !== null) addStop(s * r.length);
     }
     stops.sort((p, q) => p - q);
-    for (let k = 0; k + 1 < stops.length; k++) {
+    // A beam under a wall longer than the allowed span is given supports in between (columns to add). A beam the
+    // engineer drew is not: its span is the one he drew, between the columns and beams it really meets — an
+    // imagined support in its middle would be a change to his drawing. Its depth answers for the span.
+    for (let k = 0; !r.free && k + 1 < stops.length; k++) {
       const gap = stops[k + 1] - stops[k];
       const parts = Math.ceil(gap / (inputs.maxSpan * 1.05));
       for (let j = 1; j < parts; j++) stops.splice(k + j, 0, stops[k] + (gap * j) / parts);

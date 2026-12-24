@@ -49,7 +49,7 @@ import { arLabel } from "../engine/drawings";
 import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
-import { resolveFreeColumns } from "../engine/freeElements";
+import { applyFreeOpenings, newUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
 import { EditorWorkspace } from "./EditorWorkspace";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
@@ -120,14 +120,14 @@ function roomNames(drawing: ParsedDrawing) {
 }
 
 /** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
-function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs): Layout {
+function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeElements): Layout {
   // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
   const st = splitOutsideStairs(ld.stairs, l);
   // a round stair inside the building leaves a hole in the floor; a tight one in a mosque or a hall is a minaret's
   const round = splitOutsideStairs(ld.roundStairs ?? [], l).inside;
   const minarets = findMinarets(ld.drawing, ld.roundStairs ?? [], inputs.buildingType === "assembly");
   const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.steps?.length ? [`steps-found:${ld.steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
-  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: [...ld.openings, ...roundStairOpenings(round)], roundStairs: round, minarets, stairs: st.inside, steps: ld.steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
+  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round)], free), roundStairs: round, minarets, stairs: st.inside, steps: ld.steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   return { ...applySlabEdges(done, ld.offAxis, ld.edges, inputs), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
@@ -596,6 +596,7 @@ export function StructuralAssistantPage() {
       ),
       loaded,
       inputs,
+      edits.free,
     );
     // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
     return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
@@ -874,6 +875,22 @@ export function StructuralAssistantPage() {
     });
   };
   /** a beam along one grid edge: on if it is not there, off if it is */
+  // ── what the engineer draws in the editor (freeElements.ts): each is one edit, so one step of undo ──
+  const withFree = (e: Edits, f: (x: FreeElements) => FreeElements): Edits => ({ ...e, free: f(e.free ?? {}) });
+  const drawBeam = (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall">) => setEdits((e) => withFree(e, (f) => ({ ...f, beams: [...(f.beams ?? []), { uid: newUid("fb"), a, b, ...o }] })));
+  const drawColumn = (at: Pt, o: Pick<FreeColumn, "w" | "h" | "angle" | "round">) => setEdits((e) => withFree(e, (f) => ({ ...f, columns: [...(f.columns ?? []), { uid: newUid("fc"), at, ...o }] })));
+  const drawOpening = (min: Pt, max: Pt) =>
+    setEdits((e) => withFree(e, (f) => ({ ...f, openings: [...(f.openings ?? []), { uid: newUid("fo"), at: { x: Math.round((min.x + max.x) / 2), y: Math.round((min.y + max.y) / 2) }, w: Math.round(max.x - min.x), h: Math.round(max.y - min.y) }] })));
+  const updateFreeBeam = (uid: string, patch: Partial<FreeBeam>) => setEdits((e) => withFree(e, (f) => ({ ...f, beams: (f.beams ?? []).map((b) => (b.uid === uid ? { ...b, ...patch } : b)) })));
+  const updateFreeColumn = (uid: string, patch: Partial<FreeColumn>) => setEdits((e) => withFree(e, (f) => ({ ...f, columns: (f.columns ?? []).map((c) => (c.uid === uid ? { ...c, ...patch } : c)) })));
+  const removeFree = (uid: string) =>
+    setEdits((e) => withFree(e, (f) => ({ ...f, beams: (f.beams ?? []).filter((b) => b.uid !== uid), columns: (f.columns ?? []).filter((c) => c.uid !== uid), openings: (f.openings ?? []).filter((o) => o.uid !== uid) })));
+  /** an opening taken out: the engineer's own is deleted, one read from the drawing is listed as removed */
+  const removeOpening = (key: string) =>
+    setEdits((e) => withFree(e, (f) => ((f.openings ?? []).some((o) => openingKey(o) === key) ? { ...f, openings: (f.openings ?? []).filter((o) => openingKey(o) !== key) } : { ...f, removedOpenings: [...(f.removedOpenings ?? []), key] })));
+  /** a beam of the grid taken out: every grid edge it runs over, in one edit */
+  const removeGridBeam = (bm: { axis: "X" | "Y"; line: number; from: number; to: number }) =>
+    setEdits((e) => ({ ...e, beams: { ...e.beams, ...Object.fromEntries(Array.from({ length: Math.max(1, bm.to - bm.from) }, (_, k) => [`${bm.axis}:${bm.line},${bm.from + k}`, false])) } }));
   const toggleBeam = (key: string, present: boolean) => setEdits((e) => ({ ...e, beams: { ...e.beams, [key]: !present } }));
   // a slab's system, clicked through: solid → hourdi → solid with hidden beams → solid
   const cycleSystem = (key: string, current: PanelSystem | undefined) => {
@@ -1183,6 +1200,15 @@ export function StructuralAssistantPage() {
           onUndo={undo}
           onRedo={redo}
           redesigning={redesigning}
+          free={edits.free ?? {}}
+          onDrawBeam={drawBeam}
+          onDrawColumn={drawColumn}
+          onDrawOpening={drawOpening}
+          onUpdateFreeBeam={updateFreeBeam}
+          onUpdateFreeColumn={updateFreeColumn}
+          onRemoveFree={removeFree}
+          onRemoveOpening={removeOpening}
+          onRemoveBeam={removeGridBeam}
           onClose={() => { setEditorOpen(false); setTool("select"); }}
         />
       )}

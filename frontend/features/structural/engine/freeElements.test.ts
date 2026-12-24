@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { proposeLayout } from "./layout";
 import { applySlabEdges } from "./slabEdges";
+import { removeVoidPanels } from "./openings";
 import { designStructure } from "./design";
 import { buildModel } from "./buildingModel";
 import { buildDrawingSet } from "./drawings";
@@ -10,7 +11,7 @@ import { concreteSolids } from "./solids";
 import { checkModelsAgree } from "./modelAgreement";
 import { TEST_INPUTS } from "./testInputs";
 import { NO_EDITS, isEdited, type LayoutEdits } from "./edits";
-import { beamUid, columnUid, resolveFreeColumns, type FreeBeam, type FreeColumn } from "./freeElements";
+import { applyFreeOpenings, beamUid, columnUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn } from "./freeElements";
 import type { DesignInputs, Pt, Segment, Wall } from "./types";
 
 const wall = (x0: number, y0: number, x1: number, y1: number): Wall => ({ a: { x: x0, y: y0 }, b: { x: x1, y: y1 }, thickness: 250, orientation: y0 === y1 ? "H" : "V" });
@@ -72,6 +73,14 @@ describe("a beam drawn by the engineer, in any direction", () => {
     // it rests on the two columns it was drawn between
     expect(sb!.supports[0].kind).toBe("column");
     expect(sb!.supports[sb!.supports.length - 1].kind).toBe("column");
+  });
+
+  it("keeps the span the engineer drew: no support is imagined in its middle, however long it is", () => {
+    // 8.94 m from column to column, longer than the span the platform allows itself
+    expect(sb!.length).toBeGreaterThan(inputs.maxSpan);
+    expect(sb!.supports.some((s) => s.kind === "new")).toBe(false);
+    // the supports it has are real ones: the two columns, and the grid beams it crosses on the way
+    expect(sb!.supports.every((s) => s.kind === "column" || s.kind === "beam")).toBe(true);
   });
 
   it("is in the analysis model on every floor, and the building still balances", () => {
@@ -154,6 +163,42 @@ describe("a column drawn by the engineer, off the grid", () => {
     const both = build({ columns: { [`${far.xi},${far.yi}`]: false }, free: { columns: [col] } });
     expect(both.L.columns.some((k) => k.at.x === 12000 && k.at.y === 8000)).toBe(false);
     expect(both.L.columns.some((k) => k.freeUid === "fc-1")).toBe(true);
+  });
+});
+
+describe("openings the engineer draws or takes out", () => {
+  const read = [{ at: { x: 2000, y: 2000 }, w: 1500, h: 1500, kind: "shaft" as const }, { at: { x: 9000, y: 6000 }, w: 1000, h: 1000, kind: "well" as const }];
+  it("nothing drawn, nothing taken out: the very same list", () => {
+    expect(applyFreeOpenings(read, undefined)).toBe(read);
+    expect(applyFreeOpenings(read, { beams: [] })).toBe(read);
+  });
+  it("a drawn opening is a hole in the slab, with its key; one taken out is gone", () => {
+    const out = applyFreeOpenings(read, { openings: [{ uid: "fo-1", at: { x: 6000, y: 4000 }, w: 1200, h: 800 }], removedOpenings: [openingKey(read[1])] });
+    expect(out).toEqual([read[0], { at: { x: 6000, y: 4000 }, w: 1200, h: 800, kind: "well", uid: "fo-1" }]);
+  });
+  it("a hole drawn in a slab is cut from it: the design carries it and still balances", () => {
+    const edges = hall.map(seg);
+    const base = proposeLayout(hall, [], inputs, { edges });
+    const withHole = applySlabEdges({ ...base, openings: applyFreeOpenings([], { openings: [{ uid: "fo-2", at: { x: 2000, y: 2000 }, w: 1200, h: 1200 }] }) }, [], edges, inputs);
+    const r = designStructure(withHole, inputs);
+    // it is the floor's opening like one read from the drawing: kept in its panel (trimmer bars on the sheet), cut through the 3-D slab
+    expect(withHole.openings).toHaveLength(1);
+    expect(withHole.slabs).toHaveLength(base.slabs.length);
+    const model = buildModel(withHole, r, inputs);
+    const set = buildDrawingSet(withHole, r, hall, inputs, { project: "t", date: "-" });
+    const solids = concreteSolids(model, set.footings, set.raft, withHole.openings);
+    expect(solids.some((s) => s.kind === "slab" && (s.holes?.length ?? 0) > 0)).toBe(true);
+    expect(Math.abs(r.model3d!.equilibrium - 1)).toBeLessThan(0.001);
+    expect(r.geometry!.counts.fail).toBe(0);
+  });
+  it("a hole that takes up a panel leaves no slab there, and says so", () => {
+    const edges = hall.map(seg);
+    const base = proposeLayout(hall, [], inputs, { edges });
+    const p = base.slabs[0];
+    const big = { uid: "fo-3", at: { x: (p.min.x + p.max.x) / 2, y: (p.min.y + p.max.y) / 2 }, w: (p.max.x - p.min.x) * 0.95, h: (p.max.y - p.min.y) * 0.95 };
+    const out = removeVoidPanels({ ...base, openings: applyFreeOpenings([], { openings: [big] }) });
+    expect(out.slabs).toHaveLength(base.slabs.length - 1);
+    expect(out.warnings.some((w) => w.startsWith("void-panels:"))).toBe(true);
   });
 });
 

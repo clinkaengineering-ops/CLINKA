@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import type { DesignInputs, DesignResult, Layout, PanelSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
 import type { FootingDesign, RaftDesign } from "../engine/footings";
 import type { SlopedBeamDesign } from "../engine/slopedBeams";
-import { beamUid, columnUid, slabUid } from "../engine/freeElements";
+import { beamUid, columnUid, openingKey, slabUid, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
 import { ALL_LAYERS, PlanCanvas, type CanvasLayers, type CanvasMode, type EditTool, type Picked } from "./PlanCanvas";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { ModelViewer3D } from "./ModelViewer3D";
@@ -48,12 +48,25 @@ interface Props {
   onRedo: () => void;
   /** an edit was made and the design is being done again: what is on screen is the design before it */
   redesigning: boolean;
+  /** what the engineer has drawn so far */
+  free: FreeElements;
+  onDrawBeam: (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall">) => void;
+  onDrawColumn: (at: Pt, o: Pick<FreeColumn, "w" | "h" | "angle" | "round">) => void;
+  onDrawOpening: (min: Pt, max: Pt) => void;
+  onUpdateFreeBeam: (uid: string, patch: Partial<FreeBeam>) => void;
+  onUpdateFreeColumn: (uid: string, patch: Partial<FreeColumn>) => void;
+  onRemoveFree: (uid: string) => void;
+  onRemoveOpening: (key: string) => void;
+  onRemoveBeam: (bm: { axis: "X" | "Y"; line: number; from: number; to: number }) => void;
   onClose: () => void;
 }
 
 /** the tools of this stage: what each is called, its key, and its picture (a path on a 24 × 24 grid) */
-const TOOLS: { k: EditTool; key: string; d: string; group: "pick" | "edit" | "axes" | "measure" }[] = [
+const TOOLS: { k: EditTool; key: string; d: string; group: "pick" | "draw" | "edit" | "axes" | "measure" }[] = [
   { k: "pick", key: "V", group: "pick", d: "M5 3l14 7-6 2-2 6z" },
+  { k: "beam", key: "B", group: "draw", d: "M4 19L20 5M3 17l4 4M17 3l4 4" },
+  { k: "column", key: "C", group: "draw", d: "M8 4h8v16H8zM8 9h8M8 15h8" },
+  { k: "opening", key: "O", group: "draw", d: "M5 5h14v14H5zM5 5l14 14M19 5L5 19" },
   { k: "select", key: "T", group: "edit", d: "M4 12h6M7 9v6M14 6h6v6h-6zM14 15h6v3h-6z" },
   { k: "system", key: "S", group: "edit", d: "M4 4h16v16H4zM4 10h16M4 15h16M10 4v16" },
   { k: "addX", key: "X", group: "axes", d: "M12 3v18M5 8l-2 4 2 4M19 8l2 4-2 4" },
@@ -64,6 +77,8 @@ const TOOLS: { k: EditTool; key: string; d: string; group: "pick" | "edit" | "ax
 const LAYER_KEYS: (keyof CanvasLayers)[] = ["arch", "walls", "grid", "columns", "beams", "slabs", "special"];
 
 const m = (mm: number, digits = 2) => (mm / 1000).toFixed(digits);
+/** a typed number, or nothing when the box is empty or not a number */
+const num = (s: string): number | undefined => { const v = Number(s.replace(",", ".")); return s.trim() !== "" && Number.isFinite(v) ? v : undefined; };
 
 export function EditorWorkspace(p: Props) {
   const { t } = useI18n();
@@ -73,6 +88,13 @@ export function EditorWorkspace(p: Props) {
   const [layers, setLayers] = useState<CanvasLayers>(ALL_LAYERS);
   const [archOpacity, setArchOpacity] = useState(0.6);
   const [panel, setPanel] = useState<"layers" | "help" | null>(null);
+  // what the drawing tools draw with: typed in the bar under the top bar
+  const [beamOpt, setBeamOpt] = useState({ width: "", depth: "", wall: "", length: "", angle: "" });
+  const [colOpt, setColOpt] = useState({ w: "300", h: "600", angle: "0", round: false });
+  /** the element a delete was asked for: it is deleted on the second ask */
+  const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  /** the delete of the moment, for the key handler (set after every render) */
+  const askRef = useRef<() => void>(() => undefined);
   const cursorRef = useRef<HTMLSpanElement>(null);
   const flat = p.inputs.system === "flat";
   const tools = TOOLS.filter((x) => !(flat && x.k === "system"));
@@ -94,8 +116,10 @@ export function EditorWorkspace(p: Props) {
         ev.stopImmediatePropagation();
         if (panel) setPanel(null);
         else onTool("pick");
+        setConfirmDel(null);
         return;
       }
+      if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); askRef.current(); return; }
       const hit = TOOLS.find((x) => x.key.toLowerCase() === ev.key.toLowerCase());
       if (hit && !(flat && hit.k === "system")) { setView("2d"); onTool(hit.k); }
     };
@@ -115,6 +139,7 @@ export function EditorWorkspace(p: Props) {
       picked.kind === "column" ? p.layout.columns.some((c) => c.id === picked.id)
       : picked.kind === "beam" ? p.layout.beams.some((b) => b.id === picked.id)
       : picked.kind === "slab" ? p.layout.slabs.some((s) => s.id === picked.id)
+      : picked.kind === "opening" ? (p.layout.openings ?? []).some((o) => openingKey(o) === picked.id)
       : p.slopedBeams.some((b) => b.id === picked.id);
     return there ? picked : null;
   }, [picked, p.layout, p.slopedBeams]);
@@ -128,7 +153,38 @@ export function EditorWorkspace(p: Props) {
   const chip = "rounded-md border px-2.5 py-1 text-sm transition";
   const on = "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950";
   const off = "border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800";
-  const groups = ["pick", "edit", "axes", "measure"] as const;
+  const groups = ["pick", "draw", "edit", "axes", "measure"] as const;
+
+  /** takes the selected element out of the model (a slab is not deleted: it is what its beams enclose) */
+  const canDelete = !!live && live.kind !== "slab" && !(live.kind === "sloped" && !p.slopedBeams.find((b) => b.id === live.id)?.freeUid);
+  const deleteLive = () => {
+    if (!live || !canDelete) return;
+    if (live.kind === "column") {
+      const c = p.layout.columns.find((x) => x.id === live.id);
+      if (c?.freeUid) p.onRemoveFree(c.freeUid);
+      else if (c) p.onToggleColumn(c.xi, c.yi);
+    } else if (live.kind === "beam") {
+      const b = p.layout.beams.find((x) => x.id === live.id);
+      if (b) p.onRemoveBeam(b);
+    } else if (live.kind === "sloped") {
+      const b = p.slopedBeams.find((x) => x.id === live.id);
+      if (b?.freeUid) p.onRemoveFree(b.freeUid);
+    } else if (live.kind === "opening") p.onRemoveOpening(live.id);
+    setPicked(null);
+    setConfirmDel(null);
+  };
+  const askDelete = () => {
+    if (!live || !canDelete) return;
+    const id = `${live.kind}:${live.id}`;
+    if (confirmDel === id) deleteLive();
+    else setConfirmDel(id);
+  };
+  const deleteAsked = !!live && confirmDel === `${live.kind}:${live.id}`;
+  useEffect(() => { askRef.current = askDelete; });
+  const beamDraw = { width: num(beamOpt.width), depth: num(beamOpt.depth), wall: num(beamOpt.wall) };
+  const exact = { length: num(beamOpt.length) !== undefined ? num(beamOpt.length)! * 1000 : undefined, angle: num(beamOpt.angle) };
+  const ghost = { w: Math.max(150, num(colOpt.w) ?? 300), h: colOpt.round ? Math.max(150, num(colOpt.w) ?? 300) : Math.max(150, num(colOpt.h) ?? 300), angle: num(colOpt.angle) || 0, round: colOpt.round };
+  const field = "w-20 rounded-md border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700";
 
   // on the page's own body: an ancestor that is transformed would hold a "fixed" window inside itself
   if (typeof document === "undefined") return null;
@@ -168,6 +224,33 @@ export function EditorWorkspace(p: Props) {
           <button type="button" className={cn(chip, "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900")} onClick={p.onClose}>✕ {t("st.ed.close")}</button>
         </div>
       </div>
+
+      {view === "2d" && (p.tool === "beam" || p.tool === "column" || p.tool === "opening") && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-200 bg-rose-50/60 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-rose-500/5">
+          <b className="text-rose-800 dark:text-rose-200">{t(`st.ed.tool.${p.tool}.name`)}</b>
+          {p.tool === "beam" && (
+            <>
+              <label className="flex items-center gap-1">{t("st.ed.opt.width")}<input className={field} inputMode="numeric" placeholder={t("st.ed.opt.auto")} value={beamOpt.width} onChange={(e) => setBeamOpt((o) => ({ ...o, width: e.target.value }))} /></label>
+              <label className="flex items-center gap-1">{t("st.ed.opt.depth")}<input className={field} inputMode="numeric" placeholder={t("st.ed.opt.auto")} value={beamOpt.depth} onChange={(e) => setBeamOpt((o) => ({ ...o, depth: e.target.value }))} /></label>
+              <label className="flex items-center gap-1">{t("st.ed.opt.wall")}<input className={field} inputMode="numeric" placeholder="0" value={beamOpt.wall} onChange={(e) => setBeamOpt((o) => ({ ...o, wall: e.target.value }))} /></label>
+              <span className="h-4 w-px bg-slate-300 dark:bg-slate-700" />
+              <label className="flex items-center gap-1">{t("st.ed.opt.length")}<input className={field} inputMode="decimal" placeholder="—" value={beamOpt.length} onChange={(e) => setBeamOpt((o) => ({ ...o, length: e.target.value }))} /></label>
+              <label className="flex items-center gap-1">{t("st.ed.opt.angle")}<input className={field} inputMode="decimal" placeholder="—" value={beamOpt.angle} onChange={(e) => setBeamOpt((o) => ({ ...o, angle: e.target.value }))} /></label>
+              <span className="text-slate-500">{t("st.ed.opt.beamHint")}</span>
+            </>
+          )}
+          {p.tool === "column" && (
+            <>
+              <label className="flex items-center gap-1"><input type="checkbox" checked={colOpt.round} onChange={(e) => setColOpt((o) => ({ ...o, round: e.target.checked }))} />{t("st.ed.opt.round")}</label>
+              <label className="flex items-center gap-1">{t(colOpt.round ? "st.ed.opt.dia" : "st.ed.opt.colW")}<input className={field} inputMode="numeric" value={colOpt.w} onChange={(e) => setColOpt((o) => ({ ...o, w: e.target.value }))} /></label>
+              {!colOpt.round && <label className="flex items-center gap-1">{t("st.ed.opt.colH")}<input className={field} inputMode="numeric" value={colOpt.h} onChange={(e) => setColOpt((o) => ({ ...o, h: e.target.value }))} /></label>}
+              {!colOpt.round && <label className="flex items-center gap-1">{t("st.ed.opt.angle")}<input className={field} inputMode="decimal" value={colOpt.angle} onChange={(e) => setColOpt((o) => ({ ...o, angle: e.target.value }))} /></label>}
+              <span className="text-slate-500">{t("st.ed.opt.colHint")}</span>
+            </>
+          )}
+          {p.tool === "opening" && <span className="text-slate-500">{t("st.ed.opt.openHint")}</span>}
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         {/* ───── tools ───── */}
@@ -216,7 +299,12 @@ export function EditorWorkspace(p: Props) {
               onCycleSystem={p.onCycleSystem}
               slopedBeams={p.slopedBeams}
               picked={live}
-              onPick={setPicked}
+              onPick={(q) => { setPicked(q); setConfirmDel(null); }}
+              onDrawBeam={(a, b) => p.onDrawBeam(a, b, { ...(beamDraw.width ? { width: beamDraw.width } : {}), ...(beamDraw.depth ? { depth: beamDraw.depth } : {}), ...(beamDraw.wall ? { wall: beamDraw.wall } : {}) })}
+              onDrawColumn={(at) => p.onDrawColumn(at, { w: ghost.w, h: ghost.h, ...(ghost.angle ? { angle: ghost.angle } : {}), ...(ghost.round ? { round: true } : {}) })}
+              onDrawOpening={p.onDrawOpening}
+              ghost={ghost}
+              exact={exact}
               layers={layers}
               archOpacity={archOpacity}
               onCursor={onCursor}
@@ -276,7 +364,16 @@ export function EditorWorkspace(p: Props) {
         {/* ───── properties ───── */}
         <aside className="hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm md:block xl:w-[290px] dark:border-slate-800 dark:bg-slate-900" aria-label={t("st.ed.props")}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.props")}</p>
-          <Properties picked={view === "2d" ? live : null} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} />
+          <Properties picked={view === "2d" ? live : null} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} />
+          {view === "2d" && live && canDelete && (
+            <div className="mt-3">
+              <button type="button" onClick={askDelete} className={cn("w-full rounded-md border px-3 py-1.5 text-sm font-semibold", deleteAsked ? "border-rose-600 bg-rose-600 text-white" : "border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-500/10")}>
+                {t(deleteAsked ? "st.ed.del.confirm" : "st.ed.del")}
+              </button>
+              {deleteAsked && <p className="mt-1 text-[11px] leading-relaxed text-rose-700 dark:text-rose-300">{t("st.ed.del.warn")}</p>}
+            </div>
+          )}
+          {view === "2d" && live && !canDelete && live.kind !== "slab" && <p className="mt-3 text-[11px] text-slate-500">{t("st.ed.del.wall")}</p>}
           <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.checks")}</p>
           <div className="flex gap-2 text-xs">
             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200">✓ {checks.pass}</span>
@@ -294,13 +391,38 @@ export function EditorWorkspace(p: Props) {
         <span>{t("st.ed.status.tool")}: <b>{view === "2d" ? t(`st.ed.tool.${p.tool}.name`) : t(`st.ed.view.${view}`)}</b></span>
         <span>{t("st.ed.status.selected")}: <b dir="ltr">{view === "2d" && live ? live.id : "—"}</b></span>
         <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
-        <span>{t("st.ed.status.snap")}: <b>{p.tool === "measure" && view === "2d" ? t("st.ed.on") : t("st.ed.off")}</b></span>
+        <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening"].includes(p.tool) && view === "2d" ? t("st.ed.on") : t("st.ed.off")}</b></span>
         <span className={cn("ms-auto font-semibold", p.redesigning ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
           {p.redesigning ? t("st.ed.state.redesigning") : checks.fail ? t("st.ed.state.fail", { n: checks.fail }) : t("st.ed.state.ok")}
         </span>
       </div>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * The editable values of an element the engineer drew: typed, then applied in one edit (one step of undo). A value
+ * that makes no element (an empty place, a section too small to be one) is refused and said, not corrected.
+ */
+function FreeForm({ fields, onApply }: { fields: [string, string, string][]; onApply: (v: Record<string, string>) => boolean }) {
+  const { t } = useI18n();
+  const [v, setV] = useState<Record<string, string>>(() => Object.fromEntries(fields.map(([k, , val]) => [k, val])));
+  const [bad, setBad] = useState(false);
+  const changed = fields.some(([k, , val]) => v[k] !== val);
+  return (
+    <form className="mt-3 space-y-1.5 rounded-lg border border-slate-200 p-2 dark:border-slate-700" onSubmit={(e) => { e.preventDefault(); setBad(!onApply(v)); }}>
+      <p className="text-xs font-semibold text-slate-500">{t("st.ed.f.title")}</p>
+      {fields.map(([k, label]) => (
+        <label key={k} className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-slate-500">{label}</span>
+          <input dir="ltr" className="w-24 rounded-md border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700" inputMode="decimal" value={v[k] ?? ""} placeholder={t("st.ed.opt.auto")} onChange={(e) => { setV((o) => ({ ...o, [k]: e.target.value })); setBad(false); }} />
+        </label>
+      ))}
+      <button type="submit" disabled={!changed} className="w-full rounded-md bg-brand-teal px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-40 dark:bg-electric-400 dark:text-slate-950">{t("st.ed.f.apply")}</button>
+      {bad && <p className="text-[11px] text-rose-700 dark:text-rose-300">{t("st.ed.f.bad")}</p>}
+      <p className="text-[11px] leading-relaxed text-slate-500">{t("st.ed.f.note")}</p>
+    </form>
   );
 }
 
@@ -314,8 +436,25 @@ function Row({ k, v, ltr }: { k: string; v: React.ReactNode; ltr?: boolean }) {
 }
 
 /** What the selected element is, read from the one model: nothing here is typed in or kept apart from it. */
-function Properties({ picked, layout, design, slopedBeams }: { picked: Picked | null; layout: Layout; design: DesignResult; slopedBeams: SlopedBeamDesign[] }) {
+function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBeam, onUpdateFreeColumn }: {
+  picked: Picked | null; layout: Layout; design: DesignResult; slopedBeams: SlopedBeamDesign[]; free: FreeElements;
+  onUpdateFreeBeam: (uid: string, patch: Partial<FreeBeam>) => void; onUpdateFreeColumn: (uid: string, patch: Partial<FreeColumn>) => void;
+}) {
   const { t } = useI18n();
+  if (picked?.kind === "opening") {
+    const o = (layout.openings ?? []).find((x) => openingKey(x) === picked.id);
+    if (!o) return null;
+    return (
+      <div>
+        <p className="mb-1 font-bold">{t("st.ed.kind.opening")}</p>
+        <Row k={t("st.ed.p.pos")} v={`${m(o.at.x, 3)} , ${m(o.at.y, 3)}`} ltr />
+        <Row k={t("st.ed.p.box")} v={`${m(o.w)} × ${m(o.h)} m`} ltr />
+        <Row k={t("st.ed.p.area")} v={`${((o.w * o.h) / 1e6).toFixed(2)} m²`} ltr />
+        <Row k={t("st.ed.p.source")} v={t(o.uid ? "st.ed.src.free" : o.kind === "shaft" ? "st.ed.src.shaft" : "st.ed.src.read")} />
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.open.note")}</p>
+      </div>
+    );
+  }
   if (!picked) return <p className="text-slate-500">{t("st.ed.props.none")}</p>;
   const state = (ok: boolean) => <span className={ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}>{ok ? t("st.ed.ok") : t("st.ed.fail")}</span>;
   const pt = (q: Pt) => `${m(q.x, 3)} , ${m(q.y, 3)}`;
@@ -338,6 +477,27 @@ function Properties({ picked, layout, design, slopedBeams }: { picked: Picked | 
         <Row k={t("st.ed.p.source")} v={t(`st.ed.src.${src}`)} />
         <Row k={t("st.ed.p.status")} v={state(d.ok)} />
         <Row k={t("st.ed.p.key")} v={columnUid(c)} ltr />
+        {c.freeUid && (() => {
+          const f = free.columns?.find((x) => x.uid === c.freeUid);
+          if (!f) return null;
+          const moved = Math.round(Math.hypot(f.at.x - c.at.x, f.at.y - c.at.y));
+          return (
+            <>
+              {moved > 0 && <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">{t("st.ed.moved", { n: moved })}</p>}
+              {d.b * d.t !== f.w * f.h && !f.round && <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">{t("st.ed.resized", { a: f.w, b: f.h, c: d.b, d: d.t })}</p>}
+              <FreeForm
+                key={f.uid + JSON.stringify([f.at, f.w, f.h, f.angle])}
+                fields={[["x", t("st.ed.f.x"), m(f.at.x, 3)], ["y", t("st.ed.f.y"), m(f.at.y, 3)], ["w", t(f.round ? "st.ed.opt.dia" : "st.ed.opt.colW"), String(f.w)], ...(f.round ? [] : [["h", t("st.ed.opt.colH"), String(f.h)], ["angle", t("st.ed.opt.angle"), String(f.angle ?? 0)]] as [string, string, string][])]}
+                onApply={(v) => {
+                  const x = num(v.x), y = num(v.y), w = num(v.w), h = num(v.h), a = num(v.angle);
+                  if (x === undefined || y === undefined || !w || w < 150 || (!f.round && (!h || h < 150))) return false;
+                  onUpdateFreeColumn(f.uid, { at: { x: Math.round(x * 1000), y: Math.round(y * 1000) }, w, h: f.round ? w : h!, ...(f.round ? {} : { angle: a || undefined }) });
+                  return true;
+                }}
+              />
+            </>
+          );
+        })()}
         {d.notes.length > 0 && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{t("st.ed.p.notes", { n: d.notes.length })}</p>}
       </div>
     );
@@ -389,6 +549,30 @@ function Properties({ picked, layout, design, slopedBeams }: { picked: Picked | 
         <Row k={t("st.ed.p.supports")} v={b.supports.map((s) => t(`st.ed.sup.${s.kind}`)).join(" · ")} />
         <Row k={t("st.ed.p.source")} v={t(b.freeUid ? "st.ed.src.free" : "st.ed.src.wall")} />
         <Row k={t("st.ed.p.status")} v={state(b.ok)} />
+        {b.supports.some((s) => s.kind === "new") && <p className="mt-2 rounded-md bg-rose-50 px-2 py-1 text-xs text-rose-800 dark:bg-rose-500/10 dark:text-rose-200">{t("st.ed.noSupport")}</p>}
+        {b.freeUid && (() => {
+          const f = free.beams?.find((x) => x.uid === b.freeUid);
+          if (!f) return null;
+          return (
+            <>
+              <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">{t("st.ed.freeBeamNote")}</p>
+              <FreeForm
+                key={f.uid + JSON.stringify([f.a, f.b, f.width, f.depth, f.wall])}
+                fields={[["ax", t("st.ed.f.ax"), m(f.a.x, 3)], ["ay", t("st.ed.f.ay"), m(f.a.y, 3)], ["bx", t("st.ed.f.bx"), m(f.b.x, 3)], ["by", t("st.ed.f.by"), m(f.b.y, 3)], ["width", t("st.ed.opt.width"), f.width ? String(f.width) : ""], ["depth", t("st.ed.opt.depth"), f.depth ? String(f.depth) : ""], ["wall", t("st.ed.opt.wall"), f.wall ? String(f.wall) : ""]]}
+                onApply={(v) => {
+                  const ax = num(v.ax), ay = num(v.ay), bx = num(v.bx), by = num(v.by);
+                  if (ax === undefined || ay === undefined || bx === undefined || by === undefined) return false;
+                  const a = { x: Math.round(ax * 1000), y: Math.round(ay * 1000) }, e = { x: Math.round(bx * 1000), y: Math.round(by * 1000) };
+                  if (Math.hypot(e.x - a.x, e.y - a.y) < 300) return false;
+                  const width = num(v.width), depth = num(v.depth), wall = num(v.wall);
+                  if ((width !== undefined && width < 100) || (depth !== undefined && depth < 200)) return false;
+                  onUpdateFreeBeam(f.uid, { a, b: e, width: width || undefined, depth: depth || undefined, wall: wall || undefined });
+                  return true;
+                }}
+              />
+            </>
+          );
+        })()}
       </div>
     );
   }

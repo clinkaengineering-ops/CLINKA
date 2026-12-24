@@ -43,12 +43,40 @@ export interface FreeBeam {
   wall?: number;
 }
 
+/** a hole through the slab the engineer drew: a rectangle along the axes */
+export interface FreeOpening {
+  uid: string;
+  /** its centre and its sides along X and Y, mm */
+  at: Pt;
+  w: number;
+  h: number;
+}
+
 export interface FreeElements {
   columns?: FreeColumn[];
   beams?: FreeBeam[];
+  openings?: FreeOpening[];
+  /** openings the platform read from the drawing that the engineer took out, by openingKey */
+  removedOpenings?: string[];
 }
 
-export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length);
+export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length || f?.openings?.length || f?.removedOpenings?.length);
+
+type Opening = { at: Pt; w: number; h: number; kind?: "shaft" | "well"; uid?: string };
+/** an opening's key: where its centre is, to the millimetre */
+export const openingKey = (o: { at: Pt }): string => `o:${Math.round(o.at.x)},${Math.round(o.at.y)}`;
+
+/**
+ * The floor's openings after the engineer's edits: those read from the drawing,
+ * less the ones he took out, plus the ones he drew. A drawn opening is a hole in
+ * the slab ("well") — not an elevator shaft: it changes the slab it is in, not
+ * the building's lateral system.
+ */
+export function applyFreeOpenings<T extends Opening>(read: T[], free: FreeElements | undefined): (T | Opening)[] {
+  if (!free?.openings?.length && !free?.removedOpenings?.length) return read;
+  const gone = new Set(free.removedOpenings ?? []);
+  return [...read.filter((o) => !gone.has(openingKey(o))), ...(free.openings ?? []).map((o): Opening => ({ at: o.at, w: o.w, h: o.h, kind: "well", uid: o.uid }))];
+}
 
 /** Where a free column ended up on the grid. */
 export interface PlacedColumn {
@@ -108,4 +136,4 @@ export const slabUid = (s: Pick<SlabPanel, "min" | "max">): string => `s:${r((s.
 
 let seq = 0;
 /** a key for a newly drawn element */
-export const newUid = (kind: "fc" | "fb"): string => `${kind}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
+export const newUid = (kind: "fc" | "fb" | "fo"): string => `${kind}-${Date.now().toString(36)}-${(seq++).toString(36)}`;

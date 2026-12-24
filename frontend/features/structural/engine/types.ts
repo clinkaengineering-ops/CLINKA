@@ -246,7 +246,7 @@ export interface Layout {
   slabs: SlabPanel[];
   warnings: string[];
   /** elevator shafts / light wells: openings in the slab ("shaft": an elevator with core walls; "well": a light well or service opening) */
-  openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well" }[];
+  openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well"; /** drawn by the engineer (freeElements.ts) */ uid?: string }[];
   /** stairs found on the architect's plan */
   stairs?: Stair[];
   /** round stairs inside the building (a hole is left for each) and minarets found on the plan (specialElements.ts) */
