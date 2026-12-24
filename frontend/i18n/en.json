@@ -3224,5 +3224,8 @@
   "st.warn.free-slab-nothing": "{id} drawn slab(s) changed nothing: they lie on slabs that are already there.",
   "st.warn.free-slab-island": "{id} drawn slab(s) not made: they lie inside a bay between axes without touching any of its sides, so nothing carries them. Extend them to an axis, or add axes at their edges.",
   "st.warn.free-slab-invalid": "{id} drawn slab(s) not valid (sides that cross, or under 0.5 m²): not made.",
-  "st.warn.free-slab-rough": "{id} part(s) of a drawn slab's bays could not be taken out: the slab there is counted as the whole bay, more than you drew (the safe side for load). Review its outline."
+  "st.warn.free-slab-rough": "{id} part(s) of a drawn slab's bays could not be taken out: the slab there is counted as the whole bay, more than you drew (the safe side for load). Review its outline.",
+  "st.sheets.dwg": "Download DWG",
+  "st.sheets.dwgBusy": "Preparing DWG…",
+  "st.sheets.dwgFailed": "The DWG file could not be prepared now. Use the DXF file: it opens in AutoCAD directly."
 }

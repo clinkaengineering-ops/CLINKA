@@ -11,6 +11,7 @@ import { canvasMeasure } from "../engine/cadArabic";
 import { buildModel, type ForceCheck } from "../engine/buildingModel";
 import { modelCsv, toE2k, toS2k } from "../engine/modelExport";
 import { imagesPdf, makeZip, type ZipEntry } from "../engine/zip";
+import { dxfToDwg } from "./dwgExport";
 
 export interface PackageInput {
   set: DrawingSet;
@@ -97,7 +98,7 @@ function readme(p: PackageInput, folder: string, files: string[]): string {
     `Preliminary structural design package — ${p.title} — CLINKA structural assistant`,
     "Preliminary, for review: not for construction until reviewed, approved and stamped by a licensed structural engineer.",
     `State of the automated checks of this design: ${statusLines(checkStatus(p.design)).en}`,
-    "1-drawings: AutoCAD DXF, A1 PDF (one sheet per page), SVG per sheet.",
+    "1-drawings: AutoCAD DXF (and the same sheets as DWG when the server could write it), A1 PDF (one sheet per page), SVG per sheet.",
     "2-calculations: calculation report (open in a browser, save as PDF), schedules and bar bending schedule (CSV).",
     "3-analysis-model: ETABS .e2k (File > Import > ETABS .e2k Text File), SAP2000 .s2k (File > Import > SAP2000 .s2k Text File),",
     "   SAFE through ETABS (Export > Story as SAFE .f2k), CSV tables, and 3d-check.csv (design vs 3-D forces).",
@@ -118,7 +119,11 @@ export async function buildPackage(p: PackageInput): Promise<Blob> {
   let done = 0;
   const tick = () => p.onProgress?.(++done, total);
   // drawings
-  entries.push({ name: `${folder}1-drawings/${p.baseName}-structural.dxf`, data: drawingSetDxf(p.set.sheets, { lang: p.lang, measure: canvasMeasure() }) });
+  const dxf = drawingSetDxf(p.set.sheets, { lang: p.lang, measure: canvasMeasure() });
+  entries.push({ name: `${folder}1-drawings/${p.baseName}-structural.dxf`, data: dxf });
+  // the same sheets as DWG, when the server can write it (else the package has the DXF only: it opens in AutoCAD)
+  const dwg = await dxfToDwg(dxf);
+  if (dwg) entries.push({ name: `${folder}1-drawings/${p.baseName}-structural.dwg`, data: dwg });
   tick();
   const pages: Parameters<typeof imagesPdf>[0] = [];
   for (const s of p.set.sheets) {

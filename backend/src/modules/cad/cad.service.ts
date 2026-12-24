@@ -77,6 +77,46 @@ function isTooOld(bin: string): Promise<boolean> {
   return p;
 }
 
+export const DXF_MAX_BYTES = 40 * 1024 * 1024; // 40 MB
+/** Does the text start as a DXF file does ("0 / SECTION")? */
+export function looksLikeDxf(buf: Buffer): boolean {
+  return /^\uFEFF?\s*0\s*\r?\n\s*SECTION\s*\r?\n/.test(buf.subarray(0, 64).toString("latin1").replace(/^\xEF\xBB\xBF/, ""));
+}
+
+/**
+ * DXF → DWG with LibreDWG's `dxf2dwg`, for the sheets the structural assistant makes: the browser writes the DXF,
+ * the server only repacks it. Nothing is stored. LibreDWG calls its DWG writer experimental: the result is checked
+ * to be a DWG before it is sent, and when the program is missing or fails the caller is told so (the DXF it already
+ * has opens in every CAD program).
+ */
+export async function convertDxfToDwg(buf: Buffer, bin = process.env.DXF2DWG_PATH || "dxf2dwg"): Promise<Buffer> {
+  if (!buf?.length) throw new ApiError(400, "No file received.");
+  if (buf.length > DXF_MAX_BYTES) throw new ApiError(413, "The drawing is larger than 40 MB.");
+  if (!looksLikeDxf(buf)) throw new ApiError(400, "This is not a DXF file.");
+  const release = await slot();
+  let dir: string | null = null;
+  try {
+    dir = await mkdtemp(path.join(tmpdir(), "clinka-dxf-"));
+    try {
+      await writeFile(path.join(dir, "in.dxf"), buf);
+    } catch {
+      throw new ApiError(503, "The converter is busy. Please try again in a minute.");
+    }
+    await run(bin, ["-y", "-o", "out.dwg", "in.dxf"], dir);
+    let dwg: Buffer;
+    try {
+      dwg = await readFile(path.join(dir, "out.dwg"));
+    } catch {
+      throw new ApiError(422, "The drawing could not be written as DWG. Use the DXF file: it opens in AutoCAD.");
+    }
+    if (dwg.length < 1000 || !dwgVersion(dwg)) throw new ApiError(422, "The drawing could not be written as DWG. Use the DXF file: it opens in AutoCAD.");
+    return dwg;
+  } finally {
+    release();
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 export async function convertDwgToDxf(buf: Buffer, bin = process.env.DWG2DXF_PATH || "dwg2dxf"): Promise<Buffer> {
   if (!buf?.length) throw new ApiError(400, "No file received.");
   if (buf.length > DWG_MAX_BYTES) throw new ApiError(413, "The drawing is larger than 40 MB.");

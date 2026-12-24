@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { dxfToDwg, saveBytes } from "./dwgExport";
 import { Button, Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
@@ -81,6 +82,15 @@ export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = 
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [blocked, setBlocked] = useState(false);
+  /** the DWG download: idle, being made on the server, or not possible this time */
+  const [dwg, setDwg] = useState<"idle" | "busy" | "failed">("idle");
+  const downloadDwg = async () => {
+    setDwg("busy");
+    const bytes = await dxfToDwg(drawingSetDxf(set.sheets, { lang, measure: canvasMeasure() }));
+    if (!bytes) { setDwg("failed"); return; }
+    saveBytes(`${baseName}-CLINKA-structural.dwg`, bytes, "application/acad");
+    setDwg("idle");
+  };
   const sheet = set.sheets[Math.min(active, set.sheets.length - 1)];
   const svg = useMemo(() => sheetSvg(sheet, lang), [sheet, lang]);
   const picture = usePreviewPicture(svg, `CLINKA — ${t("st.sheets.previewMark")}`, locked);
@@ -146,7 +156,11 @@ export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = 
           <Button size="sm" variant="secondary" onClick={() => guard(() => onDownload(`${baseName}-CLINKA-structural.dxf`, drawingSetDxf(set.sheets, { lang, measure: canvasMeasure() }), "application/dxf"))}>
             {t("st.sheets.dxf")}
           </Button>
+          <Button size="sm" variant="secondary" disabled={dwg === "busy"} onClick={() => guard(() => void downloadDwg())}>
+            {dwg === "busy" ? t("st.sheets.dwgBusy") : t("st.sheets.dwg")}
+          </Button>
         </div>
+        {dwg === "failed" && <p className="mt-2 text-sm text-rose-600">{t("st.sheets.dwgFailed")}</p>}
         <p className="mt-3 text-slate-600 dark:text-slate-300">{t("st.sheets.dxfNote")}</p>
       </details>
       {blocked && <p className="px-4 pt-3 text-sm text-rose-600">{t("st.sheets.popup")}</p>}

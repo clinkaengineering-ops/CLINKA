@@ -2,7 +2,7 @@ import express, { NextFunction, Request, Response, Router } from "express";
 import { gzip } from "node:zlib";
 import { promisify } from "node:util";
 import { t3IpRateLimiter } from "../../middlewares/rateLimit";
-import { convertDwgToDxf, DWG_MAX_BYTES } from "./cad.service";
+import { convertDwgToDxf, convertDxfToDwg, DWG_MAX_BYTES, DXF_MAX_BYTES } from "./cad.service";
 import db from "../../config/db";
 import { authenticate, authorize } from "../../middlewares/auth.middleware";
 
@@ -26,6 +26,26 @@ router.post(
       res.setHeader("Content-Encoding", "gzip");
       res.setHeader("Cache-Control", "no-store");
       res.status(200).send(body);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/**
+ * POST /api/cad/dxf-to-dwg — body: the DXF text of the structural sheets (application/octet-stream), as the page
+ * wrote it. Answers with the DWG bytes. Limited per IP like the upload conversion.
+ */
+router.post(
+  "/dxf-to-dwg",
+  t3IpRateLimiter,
+  express.raw({ type: "application/octet-stream", limit: DXF_MAX_BYTES }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const dwg = await convertDxfToDwg(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+      res.setHeader("Content-Type", "application/acad");
+      res.setHeader("Cache-Control", "no-store");
+      res.status(200).send(dwg);
     } catch (err) {
       next(err);
     }

@@ -21,6 +21,12 @@ RUN mkdir -p /out && ( \
  && ./programs/dwg2dxf --version \
  && cp programs/dwg2dxf /out/ \
  ) || echo "WARNING: LibreDWG build failed — DWG upload will be unavailable"
+# The DWG writer (DXF → DWG, for downloading the structural sheets as DWG). A step of its own, after dwg2dxf is
+# safely in /out: if it does not build, the site only loses the DWG download (the DXF download stays).
+RUN ( make -j"$(nproc)" -C programs dxf2dwg \
+ && strip programs/dxf2dwg \
+ && cp programs/dxf2dwg /out/ \
+ ) || echo "WARNING: dxf2dwg was not built — DWG download will be unavailable"
 
 # ---- Stage 1: Build ----
 FROM node:22-alpine AS builder
@@ -67,6 +73,7 @@ COPY --from=builder /app/src/generated ./src/generated
 COPY --from=builder /app/scripts ./scripts
 COPY --from=libredwg /out/ /opt/libredwg/
 ENV DWG2DXF_PATH=/opt/libredwg/dwg2dxf
+ENV DXF2DWG_PATH=/opt/libredwg/dxf2dwg
 
 EXPOSE 5000
 
