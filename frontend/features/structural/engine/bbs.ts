@@ -28,6 +28,10 @@ import { lapDiameters } from "./drawings";
 export type BarShape = "straight" | "hooked" | "stirrup" | "bent";
 
 export interface BbsRow {
+  /** the bar mark: this row's number in the schedule, to tag the bundles on site */
+  no?: number;
+  /** a stirrup or a tie: its two outer sides, mm ("a×b") */
+  dims?: string;
   element: "beam" | "column" | "slab" | "rib" | "stair" | "cantilever" | "wall" | "footing" | "tie-beam";
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
@@ -136,7 +140,7 @@ function barScheduleImpl(
     // closed stirrups along the span
     const st = stirrupOf(b.stirrups);
     const perim = (2 * (b.b + b.h) - 8 * COVER) / 1000 + (2 * HOOK * st.dia) / 1000;
-    add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil(st.perM * L) + 1, members: n, length: perim });
+    add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil(st.perM * L) + 1, members: n, length: perim, dims: `${b.b - 2 * COVER}×${b.h - 2 * COVER}` });
   }
 
   // ---- beams under sloped walls: bottom and top bars run the whole beam, stirrups along it
@@ -166,7 +170,7 @@ function barScheduleImpl(
       const hs = storeyHeights(inputs).slice(l.fromFloor - 1, l.toFloor);
       const sets = (hs.length ? hs : [H * 1000]).reduce((s, h) => s + tieZones(h, Math.max(l.b, l.t), tie.s).total, 0);
       const perim = (2 * (l.b + l.t) - 8 * COVER) / 1000 + (2 * HOOK * tie.dia) / 1000;
-      add({ element: "column", mark, bar: "tie", dia: tie.dia, shape: "stirrup", perMember: sets, members: t.count, length: perim });
+      add({ element: "column", mark, bar: "tie", dia: tie.dia, shape: "stirrup", perMember: sets, members: t.count, length: perim, dims: `${l.b - 2 * COVER}×${l.t - 2 * COVER}` });
       // cross-ties: in every tie set, across the short side (bars of the long faces) and across the long side
       const bb = Math.min(l.b, l.t), tt = Math.max(l.b, l.t);
       const lay = columnBarLayout(l.bars.count, bb, tt), ct = crossTies(lay.along, lay.across);
@@ -332,10 +336,12 @@ function barScheduleImpl(
       add({ element: "tie-beam", mark: t.type, bar: "top", dia: t.top.dia, shape: "straight", perMember: t.top.count, members: n, length: L + (lap * t.top.dia) / 1000 });
       const st = tieOf(t.stirrups);
       const perim = (2 * (t.b + t.h) - 8 * COVER) / 1000 + (2 * HOOK * st.dia) / 1000;
-      add({ element: "tie-beam", mark: t.type, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil((L * 1000) / st.s) + 1, members: n, length: perim });
+      add({ element: "tie-beam", mark: t.type, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil((L * 1000) / st.s) + 1, members: n, length: perim, dims: `${t.b - 2 * COVER}×${t.h - 2 * COVER}` });
     }
     for (const r of rows.slice(before)) r.times = 1;
   }
+  // bar marks: the rows numbered in the order of the schedule
+  rows.forEach((r, i) => { r.no = i + 1; });
   const floorKg = rows.filter((r) => r.element !== "column" && !r.mark.startsWith("R-") && !r.mark.startsWith("BS-") && r.element !== "wall" && r.element !== "footing" && r.element !== "tie-beam").reduce((a, r) => a + r.weight, 0);
   const byDia = new Map<number, number>();
   for (const r of rows) byDia.set(r.dia, (byDia.get(r.dia) ?? 0) + r.weight * (r.times ?? 1));
@@ -354,10 +360,10 @@ export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, flo
   const out: (string | number)[][] = [];
   if (checks) { const st = statusLines(checks); out.push([st.ar]); out.push([st.en]); out.push([]); }
   out.push([label("st.bbs.title")]);
-  out.push([label("st.bbs.element"), label("st.bbs.mark"), label("st.bbs.bar"), "Φ", label("st.bbs.shape"), label("st.bbs.perMember"), label("st.bbs.members"), label("st.bbs.length"), label("st.bbs.totalLength"), label("st.bbs.weight"), label("st.bbs.times"), label("st.bbs.weightAll")]);
+  out.push(["No.", label("st.bbs.element"), label("st.bbs.mark"), label("st.bbs.bar"), "Φ", label("st.bbs.shape"), "a×b mm", label("st.bbs.perMember"), label("st.bbs.members"), label("st.bbs.length"), label("st.bbs.totalLength"), label("st.bbs.weight"), label("st.bbs.times"), label("st.bbs.weightAll")]);
   for (const r of s.rows)
     out.push([
-      label(`st.bbs.el.${r.element}`), r.mark, label(`st.bbs.b.${r.bar}`), r.dia, label(`st.bbs.sh.${r.shape}`),
+      r.no ?? "", label(`st.bbs.el.${r.element}`), r.mark, label(`st.bbs.b.${r.bar}`), r.dia, label(`st.bbs.sh.${r.shape}`), r.dims ?? "",
       r.perMember, r.members, r.length.toFixed(2), (r.perMember * r.members * r.length).toFixed(1), r.weight.toFixed(1),
       r.times ?? 1, (r.weight * (r.times ?? 1)).toFixed(1),
     ]);

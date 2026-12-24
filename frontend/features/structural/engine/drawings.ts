@@ -21,6 +21,8 @@ import { edgeTops } from "./slabDetailing";
 import { barsAcross, FOOTING_COVER, starterBars } from "./foundationDetailing";
 import { crossTieAt, tieZones } from "./columnDetailing";
 import { storeyHeights as storeyHeightsOf } from "./storeys";
+import { barSchedule } from "./bbs";
+import { buildingQuantities, type BuildingQuantities } from "./quantities";
 import { slabLevels, storeyHeights } from "./storeys";
 
 export type Layer =
@@ -1463,6 +1465,167 @@ function raftDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignIn
   return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
+/**
+ * A structural section through the building, to scale, along the axis that carries the most columns: the footings
+ * (or the raft), every column with the section it has at each floor, the beams on that axis by their depth, the
+ * slabs by their thickness, and the level of every slab. A section of the STRUCTURE as designed: the ground, the
+ * finishes and the founding depth are not known to the design and are not drawn.
+ */
+function sectionSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], inputs: DesignInputs, levels: ColumnTypeLevels[], footings: FootingDesign[], raft: RaftDesign | null, ties: TieBeamDesign[], no: string): DrawingSheet | null {
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  if (xs.length < 2 || !layout.columns.length) return null;
+  // the axis along X with the most columns (the first of them)
+  let line = 0, most = 0;
+  ys.forEach((_, j) => { const c = layout.columns.filter((k) => k.yi === j).length; if (c > most) { most = c; line = j; } });
+  const cols = layout.columns.filter((k) => k.yi === line).sort((a, b) => a.at.x - b.at.x);
+  if (cols.length < 2) return null;
+  const pen = new Pen();
+  const axis = layout.grid.y[line].id;
+  const title = { en: `STRUCTURAL SECTION ALONG AXIS ${axis}`, ar: `قطاع إنشائي على المحور ${axis}` };
+  const hs = storeyHeightsOf(inputs), lv = slabLevels(inputs);
+  const total = hs.reduce((s, h) => s + h, 0);
+  const deepest = raft ? raft.h : Math.max(0, ...footings.map((f) => f.h));
+  const below = deepest + PC_THICKNESS + 400;
+  const x0w = cols[0].at.x, x1w = cols[cols.length - 1].at.x;
+  const availW = AREA.x1 - AREA.x0 - 110, availH = AREA.y1 - AREA.y0 - 50;
+  const sc = SCALES.find((s) => (x1w - x0w + 3000) / s <= availW && (total + below) / s <= availH) ?? SCALES[SCALES.length - 1];
+  frame(pen, meta, no, title, `1:${sc}`);
+  const k = 1 / sc;
+  const ox = AREA.x0 + 60 + (availW - (x1w - x0w) * k) / 2, oy = AREA.y0 + 30 + below * k;
+  const X = (x: number) => ox + (x - x0w) * k, Z = (z: number) => oy + z * k;
+  const typeOf = new Map(design.columns.map((c) => [c.id, c]));
+  const levelsOf = new Map(levels.map((t) => [t.type, t.levels]));
+  // the plain concrete and the foundations
+  if (raft) {
+    pen.rect(X(x0w) - (raft.projection + PC_PROJECTION) * k, Z(-raft.h - PC_THICKNESS), (x1w - x0w + 2 * raft.projection + 2 * PC_PROJECTION) * k, PC_THICKNESS * k, "PC");
+    pen.rect(X(x0w) - raft.projection * k, Z(-raft.h), (x1w - x0w + 2 * raft.projection) * k, raft.h * k, "FOOTING");
+    pen.text({ x: X((x0w + x1w) / 2), y: Z(-raft.h / 2) - 1 }, 2.6, `RAFT t=${raft.h / 10}`, `لبشة ت=${raft.h / 10}`, "FOOTING", { bold: true, ltr: true });
+  } else
+    for (const c of cols) {
+      const f = footings.find((g) => (g.parts ? g.parts.some((q) => q.id === c.id) : g.id === c.id));
+      if (!f) continue;
+      const w = f.orient === "X" ? f.L : f.B;
+      pen.rect(X(f.at.x) - (w / 2 + PC_PROJECTION) * k, Z(-f.h - PC_THICKNESS), (w + 2 * PC_PROJECTION) * k, PC_THICKNESS * k, "PC");
+      pen.rect(X(f.at.x) - (w / 2) * k, Z(-f.h), w * k, f.h * k, "FOOTING");
+      pen.label({ x: X(f.at.x), y: Z(-f.h / 2) - 1 }, 2.2, f.type, "FOOTING", { bold: true });
+    }
+  // tie beams on this axis: standing on the footings
+  for (const t of ties) {
+    if (t.axis !== "X" || t.line !== line) continue;
+    pen.rect(X(xs[t.from]), Z(0), (xs[t.to] - xs[t.from]) * k, t.h * k, "BEAM", { dash: true });
+    pen.label({ x: X((xs[t.from] + xs[t.to]) / 2), y: Z(t.h) + 0.8 }, 1.9, t.type, "BEAM");
+  }
+  // the columns, storey by storey, with the section each has there
+  for (const c of cols) {
+    const cd = typeOf.get(c.id);
+    if (!cd) continue;
+    const alongX = columnOrientation(c, walls) === "X";
+    const groups = levelsOf.get(cd.type) ?? [];
+    let z = 0;
+    hs.forEach((h, s) => {
+      const g = groups.find((q) => q.fromFloor <= s + 1 && q.toFloor >= s + 1);
+      // its side along this axis: the long side when the column lies along X
+      const b = g ? Math.min(g.b, g.t) : cd.b, t = g ? Math.max(g.b, g.t) : cd.t;
+      const w = alongX ? t : b;
+      pen.rect(X(c.at.x) - (w / 2) * k, Z(z), w * k, h * k, "COLUMN");
+      // the size is written where it changes
+      const prev = s > 0 ? groups.find((q) => q.fromFloor <= s && q.toFloor >= s) : undefined;
+      if (g && g !== prev) pen.text({ x: X(c.at.x) + (w / 2) * k + 1, y: Z(z + h / 2) }, 1.8, `${b / 10}×${t / 10}`, `${b / 10}×${t / 10}`, "COLUMN", { align: "l", ltr: true });
+      z += h;
+    });
+    pen.label({ x: X(c.at.x), y: Z(total) + 2 }, 2.4, cd.type, "COLUMN", { bold: true });
+  }
+  // every floor: the slab by its thickness, the beams on this axis by their depth
+  const bd = new Map(design.beams.map((b) => [b.id, b]));
+  const onAxis = layout.beams.filter((b) => b.axis === "X" && b.line === line);
+  const ext = 600;
+  lv.forEach((m, s) => {
+    const z = m * 1000;
+    const roof = s === lv.length - 1 && design.roof;
+    const t = roof ? design.roof!.slabThickness : design.slabThickness;
+    pen.rect(X(x0w) - ext * k, Z(z - t), (x1w - x0w + 2 * ext) * k, t * k, "BEAM");
+    for (const b of onAxis) {
+      const d = bd.get(b.id);
+      if (!d || d.hidden || d.h <= t) continue;
+      pen.rect(X(b.a.x), Z(z - d.h), (b.b.x - b.a.x) * k, (d.h - t) * k, "BEAM");
+      if (s === 0) pen.label({ x: X((b.a.x + b.b.x) / 2), y: Z(z - d.h) - 2.4 }, 1.8, `${d.type} (${d.b / 10}×${d.h / 10})`, "BEAM");
+    }
+    // the level of the slab's top, and the storey's height
+    const lx = X(x1w) + ext * k + 6;
+    pen.line({ x: X(x1w) + ext * k, y: Z(z) }, { x: lx + 22, y: Z(z) }, "DIM");
+    pen.line({ x: lx, y: Z(z) }, { x: lx + 1.4, y: Z(z) + 2 }, "DIM");
+    pen.line({ x: lx + 1.4, y: Z(z) + 2 }, { x: lx + 2.8, y: Z(z) }, "DIM");
+    pen.text({ x: lx + 5, y: Z(z) + 0.8 }, 2.6, `+${m.toFixed(2)}`, `+${m.toFixed(2)}`, "DIM", { align: "l", bold: true, ltr: true });
+    pen.text({ x: lx + 5, y: Z(z) - 3 }, 1.9, `slab t=${t / 10}`, `بلاطة ت=${t / 10}`, "DIM", { align: "l", ltr: true });
+    const dx = X(x0w) - ext * k - 8;
+    pen.line({ x: dx, y: Z(z - hs[s]) }, { x: dx, y: Z(z) }, "DIM");
+    pen.line({ x: dx - 1, y: Z(z) - 1 }, { x: dx + 1, y: Z(z) + 1 }, "DIM");
+    pen.text({ x: dx - 1.2, y: Z(z - hs[s] / 2) }, 2.2, (hs[s] / 1000).toFixed(2), (hs[s] / 1000).toFixed(2), "DIM", { rot: 90, ltr: true });
+  });
+  // the datum
+  pen.line({ x: X(x0w) - ext * k - 12, y: Z(0) }, { x: X(x1w) + ext * k + 28, y: Z(0) }, "DIM", true);
+  pen.text({ x: X(x1w) + ext * k + 11, y: Z(0) + 0.8 }, 2.6, "0.00", "0.00", "DIM", { align: "l", bold: true, ltr: true });
+  // the axes of the columns
+  for (const c of cols) {
+    const g = layout.grid.x[c.xi];
+    pen.line({ x: X(c.at.x), y: Z(-below + 200) }, { x: X(c.at.x), y: Z(total) + 8 }, "GRID", true);
+    pen.circle({ x: X(c.at.x), y: Z(total) + 12 }, 4, "GRID");
+    pen.text({ x: X(c.at.x), y: Z(total) + 10.6 }, 3.2, g?.id ?? "", g ? arAxis(g.id) : "", "GRID", { bold: true });
+  }
+  for (let i = 0; i + 1 < cols.length; i++) {
+    const a = X(cols[i].at.x), b = X(cols[i + 1].at.x), y = Z(-below + 150);
+    pen.line({ x: a, y }, { x: b, y }, "DIM");
+    pen.text({ x: (a + b) / 2, y: y + 0.8 }, 2.2, ((cols[i + 1].at.x - cols[i].at.x) / 1000).toFixed(2), ((cols[i + 1].at.x - cols[i].at.x) / 1000).toFixed(2), "DIM", { ltr: true });
+  }
+  pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y0 + 12 }, 5, `${title.en}  1:${sc}`, `${title.ar}  1:${sc}`, "TEXT", { bold: true });
+  pen.text({ x: AREA.x0 + 4, y: AREA.y0 + 5 }, 2.4,
+    "A section of the structure as designed, to scale: sizes, depths and levels. Levels from the top of the footings (0.00). The ground level, the finishes and the founding depth are not known to the design and are not drawn; the reinforcement is on the detail sheets.",
+    "قطاع في الهيكل الإنشائي كما صُمِّم، بمقياس الرسم: القطاعات والأعماق والمناسيب. المناسيب من ظهر القواعد (0.00). منسوب الأرض والتشطيبات وعمق التأسيس غير معلومة للتصميم وغير مرسومة؛ والتسليح في لوحات التفاصيل.",
+    "TEXT", { align: "l", arRight: AREA.x1 - 4 });
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
+}
+
+/** The quantities of the whole building, with the rule each is measured by. */
+function quantitiesSheet(meta: SheetMeta, q: BuildingQuantities, no: string): DrawingSheet {
+  const pen = new Pen();
+  const title = { en: "QUANTITIES", ar: "حصر الكميات" };
+  frame(pen, meta, no, title, "—");
+  const v = (en: string, ar: string) => ({ en, ar });
+  const name: Record<string, { en: string; ar: string }> = {
+    slabs: v("Slabs", "البلاطات"), beams: v("Beams (below the slab)", "الكمرات (أسفل البلاطة)"), columns: v("Columns", "الأعمدة"), stairs: v("Stairs", "السلالم"),
+    balconies: v("Balconies", "البلكونات"), footings: v("Footings", "القواعد المسلحة"), raft: v("Raft", "اللبشة المسلحة"), "tie-beams": v("Tie beams", "الميدات"), plain: v("Plain concrete", "الخرسانة العادية"),
+  };
+  const x = AREA.x0 + 10, w = 250;
+  let y = AREA.y1 - 6;
+  y -= pen.table(x, y, [w * 0.46, w * 0.27, w * 0.27],
+    [v("ITEM", "البند"), v("CONCRETE m³", "الخرسانة م³"), v("FORMWORK m²", "الشدة الخشبية م²")],
+    [
+      ...q.rows.map((r) => [name[r.key], r.concrete.toFixed(1), r.formwork > 0 ? r.formwork.toFixed(1) : "—"]),
+      [v("REINFORCED CONCRETE", "إجمالي الخرسانة المسلحة"), q.rc.toFixed(1), q.formwork.toFixed(1)],
+      [v("PLAIN CONCRETE", "إجمالي الخرسانة العادية"), q.pc.toFixed(1), "—"],
+    ], v(`CONCRETE AND FORMWORK — ${q.floors} floor slab${q.floors === 1 ? "" : "s"}`, `الخرسانة والشدة — ${q.floors} سقف`));
+  if (q.blocks > 0) { pen.text({ x, y: y - 2 }, 3, `Hollow blocks: about ${q.blocks} pieces`, `بلوكات الهوردي: حوالي ${q.blocks} بلوك`, "TEXT", { align: "l", arRight: x + w, bold: true }); y -= 8; }
+  let yLow = y;
+  if (q.steel) {
+    const x2 = x + w + 20, w2 = 150;
+    let y2 = AREA.y1 - 6;
+    y2 -= pen.table(x2, y2, [w2 * 0.4, w2 * 0.6], [v("DIAMETER", "القطر"), v("WEIGHT t", "الوزن طن")],
+      [...q.steel.byDiameter.map((d) => [`Φ${d.dia}`, (d.kg / 1000).toFixed(2)]), [v("TOTAL", "الإجمالي"), (q.steel.totalKg / 1000).toFixed(2)]],
+      v("STEEL (from the bar schedule)", "حديد التسليح (من جدول تفريد الحديد)"));
+    pen.text({ x: x2, y: y2 - 2 }, 2.8, `${q.steel.perM3} kg of steel per m³ of reinforced concrete`, `${q.steel.perM3} كجم حديد لكل م³ خرسانة مسلحة`, "TEXT", { align: "l", arRight: x2 + w2, bold: true });
+    yLow = Math.min(yLow, y2 - 8);
+  }
+  const notes = [
+    v("Slabs by their real area × thickness (a ribbed slab: its topping and ribs); every floor slab is counted with its own plan.", "البلاطات بمساحتها الحقيقية × السُمك (الهوردي: البلاطة العلوية والأعصاب)؛ وكل سقف محسوب بمسقطه."),
+    v("Beams by what hangs below the slab; columns by their section × the storey height, through the slab.", "الكمرات بما يسقط أسفل البلاطة؛ والأعمدة بقطاعها × ارتفاع الدور مارّة خلال البلاطة."),
+    v("Formwork: slab soffits; sides and soffit of dropped beams; the four faces of columns; sides of footings and tie beams.", "الشدة: بطنيات البلاطات؛ جوانب وبطنيات الكمرات الساقطة؛ أوجه الأعمدة الأربعة؛ جوانب القواعد والميدات."),
+    v("Openings in the slabs are not deducted and nothing is added for waste. Shear walls, the basement walls and special elements are not in this table.", "لا تُخصم فتحات البلاطات ولا تُضاف نسبة هالك. حوائط القص وحوائط البدروم والعناصر الخاصة خارج هذا الجدول."),
+    v("Measured quantities of the design as it stands, for a first estimate — not a contractor's bill of quantities.", "كميات مقيسة للتصميم كما هو، لتقدير أولي — وليست مقايسة مقاول."),
+  ];
+  notes.forEach((n, i) => pen.text({ x, y: yLow - 6 - i * 6.5 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + w + 170 }));
+  return { no, title, scale: 1, items: pen.items, concrete: pen.concrete };
+}
+
 /** footing types detailed on one sheet */
 const FOOTINGS_PER_SHEET = 6;
 function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, footings: FootingDesign[], tiesAll: TieBeamDesign[], no: string, piles: PileFoundation | null = null, page = 0, pages = 1): DrawingSheet {
@@ -2772,6 +2935,8 @@ export interface DrawingSet {
   piles: PileFoundation | null;
   /** the foundation system on the sheets */
   foundation: "isolated" | "raft" | "piles";
+  /** concrete, formwork, blocks and steel of the whole building (quantities.ts) */
+  quantities: BuildingQuantities;
 }
 
 /**
@@ -2894,10 +3059,15 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, design, next(), p, sPages));
   }
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
+  // a section through the structure, and the quantities of the whole building
+  const section = sectionSheet(meta, layout, design, walls, inputs, levels, footings, raft, ties, next());
+  if (section) sheets.push(section);
+  const quantities = buildingQuantities(layout, design, inputs, { levels, footings, raft, ties }, barSchedule(layout, design, inputs, levels, { footings, ties, raft }));
+  sheets.push(quantitiesSheet(meta, quantities, next()));
   if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   const checks = checkStatus(design);
   sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic, checks));
-  return { sheets, levels, footings, raft, ties, warnings, piles, foundation: piles ? "piles" : raft ? "raft" : "isolated" };
+  return { sheets, levels, footings, raft, ties, warnings, piles, foundation: piles ? "piles" : raft ? "raft" : "isolated", quantities };
 }
