@@ -51,6 +51,7 @@ import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { applyFreeOpenings, newUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
 import { EditorWorkspace } from "./EditorWorkspace";
+import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
@@ -982,6 +983,23 @@ export function StructuralAssistantPage() {
   const plantedKey = through?.planted.join(",") ?? "";
   useEffect(() => setPlantedAck(false), [plantedKey]);
   const blocked = (anomalies.length > 0 && anomalyAck !== anomalyKey) || (!!through && through.planted.length > 0 && !plantedAck);
+  // The review states (ReviewStrip.tsx). "Reviewed" and "approved" are the engineer's word about the model AS IT IS:
+  // this token changes with every edit, every change of the design data and every new drawing, and his word with it.
+  const modelNow = useMemo(() => ({}), [loaded, edits, inputs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [reviewedModel, setReviewedModel] = useState<object | null>(null);
+  const [approvedModel, setApprovedModel] = useState<object | null>(null);
+  const checkFails = (design?.geometry?.counts.fail ?? 0) + (design?.validation?.counts.fail ?? 0);
+  const review: ReviewState = {
+    done: reviewedModel === modelNow,
+    approved: approvedModel === modelNow,
+    validated: !!design && checkFails === 0,
+    fails: checkFails,
+    redesigning,
+    unanswered: blocked,
+  };
+  const setReviewed = (v: boolean) => { setReviewedModel(v ? modelNow : null); if (!v) setApprovedModel(null); };
+  // approved only when reviewed, checked and with every notice answered — whatever calls this
+  const setApproved = (v: boolean) => setApprovedModel(v && review.done && review.validated && !review.unanswered && !review.redesigning ? modelNow : null);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
 
@@ -1200,6 +1218,9 @@ export function StructuralAssistantPage() {
           onUndo={undo}
           onRedo={redo}
           redesigning={redesigning}
+          review={review}
+          onReviewed={setReviewed}
+          onApproved={setApproved}
           free={edits.free ?? {}}
           onDrawBeam={drawBeam}
           onDrawColumn={drawColumn}
@@ -1896,6 +1917,9 @@ export function StructuralAssistantPage() {
                 )}
               </div>
             )}
+            <div className="border-b border-slate-200 dark:border-slate-800">
+              <ReviewStrip state={review} onDone={setReviewed} onApprove={setApproved} />
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-brand-teal/5 px-4 py-2.5 dark:border-slate-800">
               <span className="text-xs text-slate-600 dark:text-slate-300">{t("st.ed.open.hint")}</span>
               <Button size="sm" onClick={() => { setTool("pick"); setEditorOpen(true); }}>{t("st.ed.open")}</Button>

@@ -11,6 +11,7 @@ import { beamUid, columnUid, openingKey, slabUid, type FreeBeam, type FreeColumn
 import { ALL_LAYERS, PlanCanvas, type CanvasLayers, type CanvasMode, type EditTool, type Picked } from "./PlanCanvas";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { ModelViewer3D } from "./ModelViewer3D";
+import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 
 /**
  * The structural editor: the plan, the concrete building and the analysis
@@ -48,6 +49,10 @@ interface Props {
   onRedo: () => void;
   /** an edit was made and the design is being done again: what is on screen is the design before it */
   redesigning: boolean;
+  /** where the model stands (ReviewStrip.tsx), and the engineer's word about it */
+  review: ReviewState;
+  onReviewed: (v: boolean) => void;
+  onApproved: (v: boolean) => void;
   /** what the engineer has drawn so far */
   free: FreeElements;
   onDrawBeam: (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall">) => void;
@@ -88,6 +93,8 @@ export function EditorWorkspace(p: Props) {
   const [layers, setLayers] = useState<CanvasLayers>(ALL_LAYERS);
   const [archOpacity, setArchOpacity] = useState(0.6);
   const [panel, setPanel] = useState<"layers" | "help" | null>(null);
+  /** what is typed in the tool guide's search */
+  const [helpQ, setHelpQ] = useState("");
   // what the drawing tools draw with: typed in the bar under the top bar
   const [beamOpt, setBeamOpt] = useState({ width: "", depth: "", wall: "", length: "", angle: "" });
   const [colOpt, setColOpt] = useState({ w: "300", h: "600", angle: "0", round: false });
@@ -299,6 +306,9 @@ export function EditorWorkspace(p: Props) {
         </div>
       </div>
 
+      <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <ReviewStrip compact state={p.review} onDone={p.onReviewed} onApprove={p.onApproved} />
+      </div>
       {view === "2d" && (p.tool === "beam" || p.tool === "column" || p.tool === "opening") && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-200 bg-rose-50/60 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-rose-500/5">
           <b className="text-rose-800 dark:text-rose-200">{t(`st.ed.tool.${p.tool}.name`)}</b>
@@ -432,7 +442,18 @@ export function EditorWorkspace(p: Props) {
             <div className="absolute inset-y-3 end-3 w-[min(420px,90%)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-xl dark:border-slate-700 dark:bg-slate-900">
               <p className="mb-1 text-base font-bold">{t("st.ed.help.title")}</p>
               <p className="mb-3 text-xs text-slate-500">{t("st.ed.help.intro")}</p>
-              {tools.map((x) => (
+              <input
+                type="search"
+                value={helpQ}
+                onChange={(e) => setHelpQ(e.target.value)}
+                placeholder={t("st.ed.help.search")}
+                aria-label={t("st.ed.help.search")}
+                className="mb-3 w-full rounded-md border border-slate-300 bg-transparent px-3 py-1.5 text-sm dark:border-slate-700"
+              />
+              {tools.filter((x) => {
+                const q = helpQ.trim().toLowerCase();
+                return !q || [t(`st.ed.tool.${x.k}.name`), t(`st.ed.tool.${x.k}.tip`), t(`st.ed.tool.${x.k}.how`), x.key].some((s) => s.toLowerCase().includes(q));
+              }).map((x) => (
                 <div key={x.k} className="mb-3 border-b border-slate-100 pb-3 last:border-0 dark:border-slate-800">
                   <p className="flex items-center gap-2 font-semibold">
                     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={x.d} /></svg>
@@ -487,6 +508,7 @@ export function EditorWorkspace(p: Props) {
         <span>{t("st.ed.status.selected")}: <b dir="ltr">{live ? live.id : "—"}</b></span>
         <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
         <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste"].includes(p.tool) && view === "2d" ? t("st.ed.on") : t("st.ed.off")}</b></span>
+        <span>{t("st.rv.title")}: <b>{t(p.review.approved ? "st.rv.s7" : p.review.done ? "st.rv.s5" : "st.rv.s4")}</b></span>
         <span className={cn("ms-auto font-semibold", p.redesigning ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
           {p.redesigning ? t("st.ed.state.redesigning") : checks.fail ? t("st.ed.state.fail", { n: checks.fail }) : t("st.ed.state.ok")}
         </span>
