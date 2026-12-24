@@ -17,6 +17,8 @@ import { STAIR, TIE_BEAM, codeNames, family, lapDiameters as codeLap, withCode }
 import { designTieBeams, type TieBeamDesign } from "./tieBeams";
 import { pointInPolygon } from "./polygon";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
+import { edgeTops } from "./slabDetailing";
+import { slabLevels, storeyHeights } from "./storeys";
 
 export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
@@ -345,6 +347,16 @@ function hatchRect(pen: Pen, x: number, y: number, w: number, h: number, layer: 
   }
 }
 
+const cm = (mm: number) => { const v = Math.round(mm) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
+/**
+ * "X 12.5+12.5  Y 30+30": the column's faces from the axis that runs through it each way, cm — along X the face on
+ * the side of the first axis then the other, along Y the lower then the upper. null with no axis there.
+ */
+export function columnOffsets(layout: Layout, c: Layout["columns"][number], r: { minX: number; minY: number; maxX: number; maxY: number }): string | null {
+  const ax = layout.grid.x[c.xi]?.pos, ay = layout.grid.y[c.yi]?.pos;
+  if (ax === undefined || ay === undefined) return null;
+  return `X ${cm(ax - r.minX)}+${cm(r.maxX - ax)}  Y ${cm(ay - r.minY)}+${cm(r.maxY - ay)}`;
+}
 function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall[], m: ReturnType<typeof planMapping>, tags = true, detail = false) {
   const d = new Map(design.columns.map((c) => [c.id, c]));
   for (const c of layout.columns) {
@@ -367,6 +379,9 @@ function drawColumns(pen: Pen, layout: Layout, design: DesignResult, walls: Wall
     if (tags && detail) {
       pen.label({ x: b.x + 1.2, y: a.y - 2.2 }, 2, `${cd.b / 10}×${cd.t / 10}`, "COLUMN", { align: "l" });
       pen.label({ x: b.x + 1.2, y: a.y - 4.6 }, 2, cd.bars.label, "COLUMN", { align: "l" });
+      // its faces from its two axes (cm): the carpenter sets the column's box out from the axis strings
+      const off = columnOffsets(layout, c, r);
+      if (off && !c.arch?.round && !c.arch?.angle) pen.text({ x: b.x + 1.2, y: a.y - 6.8 }, 1.7, off, off, "DIM", { align: "l", ltr: true });
     }
   }
   drawShearWalls(pen, design, m, tags);
@@ -433,6 +448,38 @@ function arrange(layout: Layout, tableHeight: number) {
   return { planArea: side, m: ms, box: { x: side.x1 + 8, yTop: AREA.y1 - 4, w: AREA.x1 - side.x1 - 8 } };
 }
 
+/**
+ * The level table of the Egyptian sheets: the top of every slab. Measured from the TOP OF THE FOOTINGS — the only
+ * datum the design knows; the architect's ±0.00 and the founding depth of the soil report are not inputs, and the
+ * table says so instead of guessing them. Storeys of the same height in a row are written as one line.
+ */
+export function levelRows(inputs: DesignInputs): { from: number; to: number; h: number; lo: number; hi: number }[] {
+  const hs = storeyHeights(inputs), lv = slabLevels(inputs);
+  const rows: { from: number; to: number; h: number; lo: number; hi: number }[] = [];
+  hs.forEach((h, i) => {
+    const last = rows[rows.length - 1];
+    if (last && last.h === h) { last.to = i + 1; last.hi = lv[i]; }
+    else rows.push({ from: i + 1, to: i + 1, h, lo: lv[i], hi: lv[i] });
+  });
+  return rows;
+}
+function levelTable(pen: Pen, x: number, yTop: number, w: number, inputs: DesignInputs, design: DesignResult): number {
+  const f = (v: number) => `+${v.toFixed(2)}`;
+  const rows = levelRows(inputs).map((r) => [
+    r.from === r.to ? String(r.from) : `${r.from} – ${r.to}`,
+    (r.h / 1000).toFixed(2),
+    r.from === r.to ? f(r.lo) : `${f(r.lo)} … ${f(r.hi)}`,
+  ]);
+  const h = pen.table(x, yTop, [w * 0.24, w * 0.3, w * 0.46],
+    [{ en: "SLAB No.", ar: "السقف رقم" }, { en: "STOREY HEIGHT m", ar: "ارتفاع الدور م" }, { en: "TOP OF SLAB m", ar: "منسوب ظهر البلاطة م" }],
+    rows, { en: "LEVELS (above the top of the footings)", ar: "جدول المناسيب (من ظهر القواعد)" });
+  pen.text({ x, y: yTop - h - 1 }, 2.2,
+    `Datum 0.00 = top of the reinforced footings. Slab ${design.slabThickness / 10} cm thick is below these levels. The architect's ±0.00 and the founding depth (soil report) are not known to this design: the engineer ties this table to them.`,
+    `المنسوب 0.00 = ظهر القواعد المسلحة. سُمك البلاطة ${design.slabThickness / 10} سم أسفل هذه المناسيب. منسوب ±0.00 المعماري وعمق التأسيس (تقرير التربة) غير معلومين لهذا التصميم: يربط المهندس هذا الجدول بهما.`,
+    "TEXT", { align: "l", arRight: x + w });
+  return h + 8;
+}
+
 // ---------------------------------------------------------------- sheets
 
 function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], levels: ColumnTypeLevels[], inputs: DesignInputs): DrawingSheet {
@@ -470,7 +517,8 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
   pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
   pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });
-  notesBlock(pen, x, y - 12, W, { en: "COLUMN NOTES", ar: "ملاحظات الأعمدة" }, columnNotes(inputs));
+  const yLevels = notesBlock(pen, x, y - 12, W, { en: "COLUMN NOTES", ar: "ملاحظات الأعمدة" }, columnNotes(inputs));
+  levelTable(pen, x, yLevels - 4, Math.min(W, 150), inputs, design);
   return { no: "S-01", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
@@ -691,7 +739,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       notes.push({ en: "CF = combined footing under neighbouring columns whose footings would overlap: bottom mesh both ways and a top mesh between the columns.", ar: "ق م = قاعدة مشتركة تحت أعمدة متجاورة كانت قواعدها ستتداخل: شبكة سفلية في الاتجاهين وشبكة علوية بين الأعمدة." });
   }
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
-  notesBlock(pen, x, y - 2, W, { en: "FOUNDATION NOTES", ar: "ملاحظات الأساسات" }, [...notes, ...foundationNotes()]);
+  notesBlock(pen, x, y - 2, W, { en: "FOUNDATION NOTES", ar: "ملاحظات الأساسات" }, [...notes, ...foundationNotes(inputs)]);
   return { no: "S-02", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
@@ -876,6 +924,33 @@ function slabSheet(
     const en = `${top.label} TOP EXTRA L=${L}`, ar = `${arLabel(top.label)} إضافي علوي ل=${L} م`;
     if (bm.axis === "X") pen.text({ x: p2.x + 1, y: (p1.y + p2.y) / 2 }, 2, en, ar, "SLAB-TOP", { rot: 90 });
     else pen.text({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 2, en, ar, "SLAB-TOP");
+  }
+  // ---- top steel along the outer edges (slabDetailing.ts): one bar symbol at each outer side of a solid panel,
+  // from the edge into the slab, hooked down into the beam, with its steel and its length
+  for (const p of layout.slabs) {
+    const s = sd.get(p.id);
+    // a panel with an outline of its own takes the same steel along its outer sides (said in the notes)
+    if (!s || p.poly) continue;
+    const covered = (layout.stairs ?? []).some((st) => st.min.x < p.max.x && st.max.x > p.min.x && st.min.y < p.max.y && st.max.y > p.min.y);
+    if (covered) continue;
+    for (const e of edgeTops(p, s)) {
+      const acrossX = e.side === "left" || e.side === "right";
+      // a third of the way along the edge, clear of the bottom bar symbols
+      const at = acrossX ? p.min.y + (p.max.y - p.min.y) * 0.68 : p.min.x + (p.max.x - p.min.x) * 0.72;
+      const edge = e.side === "left" ? p.min.x : e.side === "right" ? p.max.x : e.side === "bottom" ? p.min.y : p.max.y;
+      const sign = e.side === "left" || e.side === "bottom" ? 1 : -1;
+      const P0 = m.P(acrossX ? { x: edge, y: at } : { x: at, y: edge });
+      const P1 = m.P(acrossX ? { x: edge + sign * e.reach, y: at } : { x: at, y: edge + sign * e.reach });
+      pen.line(P0, P1, "SLAB-TOP");
+      const hk = 1.1;
+      pen.line(P0, acrossX ? { x: P0.x, y: P0.y - hk } : { x: P0.x - hk, y: P0.y }, "SLAB-TOP");
+      pen.line(P1, acrossX ? { x: P1.x, y: P1.y - hk } : { x: P1.x - hk, y: P1.y }, "SLAB-TOP");
+      const L = (e.reach / 1000).toFixed(2);
+      const en = `${e.bars.label} TOP EDGE L=${L}`, ar = `${arLabel(e.bars.label)} علوي حافة ط=${L}`;
+      const mid = { x: (P0.x + P1.x) / 2, y: (P0.y + P1.y) / 2 };
+      if (acrossX) pen.text({ x: mid.x, y: mid.y + 0.7 }, 1.7, en, ar, "SLAB-TOP", { ltr: true });
+      else pen.text({ x: mid.x + 2.2, y: mid.y }, 1.7, en, ar, "SLAB-TOP", { rot: 90, ltr: true });
+    }
   }
   // light wells / shafts: an opening with an X, and trimmer bars ("فواتير") on every
   // side no beam runs along — they carry the slab bars the opening cuts: half the cut
@@ -1898,6 +1973,10 @@ function slabNotes(inputs: DesignInputs, design: DesignResult): Note[] {
     { en: "Bottom bars run into the supporting beams at least to the beam axis.", ar: "يدخل التسليح السفلي في الكمرات الحاملة حتى محور الكمرة على الأقل." },
     { en: "Extra top bars over the beams run the lengths shown (a quarter of the larger span each side) and end in 90° hooks.", ar: "التسليح العلوي الإضافي فوق الكمرات بالأطوال المبينة (ربع البحر الأكبر من كل جانب) وينتهي بجنش 90°." },
     { en: `Laps not less than ${lap}Φ, staggered; no bottom lap at mid-span and no top lap over a support.`, ar: `الوصلات لا تقل عن ${lap} مرة قطر السيخ وبالتبادل؛ ولا توصل الشبكة السفلية في منتصف البحر ولا العلوية فوق الركائز.` },
+    { en: "Top bars along every outer edge of the solid slabs as shown (half the bottom steel across the edge, a fifth of the span into the slab, hooked into the beam); the same along the outer sides of irregular panels.", ar: "تسليح علوي بطول كل حافة خارجية للبلاطات المصمتة كما هو مبين (نصف التسليح السفلي العمودي على الحافة، ويمتد خُمس البحر داخل البلاطة، بجنش داخل الكمرة)؛ وكذلك بطول الأضلاع الخارجية للبلاطات غير المنتظمة." },
+    { en: "Balconies: the main bars are the TOP bars; they run back into the floor slab the length shown and are held up on chairs — never trodden down during casting.", ar: "البلكونات: التسليح الرئيسي هو العلوي، ويمتد داخل بلاطة الدور بالطول المبين ويُحمل على كراسي — ويُمنع دهسه أثناء الصب." },
+    { en: `Slabs designed for a live load of ${inputs.liveLoad} kN/m² and finishes of ${inputs.floorCover} kN/m²; partitions of masonry not heavier than ${inputs.wallUnitWeight} kN/m³.`, ar: `صُمِّمت البلاطات على حمل حي ${inputs.liveLoad} كن/م² وتشطيبات ${inputs.floorCover} كن/م²، ومبانٍ لا يزيد وزنها عن ${inputs.wallUnitWeight} كن/م³.` },
+    { en: "Slab levels: see the level table on sheet S-01.", ar: "مناسيب الأسقف: انظر جدول المناسيب في لوحة S-01." },
     { en: "Trimmer bars around every opening as shown, top and bottom, 50 cm past the corners.", ar: "فواتير حول جميع الفتحات كما هو مبين، سفلي وعلوي، وتمتد 50 سم بعد الأركان." },
     { en: "Chairs under the top bars about every 1 m both ways, so the top steel keeps its level during casting.", ar: "تُعمل كراسي تحت التسليح العلوي كل حوالي 1 م في الاتجاهين بحيث يحافظ على منسوبه أثناء الصب." },
     { en: "Formwork stays at least 14 days under slabs and 21 days under cantilevers.", ar: "لا تُفك الشدة قبل 14 يوماً للبلاطات و21 يوماً للكوابيل." },
@@ -1937,14 +2016,24 @@ function columnNotes(inputs: DesignInputs): Note[] {
     { en: `Starter bars and laps not less than ${lap}Φ, staggered.`, ar: `قضبان انتظار الأعمدة والوصلات لا تقل عن ${lap} مرة قطر السيخ، وبالتبادل.` },
     { en: "Tie spacing not more than 15Φ of the main bars nor 20 cm; ties continue through beams and slabs.", ar: "المسافة بين الكانات لا تزيد عن 15 مرة قطر السيخ الرئيسي ولا عن 20 سم، وتستمر الكانات داخل الكمرات والبلاطات." },
     { en: "Every main bar is held by a tie corner or a cross tie.", ar: "يُربط كل سيخ رئيسي بركن كانة أو برباط عرضي." },
-    { en: "Columns are set out from the axes with the dimensions shown.", ar: "يتم توقيع الأعمدة من المحاور بالأبعاد المبينة." },
+    { en: "Columns are set out from the axes with the dimensions under each (cm): X a+b — its two faces from its axis, measured along the numbered direction of the sheet's width; Y a+b — its lower and upper faces from the other axis.", ar: "يتم توقيع الأعمدة من المحاور بالأبعاد المكتوبة تحت كل عمود (سم): X أ+ب — بُعد وجهيه عن محوره في اتجاه عرض اللوحة؛ Y أ+ب — بُعد وجهه السفلي ثم العلوي عن المحور الآخر." },
+    { en: "Where a column's section reduces in the upper floors it reduces equally about its axes (its centre stays). If a face must stay fixed — a column on the façade — the engineer fixes that face before construction and checks the column for the offset.", ar: "حيث يصغر قطاع العمود في الأدوار العليا يصغر بالتساوي حول محاوره (مركزه ثابت). وإذا لزم ثبات وجه — عمود على الواجهة — يحدد المهندس الوجه الثابت قبل التنفيذ ويراجع العمود على الترحيل." },
+    { en: `Designed for ${inputs.floors} floor slab${inputs.floors === 1 ? "" : "s"} only: no storey is to be added without a new structural review.`, ar: `التصميم لعدد ${inputs.floors} سقف فقط: المبنى غير قابل للتعلية دون مراجعة إنشائية جديدة.` },
+    { en: "Ties with their hooks alternating round the corners; the ties continue through the depth of the beams.", ar: "تُبدَّل أماكن قفل الكانات على الأركان، وتستمر الكانات داخل عمق الكمرات." },
     { en: `Masonry not heavier than ${inputs.wallUnitWeight} kN/m³.`, ar: `يجب ألا يزيد وزن الطوب المستخدم عن ${inputs.wallUnitWeight} كن/م³.` },
   ];
 }
 
 /** The extra notes on the foundation sheet. */
-function foundationNotes(): Note[] {
+function foundationNotes(inputs?: DesignInputs): Note[] {
   return [
+    ...(inputs ? [
+      { en: `Foundations designed to carry ${inputs.floors} floor slab${inputs.floors === 1 ? "" : "s"} only.`, ar: `صُمِّمت الأساسات لتحمل ${inputs.floors} سقف فقط.` },
+      { en: `Allowable net soil pressure taken as ${inputs.soilBearing} kN/m² (${(inputs.soilBearing / 100).toFixed(2)} kg/cm²): the contractor confirms it at the founding level before casting.`, ar: `جهد التربة الصافي المسموح مأخوذ ${inputs.soilBearing} كن/م² (${(inputs.soilBearing / 100).toFixed(2)} كجم/سم²): يتأكد المقاول منه عند منسوب التأسيس قبل الصب.` },
+      { en: "Reinforced concrete with at least 350 kg of cement per m³.", ar: "الخرسانة المسلحة بمحتوى أسمنت لا يقل عن 350 كجم/م³." },
+      { en: "The top of the reinforced footings is the datum 0.00 of the level table on sheet S-01.", ar: "ظهر القواعد المسلحة هو المنسوب 0.00 في جدول المناسيب بلوحة S-01." },
+      { en: "Ground water, if met, is lowered so that the soil under the founding level is not disturbed and nearby buildings are not affected.", ar: "إذا ظهرت مياه جوفية يتم نزحها بطريقة لا تخلخل التربة أسفل منسوب التأسيس ولا تؤثر على المنشآت المجاورة." },
+    ] : []),
     { en: "Excavate to the founding level of the soil report and compact the bottom well.", ar: "يتم الحفر حتى منسوب التأسيس المحدد في تقرير التربة، ودمك القاع جيداً." },
     { en: "Clear cover to footing bars 50 mm.", ar: "الغطاء الخرساني لتسليح القواعد 50 مم." },
     { en: "Plain concrete with at least 250 kg of cement per m³.", ar: "الخرسانة العادية بمحتوى أسمنت لا يقل عن 250 كجم/م³." },

@@ -13,6 +13,7 @@
 // adjusts them on the final shop drawings.
 import { statusLines, type CheckStatus } from "./checkStatus";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
+import { edgeTops } from "./slabDetailing";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { withCode } from "./codes/active";
 import type { ColumnTypeLevels } from "./levels";
@@ -27,7 +28,7 @@ export interface BbsRow {
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
-  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "rib" | "side";
+  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side";
   dia: number;
   shape: BarShape;
   /** bars of this row in one member, members of this mark */
@@ -203,6 +204,9 @@ function barScheduleImpl(
       if (!cont) continue;
       add({ element: "slab", mark: s.id, bar: "top-edges", dia: s.top.dia, shape: "hooked", perMember: perWidth(s.top, edgeLen), members: 1, length: spanAcross / 4 + (lap * s.top.dia) / 2000 + (HOOK * s.top.dia) / 1000 });
     }
+    // the top steel along the outer edges (slabDetailing.ts: what the slab sheet shows): hooked at both ends
+    for (const e of edgeTops(panel, s))
+      add({ element: "slab", mark: s.id, bar: "top-outer", dia: e.bars.dia, shape: "hooked", perMember: perWidth(e.bars, e.edge / 1000), members: 1, length: e.reach / 1000 + (2 * HOOK * e.bars.dia) / 1000 });
   }
   // ---- stairs: per flight, main bars along the slope, distribution across, top at both ends
   for (const st of design.stairs ?? []) {
