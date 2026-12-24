@@ -1,6 +1,6 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
 import { outsideMap } from "./outside";
-import { coversCell, drawnReach, validFreeSlab, type DrawnReach } from "./freeSlabs";
+import { coversCell, drawnReach, onAxes, validFreeSlab, type DrawnReach } from "./freeSlabs";
 import { slopedRuns } from "./slopedBeams";
 import { cellsOutline, regionArea } from "./polygon";
 import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, Segment, SlabPanel, Wall } from "./types";
@@ -387,7 +387,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   // A slab the engineer drew is floor: every cell it covers, that the walls did not make one, becomes one
   // (freeSlabs.ts takes out again what of the cell the outline does not cover).
   const forcedCells: [number, number][] = [];
-  for (const fsl of (opts.freeSlabs ?? []).filter(validFreeSlab))
+  for (const fsl of (opts.freeSlabs ?? []).filter(validFreeSlab).map((s) => ({ ...s, poly: onAxes(s.poly, xs, ys) })).filter(validFreeSlab))
     for (let i = 0; i < nx - 1; i++)
       for (let j = 0; j < ny - 1; j++)
         if (!inside[i][j] && coversCell(fsl.poly, { x: xs[i], y: ys[j] }, { x: xs[i + 1], y: ys[j + 1] })) { inside[i][j] = true; forcedCells.push([i, j]); }

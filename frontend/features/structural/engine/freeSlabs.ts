@@ -38,6 +38,18 @@ export interface FreeSlab {
 export const MIN_FREE_SLAB = 5e5;
 export const validFreeSlab = (s: FreeSlab): boolean => polygonIssues(s.poly, MIN_FREE_SLAB).length === 0;
 
+/** how near an axis a drawn corner is taken to be ON it (mm) */
+export const ON_AXIS = 50;
+/**
+ * The outline with every corner that is within 5 cm of an axis taken onto that axis. A corner caught on a line of
+ * the original drawing is often a millimetre or two off the axis it was meant on; left so, the slab's edge would
+ * run beside the beam instead of on it, with a strip a hair wide between them.
+ */
+export function onAxes(poly: Pt[], xs: number[], ys: number[], tol = ON_AXIS): Pt[] {
+  const near = (v: number, arr: number[]) => { let best = v, bd = tol; for (const a of arr) { const d = Math.abs(a - v); if (d <= bd) { bd = d; best = a; } } return best; };
+  return poly.map((q) => ({ x: near(q.x, xs), y: near(q.y, ys) }));
+}
+
 /** Does the drawn slab cover enough of this grid cell to make it floor? More than a sliver: 0.25 m², and 3 % of the cell. */
 export function coversCell(poly: Pt[], min: Pt, max: Pt): boolean {
   const part = clipRect(poly, min, max);
@@ -56,7 +68,7 @@ export interface DrawnReach {
 /** For each cell the drawn slabs made floor ("i,j"): which of its corners and edges they reach. */
 export function drawnReach(slabs: FreeSlab[], cells: [number, number][], xs: number[], ys: number[]): Map<string, DrawnReach> {
   const out = new Map<string, DrawnReach>();
-  const good = slabs.filter(validFreeSlab);
+  const good = slabs.filter(validFreeSlab).map((s) => ({ ...s, poly: onAxes(s.poly, xs, ys) })).filter(validFreeSlab);
   for (const [i, j] of cells) {
     const min = { x: xs[i], y: ys[j] }, max = { x: xs[i + 1], y: ys[j + 1] };
     const parts = good.map((s) => clipRect(s.poly, min, max)).filter((p) => p.length >= 3 && polygonArea(p) > 1e4);
@@ -92,8 +104,8 @@ export function freeSlabVoids(layout: Layout): { voids: SlabCut[]; warnings: str
   const warnings: string[] = [];
   if (!slabs.length) return { voids: [], warnings };
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
-  const bad = slabs.filter((s) => !validFreeSlab(s));
-  const good = slabs.filter((s) => !bad.includes(s));
+  const bad = slabs.filter((s) => !validFreeSlab(s) || !validFreeSlab({ ...s, poly: onAxes(s.poly, xs, ys) }));
+  const good = slabs.filter((s) => !bad.includes(s)).map((s) => ({ ...s, poly: onAxes(s.poly, xs, ys) }));
   if (bad.length) warnings.push(`free-slab-invalid:${bad.length}`);
 
   const voids: SlabCut[] = [];

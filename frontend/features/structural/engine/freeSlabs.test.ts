@@ -150,3 +150,18 @@ describe("drawn slabs that cannot be made as drawn", () => {
     expect(c.L.warnings).toContain("free-slab-invalid:1");
   });
 });
+
+describe("a drawn slab whose corners are a millimetre or two off the axes (caught on lines of the drawing)", () => {
+  it("is the same clean triangle: its corners are taken onto the axes", () => {
+    const tri: FreeSlab = { uid: "fs-7", poly: [{ x: 7998, y: 4001 }, { x: 12002, y: 3999 }, { x: 8001, y: 8002 }] };
+    const c = build([tri]);
+    const p = c.L.slabs.find(inCorner)!;
+    expect(p.poly).toHaveLength(3);
+    expect(p.poly).toEqual(expect.arrayContaining([{ x: 8000, y: 4000 }, { x: 12000, y: 4000 }, { x: 8000, y: 8000 }]));
+    expect(p.area).toBeCloseTo(8, 2);
+    expect(p.edgeFree?.filter(Boolean)).toHaveLength(1);
+    expect(c.r.geometry!.counts.fail).toBe(0);
+    // what the engineer drew is kept as he drew it
+    expect(c.L.freeSlabs).toEqual([tri]);
+  });
+});
