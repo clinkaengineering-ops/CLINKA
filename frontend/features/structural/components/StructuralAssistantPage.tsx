@@ -49,7 +49,7 @@ import { arLabel } from "../engine/drawings";
 import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
-import { applyFreeOpenings, newUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
+import { applyFreeOpenings, bakeFreeAxes, newUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
 import { EditorWorkspace, type DeleteOp } from "./EditorWorkspace";
 import { applySlabCuts } from "../engine/slabCuts";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
@@ -901,14 +901,22 @@ export function StructuralAssistantPage() {
     }, 350);
   };
 
+  /**
+   * The edits an index-keyed edit is written on. What is on the plan carries its index on the grid WITH the axes of
+   * the columns drawn off the axes; the stored edits do not have those axes yet. Written as they are, the key lands
+   * one crossing off: the element stays and its neighbour goes (freeElements.ts: bakeFreeAxes).
+   */
+  const baked = (e: Edits): Edits => (auto ? bakeFreeAxes(e, auto.grid.x.map((g) => g.pos), auto.grid.y.map((g) => g.pos)) : e);
   const toggleColumn = (xi: number, yi: number) => {
-    if (!layout) return;
-    const present = layout.columns.some((c) => c.xi === xi && c.yi === yi);
-    setEdits((e) => ({ ...e, columns: { ...e.columns, [`${xi},${yi}`]: !present } }));
+    const shown = previewLayout ?? layout;
+    if (!shown) return;
+    const present = shown.columns.some((c) => c.xi === xi && c.yi === yi);
+    setEdits((e0) => { const e = baked(e0); return { ...e, columns: { ...e.columns, [`${xi},${yi}`]: !present } }; });
   };
   const moveGrid = (axis: "X" | "Y", index: number, pos: number) => {
     if (!layout) return;
-    setEdits((e) => {
+    setEdits((e0) => {
+      const e = baked(e0);
       const base = (axis === "X" ? e.gridX : e.gridY) ?? (axis === "X" ? layout.grid.x : layout.grid.y).map((g) => g.pos);
       const next = [...base];
       next[index] = pos;
@@ -940,7 +948,8 @@ export function StructuralAssistantPage() {
    * sloped wall is listed as not wanted (its wall stays on the slab).
    */
   const deleteElements = (ops: DeleteOp[]) =>
-    setEdits((e) => {
+    setEdits((e0) => {
+      const e = ops.some((o) => o.t === "col" || o.t === "beam") ? baked(e0) : e0;
       const columns = { ...e.columns }, beams = { ...e.beams };
       const f = e.free ?? {};
       const uids = new Set(ops.filter((o) => o.t === "free").map((o) => (o as { uid: string }).uid));
@@ -968,8 +977,8 @@ export function StructuralAssistantPage() {
     });
   /** a beam of the grid taken out: every grid edge it runs over, in one edit */
   const removeGridBeam = (bm: { axis: "X" | "Y"; line: number; from: number; to: number }) =>
-    setEdits((e) => ({ ...e, beams: { ...e.beams, ...Object.fromEntries(Array.from({ length: Math.max(1, bm.to - bm.from) }, (_, k) => [`${bm.axis}:${bm.line},${bm.from + k}`, false])) } }));
-  const toggleBeam = (key: string, present: boolean) => setEdits((e) => ({ ...e, beams: { ...e.beams, [key]: !present } }));
+    setEdits((e0) => { const e = baked(e0); return { ...e, beams: { ...e.beams, ...Object.fromEntries(Array.from({ length: Math.max(1, bm.to - bm.from) }, (_, k) => [`${bm.axis}:${bm.line},${bm.from + k}`, false])) } }; });
+  const toggleBeam = (key: string, present: boolean) => setEdits((e0) => { const e = baked(e0); return { ...e, beams: { ...e.beams, [key]: !present } }; });
   // a slab's system, clicked through: solid → hourdi → solid with hidden beams → solid
   const cycleSystem = (key: string, current: PanelSystem | undefined) => {
     const next: PanelSystem = current === "solid" || !current ? "hourdi" : current === "hourdi" ? "hidden" : "solid";
@@ -978,11 +987,11 @@ export function StructuralAssistantPage() {
   const gridOf = (e: Edits, axis: "X" | "Y") => (axis === "X" ? e.gridX : e.gridY) ?? (axis === "X" ? layout!.grid.x : layout!.grid.y).map((g) => g.pos);
   const placeAxis = (axis: "X" | "Y", pos: number) => {
     if (!layout) return;
-    setEdits((e) => addAxis(e, axis, gridOf(e, axis), pos) ?? e);
+    setEdits((e0) => { const e = baked(e0); return addAxis(e, axis, gridOf(e, axis), pos) ?? e0; });
   };
   const removeAxis = (axis: "X" | "Y", index: number) => {
     if (!layout) return;
-    setEdits((e) => deleteAxis(e, axis, gridOf(e, axis), index) ?? e);
+    setEdits((e0) => { const e = baked(e0); return deleteAxis(e, axis, gridOf(e, axis), index) ?? e0; });
   };
   // keep the edits of this drawing in the browser, so closing the page loses nothing
   useEffect(() => {
@@ -1801,18 +1810,15 @@ export function StructuralAssistantPage() {
             </div>
           )}
 
-          {/* the wrong plan, or more than one plan on the sheet: that is settled on the sheets step */}
-          <div className="mt-5 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-sm">
-                <span className="block font-semibold">{t("st.plan.review.title")}</span>
-                <span className="block text-xs text-slate-500">{t("st.plan.review.hint")}</span>
-              </span>
-              <Button size="sm" variant="secondary" onClick={reviewSheets}>
-                {t("st.auto.change")}
-              </Button>
-            </div>
-          </div>
+          {/* The sheets are chosen on the sheets step. A file of several sheets has the "picked" bar above to go back
+              to it, and a doubted plan has its alert; a one-sheet file has neither, so it gets one quiet link. */}
+          {!(raw && raw.sheets.length > 1) && !doubt && (
+            <p className="mt-3 text-xs text-slate-500">
+              <button type="button" className="underline underline-offset-2 hover:text-slate-800 dark:hover:text-slate-200" onClick={reviewSheets}>
+                {t("st.plan.review.link")}
+              </button>
+            </p>
+          )}
 
           {loaded.archColumns.length >= 4 && (
             <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-brand-teal/30 bg-brand-teal/5 p-4">

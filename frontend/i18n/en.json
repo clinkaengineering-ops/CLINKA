@@ -2840,8 +2840,6 @@
   "st.sheet.manual.badge": "Drawn by you",
   "st.sheet.manual.remove": "Remove",
   "st.sheet.manual.auto": "Its type was picked by the platform — correct it if it is wrong.",
-  "st.plan.review.title": "Is this the right plan?",
-  "st.plan.review.hint": "If the platform picked the wrong sheet, or the sheet holds more than one plan, go back to “The project's sheets”: correct the sheets' types there, or draw the right sheet yourself.",
   "st.area.zoomIn": "Zoom in",
   "st.area.zoomOut": "Zoom out",
   "st.area.zoomAll": "Show the whole file",
@@ -3230,5 +3228,6 @@
   "st.sheets.dwgFailed": "The DWG file could not be prepared now. Use the DXF file: it opens in AutoCAD directly.",
   "st.bbs.b.hanger-stirrup": "Hanger stirrups (beam on beam)",
   "st.warn.balcony-torsion": "Balconies with no slab behind their beam: {id}. The balcony's top bars find no slab to run back into, so the balcony's moment twists the beam (equilibrium torsion). The platform does not design torsion: the engineer designs the beam for it, or continues a slab behind it.",
-  "st.warn.stair-landing-beam": "A stair's landing beam is not carried by a section up to 1 m deep: review its span or add a support at its middle."
+  "st.warn.stair-landing-beam": "A stair's landing beam is not carried by a section up to 1 m deep: review its span or add a support at its middle.",
+  "st.plan.review.link": "More than one plan on this sheet, or a drawing that is not a plan? Mark the project's sheets"
 }

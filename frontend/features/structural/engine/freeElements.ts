@@ -109,6 +109,27 @@ export interface PlacedColumn {
 }
 
 /**
+ * The edits with the axes of the free columns made axes of their own (keys moved with them, as addAxis does) — and
+ * nothing else: no column is switched on. An element on the plan carries its index on the grid WITH those axes, so an
+ * edit keyed by that index (a column or a beam switched off, an axis moved) must be written on these edits; written on
+ * the edits as stored, the key lands one crossing off for everything beyond a free column's axis — the element stays
+ * and its neighbour goes. With no free column off the axes the edits come back as they are.
+ */
+export function bakeFreeAxes(edits: LayoutEdits, baseX: number[], baseY: number[]): LayoutEdits {
+  const free = edits.free?.columns ?? [];
+  if (!free.length) return edits;
+  let e: LayoutEdits = { ...edits, gridX: [...(edits.gridX ?? baseX)], gridY: [...(edits.gridY ?? baseY)], columns: { ...edits.columns } };
+  const near = (grid: number[], pos: number) => grid.some((p) => Math.abs(p - pos) < MIN_AXIS_GAP);
+  let added = false;
+  for (const c of free) {
+    const px = Math.round(c.at.x), py = Math.round(c.at.y);
+    if (!near(e.gridX!, px)) { const n = addAxis(e, "X", e.gridX!, px); if (n) { e = n; added = true; } }
+    if (!near(e.gridY!, py)) { const n = addAxis(e, "Y", e.gridY!, py); if (n) { e = n; added = true; } }
+  }
+  return added ? e : edits;
+}
+
+/**
  * The edits with the free columns brought onto the grid: an axis through each
  * (unless one is within MIN_AXIS_GAP), the column switched on at the crossing.
  * Keys of the edits that were there move with the added axes (addAxis).
