@@ -69,9 +69,11 @@ export interface FreeElements {
   removedSloped?: string[];
   /** pieces cut out of the slabs (slabCuts.ts) */
   cuts?: import("./slabCuts").SlabCut[];
+  /** slabs drawn where the platform read none (freeSlabs.ts) */
+  slabs?: import("./freeSlabs").FreeSlab[];
 }
 
-export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length || f?.openings?.length || f?.removedOpenings?.length || f?.removedSloped?.length || f?.cuts?.length);
+export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length || f?.openings?.length || f?.removedOpenings?.length || f?.removedSloped?.length || f?.cuts?.length || f?.slabs?.length);
 
 /** the key of a beam under a sloped wall: its two ends, to the centimetre (the wall's run does not change with edits elsewhere) */
 export const slopedKey = (b: { a: Pt; b: Pt }): string => {
@@ -154,4 +156,4 @@ export const slabUid = (s: Pick<SlabPanel, "min" | "max">): string => `s:${r((s.
 
 let seq = 0;
 /** a key for a newly drawn element */
-export const newUid = (kind: "fc" | "fb" | "fo" | "sc"): string => `${kind}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
+export const newUid = (kind: "fc" | "fb" | "fo" | "sc" | "fs"): string => `${kind}-${Date.now().toString(36)}-${(seq++).toString(36)}`;

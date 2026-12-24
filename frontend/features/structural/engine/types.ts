@@ -279,6 +279,11 @@ export interface Layout {
   slopedWalls?: { a: Pt; b: Pt; thickness: number; curved?: boolean }[];
   /** beams the engineer drew anywhere on the plan: designed with the beams under sloped walls */
   freeBeams?: import("./freeElements").FreeBeam[];
+  /** slabs the engineer drew (freeSlabs.ts), and the grid cells they made floor that the walls did not */
+  freeSlabs?: import("./freeSlabs").FreeSlab[];
+  forcedCells?: [number, number][];
+  /** the parts of those cells the drawn outlines do not cover, that were taken out again: no slab there */
+  freeSlabVoids?: import("./types").Pt[][];
   /** beams under sloped walls the engineer took out, by slopedKey (freeElements.ts): not designed, the wall stays on the slab */
   skipSloped?: string[];
   /** the pieces the engineer cut out of the slabs (slabCuts.ts): no slab there, and none is expected by the checks */

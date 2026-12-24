@@ -14,6 +14,7 @@
 // from `outline` and commits `next`.
 import type { FreeBeam, FreeColumn, FreeOpening } from "./freeElements";
 import type { SlabCut } from "./slabCuts";
+import { MIN_FREE_SLAB, type FreeSlab } from "./freeSlabs";
 import type { Pt } from "./types";
 import { centroid, polygonIssues } from "./polygon";
 
@@ -24,7 +25,8 @@ export type GripTarget =
   | { t: "beam"; f: FreeBeam }
   | { t: "column"; f: FreeColumn }
   | { t: "opening"; f: FreeOpening }
-  | { t: "cut"; f: SlabCut };
+  | { t: "cut"; f: SlabCut }
+  | { t: "slab"; f: FreeSlab };
 
 /** shortest beam, and smallest side of an opening, that can be made by dragging (mm): as the drawing tools */
 export const MIN_BEAM = 300, MIN_OPENING = 200;
@@ -104,12 +106,12 @@ export function dragGrip(g: GripTarget, id: string, to: Pt): GripMove | null {
     else if (id[0] === "e") poly = [...p.slice(0, k + 1), r(to), ...p.slice(k + 1)];
     else return null;
   }
-  if (polygonIssues(poly, MIN_CUT).length) return null;
-  return { next: { t: "cut", f: { ...g.f, poly } }, outline: poly, closed: true };
+  if (polygonIssues(poly, g.t === "slab" ? MIN_FREE_SLAB : MIN_CUT).length) return null;
+  return { next: g.t === "slab" ? { t: "slab", f: { ...g.f, poly } } : { t: "cut", f: { ...g.f, poly } }, outline: poly, closed: true };
 }
 
 /** A cut with one of its corners taken out — null when it has only three, or when what is left is not a valid cut. */
-export function removeCorner(cut: SlabCut, id: string): SlabCut | null {
+export function removeCorner<T extends { poly: Pt[] }>(cut: T, id: string): T | null {
   const k = Number(id.slice(1));
   if (id[0] !== "v" || !Number.isInteger(k) || k < 0 || k >= cut.poly.length || cut.poly.length <= 3) return null;
   const poly = cut.poly.filter((_, i) => i !== k);

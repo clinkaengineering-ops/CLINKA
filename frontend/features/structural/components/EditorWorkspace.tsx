@@ -81,6 +81,8 @@ interface Props {
   onUpdateFreeColumn: (uid: string, patch: Partial<FreeColumn>) => void;
   onUpdateFreeOpening: (uid: string, patch: { at: Pt; w: number; h: number }) => void;
   onUpdateCut: (uid: string, poly: Pt[]) => void;
+  onDrawSlab: (poly: Pt[]) => void;
+  onUpdateSlab: (uid: string, poly: Pt[]) => void;
   onRemoveFree: (uid: string) => void;
   onRemoveOpening: (key: string) => void;
   onRemoveBeam: (bm: { axis: "X" | "Y"; line: number; from: number; to: number }) => void;
@@ -95,6 +97,7 @@ const TOOLS: { k: EditTool; key: string; d: string; group: "pick" | "draw" | "ca
   { k: "beam", key: "B", group: "draw", d: "M4 19L20 5M3 17l4 4M17 3l4 4" },
   { k: "column", key: "C", group: "draw", d: "M8 4h8v16H8zM8 9h8M8 15h8" },
   { k: "opening", key: "O", group: "draw", d: "M5 5h14v14H5zM5 5l14 14M19 5L5 19" },
+  { k: "slab", key: "F", group: "draw", d: "M4 20L4 8L12 4L20 10L20 20Z" },
   { k: "cut", key: "U", group: "draw", d: "M4 4h16v16H4zM12 20L20 12M9 20l11-11M15 20l5-5" },
   { k: "fromLine", key: "L", group: "cad", d: "M3 20L21 4M3 20l5-1M3 20l1-5M14 4h7v7" },
   { k: "openCad", key: "P", group: "cad", d: "M4 4h16v16H4zM9 9h6v6H9z" },
@@ -204,6 +207,7 @@ export function EditorWorkspace(input: Props) {
       : picked.kind === "slab" ? p.layout.slabs.some((s) => s.id === picked.id)
       : picked.kind === "opening" ? (p.layout.openings ?? []).some((o) => openingKey(o) === picked.id)
       : picked.kind === "cut" ? (p.layout.slabCuts ?? []).some((c) => c.uid === picked.id)
+      : picked.kind === "fslab" ? (p.layout.freeSlabs ?? []).some((c) => c.uid === picked.id)
       : p.slopedBeams.some((b) => b.id === picked.id);
     return there ? picked : null;
   }, [picked, p.layout, p.slopedBeams]);
@@ -226,6 +230,7 @@ export function EditorWorkspace(input: Props) {
     : q.kind === "slab" ? p.layout.slabs.some((s) => s.id === q.id)
     : q.kind === "opening" ? (p.layout.openings ?? []).some((o) => openingKey(o) === q.id)
     : q.kind === "cut" ? (p.layout.slabCuts ?? []).some((c) => c.uid === q.id)
+    : q.kind === "fslab" ? (p.layout.freeSlabs ?? []).some((c) => c.uid === q.id)
     : p.slopedBeams.some((b) => b.id === q.id);
   const same = (a: Picked, b: Picked) => a.kind === b.kind && a.id === b.id;
   const others = live ? multi.filter((q) => exists(q) && !same(q, live)) : [];
@@ -236,6 +241,7 @@ export function EditorWorkspace(input: Props) {
     if (live.kind === "sloped") { const uid = p.slopedBeams.find((x) => x.id === live.id)?.freeUid; const f = uid ? p.free.beams?.find((x) => x.uid === uid) : undefined; return f ? { t: "beam", f } : null; }
     if (live.kind === "column") { const uid = p.layout.columns.find((x) => x.id === live.id)?.freeUid; const f = uid ? p.free.columns?.find((x) => x.uid === uid) : undefined; return f ? { t: "column", f } : null; }
     if (live.kind === "cut") { const f = p.free.cuts?.find((x) => x.uid === live.id); return f ? { t: "cut", f } : null; }
+    if (live.kind === "fslab") { const f = p.free.slabs?.find((x) => x.uid === live.id); return f ? { t: "slab", f } : null; }
     if (live.kind === "opening") {
       const uid = (p.layout.openings ?? []).find((o) => openingKey(o) === live.id)?.uid;
       const f = uid ? p.free.openings?.find((x) => x.uid === uid) : undefined;
@@ -251,9 +257,10 @@ export function EditorWorkspace(input: Props) {
     if (next.t === "beam") p.onUpdateFreeBeam(next.f.uid, { a: next.f.a, b: next.f.b });
     else if (next.t === "column") { p.onUpdateFreeColumn(next.f.uid, { at: next.f.at }); setPicked(null); setMulti([]); } // its name can change with its place
     else if (next.t === "opening") { p.onUpdateFreeOpening(next.f.uid, { at: next.f.at, w: next.f.w, h: next.f.h }); setPicked({ kind: "opening", id: openingKey(next.f) }); }
+    else if (next.t === "slab") p.onUpdateSlab(next.f.uid, next.f.poly);
     else { p.onUpdateCut(next.f.uid, next.f.poly); if (live?.kind === "opening") setPicked(null); }
   };
-  const nameOf = (q: Picked) => (q.kind === "opening" ? t("st.ed.kind.opening") : q.kind === "cut" ? t("st.ed.kind.cut") : q.id);
+  const nameOf = (q: Picked) => (q.kind === "opening" ? t("st.ed.kind.opening") : q.kind === "cut" ? t("st.ed.kind.cut") : q.kind === "fslab" ? t("st.ed.kind.fslab") : q.id);
   const pick = (q: Picked | null, add = false) => {
     setMenu(null);
     setConfirm(null);
@@ -272,7 +279,7 @@ export function EditorWorkspace(input: Props) {
     if (q.kind === "beam") { const b = p.layout.beams.find((x) => x.id === q.id); return b ? { t: "beam", axis: b.axis, line: b.line, from: b.from, to: b.to } : null; }
     if (q.kind === "sloped") { const b = p.slopedBeams.find((x) => x.id === q.id); return b ? (b.freeUid ? { t: "free", uid: b.freeUid } : { t: "sloped", key: slopedKey(b) }) : null; }
     if (q.kind === "opening") return { t: "opening", key: q.id };
-    if (q.kind === "cut") return { t: "free", uid: q.id };
+    if (q.kind === "cut" || q.kind === "fslab") return { t: "free", uid: q.id };
     return null;
   };
   /** what deleting it changes for the rest of the structure — nothing for an element nothing rests on */
@@ -458,7 +465,7 @@ export function EditorWorkspace(input: Props) {
       <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <ReviewStrip compact state={p.review} onDone={p.onReviewed} onApprove={p.onApproved} />
       </div>
-      {view === "2d" && (p.tool === "beam" || p.tool === "column" || p.tool === "opening" || p.tool === "fromLine" || p.tool === "openCad" || p.tool === "cut") && (
+      {view === "2d" && (p.tool === "beam" || p.tool === "column" || p.tool === "opening" || p.tool === "fromLine" || p.tool === "openCad" || p.tool === "cut" || p.tool === "slab") && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-200 bg-rose-50/60 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-rose-500/5">
           <b className="text-rose-800 dark:text-rose-200">{t(`st.ed.tool.${p.tool}.name`)}</b>
           {(p.tool === "beam" || p.tool === "fromLine") && (
@@ -488,6 +495,7 @@ export function EditorWorkspace(input: Props) {
           {p.tool === "opening" && <span className="text-slate-500">{t("st.ed.opt.openHint")}</span>}
           {p.tool === "openCad" && <span className="text-slate-500">{t("st.ed.opt.openCadHint")}</span>}
           {p.tool === "cut" && <span className="text-slate-500">{t("st.ed.opt.cutHint")}</span>}
+          {p.tool === "slab" && <span className="text-slate-500">{t("st.ed.opt.slabHint")}</span>}
         </div>
       )}
 
@@ -566,13 +574,16 @@ export function EditorWorkspace(input: Props) {
                 p.onDrawOpening(min, max, src);
               }}
               onDrawCut={p.onDrawCut}
+              onDrawSlab={p.onDrawSlab}
               grips={grips}
               gripShape={(id, to) => { const m = gripTarget ? dragGrip(gripTarget, id, to) : null; return m ? { pts: m.outline, closed: m.closed } : null; }}
               onGrip={(id, to) => { const m = gripTarget ? dragGrip(gripTarget, id, to) : null; if (m) commitGrip(m.next); }}
               onGripRemove={(id) => {
-                if (gripTarget?.t !== "cut") return;
+                if (gripTarget?.t !== "cut" && gripTarget?.t !== "slab") return;
                 const c = removeCorner(gripTarget.f, id);
-                if (c) p.onUpdateCut(c.uid, c.poly); else setToast(t("st.grip.cannotRemove"));
+                if (!c) setToast(t("st.grip.cannotRemove"));
+                else if (gripTarget.t === "slab") p.onUpdateSlab(c.uid, c.poly);
+                else p.onUpdateCut(c.uid, c.poly);
               }}
               ghost={ghost}
               exact={exact}
@@ -731,7 +742,7 @@ export function EditorWorkspace(input: Props) {
         <span>{t("st.ed.status.tool")}: <b>{view === "2d" ? (carried ? t(`st.ed.${carried.mode}`) : t(`st.ed.tool.${p.tool}.name`)) : t(`st.ed.view.${view}`)}</b></span>
         <span>{t("st.ed.status.selected")}: <b dir="ltr">{selection.length > 1 ? `${selection.length}` : live ? nameOf(live) : "—"}</b></span>
         <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
-        <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste", "cut"].includes(p.tool) && view === "2d" ? (cadSnapOn && layers.arch ? t("st.ed.onCad") : t("st.ed.on")) : t("st.ed.off")}</b></span>
+        <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste", "cut", "slab"].includes(p.tool) && view === "2d" ? (cadSnapOn && layers.arch ? t("st.ed.onCad") : t("st.ed.on")) : t("st.ed.off")}</b></span>
         <span>{t("st.rv.title")}: <b>{t(p.review.approved ? "st.rv.s7" : p.review.done ? "st.rv.s5" : "st.rv.s4")}</b></span>
         <span className={cn("ms-auto font-semibold", p.redesigning || input.pending ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
           {input.pending ? t("st.pending.state") : p.redesigning ? t("st.ed.state.redesigning") : checks.fail ? t("st.ed.state.fail", { n: checks.fail }) : t("st.ed.state.ok")}
@@ -787,6 +798,7 @@ function Legend({ onClose }: { onClose: () => void }) {
     ["noSupport", <S key="k"><path d="M24 3 l8 15 h-16 z" fill="#fef2f2" stroke="#dc2626" strokeWidth="1.5" strokeLinejoin="round" /><text x="24" y="16" fontSize="9" textAnchor="middle" fill="#b91c1c" fontWeight="800">!</text></S>],
     ["slab", <S key="l"><rect x="6" y="4" width="36" height="16" fill="rgba(25,100,129,0.12)" /></S>],
     ["slabCut", <S key="m"><path d="M6 20 V4 H42 L30 20 Z" fill="rgba(13,148,136,0.22)" stroke="#0f766e" strokeDasharray="3 2" /></S>],
+    ["fslab", <S key="m1"><path d="M8 20 V8 L24 4 L40 10 V20 Z" fill="rgba(13,148,136,0.10)" stroke="#0d9488" strokeDasharray="5 2" /></S>],
     ["cut", <S key="m2"><path d="M14 4 H34 V20 Z" fill="rgba(220,38,38,0.12)" stroke="#dc2626" strokeDasharray="3 2" /></S>],
     ["freeEdge", <S key="m3"><line x1="5" y1="12" x2="43" y2="12" stroke="#dc2626" strokeWidth="2.5" strokeDasharray="8 3 2 3" /></S>],
     ["openRead", <S key="n"><rect x="14" y="4" width="20" height="16" fill="#fff" stroke="#475569" strokeDasharray="3 2" /><path d="M14 4 L34 20 M34 4 L14 20" stroke="#475569" strokeWidth="0.7" /></S>],
@@ -838,6 +850,23 @@ function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBea
   onColumnAt?: (at: Pt) => void;
 }) {
   const { t } = useI18n();
+  if (picked?.kind === "fslab") {
+    const c = (layout.freeSlabs ?? []).find((x) => x.uid === picked.id);
+    if (!c) return null;
+    const area = Math.abs(c.poly.reduce((s, q, i) => { const n = c.poly[(i + 1) % c.poly.length]; return s + q.x * n.y - n.x * q.y; }, 0)) / 2e6;
+    // the panels it became: the slabs lying in it
+    const made = layout.slabs.filter((s) => s.poly ? s.poly.some((q) => c.poly.some((v) => Math.hypot(v.x - q.x, v.y - q.y) < 5)) : false);
+    return (
+      <div>
+        <p className="mb-1 font-bold">{t("st.ed.kind.fslab")}</p>
+        <Row k={t("st.ed.p.shape")} v={t("st.ed.shape.poly", { n: c.poly.length })} />
+        <Row k={t("st.ed.p.area")} v={`${area.toFixed(2)} m²`} ltr />
+        <Row k={t("st.ed.p.source")} v={t("st.ed.src.free")} />
+        {made.length > 0 && <Row k={t("st.ed.fslab.panels")} v={made.map((s) => s.id).join("، ")} />}
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.fslab.note")}</p>
+      </div>
+    );
+  }
   if (picked?.kind === "cut") {
     const c = (layout.slabCuts ?? []).find((x) => x.uid === picked.id);
     if (!c) return null;

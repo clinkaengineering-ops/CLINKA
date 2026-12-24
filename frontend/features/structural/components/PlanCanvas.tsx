@@ -26,12 +26,12 @@ export type CanvasMode = "layout" | "slab";
 /** erase: a click on an element asks for its deletion */
 /** fromLine: a click on a line of the original drawing makes a beam along it; openCad: a click inside a rectangle of its lines makes an opening */
 /** cut: the corners of a piece to take out of a slab, clicked one after another and closed on the first */
-export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure" | "beam" | "column" | "opening" | "paste" | "erase" | "fromLine" | "openCad" | "cut";
+export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure" | "beam" | "column" | "opening" | "paste" | "erase" | "fromLine" | "openCad" | "cut" | "slab";
 /** an element selected on the plan: its kind and its label (C3, B12, S4, SB2), an opening by its key */
-export interface Picked { kind: "column" | "beam" | "slab" | "sloped" | "opening" | "cut"; id: string }
+export interface Picked { kind: "column" | "beam" | "slab" | "sloped" | "opening" | "cut" | "fslab"; id: string }
 /** what caught the pointer */
 export type SnapKind = "column" | "cross" | "end" | "mid" | "axis" | "free" | CadSnapKind;
-const DRAWS: EditTool[] = ["measure", "beam", "column", "opening", "paste", "fromLine", "openCad", "cut"];
+const DRAWS: EditTool[] = ["measure", "beam", "column", "opening", "paste", "fromLine", "openCad", "cut", "slab"];
 /** what the plan shows */
 export interface CanvasLayers { arch: boolean; walls: boolean; grid: boolean; columns: boolean; beams: boolean; slabs: boolean; special: boolean }
 export const ALL_LAYERS: CanvasLayers = { arch: true, walls: true, grid: true, columns: true, beams: true, slabs: true, special: true };
@@ -74,6 +74,8 @@ interface Props {
   onDrawOpening?: (min: Pt, max: Pt, src?: { layer: string }) => void;
   /** the cut tool: the piece's corners, in plan coordinates (mm), once it is closed */
   onDrawCut?: (poly: Pt[]) => void;
+  /** the slab tool: the outline of a slab drawn where there is none, once it is closed */
+  onDrawSlab?: (poly: Pt[]) => void;
   /** the pointer also catches the lines of the original drawing (their ends, middles, crossings, arc centres) */
   cadSnapOn?: boolean;
   /**
@@ -105,7 +107,7 @@ type Drag =
   | { kind: "grip"; id: string; to: Pt; caught: SnapKind; moved: boolean; cx: number; cy: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut, grips = [], gripShape, onGrip, onGripRemove }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut, grips = [], gripShape, onGrip, onGripRemove, onDrawSlab }: Props) {
   const { t } = useI18n();
   const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
   /** the tools in which a click on an element is about that element */
@@ -125,8 +127,11 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
   const [overLine, setOverLine] = useState<{ a: Pt; b: Pt; layer: string } | null>(null);
   const [overRect, setOverRect] = useState<{ min: Pt; max: Pt } | null>(null);
   /** the corners of the cut being drawn — only while the cut tool is in hand */
-  const [cutDraft, setCutDraft] = useState<Pt[]>([]);
-  const cutPts = tool === "cut" ? cutDraft : [];
+  const [polyDraft, setPolyDraft] = useState<{ tool: EditTool; pts: Pt[] }>({ tool: "cut", pts: [] });
+  /** the two tools that draw a closed outline corner by corner: a piece to cut out, a slab to add */
+  const polyTool = tool === "cut" || tool === "slab";
+  const cutPts = polyTool && polyDraft.tool === tool ? polyDraft.pts : [];
+  const setCutDraft = (pts: Pt[]) => setPolyDraft({ tool, pts });
   const extent = useMemo(() => {
     const minX = Math.min(xs[0] ?? 0, drawing.bounds.min.x);
     const maxX = Math.max(xs[xs.length - 1] ?? 0, drawing.bounds.max.x);
@@ -315,11 +320,11 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
     }
     // the drawing tools: a click is a point of what is being drawn
     // the cut tool: each click is a corner; a click on the first corner (or a double click) closes the piece
-    if (d?.kind === "pan" && !d.moved && tool === "cut") {
+    if (d?.kind === "pan" && !d.moved && polyTool) {
       const p = aim(e).p;
       const first = cutPts[0];
       const closes = cutPts.length >= 3 && first && Math.hypot(p.x - first.x, p.y - first.y) <= u * 1.2;
-      if (closes || (e.detail >= 2 && cutPts.length >= 3)) { onDrawCut?.(cutPts); setCutDraft([]); }
+      if (closes || (e.detail >= 2 && cutPts.length >= 3)) { (tool === "slab" ? onDrawSlab : onDrawCut)?.(cutPts); setCutDraft([]); }
       else if (!cutPts.length || Math.hypot(p.x - cutPts[cutPts.length - 1].x, p.y - cutPts[cutPts.length - 1].y) > 20) setCutDraft([...cutPts, p]);
     }
     // a line of the original drawing becomes a beam along it; a rectangle of its lines becomes an opening
@@ -384,7 +389,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         onContextMenu={(e) => {
           if (picking) e.preventDefault();
           // in the cut tool the right button takes the last corner back
-          if (tool === "cut") { e.preventDefault(); setCutDraft(cutPts.slice(0, -1)); }
+          if (polyTool) { e.preventDefault(); setCutDraft(cutPts.slice(0, -1)); }
         }}
         role="img"
         aria-label={t("st.step.result")}
@@ -426,7 +431,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             );
           }
           // a slab the engineer cut is drawn by the outline that is left, and its free edges are marked
-          if (p.poly && p.edgeFree !== undefined || (p.poly && (layout.slabCuts ?? []).length > 0 && !drag)) {
+          if (p.poly && (p.edgeFree !== undefined || (layout.slabCuts ?? []).length > 0 || (layout.freeSlabs ?? []).length > 0)) {
             const poly = p.poly!;
             return (
               <g key={p.id}>
@@ -553,6 +558,27 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           </g>
         ))}
 
+        {/* the slabs the engineer drew: their outlines as drawn (the slab itself is the panels above) */}
+        {L.slabs && (layout.freeSlabs ?? []).map((s) => {
+          const sel = isSel("fslab", s.uid);
+          return (
+            <polygon
+              key={s.uid}
+              points={s.poly.map((q) => `${q.x},${-q.y}`).join(" ")}
+              fill={sel ? "rgba(245,158,11,0.2)" : "rgba(13,148,136,0.06)"}
+              stroke={sel ? PICK : "#0d9488"}
+              strokeWidth={u * (sel ? 0.25 : 0.12)}
+              strokeDasharray={`${u * 0.6} ${u * 0.25}`}
+              pointerEvents={picking ? "stroke" : "none"}
+              className={picking ? "cursor-pointer" : undefined}
+              onPointerDown={(e) => picking && e.stopPropagation()}
+              onClick={(e) => picking && onPick?.({ kind: "fslab", id: s.uid }, e.shiftKey)}
+              onContextMenu={(e) => menu(e, { kind: "fslab", id: s.uid })}
+            >
+              <title>{t("st.lg.fslab")}</title>
+            </polygon>
+          );
+        })}
         {/* the pieces the engineer cut out of the slabs: no slab there */}
         {L.slabs && (layout.slabCuts ?? []).map((c) => {
           const sel = isSel("cut", c.uid);
@@ -575,16 +601,17 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             </polygon>
           );
         })}
-        {tool === "cut" && (cutPts.length > 0 || hover) && (() => {
+        {polyTool && (cutPts.length > 0 || hover) && (() => {
+          const ink = tool === "slab" ? "#0d9488" : "#dc2626", wash = tool === "slab" ? "rgba(13,148,136,0.18)" : "rgba(220,38,38,0.15)";
           const pts = hover ? [...cutPts, hover] : cutPts;
           const area = pts.length >= 3 ? Math.abs(pts.reduce((s, q, i) => { const n = pts[(i + 1) % pts.length]; return s + q.x * n.y - n.x * q.y; }, 0)) / 2e6 : 0;
           return (
             <g pointerEvents="none">
-              {pts.length >= 3 && <polygon points={pts.map((q) => `${q.x},${-q.y}`).join(" ")} fill="rgba(220,38,38,0.15)" stroke="none" />}
-              <polyline points={pts.map((q) => `${q.x},${-q.y}`).join(" ")} fill="none" stroke="#dc2626" strokeWidth={u * 0.16} />
-              {cutPts.map((q, k) => <circle key={k} cx={q.x} cy={-q.y} r={u * (k === 0 ? 0.45 : 0.28)} fill={k === 0 ? "#fff" : "#dc2626"} stroke="#dc2626" strokeWidth={u * 0.14} />)}
+              {pts.length >= 3 && <polygon points={pts.map((q) => `${q.x},${-q.y}`).join(" ")} fill={wash} stroke="none" />}
+              <polyline points={pts.map((q) => `${q.x},${-q.y}`).join(" ")} fill="none" stroke={ink} strokeWidth={u * 0.16} />
+              {cutPts.map((q, k) => <circle key={k} cx={q.x} cy={-q.y} r={u * (k === 0 ? 0.45 : 0.28)} fill={k === 0 ? "#fff" : ink} stroke={ink} strokeWidth={u * 0.14} />)}
               {hover && caught !== "free" && <text x={hover.x + u * 0.8} y={-hover.y - u * 0.7} fontSize={textH * 0.7} fill="#15803d" fontWeight={700}>{t(`st.snap.${caught}`)}</text>}
-              {hover && area > 0 && <text x={hover.x + u * 0.8} y={-hover.y + u * 1.1} fontSize={textH * 0.8} fill="#b91c1c" fontWeight={700} direction="ltr">{`${area.toFixed(2)} m²`}</text>}
+              {hover && area > 0 && <text x={hover.x + u * 0.8} y={-hover.y + u * 1.1} fontSize={textH * 0.8} fill={ink} fontWeight={700} direction="ltr">{`${area.toFixed(2)} m²`}</text>}
             </g>
           );
         })()}

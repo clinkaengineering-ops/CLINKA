@@ -174,7 +174,10 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
       (layout.roundStairs ?? []).some((s) => dist(p, s.c) <= s.outer + 100) ||
       (layout.cantilevers ?? []).some((k) => p.x >= k.min.x && p.x <= k.max.x && p.y >= k.min.y && p.y <= k.max.y) ||
       // what the engineer cut out of a slab: he said there is no slab there
-      (layout.slabCuts ?? []).some((c) => !layout.slabCutsOff?.includes(c.uid) && pointInPolygon(p, c.poly));
+      (layout.slabCuts ?? []).some((c) => !layout.slabCutsOff?.includes(c.uid) && pointInPolygon(p, c.poly)) ||
+      (layout.freeSlabVoids ?? []).some((v) => pointInPolygon(p, v));
+    // a slab the engineer drew is where he says floor is, whatever the walls say
+    const drawn = (p: Pt) => (layout.freeSlabs ?? []).some((s) => pointInPolygon(p, s.poly));
     const cell = (step * step) / 1e6;
     let floorIn = 0, gap = 0, out = 0, slabArea = 0, twice = 0;
     const gapAt: Pt[] = [], outAt: Pt[] = [];
@@ -193,7 +196,7 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
         if (clear(p, true)) {
           floorIn += cell;
           if (!n && !noSlab(p)) { gap += cell; if (far(gapAt, p)) gapAt.push(p); }
-        } else if (n && clear(p, false)) { out += cell; if (far(outAt, p)) outAt.push(p); }
+        } else if (n && clear(p, false) && !drawn(p)) { out += cell; if (far(outAt, p)) outAt.push(p); }
       }
     const gapShare = floorIn > 0 ? gap / floorIn : 0, outShare = slabArea > 0 ? out / slabArea : 0;
     // Never a failure: the floor these are measured against is the inside of the WALLS, and a wall is not always

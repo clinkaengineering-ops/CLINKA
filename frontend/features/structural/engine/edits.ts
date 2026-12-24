@@ -21,7 +21,7 @@ export interface LayoutEdits {
 export const NO_EDITS: LayoutEdits = { columns: {} };
 
 export function isEdited(e: LayoutEdits): boolean {
-  return !!(e.gridX || e.gridY || Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length || Object.keys(e.systems ?? {}).length || e.free?.columns?.length || e.free?.beams?.length || e.free?.openings?.length || e.free?.removedOpenings?.length || e.free?.removedSloped?.length || e.free?.cuts?.length);
+  return !!(e.gridX || e.gridY || Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length || Object.keys(e.systems ?? {}).length || e.free?.columns?.length || e.free?.beams?.length || e.free?.openings?.length || e.free?.removedOpenings?.length || e.free?.removedSloped?.length || e.free?.cuts?.length || e.free?.slabs?.length);
 }
 
 /** Closest axes may be to each other, mm. */

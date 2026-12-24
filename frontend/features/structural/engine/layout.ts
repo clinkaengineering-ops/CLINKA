@@ -1,5 +1,6 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
 import { outsideMap } from "./outside";
+import { coversCell, drawnReach, validFreeSlab, type DrawnReach } from "./freeSlabs";
 import { slopedRuns } from "./slopedBeams";
 import { cellsOutline, regionArea } from "./polygon";
 import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, Segment, SlabPanel, Wall } from "./types";
@@ -162,6 +163,8 @@ export interface LayoutOptions {
   freeBeams?: import("./freeElements").FreeBeam[];
   /** beams under sloped walls the engineer took out, by slopedKey (freeElements.ts) */
   skipSloped?: string[];
+  /** slabs the engineer drew (freeSlabs.ts): a grid cell one of them covers is floor, whatever the walls say */
+  freeSlabs?: import("./freeSlabs").FreeSlab[];
 }
 
 /** the length of segment a–b inside a rectangle (Liang–Barsky) */
@@ -381,7 +384,24 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       if (!leaked) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (inside[i][j] && share[i][j] < OUTSIDE_SHARE) inside[i][j] = false;
     }
   }
+  // A slab the engineer drew is floor: every cell it covers, that the walls did not make one, becomes one
+  // (freeSlabs.ts takes out again what of the cell the outline does not cover).
+  const forcedCells: [number, number][] = [];
+  for (const fsl of (opts.freeSlabs ?? []).filter(validFreeSlab))
+    for (let i = 0; i < nx - 1; i++)
+      for (let j = 0; j < ny - 1; j++)
+        if (!inside[i][j] && coversCell(fsl.poly, { x: xs[i], y: ys[j] }, { x: xs[i + 1], y: ys[j + 1] })) { inside[i][j] = true; forcedCells.push([i, j]); }
   const cellIn = (i: number, j: number) => i >= 0 && j >= 0 && i < nx - 1 && j < ny - 1 && inside[i][j];
+  // Such a cell is floor only where the outline was drawn. A corner of it the outline does not reach gets no
+  // column, and an edge of it the outline does not run along gets no beam: nothing would stand on them. (The
+  // engineer's own toggles, applied after, can still put one there.)
+  const reach = drawnReach(opts.freeSlabs ?? [], forcedCells, xs, ys);
+  const forcedAt = (i: number, j: number) => reach.has(`${i},${j}`);
+  /** every floor cell among these was made floor by a drawn slab, and none of them satisfies `ok` */
+  const bare = (cells: [number, number][], ok: (r: DrawnReach) => boolean) => {
+    const floor = cells.filter(([i, j]) => cellIn(i, j));
+    return floor.length > 0 && floor.every(([i, j]) => forcedAt(i, j) && !ok(reach.get(`${i},${j}`)!));
+  };
 
   // Candidate columns at intersections touching the building.
   const present: boolean[][] = [];
@@ -395,8 +415,8 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       const perimeter = touches && !around.every(Boolean);
       const p = { x: xs[i], y: ys[j] };
       const nearWall = walls.some((w) => distToWall(p, w) <= Math.max(300, w.thickness));
-      present[i][j] = touches;
-      inRoom[i][j] = touches && !perimeter && !nearWall;
+      present[i][j] = touches && !bare([[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]], (r) => r.node(p));
+      inRoom[i][j] = present[i][j] && !perimeter && !nearWall;
     }
   }
 
@@ -691,6 +711,14 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     }
   }
 
+  // round a drawn slab: no beam on a cell edge the drawn outline does not run along
+  if (forcedCells.length) {
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx - 1; i++)
+      if (beamX[j][i] && bare([[i, j - 1], [i, j]], (r) => r.edge({ x: xs[i], y: ys[j] }, { x: xs[i + 1], y: ys[j] }))) beamX[j][i] = false;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny - 1; j++)
+      if (beamY[i][j] && bare([[i - 1, j], [i, j]], (r) => r.edge({ x: xs[i], y: ys[j] }, { x: xs[i], y: ys[j + 1] }))) beamY[i][j] = false;
+  }
+
   // The engineer's word is final: beams added or taken away edge by edge
   // (only where the edge borders the building).
   for (const [key, on] of Object.entries(opts.beamOverrides ?? {})) {
@@ -882,5 +910,5 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
 
   // the floor area inside the walls within the grid's extent, by the raster: what the panels' areas are checked against
   const insideArea = om && heard ? Math.round(om.insideShare({ x: xs[0], y: ys[0] }, { x: xs[nx - 1], y: ys[ny - 1] }) * (xs[nx - 1] - xs[0]) * (ys[ny - 1] - ys[0]) / 1e4) / 100 : undefined;
-  return { grid, inside, columns, beams, slabs, warnings, ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
+  return { grid, inside, columns, beams, slabs, warnings, ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(opts.freeSlabs?.length ? { freeSlabs: opts.freeSlabs, forcedCells } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
 }

@@ -17,6 +17,7 @@
 import type { Layout, Pt, SlabPanel } from "./types";
 import { subtractPolygon } from "./polygonCut";
 import { markOutlines } from "./slabEdges";
+import { freeSlabVoids, VOID } from "./freeSlabs";
 import { cleaned, polygonArea, polygonIssues, shapeName } from "./polygon";
 
 export interface SlabCut {
@@ -57,11 +58,16 @@ function asRect(poly: Pt[]): { at: Pt; w: number; h: number } | null {
 }
 
 /** The layout with the engineer's cuts taken out of its slabs. With no cut the layout is returned as it is. */
-export function applySlabCuts(layout: Layout, cuts: SlabCut[] | undefined): Layout {
-  if (!cuts?.length) return layout;
-  const warnings = [...layout.warnings];
+export function applySlabCuts(layout: Layout, given: SlabCut[] | undefined): Layout {
+  // the slabs the engineer drew made whole grid cells floor: what of those cells their outlines do not cover is
+  // taken out first, by the same path as a cut (freeSlabs.ts)
+  const fs = freeSlabVoids(layout);
+  const cuts = given ?? [];
+  if (!cuts.length && !fs.voids.length && !fs.warnings.length) return layout;
+  const warnings = [...layout.warnings, ...fs.warnings];
+  const isVoid = (uid: string) => uid.startsWith(VOID);
   const bad = cuts.filter((c) => polygonIssues(c.poly, 1000).length > 0);
-  const good = cuts.filter((c) => !bad.includes(c));
+  const good = [...fs.voids, ...cuts.filter((c) => !bad.includes(c))];
   const applied = new Set<string>(), unsupported = new Set<string>(), gone: string[] = [];
   const openings = [...(layout.openings ?? [])];
   // what can hold the side a cut makes: a beam drawn along it, or a sloped wall
@@ -79,22 +85,22 @@ export function applySlabCuts(layout: Layout, cuts: SlabCut[] | undefined): Layo
     if (p.irregular && !p.poly) { slabs.push(p); continue; }
     let outline = p.poly ?? rectOf(p);
     const before = polygonArea(outline);
-    let touched = false, removed = false;
+    let touched = false, removed = false, voidOnly = false;
     const mine: SlabCut[] = [];
     for (const c0 of good) {
       // a corner clicked on the face of a beam is meant on the slab's edge (the beam's axis): within 15 cm of the
       // outline it is taken onto it, so that no strip of slab thinner than a beam is left beside the cut
       // — but only a cut that reaches the edge at two corners or more: one corner alone near the edge is a cut
       // inside the slab, and taking it onto the edge would pinch the outline at a point
-      const onto = c0.poly.map((q) => ontoOutline(q, outline));
+      const onto = isVoid(c0.uid) ? c0.poly : c0.poly.map((q) => ontoOutline(q, outline));
       const moved = onto.filter((q, i) => q !== c0.poly[i]).length;
       const c: SlabCut = moved >= 2 ? { uid: c0.uid, poly: onto } : c0;
       const r = subtractPolygon(outline, c.poly);
       if (r.kind === "same") continue;
-      if (r.kind === "empty") { removed = true; applied.add(c.uid); break; }
+      if (r.kind === "empty") { removed = true; voidOnly = isVoid(c.uid); applied.add(c.uid); break; }
       if (r.kind === "inside") {
         // a hole: an ordinary opening when it is a rectangle along the axes, else not done
-        const box = asRect(c.poly);
+        const box = isVoid(c.uid) ? null : asRect(c.poly);
         if (box) { if (!openings.some((o) => o.uid === c.uid)) openings.push({ ...box, kind: "well", uid: c.uid }); applied.add(c.uid); }
         else unsupported.add(c.uid);
         continue;
@@ -110,7 +116,7 @@ export function applySlabCuts(layout: Layout, cuts: SlabCut[] | undefined): Layo
       mine.push(c);
       applied.add(c.uid);
     }
-    if (removed) { gone.push(p.id); continue; }
+    if (removed) { if (!voidOnly) gone.push(p.id); continue; }
     if (!touched) { slabs.push(p); continue; }
     const area = polygonArea(outline) / 1e6;
     // the panel's whole cells, as before the cut: its area then, undone of any earlier cut's share
@@ -131,9 +137,13 @@ export function applySlabCuts(layout: Layout, cuts: SlabCut[] | undefined): Layo
   }
 
   for (const c of good) if (!applied.has(c.uid) && !unsupported.has(c.uid)) unsupported.add(`${c.uid}?`); // it touched no slab
-  const missed = [...unsupported].filter((u) => u.endsWith("?")).map((u) => u.slice(0, -1));
-  const cannot = [...unsupported].filter((u) => !u.endsWith("?"));
-  if (applied.size) warnings.push(`slab-cut:${applied.size}`);
+  // a part of a drawn slab's cell that could not be taken out: the slab there is the whole cell, more than was drawn
+  const voidFail = [...unsupported].filter(isVoid).length;
+  if (voidFail) warnings.push(`free-slab-rough:${voidFail}`);
+  const missed = [...unsupported].filter((u) => !isVoid(u) && u.endsWith("?")).map((u) => u.slice(0, -1));
+  const cannot = [...unsupported].filter((u) => !isVoid(u) && !u.endsWith("?"));
+  const mineDone = [...applied].filter((u) => !isVoid(u)).length;
+  if (mineDone) warnings.push(`slab-cut:${mineDone}`);
   if (gone.length) warnings.push(`slab-cut-gone:${gone.join("، ")}`);
   if (cannot.length) warnings.push(`slab-cut-unsupported:${cannot.length}`);
   if (missed.length) warnings.push(`slab-cut-missed:${missed.length}`);
@@ -143,5 +153,6 @@ export function applySlabCuts(layout: Layout, cuts: SlabCut[] | undefined): Layo
   // the outlines changed: which sides run on into a neighbour, and the wells inside each, are found again
   // every cut stays on the layout, so that one that was not made can still be seen, changed and deleted
   const off = cuts.filter((c) => !applied.has(c.uid)).map((c) => c.uid);
-  return markOutlines({ ...layout, slabs, openings, warnings, slabCuts: cuts, ...(off.length ? { slabCutsOff: off } : {}) });
+  const taken = fs.voids.filter((v) => applied.has(v.uid)).map((v) => v.poly);
+  return markOutlines({ ...layout, slabs, openings, warnings, ...(cuts.length ? { slabCuts: cuts } : {}), ...(off.length ? { slabCutsOff: off } : {}), ...(taken.length ? { freeSlabVoids: taken } : {}) });
 }

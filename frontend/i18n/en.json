@@ -3205,5 +3205,20 @@
   "st.grip.cannotRemove": "This corner cannot be removed: a cut piece keeps at least three corners and a valid shape.",
   "st.ed.grips.hint": "An element you drew has grips when it is selected: a white square on each end or corner (drag to move it), a small white dot on the middle of each side of a cut piece (drag to add a corner), and an orange dot in the middle (drag to move the whole element). Grips catch columns, axes and the lines of the drawing. What the platform read from the drawing has no grips.",
   "st.lg.cutOff": "Cut not made (grey): the slab is as it was",
-  "st.ed.cut.off": "This cut was not made and the slab is as it was. Why: it leaves the slab in two pieces, or lies inside it without reaching its edge at two corners, or touches no slab. Drag its corners to the slab's edge, or delete it."
+  "st.ed.cut.off": "This cut was not made and the slab is as it was. Why: it leaves the slab in two pieces, or lies inside it without reaching its edge at two corners, or touches no slab. Drag its corners to the slab's edge, or delete it.",
+  "st.ed.tool.slab.name": "Draw slab",
+  "st.ed.tool.slab.tip": "Draw a slab of any shape where the platform read none.",
+  "st.ed.tool.slab.how": "Click the slab's corners one after another, then click the first corner (the white dot) or double-click to close it. The right button takes back the last corner. The slab enters the model through the axes: every bay between axes it covers becomes floor, so the platform proposes beams on the bay edges the slab runs along and columns at the corners it reaches, as it does round every slab. A side on no axis has no beam under it: a free edge unless you draw a beam along it. A part beyond the last axis is not counted until you add an axis there.",
+  "st.ed.opt.slabHint": "Click the slab's corners in order and close on the first one. It must lie within the axes.",
+  "st.ed.kind.fslab": "Drawn slab",
+  "st.ed.fslab.panels": "Became slabs",
+  "st.ed.fslab.note": "This is the outline you drew. Drag its corners to change it, or delete it and the area has no slab again. The columns and beams proposed round it are the platform's proposal: review them like the others.",
+  "st.lg.fslab": "Drawn slab",
+  "st.lg.fslab.d": "Green dashed outline: a slab the engineer drew.",
+  "st.warn.free-slab": "You drew {id} slab(s). They entered the model through the axes: the platform proposed beams on the bay edges they run along and columns at the corners they reach — review them. Every side on no axis is a free edge unless you draw a beam along it.",
+  "st.warn.free-slab-beyond-axes": "{id} drawn slab(s) reach beyond the last axis: that part is not counted as slab. Add an axis at its edge to bring it in — the platform adds neither the axis nor its columns by itself.",
+  "st.warn.free-slab-nothing": "{id} drawn slab(s) changed nothing: they lie on slabs that are already there.",
+  "st.warn.free-slab-island": "{id} drawn slab(s) not made: they lie inside a bay between axes without touching any of its sides, so nothing carries them. Extend them to an axis, or add axes at their edges.",
+  "st.warn.free-slab-invalid": "{id} drawn slab(s) not valid (sides that cross, or under 0.5 m²): not made.",
+  "st.warn.free-slab-rough": "{id} part(s) of a drawn slab's bays could not be taken out: the slab there is counted as the whole bay, more than you drew (the safe side for load). Review its outline."
 }
