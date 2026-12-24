@@ -1,5 +1,6 @@
 // Finds walls (pairs of parallel lines) and doors (swing arcs) in a plan.
 import type { Arc, ParsedDrawing, Pt, Segment, Wall } from "./types";
+import { bubbleAxes, frameLines } from "./paperLines";
 
 const WALL_LAYER = /wall|wal|woll|mur|جدار|حائط|حوائط|a-wall|brick|block/i;
 const IGNORE_LAYER =
@@ -91,6 +92,8 @@ const COMPLETES = 0.4;
 export const wallReading: {
   byContent: boolean;
   frameRule: boolean;
+  /** the sheet's frame and the axes left out by their geometry where the layers tell nothing (paperLines.ts) */
+  paperRule: boolean;
   completeNamed: boolean;
   /**
    * The platform's own layer model (readingModel.ts sets it): what it takes every
@@ -126,7 +129,7 @@ export const wallReading: {
   pairs: ((d: ParsedDrawing) => { line: Map<Segment, number>; pair: Map<Segment, Map<Segment, number>> }) | null;
   /** from: a pair is kept as a wall from this share of the votes */
   pair: { from: number };
-} = { byContent: true, frameRule: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 }, pairs: null, pair: { from: 0.6 } };
+} = { byContent: true, frameRule: true, paperRule: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 }, pairs: null, pair: { from: 0.6 } };
 // (measured on 154 real plans with every layer merged into one, each read by a model that never saw it: 36 % of
 // the floors within 15 % of the walls read from the named layer, median 1.16 times; without the model 3 %, 2.5 times.
 // Sifting the layers picked by content as well cut the plans with many unnamed layers from 84 % to 61 %: left off.
@@ -147,7 +150,17 @@ export const wallReading: {
 /** the lines sifted by the wall-pair model, with the share of votes asked of a pair: walls are then made of the pairs it took */
 const SIFTED = new WeakMap<Segment[], number>();
 
-function wallLinesOnly(d: ParsedDrawing, segs: Segment[]): Segment[] {
+/** the lines without the sheet's frame, its title panel and the axes — unless hardly anything would be left to read */
+function withoutPaper(d: ParsedDrawing, segs: Segment[]): Segment[] {
+  if (!wallReading.paperRule) return segs;
+  const paper = new Set([...frameLines(d), ...bubbleAxes(d, segs)]);
+  if (!paper.size) return segs;
+  const rest = segs.filter((s) => !paper.has(s));
+  return pairedLength(rest) >= 0.1 * pairedLength(segs) ? rest : segs;
+}
+
+function wallLinesOnly(d: ParsedDrawing, all0: Segment[]): Segment[] {
+  const segs = withoutPaper(d, all0);
   const votes = wallReading.pairs ? wallReading.pairs(d).line : wallReading.lines ? wallReading.lines(d) : null;
   if (!votes) return segs;
   const all = pairedLength(segs);
