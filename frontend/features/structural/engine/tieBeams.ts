@@ -30,6 +30,13 @@ export interface TieBeamDesign {
   bottom: BarSet;
   stirrups: string;
   ok: boolean;
+  /**
+   * "wall": a ground-floor wall stands on it (سمل) — it carries that wall to the footings as well as tying them;
+   * "tie": no wall on it (شداد) — it only ties the two footings.
+   */
+  role: "wall" | "tie";
+  /** thickness of the wall on it, mm (0: none) */
+  wall: number;
 }
 
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
@@ -67,10 +74,12 @@ export function designTieBeams(layout: Layout, design: DesignResult, inputs: Des
     out.push({
       id: bm.id, axis: bm.axis, line: bm.line, from: bm.from, to: bm.to, length: bm.length, b, h,
       wu: Math.round(wu * 10) / 10, mu: Math.round(mu * 10) / 10, tie: Math.round(tie), top, bottom, stirrups: "Φ8@200", ok,
+      role: wall > 0 ? "wall" : "tie", wall: wall > 0 ? bm.wallThickness : 0,
     });
   }
   // types: same section and bars
-  const key = (t: Omit<TieBeamDesign, "type">) => `${t.b}x${t.h}|${t.top.label}|${t.bottom.label}`;
+  // a type is a section, its bars and its role: a beam under a wall and a tie are never one type
+  const key = (t: Omit<TieBeamDesign, "type">) => `${t.b}x${t.h}|${t.top.label}|${t.bottom.label}|${t.role}`;
   const keys = [...new Set(out.sort((a, b) => b.h - a.h || b.b - a.b).map(key))];
   return out.map((t) => ({ ...t, type: `TB${keys.indexOf(key(t)) + 1}` }));
 }

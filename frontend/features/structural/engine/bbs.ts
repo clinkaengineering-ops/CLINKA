@@ -14,6 +14,7 @@
 import { statusLines, type CheckStatus } from "./checkStatus";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { edgeTops } from "./slabDetailing";
+import { starterBars } from "./foundationDetailing";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { withCode } from "./codes/active";
 import type { ColumnTypeLevels } from "./levels";
@@ -28,7 +29,7 @@ export interface BbsRow {
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
-  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side";
+  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter";
   dia: number;
   shape: BarShape;
   /** bars of this row in one member, members of this mark */
@@ -281,6 +282,22 @@ function barScheduleImpl(
         add({ element: "footing", mark: f.type, bar: "top", dia: f.top.dia, shape: "hooked", perMember: Math.ceil(f.top.count * B) + 1, members: n, length: L - c + 2 * leg });
         add({ element: "footing", mark: f.type, bar: "top", dia: f.meshB.dia, shape: "straight", perMember: Math.ceil(f.meshB.count * L) + 1, members: n, length: B - c });
       }
+    }
+    // the columns' starter bars in the footings / the raft (foundationDetailing.ts: what the detail sheets show)
+    {
+      const colOf = new Map(design.columns.map((c) => [c.id, c]));
+      const depthOf = new Map<string, number>();
+      for (const f of foundation.footings) for (const id of f.parts ? f.parts.map((q) => q.id) : [f.id]) depthOf.set(id, f.h);
+      const groups = new Map<string, { n: number; st: ReturnType<typeof starterBars>; type: string }>();
+      for (const c of design.columns) {
+        const hF = foundation.raft ? foundation.raft.h : depthOf.get(c.id);
+        if (!hF || !colOf.has(c.id)) continue;
+        const st = starterBars(c.bars, hF, lap);
+        const key = `${c.type}|${st.count}|${st.dia}|${st.length}`;
+        const g = groups.get(key);
+        if (g) g.n++; else groups.set(key, { n: 1, st, type: c.type });
+      }
+      for (const { n, st, type } of groups.values()) add({ element: "footing", mark: type, bar: "starter", dia: st.dia, shape: "hooked", perMember: st.count, members: n, length: st.length / 1000 });
     }
     // a raft: its bottom and top meshes, both ways, over its whole area — in 12 m
     // bars with a lap at every bar end (the largest steel quantity of the building)
