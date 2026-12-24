@@ -3231,5 +3231,6 @@
   "st.warn.stair-landing-beam": "A stair's landing beam is not carried by a section up to 1 m deep: review its span or add a support at its middle.",
   "st.plan.review.link": "More than one plan on this sheet, or a drawing that is not a plan? Mark the project's sheets",
   "st.warn.sloped-detached": "{id} sloped wall(s) stand clear of this floor's slabs (a minaret's base or a structure beside the building): no beam was designed for them, as they are not part of this floor. If they belong to the building, draw their slab and beam in the editor.",
-  "st.warn.edge-beams-out": "Beams {id} stood on the grid's outline beyond the sloped wall (no slab on either side): they were taken out, and the beam under the sloped wall is the edge beam. To have one back, add it with the add / remove tool in the editor."
+  "st.warn.edge-beams-out": "Beams {id} stood on the grid's outline beyond the sloped wall (no slab on either side): they were taken out, and the beam under the sloped wall is the edge beam. To have one back, add it with the add / remove tool in the editor.",
+  "st.warn.edits-stale": "{id} of your saved edits for this file no longer match the drawing as it is read now (a column or beam beyond the grid, or a removed sloped beam or opening that is no longer read the same way): they were not applied — check what you had removed."
 }

@@ -12,6 +12,7 @@
 // Bathrooms and kitchens stay solid (lowered). A floor system the engineer picks
 // for the whole floor (solid, hourdi, hidden) is applied to every panel instead.
 
+import { remapGridKeys } from "./editIdentity";
 import type { DesignInputs, Layout, PanelSystem, SlabPanel, Wall } from "./types";
 import type { Door } from "./walls";
 import { proposeLayout, type LayoutOptions } from "./layout";
@@ -129,10 +130,14 @@ export function proposeWithSystems(walls: Wall[], doors: Door[], inputs: DesignI
   // the engineer edited a layout that had halls: keep their grid (no columns, the
   // grid beams) under the edits, which win where they touch the same place
   if ((opts.gridX || opts.gridY) && prior?.halls && inputs.system === "auto") {
+    // the hall's own settings are keyed by the grid they were made on: moved to where the same places are on the
+    // engineer's grid (an axis added for a drawn column put every "no column here" one crossing off)
+    const px = prior.grid.x.map((g) => g.pos), py = prior.grid.y.map((g) => g.pos);
+    const halls = remapGridKeys({ columns: prior.halls.columns, beams: prior.halls.beams }, { x: px, y: py }, { x: opts.gridX ?? px, y: opts.gridY ?? py });
     const edited = proposeLayout(walls, doors, inputs, {
       ...opts,
-      columnOverrides: { ...prior.halls.columns, ...(opts.columnOverrides ?? {}) },
-      beamOverrides: { ...prior.halls.beams, ...(opts.beamOverrides ?? {}) },
+      columnOverrides: { ...halls.columns, ...(opts.columnOverrides ?? {}) },
+      beamOverrides: { ...halls.beams, ...(opts.beamOverrides ?? {}) },
     });
     return assignPanelSystems({ ...markHalls(edited, prior.halls.rects), halls: prior.halls }, inputs);
   }

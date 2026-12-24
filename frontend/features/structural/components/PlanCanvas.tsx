@@ -28,7 +28,8 @@ export type CanvasMode = "layout" | "slab";
 /** cut: the corners of a piece to take out of a slab, clicked one after another and closed on the first */
 export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure" | "beam" | "column" | "opening" | "paste" | "erase" | "fromLine" | "openCad" | "cut" | "slab";
 /** an element selected on the plan: its kind and its label (C3, B12, S4, SB2), an opening by its key */
-export interface Picked { kind: "column" | "beam" | "slab" | "sloped" | "opening" | "cut" | "fslab"; id: string }
+/** `uid`: where the element is (editIdentity.ts) — its label is renumbered by every layout, its place is not */
+export interface Picked { kind: "column" | "beam" | "slab" | "sloped" | "opening" | "cut" | "fslab"; id: string; uid?: string }
 /** what caught the pointer */
 export type SnapKind = "column" | "cross" | "end" | "mid" | "axis" | "free" | CadSnapKind;
 const DRAWS: EditTool[] = ["measure", "beam", "column", "opening", "paste", "fromLine", "openCad", "cut", "slab"];

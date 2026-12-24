@@ -8,6 +8,7 @@ import type { DesignInputs, DesignResult, Layout, PanelSystem, ParsedDrawing, Pt
 import type { FootingDesign, RaftDesign } from "../engine/footings";
 import type { SlopedBeamDesign } from "../engine/slopedBeams";
 import { beamUid, columnUid, openingKey, slabUid, slopedKey, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
+import { resolveSelection, stampSelection } from "../engine/editIdentity";
 import { dragGrip, gripsOf, removeCorner, type GripTarget } from "../engine/grips";
 
 /** one thing to take out of the model; a list of them is deleted in one edit (one step of undo) */
@@ -198,19 +199,14 @@ export function EditorWorkspace(input: Props) {
     if (cursorRef.current) cursorRef.current.textContent = w ? `X ${m(w.x, 3)}   Y ${m(w.y, 3)}` : "X —   Y —";
   };
 
-  // an element that is no longer there (deleted, or renumbered by an edit) is no longer selected
-  const live = useMemo(() => {
-    if (!picked) return null;
-    const there =
-      picked.kind === "column" ? p.layout.columns.some((c) => c.id === picked.id)
-      : picked.kind === "beam" ? p.layout.beams.some((b) => b.id === picked.id)
-      : picked.kind === "slab" ? p.layout.slabs.some((s) => s.id === picked.id)
-      : picked.kind === "opening" ? (p.layout.openings ?? []).some((o) => openingKey(o) === picked.id)
-      : picked.kind === "cut" ? (p.layout.slabCuts ?? []).some((c) => c.uid === picked.id)
-      : picked.kind === "fslab" ? (p.layout.freeSlabs ?? []).some((c) => c.uid === picked.id)
-      : p.slopedBeams.some((b) => b.id === picked.id);
-    return there ? picked : null;
-  }, [picked, p.layout, p.slopedBeams]);
+  // The selection is the ELEMENT, found again on the plan shown by where it is: a layout numbers its elements afresh,
+  // so the label picked (C7) can be another column's after an edit. An element that is no longer there is no longer selected.
+  const live = useMemo(() => (picked ? resolveSelection(picked, p.layout, p.slopedBeams) : null), [picked, p.layout, p.slopedBeams]);
+  /** a pick, with where its element is: on the plan shown (2-D), or on the designed model the 3-D views draw */
+  const stamp = (q: Picked, from3d = false): Picked => stampSelection(q, from3d ? input.layout : p.layout, from3d ? input.slopedBeams : p.slopedBeams);
+
+  /** the selection under the label it has on the DESIGNED model, which is what the 3-D views draw (while edits wait it is not the plan shown) */
+  const live3d = useMemo(() => (picked ? resolveSelection(picked, input.layout, input.slopedBeams) : null), [picked, input.layout, input.slopedBeams]);
 
   const checks = useMemo(() => {
     const sum = { pass: 0, review: 0, fail: 0 };
@@ -224,16 +220,10 @@ export function EditorWorkspace(input: Props) {
   const groups = ["pick", "draw", "cad", "edit", "axes", "measure"] as const;
 
   // ── selection: one element, or several with Shift ──
-  const exists = (q: Picked) =>
-    q.kind === "column" ? p.layout.columns.some((c) => c.id === q.id)
-    : q.kind === "beam" ? p.layout.beams.some((b) => b.id === q.id)
-    : q.kind === "slab" ? p.layout.slabs.some((s) => s.id === q.id)
-    : q.kind === "opening" ? (p.layout.openings ?? []).some((o) => openingKey(o) === q.id)
-    : q.kind === "cut" ? (p.layout.slabCuts ?? []).some((c) => c.uid === q.id)
-    : q.kind === "fslab" ? (p.layout.freeSlabs ?? []).some((c) => c.uid === q.id)
-    : p.slopedBeams.some((b) => b.id === q.id);
+  /** the element on the plan shown, under its label there (null: gone) */
+  const here = (q: Picked): Picked | null => resolveSelection(q, p.layout, p.slopedBeams);
   const same = (a: Picked, b: Picked) => a.kind === b.kind && a.id === b.id;
-  const others = live ? multi.filter((q) => exists(q) && !same(q, live)) : [];
+  const others = live ? multi.map(here).filter((q): q is Picked => !!q && !same(q, live)) : [];
   const selection: Picked[] = live ? [live, ...others] : [];
   /** the one selected element, when the engineer drew it: what its grips change (grips.ts) */
   const gripTarget = useMemo((): GripTarget | null => {
@@ -261,7 +251,8 @@ export function EditorWorkspace(input: Props) {
     else { p.onUpdateCut(next.f.uid, next.f.poly); if (live?.kind === "opening") setPicked(null); }
   };
   const nameOf = (q: Picked) => (q.kind === "opening" ? t("st.ed.kind.opening") : q.kind === "cut" ? t("st.ed.kind.cut") : q.kind === "fslab" ? t("st.ed.kind.fslab") : q.id);
-  const pick = (q: Picked | null, add = false) => {
+  const pick = (q0: Picked | null, add = false) => {
+    const q = q0 && stamp(q0);
     setMenu(null);
     setConfirm(null);
     if (p.tool === "erase") { if (q) requestDelete([q]); return; }
@@ -278,7 +269,12 @@ export function EditorWorkspace(input: Props) {
     if (q.kind === "column") { const c = p.layout.columns.find((x) => x.id === q.id); return c ? (c.freeUid ? { t: "free", uid: c.freeUid } : { t: "col", xi: c.xi, yi: c.yi }) : null; }
     if (q.kind === "beam") { const b = p.layout.beams.find((x) => x.id === q.id); return b ? { t: "beam", axis: b.axis, line: b.line, from: b.from, to: b.to } : null; }
     if (q.kind === "sloped") { const b = p.slopedBeams.find((x) => x.id === q.id); return b ? (b.freeUid ? { t: "free", uid: b.freeUid } : { t: "sloped", key: slopedKey(b) }) : null; }
-    if (q.kind === "opening") return { t: "opening", key: q.id };
+    if (q.kind === "opening") {
+      // a rectangle cut out of the middle of a slab is kept as a CUT and shown as an opening: it is the cut that is deleted
+      // (listed as a "removed opening" it came back with the next layout, while the editor said it was deleted)
+      const uid = (p.layout.openings ?? []).find((o) => openingKey(o) === q.id)?.uid;
+      return uid && p.free.cuts?.some((c) => c.uid === uid) ? { t: "free", uid } : { t: "opening", key: q.id };
+    }
     if (q.kind === "cut" || q.kind === "fslab") return { t: "free", uid: q.id };
     return null;
   };
@@ -309,7 +305,9 @@ export function EditorWorkspace(input: Props) {
     }
     return out;
   };
-  const doDelete = (list: Picked[]) => {
+  const doDelete = (asked: Picked[]) => {
+    // found again on the plan as it is now: the layout may have been done again since the question was put
+    const list = asked.map(here).filter((q): q is Picked => !!q);
     const ops = list.map(opOf).filter((o): o is DeleteOp => !!o);
     if (!ops.length) return;
     p.onDelete(ops);
@@ -320,7 +318,7 @@ export function EditorWorkspace(input: Props) {
     setMenu(null);
   };
   function requestDelete(asked: Picked[]) {
-    const list = asked.filter((q) => deletable(q) && exists(q));
+    const list = asked.map((q) => here(q.uid ? q : stamp(q))).filter((q): q is Picked => !!q && deletable(q));
     if (!list.length) return;
     const lines = list.flatMap(consequences);
     // several at once are always asked about, with what they are
@@ -330,7 +328,8 @@ export function EditorWorkspace(input: Props) {
   }
   const canDelete = selection.some(deletable);
   useEffect(() => {
-    askRef.current = () => requestDelete(selection);
+    // deleting is done on the plan: in a 3-D view the key does nothing, as its button there (a member of another storey carries that storey's own numbering)
+    askRef.current = () => { if (view === "2d") requestDelete(selection); };
     yesRef.current = () => { if (confirm) doDelete(confirm.list); };
     confirmRef.current = !!confirm;
     menuRef.current = !!menu;
@@ -550,7 +549,7 @@ export function EditorWorkspace(input: Props) {
               picked={live}
               also={others}
               onPick={pick}
-              onMenu={(q, x, y) => { if (!selection.some((s) => same(s, q))) { setPicked(q); setMulti([]); } setConfirm(null); setMenu({ q, x, y }); }}
+              onMenu={(q0, x, y) => { const q = stamp(q0); if (!selection.some((s) => same(s, q))) { setPicked(q); setMulti([]); } setConfirm(null); setMenu({ q, x, y }); }}
               cadSnapOn={cadSnapOn}
               onDrawBeam={(a, b, src) => {
                 if (p.tool === "paste") {
@@ -596,9 +595,9 @@ export function EditorWorkspace(input: Props) {
               {input.pending && <p className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.view3d")}</p>}
               <p className="mb-2 rounded-md bg-slate-100 px-3 py-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{t(`st.ed.note.${view}`)}</p>
               {view === "c3d" ? (
-                <ConcreteView3D embedded layout={input.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} picked={live} onPick={(q) => { setPicked(q); setMulti([]); setConfirm(null); }} />
+                <ConcreteView3D embedded layout={input.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} picked={live3d} onPick={(q) => { setPicked(q && stamp(q, true)); setMulti([]); setConfirm(null); }} />
               ) : (
-                <ModelViewer3D embedded layout={input.layout} design={p.design} inputs={p.inputs} picked={live} onPick={(q) => { setPicked(q); setMulti([]); setConfirm(null); }} />
+                <ModelViewer3D embedded layout={input.layout} design={p.design} inputs={p.inputs} picked={live3d} onPick={(q) => { setPicked(q && stamp(q, true)); setMulti([]); setConfirm(null); }} />
               )}
             </div>
           )}

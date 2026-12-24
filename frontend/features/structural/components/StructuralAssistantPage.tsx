@@ -49,7 +49,9 @@ import { arLabel } from "../engine/drawings";
 import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
-import { applyFreeOpenings, bakeFreeAxes, newUid, openingKey, resolveFreeColumns, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
+import { staleEdits } from "../engine/editIdentity";
+import { beamRuns } from "../engine/slopedBeams";
+import { applyFreeOpenings, bakeFreeAxes, newUid, openingKey, resolveFreeColumns, slopedKey, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
 import { EditorWorkspace, type DeleteOp } from "./EditorWorkspace";
 import { applySlabCuts } from "../engine/slabCuts";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
@@ -631,7 +633,10 @@ export function StructuralAssistantPage() {
       drawn.edits.beams,
     );
     // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
-    return inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
+    const out = inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
+    // saved edits that point at nothing on the drawing as it is read now: said, not passed over
+    const stale = staleEdits(drawn.edits, out.grid.x.length, out.grid.y.length, new Set(beamRuns(out, loaded.offAxis).map((r) => slopedKey(r))), new Set(loaded.openings.map((o) => openingKey(o))));
+    return stale.total ? { ...out, warnings: [...out.warnings, `edits-stale:${stale.total}`] } : out;
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout = useMemo<Layout | null>(() => layoutOf(deferredEdits), [loaded, auto, deferredEdits, inputs, baseOpts]);
@@ -911,7 +916,10 @@ export function StructuralAssistantPage() {
   const toggleColumn = (xi: number, yi: number) => {
     const shown = previewLayout ?? layout;
     if (!shown) return;
-    const present = shown.columns.some((c) => c.xi === xi && c.yi === yi);
+    const there = shown.columns.find((c) => c.xi === xi && c.yi === yi);
+    // a column the engineer drew is his own element: taken out as one (switched off by its crossing it was switched on again by being drawn)
+    if (there?.freeUid) { removeFree(there.freeUid); return; }
+    const present = !!there;
     setEdits((e0) => { const e = baked(e0); return { ...e, columns: { ...e.columns, [`${xi},${yi}`]: !present } }; });
   };
   const moveGrid = (axis: "X" | "Y", index: number, pos: number) => {
