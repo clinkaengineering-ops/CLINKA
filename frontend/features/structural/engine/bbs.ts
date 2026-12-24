@@ -15,6 +15,9 @@ import { statusLines, type CheckStatus } from "./checkStatus";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { edgeTops } from "./slabDetailing";
 import { starterBars } from "./foundationDetailing";
+import { crossTies, tieZones } from "./columnDetailing";
+import { columnBarLayout } from "./drawings";
+import { storeyHeights } from "./storeys";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { withCode } from "./codes/active";
 import type { ColumnTypeLevels } from "./levels";
@@ -29,7 +32,7 @@ export interface BbsRow {
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
-  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter";
+  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter" | "cross-tie";
   dia: number;
   shape: BarShape;
   /** bars of this row in one member, members of this mark */
@@ -159,9 +162,17 @@ function barScheduleImpl(
       // through several storeys would be longer than the 12 m that is supplied, and could not be stood up
       add({ element: "column", mark, bar: "vertical", dia: l.bars.dia, shape: "straight", perMember: l.bars.count * storeys, members: t.count, length: H + (lap * l.bars.dia) / 1000 });
       const tie = tieOf(l.ties);
-      const perStorey = Math.ceil((H * 1000) / tie.s) + 2; // two more at each slab
+      // tie sets of every storey of the group (columnDetailing.ts): closer over Lo at both ends, as on the detail sheet
+      const hs = storeyHeights(inputs).slice(l.fromFloor - 1, l.toFloor);
+      const sets = (hs.length ? hs : [H * 1000]).reduce((s, h) => s + tieZones(h, Math.max(l.b, l.t), tie.s).total, 0);
       const perim = (2 * (l.b + l.t) - 8 * COVER) / 1000 + (2 * HOOK * tie.dia) / 1000;
-      add({ element: "column", mark, bar: "tie", dia: tie.dia, shape: "stirrup", perMember: perStorey * storeys, members: t.count, length: perim });
+      add({ element: "column", mark, bar: "tie", dia: tie.dia, shape: "stirrup", perMember: sets, members: t.count, length: perim });
+      // cross-ties: in every tie set, across the short side (bars of the long faces) and across the long side
+      const bb = Math.min(l.b, l.t), tt = Math.max(l.b, l.t);
+      const lay = columnBarLayout(l.bars.count, bb, tt), ct = crossTies(lay.along, lay.across);
+      const ctLen = (side: number) => (side - 2 * COVER) / 1000 + (2 * HOOK * tie.dia) / 1000;
+      if (ct.long) add({ element: "column", mark, bar: "cross-tie", dia: tie.dia, shape: "hooked", perMember: ct.long * sets, members: t.count, length: ctLen(bb) });
+      if (ct.short) add({ element: "column", mark, bar: "cross-tie", dia: tie.dia, shape: "hooked", perMember: ct.short * sets, members: t.count, length: ctLen(tt) });
       for (const r of rows.slice(before)) columnsKg += r.weight;
     }
   }

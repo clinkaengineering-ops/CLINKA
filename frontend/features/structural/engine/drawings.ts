@@ -19,6 +19,8 @@ import { pointInPolygon } from "./polygon";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { edgeTops } from "./slabDetailing";
 import { barsAcross, FOOTING_COVER, starterBars } from "./foundationDetailing";
+import { crossTieAt, tieZones } from "./columnDetailing";
+import { storeyHeights as storeyHeightsOf } from "./storeys";
 import { slabLevels, storeyHeights } from "./storeys";
 
 export type Layer =
@@ -1299,16 +1301,32 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
         pts.push({ x: xx, y: cy - h / 2 + c }, { x: xx, y: cy + h / 2 - c });
       }
       for (const p of pts) pen.circle(p, r0, "STEEL", true);
-      // cross-ties: every other intermediate bar on a long face held across
-      if (along > 3) {
-        for (let q = 2; q < along - 1; q += 2) {
-          const yy = cy - h / 2 + c + (q * (h - 2 * c)) / (along - 1);
-          pen.line({ x: cx - w / 2 + c, y: yy }, { x: cx + w / 2 - c, y: yy }, "STEEL");
-        }
+      // cross-ties (columnDetailing.ts): of the bars between the corners on a face, every other one is held across
+      // the section to the bar opposite — on the long faces and on the short ones
+      for (const q of crossTieAt(along)) {
+        const yy = cy - h / 2 + c + (q * (h - 2 * c)) / (along - 1);
+        pen.line({ x: cx - w / 2 + c, y: yy }, { x: cx + w / 2 - c, y: yy }, "STEEL");
+      }
+      for (const q of crossTieAt(across)) {
+        const xx = cx - w / 2 + c + (q * (w - 2 * c)) / (across - 1);
+        pen.line({ x: xx, y: cy - h / 2 + c }, { x: xx, y: cy + h / 2 - c }, "STEEL");
+      }
+      // the tie's two 135° hooks, turned into the core at one corner
+      {
+        const hx = cx - w / 2 + c * 0.7, hy = cy + h / 2 - c * 0.7, hl = Math.min(3, Math.max(1.4, (10 * 8) / sc));
+        pen.line({ x: hx + 0.8, y: hy }, { x: hx + 0.8 + hl * 0.7, y: hy - hl * 0.7 }, "STEEL");
+        pen.line({ x: hx, y: hy - 0.8 }, { x: hx + hl * 0.7, y: hy - 0.8 - hl * 0.7 }, "STEEL");
       }
       pen.text({ x: cx, y: cy - h / 2 - 4 }, 2.6, `${bb / 10}×${tt / 10}`, `${bb / 10}×${tt / 10}`, "DIM", { bold: true, ltr: true });
       pen.text({ x: cx, y: cy - h / 2 - 8 }, 2.4, l.bars.label, arLabel(l.bars.label), "TEXT");
-      pen.text({ x: cx, y: cy - h / 2 - 11.5 }, 2.2, `ties ${l.ties}`, `كانات ${arLabel(l.ties)}`, "TEXT");
+      {
+        // this section's own lap, and its ties: half the spacing over Lo at both ends of every storey
+        const s0 = Number(/@\s*(\d+)/.exec(l.ties)?.[1] ?? 200);
+        const z = tieZones(Math.max(...storeyHeightsOf(inputs).slice(l.fromFloor - 1, l.toFloor)), tt, s0);
+        const lapCm = Math.ceil((lapDiameters(inputs) * l.bars.dia) / 50) * 5;
+        pen.text({ x: cx, y: cy - h / 2 - 11.5 }, 2.1, `ties ${l.ties}; @${z.sEnd} over ${z.lo / 10} cm at each end`, `كانات ${arLabel(l.ties)}؛ كل ${z.sEnd} مم على ${z.lo / 10} سم من كل طرف`, "TEXT");
+        pen.text({ x: cx, y: cy - h / 2 - 14.6 }, 2.1, `lap ${lapCm} cm`, `الوصلة ${lapCm} سم`, "TEXT");
+      }
     });
   });
   // typical elevation on the left: footing, two storeys, laps and close ties
@@ -1323,7 +1341,9 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
     pen.solidRect(ex - cwid / 2, y0, cwid, storey - 8);
     pen.solidRect(ex - 40, y0 + storey - 8, 80, 8);
     // lap zone just above the slab / footing
-    const lapH = Math.min(storey * 0.3, (lapDiameters(inputs) * 16) / 25);
+    // the lap drawn is that of the thickest bar on this sheet (each section's own lap is written under it)
+    const lapDia = Math.max(12, ...levels.flatMap((r) => r.levels.map((l) => l.bars.dia)));
+    const lapH = Math.min(storey * 0.3, (lapDiameters(inputs) * lapDia) / 25);
     for (const side of [-1, 1]) {
       pen.line({ x: ex + side * (cwid / 2 - 2), y: y0 - (s === 0 ? 10 : 0) }, { x: ex + side * (cwid / 2 - 2), y: y0 + storey + lapH * (s === 1 ? 0 : 1) }, "STEEL");
       pen.line({ x: ex + side * (cwid / 2 - 3.2), y: y0 }, { x: ex + side * (cwid / 2 - 3.2), y: y0 + lapH }, "STEEL");
@@ -1344,7 +1364,9 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
   const notes = [
     { en: "Laps above each slab, staggered: not more than half the bars lapped at one level.", ar: "الوصلات فوق كل بلاطة وبالتبادل: لا يوصَل أكثر من نصف الأسياخ عند المنسوب نفسه." },
     { en: "Ties at half spacing over 1/6 of the storey (≥ 50 cm) at both ends, and through the beam-column joint.", ar: "الكانات بنصف المسافة على سُدس ارتفاع الدور (50 سم على الأقل) من الطرفين، وداخل تقاطع الكمرة مع العمود." },
-    { en: "Cross-ties hold every other intermediate bar; hooks 135°.", ar: "روابط عرضية داخلية تمسك الأسياخ الوسطى بالتناوب؛ والجنشات 135°." },
+    { en: "Cross-ties hold every other bar between the corners, on the long faces and on the short ones (as drawn in each section); the ties and cross-ties end in 135° hooks turned into the core.", ar: "روابط عرضية تمسك الأسياخ بين الأركان بالتناوب على الأوجه الطويلة والقصيرة (كما هو مرسوم في كل قطاع)؛ وتنتهي الكانات والروابط بجنشات 135° داخل القلب." },
+    { en: "Under each section: its lap length, and the length Lo at both ends of every storey where the ties are at the closer spacing.", ar: "تحت كل قطاع: طول وصلته، والطول Lo من طرفي كل دور الذي تُكثَّف فيه الكانات." },
+    { en: "Where the section reduces at a floor, the bars of the larger section are cranked into the smaller one at a slope of 1 in 6 inside the beam depth, or stopped and replaced by starters — the engineer chooses.", ar: "عند تصغير القطاع في دور تُكسَّح أسياخ القطاع الأكبر إلى داخل الأصغر بميل 1 إلى 6 داخل عمق الكمرة، أو تُوقف وتُستبدل بأشاير — حسب اختيار المهندس." },
   ];
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 16 - i * 5 }, 2.2, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x0 + elevW + 4 }));
   pen.line({ x: AREA.x0 + elevW + 6, y: AREA.y0 }, { x: AREA.x0 + elevW + 6, y: AREA.y1 }, "TABLE");
@@ -2025,7 +2047,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     if (continuous) {
       pen.text({ x: bx0 + span + sup * 1.5, y: by + h + 7 }, 2.6, "(c) Top bars over support (see schedule): L/4 each side", "(ج) تسليح علوي فوق الركيزة (حسب الجدول): ربع البحر من كل جانب", "SLAB-TOP");
     }
-    pen.text({ x: bx0 + sup + span / 2, y: by - 9 }, 2.4, "Stirrups (see schedule); closer in the first and last quarter", "كانات (حسب الجدول) وتُقلل المسافة في الربع الأول والأخير", "TEXT");
+    pen.text({ x: bx0 + sup + span / 2, y: by - 9 }, 2.4, "Stirrups (see schedule): one spacing along the span, designed for the largest shear", "كانات (حسب الجدول): بتقسيط واحد على طول البحر، مصممة على أكبر قص", "TEXT");
     return top - 52;
   };
   y = diagram(y - 6, true);
@@ -2317,8 +2339,14 @@ function punchingTable(pen: Pen, design: DesignResult, x: number, top: number, w
   return top - h;
 }
 
-function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>, floor?: string): DrawingSheet {
+function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>, floor?: string, layout?: Layout): DrawingSheet {
   const pen = new Pen();
+  /** does the type's longest member run on past its start, and past its end? (false, false with no layout) */
+  const contOf = (t: ReturnType<typeof beamSchedule>[number]): [boolean, boolean] => {
+    const member = design.beams.find((x) => x.type === t.type && x.length === t.maxLength);
+    const lb = member ? layout?.beams.find((x) => x.id === member.id) : undefined;
+    return [!!lb?.contStart, !!lb?.contEnd];
+  };
   const of = floor ? ` — ${floor}` : "";
   const title = { en: `BEAMS DETAILS${of}${part > 1 ? ` (${part})` : ""}`, ar: `تفاصيل الكمرات${of}${part > 1 ? ` (${part})` : ""}` };
   frame(pen, meta, no, title, "AS SHOWN");
@@ -2376,29 +2404,38 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     pen.line({ x: xz, y: yb }, { x: xz, y: yb + 3 }, "STEEL");
     // hangers 2Φ12 full length; extra top bars over each support, L/4 into the span
     pen.line({ x: xa, y: yt }, { x: xz, y: yt }, "STEEL");
-    const q = len / 4;
-    pen.line({ x: xa, y: yt - 1.2 }, { x: ex + sw + q, y: yt - 1.2 }, "STEEL");
-    pen.line({ x: ex + sw + len - q, y: yt - 1.2 }, { x: xz, y: yt - 1.2 }, "STEEL");
-    pen.line({ x: xa, y: yt - 1.2 }, { x: xa, y: yt - 4 }, "STEEL");
-    pen.line({ x: xz, y: yt - 1.2 }, { x: xz, y: yt - 4 }, "STEEL");
-    // stirrups: closer over d from each support face
+    // the member drawn is this type's longest, with its ends as they are in the building: at an end where the beam
+    // runs on, the top bars reach a quarter of the span and carry on over the support into the next span; at an
+    // outer end they reach a fifth and are hooked down into the column (the bar schedule cuts them the same)
+    const [cs0, ce0] = contOf(b);
+    const qs = len * (cs0 ? 0.25 : 0.2), qe = len * (ce0 ? 0.25 : 0.2), q = Math.min(qs, qe);
+    pen.line({ x: cs0 ? ex + 0.4 : xa, y: yt - 1.2 }, { x: ex + sw + qs, y: yt - 1.2 }, "STEEL");
+    pen.line({ x: ex + sw + len - qe, y: yt - 1.2 }, { x: ce0 ? ex + 2 * sw + len - 0.4 : xz, y: yt - 1.2 }, "STEEL");
+    if (!cs0) pen.line({ x: xa, y: yt - 1.2 }, { x: xa, y: yt - 4 }, "STEEL");
+    if (!ce0) pen.line({ x: xz, y: yt - 1.2 }, { x: xz, y: yt - 4 }, "STEEL");
+    // stirrups: one spacing along the whole span, designed for the largest shear
     const n = Number(/^(\d+)/.exec(b.stirrups)?.[1] ?? 5);
     const s = 1000 / n / ds;
     for (let k = ex + sw + s / 2; k < ex + sw + len; k += s) pen.line({ x: k, y: ey - hh + cov * 0.6 }, { x: k, y: ey - cov * 0.6 }, "STEEL");
     // curtailment dimensions
-    const qm = (b.maxLength / 4000).toFixed(2);
-    pen.line({ x: ex + sw, y: ey + 3 }, { x: ex + sw + q, y: ey + 3 }, "DIM");
-    pen.line({ x: ex + sw + len - q, y: ey + 3 }, { x: ex + sw + len, y: ey + 3 }, "DIM");
-    pen.text({ x: ex + sw + q / 2, y: ey + 4.5 }, 2.2, `L/4 = ${qm}`, `L/4 = ${qm}`, "DIM", { ltr: true });
-    pen.text({ x: ex + sw + len - q / 2, y: ey + 4.5 }, 2.2, `L/4 = ${qm}`, `L/4 = ${qm}`, "DIM", { ltr: true });
+    const cutTxt = (cont: boolean) => `${cont ? "L/4" : "L/5"} = ${(b.maxLength / (cont ? 4000 : 5000)).toFixed(2)}`;
+    pen.line({ x: ex + sw, y: ey + 3 }, { x: ex + sw + qs, y: ey + 3 }, "DIM");
+    pen.line({ x: ex + sw + len - qe, y: ey + 3 }, { x: ex + sw + len, y: ey + 3 }, "DIM");
+    pen.text({ x: ex + sw + qs / 2, y: ey + 4.5 }, 2.2, cutTxt(cs0), cutTxt(cs0), "DIM", { ltr: true });
+    pen.text({ x: ex + sw + len - qe / 2, y: ey + 4.5 }, 2.2, cutTxt(ce0), cutTxt(ce0), "DIM", { ltr: true });
+    // where the bars may be lapped: the bottom bars at the supports, the hangers in the middle of the span
+    pen.text({ x: ex + sw + len / 2, y: yt - 6.4 }, 1.9, `hangers lapped here, ${lap}Φ`, `وصلة العلاقات هنا ${lap}Φ`, "DIM");
+    pen.text({ x: ex + sw + Math.max(qs, 10) * 0.5, y: yb + 4 }, 1.9, cs0 ? `bottom bars lapped over the support, ${lap}Φ` : "bottom bars hooked into the column", cs0 ? `وصلة السفلي فوق الركيزة ${lap}Φ` : "السفلي بجنش داخل العمود", "DIM");
+    pen.text({ x: ex + sw / 2, y: ey + 10.5 }, 1.9, cs0 ? "beam runs on" : "outer end", cs0 ? "الكمرة مستمرة" : "طرف خارجي", "DIM");
+    pen.text({ x: ex + sw * 1.5 + len, y: ey + 10.5 }, 1.9, ce0 ? "beam runs on" : "outer end", ce0 ? "الكمرة مستمرة" : "طرف خارجي", "DIM");
     pen.line({ x: ex + sw, y: ey - hh - 4 }, { x: ex + sw + len, y: ey - hh - 4 }, "DIM");
     pen.text({ x: ex + sw + len / 2, y: ey - hh - 7.5 }, 2.4, `L = ${(b.maxLength / 1000).toFixed(2)} m`, `البحر ${(b.maxLength / 1000).toFixed(2)} م`, "DIM");
     // bar labels
     pen.label({ x: ex + sw + len / 2, y: yb + 1 }, 2.4, `${b.bottom.label}`, "STEEL", { bold: true });
-    pen.label({ x: ex + sw + q / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
-    pen.label({ x: ex + sw + len - q / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
+    pen.label({ x: ex + sw + qs / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
+    pen.label({ x: ex + sw + len - qe / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
     pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, BEAM_HANGERS.label, "STEEL");
-    pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${b.stirrups} — laps ${lap}Φ`, `كانات ${arLabel(b.stirrups)} — وصلات ${lap}Φ`, "TEXT");
+    pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${b.stirrups}, the same spacing along the span${sideBarsOf(b.h) ? ` — side bars ${sideBarsOf(b.h)!.label}` : ""} — laps ${lap}Φ`, `كانات ${arLabel(b.stirrups)} بتقسيط واحد على طول البحر${sideBarsOf(b.h) ? ` — برندات ${sideBarsOf(b.h)!.label}` : ""} — وصلات ${lap}Φ`, "TEXT");
     // section marks on the elevation
     const mark = (x: number, t: string) => {
       pen.line({ x, y: ey + 7 }, { x, y: ey - hh - 2 }, "DIM", true);
@@ -2430,8 +2467,23 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
       dot(perLayer, sy - bh + c2 + 1.2, b.bottom.dia);
       if (b.bottom.count > perLayer) dot(b.bottom.count - perLayer, sy - bh + c2 + 4, b.bottom.dia);
       // top: the hangers everywhere, plus the extra bars at the support
-      const topBars = which === "A" ? Math.min(Math.max(2, b.top.count), perLayer) : 2;
-      dot(topBars, sy - c2 - 1.2, which === "A" ? b.top.dia : 12);
+      // at the support: the two hangers and every top bar the design asks for, in as many layers as they need
+      if (which === "A") {
+        const all = BEAM_HANGERS.count + b.top.count;
+        const perTop = Math.max(2, Math.floor((b.b - 66) / (b.top.dia + 25)) + 1);
+        dot(Math.min(all, perTop), sy - c2 - 1.2, b.top.dia);
+        if (all > perTop) dot(Math.min(all - perTop, perTop), sy - c2 - 4, b.top.dia);
+      } else dot(BEAM_HANGERS.count, sy - c2 - 1.2, BEAM_HANGERS.dia);
+      // side bars of a deep beam: a pair at every level
+      const side = sideBarsOf(b.h);
+      if (side) {
+        const pairs = side.count / 2, rr = Math.max(0.5, side.dia / 2 / cs);
+        for (let k = 1; k <= pairs; k++) {
+          const yy = sy - bh + c2 + ((bh - 2 * c2) * k) / (pairs + 1);
+          pen.circle({ x: sx + c2 + rr, y: yy }, rr, "STEEL", true);
+          pen.circle({ x: sx + bw - c2 - rr, y: yy }, rr, "STEEL", true);
+        }
+      }
       pen.text({ x: sx + bw / 2, y: sy - bh - 4 }, 2.8, `${which}-${which}  1:${cs}`, `${which}-${which}  1:${cs}`, "TEXT", { bold: true, ltr: true });
       pen.text({ x: sx + bw / 2, y: sy - bh - 8 }, 2.1, which === "A" ? `top ${b.top.label} + ${BEAM_HANGERS.label}` : `top ${BEAM_HANGERS.label}`, which === "A" ? `علوي ${arLabel(b.top.label)} + ${BEAM_HANGERS.label}` : `علوي ${BEAM_HANGERS.label}`, "TEXT");
       pen.text({ x: sx + bw / 2, y: sy - bh - 11.5 }, 2.1, `bottom ${b.bottom.label}`, `سفلي ${arLabel(b.bottom.label)}`, "TEXT");
@@ -2813,7 +2865,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   sheets.push(slabSheet(meta, layout, design, walls, { no: next(), inputs }));
   if (design.roof) sheets.push(roofSheet(meta, layout, design, walls, inputs, next()));
   for (let i = 0; i * 4 < Math.max(1, types.length); i++) {
-    sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 4, i * 4 + 4)));
+    sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 4, i * 4 + 4), undefined, layout));
   }
   // beams under sloped walls: a key plan and their schedule, 22 a sheet
   const sloped = design.slopedBeams ?? [];
@@ -2834,7 +2886,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
       }),
     );
     const ft = beamSchedule(fd);
-    for (let i = 0; i * 4 < Math.max(1, ft.length); i++) sheets.push(beamSheet(meta, fd, inputs, next(), i + 1, ft.slice(i * 4, i * 4 + 4), name));
+    for (let i = 0; i * 4 < Math.max(1, ft.length); i++) sheets.push(beamSheet(meta, fd, inputs, next(), i + 1, ft.slice(i * 4, i * 4 + 4), name, f.layout));
   }
   if (design.stairs?.length) {
     // a section for every stair type: two a sheet
