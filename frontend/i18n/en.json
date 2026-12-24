@@ -2867,7 +2867,7 @@
   "st.ed.group.measure": "Measure",
   "st.ed.tool.pick.name": "Select",
   "st.ed.tool.pick.tip": "Select a column, a beam or a slab to see its properties.",
-  "st.ed.tool.pick.how": "Click an element to select it, with Shift to select several. Delete removes the selection. A right-click on an element opens its menu (copy, move, delete). Click empty plan to clear the selection. Drag to move the plan, wheel to zoom.",
+  "st.ed.tool.pick.how": "Click an element to select it, with Shift to select several. Delete removes the selection. A right-click on an element opens its menu (copy, move, delete). Click empty plan to clear the selection. Drag to move the plan, wheel to zoom. An element you drew has grips when it is selected: a white square on each end or corner (drag to move it), a small white dot on the middle of each side of a cut piece (drag to add a corner), and an orange dot in the middle (drag to move the whole element). Grips catch columns, axes and the lines of the drawing. What the platform read from the drawing has no grips.",
   "st.ed.tool.select.name": "Add / remove",
   "st.ed.tool.select.tip": "Add or remove a column at a crossing of two axes, or a beam between two crossings.",
   "st.ed.tool.select.how": "Click an empty crossing to add a column, or a column to remove it. Click an edge between two crossings to add or remove a beam. Drag an axis bubble to move the axis. The design is done again after every edit.",
@@ -3196,5 +3196,14 @@
   "st.warn.slab-cut-gone": "The cut removed whole slabs: {id}. The beams round them stay.",
   "st.warn.slab-cut-unsupported": "{id} cut(s) not made: a cut that leaves the slab in two pieces, or a cut inside the slab that is not a rectangle along the axes. The slab is as it was. Draw it as two cuts from the edge, or as a rectangular opening.",
   "st.warn.slab-cut-missed": "{id} cut(s) touch no slab: nothing changed.",
-  "st.warn.slab-cut-invalid": "{id} cut(s) not valid (sides that cross, or no area): not made."
+  "st.warn.slab-cut-invalid": "{id} cut(s) not valid (sides that cross, or no area): not made.",
+  "st.grip.end": "End of the beam: drag to move it",
+  "st.grip.corner": "Corner: drag to move it. Right button removes it (on a cut piece).",
+  "st.grip.mid": "Middle of the side: drag it out to make a new corner",
+  "st.grip.move": "Drag to move the whole element",
+  "st.grip.bad": "Not a valid shape: it will not be kept",
+  "st.grip.cannotRemove": "This corner cannot be removed: a cut piece keeps at least three corners and a valid shape.",
+  "st.ed.grips.hint": "An element you drew has grips when it is selected: a white square on each end or corner (drag to move it), a small white dot on the middle of each side of a cut piece (drag to add a corner), and an orange dot in the middle (drag to move the whole element). Grips catch columns, axes and the lines of the drawing. What the platform read from the drawing has no grips.",
+  "st.lg.cutOff": "Cut not made (grey): the slab is as it was",
+  "st.ed.cut.off": "This cut was not made and the slab is as it was. Why: it leaves the slab in two pieces, or lies inside it without reaching its edge at two corners, or touches no slab. Drag its corners to the slab's edge, or delete it."
 }

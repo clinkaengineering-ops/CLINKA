@@ -128,7 +128,9 @@ describe("cuts that are not made into an outline", () => {
     const L = applySlabCuts(plain.base, [across]);
     expect(L.slabs.find((s) => s.id === target.id)).toEqual(target);
     expect(L.warnings).toContain("slab-cut-unsupported:1");
-    expect(L.slabCuts).toEqual([]);
+    // it stays on the layout, marked as not made
+    expect(L.slabCuts).toEqual([across]);
+    expect(L.slabCutsOff).toEqual(["sc-3"]);
   });
   it("a rectangle wholly inside a slab is an ordinary opening", () => {
     const hole: SlabCut = { uid: "sc-4", poly: [{ x: 9500, y: 5500 }, { x: 10500, y: 5500 }, { x: 10500, y: 6500 }, { x: 9500, y: 6500 }] };
@@ -166,5 +168,20 @@ describe("a cut's corner clicked on the face of a beam", () => {
     expect(p.poly).toHaveLength(5);
     expect(p.area).toBeCloseTo((w * h) / 1e6 - 1.5, 2);
     expect(p.edgeFree?.filter(Boolean)).toHaveLength(1);
+  });
+});
+
+describe("a cut inside a slab with one corner near its edge", () => {
+  it("is not taken onto the edge (the outline would be pinched at a point): not made, and said", () => {
+    const one: SlabCut = { uid: "sc-10", poly: [{ x: 9000, y: 6000 }, { x: 11000, y: target.min.y + 90 }, { x: 11000, y: 6200 }] };
+    const L = applySlabCuts(plain.base, [one]);
+    expect(L.slabs.find((s) => s.id === target.id)).toEqual(target);
+    expect(L.warnings).toContain("slab-cut-unsupported:1");
+  });
+  it("touching the edge at exactly one point: the same", () => {
+    const one: SlabCut = { uid: "sc-11", poly: [{ x: 9000, y: 6000 }, { x: 11000, y: target.min.y }, { x: 11000, y: 6200 }] };
+    const L = applySlabCuts(plain.base, [one]);
+    expect(L.slabs.find((s) => s.id === target.id)).toEqual(target);
+    expect(L.warnings).toContain("slab-cut-unsupported:1");
   });
 });

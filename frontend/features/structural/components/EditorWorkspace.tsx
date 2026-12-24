@@ -8,6 +8,7 @@ import type { DesignInputs, DesignResult, Layout, PanelSystem, ParsedDrawing, Pt
 import type { FootingDesign, RaftDesign } from "../engine/footings";
 import type { SlopedBeamDesign } from "../engine/slopedBeams";
 import { beamUid, columnUid, openingKey, slabUid, slopedKey, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
+import { dragGrip, gripsOf, removeCorner, type GripTarget } from "../engine/grips";
 
 /** one thing to take out of the model; a list of them is deleted in one edit (one step of undo) */
 export type DeleteOp =
@@ -78,6 +79,8 @@ interface Props {
   onDrawCut: (poly: Pt[]) => void;
   onUpdateFreeBeam: (uid: string, patch: Partial<FreeBeam>) => void;
   onUpdateFreeColumn: (uid: string, patch: Partial<FreeColumn>) => void;
+  onUpdateFreeOpening: (uid: string, patch: { at: Pt; w: number; h: number }) => void;
+  onUpdateCut: (uid: string, poly: Pt[]) => void;
   onRemoveFree: (uid: string) => void;
   onRemoveOpening: (key: string) => void;
   onRemoveBeam: (bm: { axis: "X" | "Y"; line: number; from: number; to: number }) => void;
@@ -227,6 +230,29 @@ export function EditorWorkspace(input: Props) {
   const same = (a: Picked, b: Picked) => a.kind === b.kind && a.id === b.id;
   const others = live ? multi.filter((q) => exists(q) && !same(q, live)) : [];
   const selection: Picked[] = live ? [live, ...others] : [];
+  /** the one selected element, when the engineer drew it: what its grips change (grips.ts) */
+  const gripTarget = useMemo((): GripTarget | null => {
+    if (!live || others.length || waiting) return null;
+    if (live.kind === "sloped") { const uid = p.slopedBeams.find((x) => x.id === live.id)?.freeUid; const f = uid ? p.free.beams?.find((x) => x.uid === uid) : undefined; return f ? { t: "beam", f } : null; }
+    if (live.kind === "column") { const uid = p.layout.columns.find((x) => x.id === live.id)?.freeUid; const f = uid ? p.free.columns?.find((x) => x.uid === uid) : undefined; return f ? { t: "column", f } : null; }
+    if (live.kind === "cut") { const f = p.free.cuts?.find((x) => x.uid === live.id); return f ? { t: "cut", f } : null; }
+    if (live.kind === "opening") {
+      const uid = (p.layout.openings ?? []).find((o) => openingKey(o) === live.id)?.uid;
+      const f = uid ? p.free.openings?.find((x) => x.uid === uid) : undefined;
+      if (f) return { t: "opening", f };
+      // a rectangle cut out of the middle of a slab is kept as a cut, and shown as an opening
+      const c = uid ? p.free.cuts?.find((x) => x.uid === uid) : undefined;
+      return c ? { t: "cut", f: c } : null;
+    }
+    return null;
+  }, [live, others.length, waiting, p.free, p.slopedBeams, p.layout]);
+  const grips = useMemo(() => (gripTarget ? gripsOf(gripTarget) : []), [gripTarget]);
+  const commitGrip = (next: GripTarget) => {
+    if (next.t === "beam") p.onUpdateFreeBeam(next.f.uid, { a: next.f.a, b: next.f.b });
+    else if (next.t === "column") { p.onUpdateFreeColumn(next.f.uid, { at: next.f.at }); setPicked(null); setMulti([]); } // its name can change with its place
+    else if (next.t === "opening") { p.onUpdateFreeOpening(next.f.uid, { at: next.f.at, w: next.f.w, h: next.f.h }); setPicked({ kind: "opening", id: openingKey(next.f) }); }
+    else { p.onUpdateCut(next.f.uid, next.f.poly); if (live?.kind === "opening") setPicked(null); }
+  };
   const nameOf = (q: Picked) => (q.kind === "opening" ? t("st.ed.kind.opening") : q.kind === "cut" ? t("st.ed.kind.cut") : q.id);
   const pick = (q: Picked | null, add = false) => {
     setMenu(null);
@@ -540,6 +566,14 @@ export function EditorWorkspace(input: Props) {
                 p.onDrawOpening(min, max, src);
               }}
               onDrawCut={p.onDrawCut}
+              grips={grips}
+              gripShape={(id, to) => { const m = gripTarget ? dragGrip(gripTarget, id, to) : null; return m ? { pts: m.outline, closed: m.closed } : null; }}
+              onGrip={(id, to) => { const m = gripTarget ? dragGrip(gripTarget, id, to) : null; if (m) commitGrip(m.next); }}
+              onGripRemove={(id) => {
+                if (gripTarget?.t !== "cut") return;
+                const c = removeCorner(gripTarget.f, id);
+                if (c) p.onUpdateCut(c.uid, c.poly); else setToast(t("st.grip.cannotRemove"));
+              }}
               ghost={ghost}
               exact={exact}
               layers={layers}
@@ -814,7 +848,9 @@ function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBea
         <Row k={t("st.ed.p.shape")} v={t("st.ed.shape.poly", { n: c.poly.length })} />
         <Row k={t("st.ed.p.area")} v={`${area.toFixed(2)} m²`} ltr />
         <Row k={t("st.ed.p.source")} v={t("st.ed.src.free")} />
-        <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.cut.note")}</p>
+        {layout.slabCutsOff?.includes(c.uid)
+          ? <p className="mt-2 rounded-md border border-rose-300 bg-rose-50 p-2 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-100">{t("st.ed.cut.off")}</p>
+          : <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.cut.note")}</p>}
       </div>
     );
   }

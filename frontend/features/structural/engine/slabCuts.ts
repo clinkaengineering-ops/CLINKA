@@ -84,7 +84,11 @@ export function applySlabCuts(layout: Layout, cuts: SlabCut[] | undefined): Layo
     for (const c0 of good) {
       // a corner clicked on the face of a beam is meant on the slab's edge (the beam's axis): within 15 cm of the
       // outline it is taken onto it, so that no strip of slab thinner than a beam is left beside the cut
-      const c: SlabCut = { uid: c0.uid, poly: c0.poly.map((q) => ontoOutline(q, outline)) };
+      // — but only a cut that reaches the edge at two corners or more: one corner alone near the edge is a cut
+      // inside the slab, and taking it onto the edge would pinch the outline at a point
+      const onto = c0.poly.map((q) => ontoOutline(q, outline));
+      const moved = onto.filter((q, i) => q !== c0.poly[i]).length;
+      const c: SlabCut = moved >= 2 ? { uid: c0.uid, poly: onto } : c0;
       const r = subtractPolygon(outline, c.poly);
       if (r.kind === "same") continue;
       if (r.kind === "empty") { removed = true; applied.add(c.uid); break; }
@@ -96,6 +100,11 @@ export function applySlabCuts(layout: Layout, cuts: SlabCut[] | undefined): Layo
         continue;
       }
       if (r.polys.length !== 1) { unsupported.add(c.uid); continue; }
+      // what is left must be a plain outline: one that touches itself at a point (a cut reaching the edge at one
+      // point only) or crosses itself is not a slab the analysis can take
+      const left = r.polys[0];
+      const pinched = left.some((a, i) => left.some((b, j) => j > i && Math.hypot(a.x - b.x, a.y - b.y) < 1));
+      if (pinched || polygonIssues(left, 1000).length) { unsupported.add(c.uid); continue; }
       outline = r.polys[0];
       touched = true;
       mine.push(c);
@@ -132,5 +141,7 @@ export function applySlabCuts(layout: Layout, cuts: SlabCut[] | undefined): Layo
   const free = slabs.filter((s) => s.edgeFree?.some(Boolean)).map((s) => s.id);
   if (free.length) warnings.push(`slab-free-edge:${free.join("، ")}`);
   // the outlines changed: which sides run on into a neighbour, and the wells inside each, are found again
-  return markOutlines({ ...layout, slabs, openings, warnings, slabCuts: good.filter((c) => applied.has(c.uid)) });
+  // every cut stays on the layout, so that one that was not made can still be seen, changed and deleted
+  const off = cuts.filter((c) => !applied.has(c.uid)).map((c) => c.uid);
+  return markOutlines({ ...layout, slabs, openings, warnings, slabCuts: cuts, ...(off.length ? { slabCutsOff: off } : {}) });
 }

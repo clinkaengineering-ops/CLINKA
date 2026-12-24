@@ -89,14 +89,23 @@ interface Props {
   exact?: { length?: number; angle?: number };
   /** the "paste" tool: a beam of this length and direction follows the pointer by its start; a click puts it down */
   pasteVec?: Pt;
+  /** the grips of the selected element (grips.ts): points that can be dragged, in the select tool */
+  grips?: import("../engine/grips").Grip[];
+  /** the element's shape with a grip held at a point — null when that is not a valid element (the grip shows red) */
+  gripShape?: (id: string, to: Pt) => { pts: Pt[]; closed: boolean } | null;
+  /** a grip dropped */
+  onGrip?: (id: string, to: Pt) => void;
+  /** a right-click on a corner grip: take that corner out */
+  onGripRemove?: (id: string) => void;
 }
 
 type Drag =
   | { kind: "pan"; cx: number; cy: number; view: View; moved: boolean }
-  | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
+  | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number }
+  | { kind: "grip"; id: string; to: Pt; caught: SnapKind; moved: boolean; cx: number; cy: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut, grips = [], gripShape, onGrip, onGripRemove }: Props) {
   const { t } = useI18n();
   const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
   /** the tools in which a click on an element is about that element */
@@ -200,7 +209,12 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
     (e.target as Element).setPointerCapture?.(e.pointerId);
     setDrag({ kind: "grid", axis, index, pos: axis === "X" ? xs[index] : ys[index] });
   };
-  /** a point caught by what is near it: a column, a crossing of two axes — else the point itself, to the centimetre */
+  const startGrip = (e: React.PointerEvent, g: { id: string; at: Pt }) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    setDrag({ kind: "grip", id: g.id, to: g.at, caught: "free", moved: false, cx: e.clientX, cy: e.clientY });
+  };
   /**
    * A point caught by what is near it, the nearest first: a column, a crossing of two axes, an end of a beam or of a
    * wall, the middle of a beam; else an axis it is close to (that coordinate only); else the point, to the centimetre.
@@ -270,6 +284,11 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         setView({ ...d.view, x: d.view.x - dx, y: d.view.y - dy });
         if (!d.moved) setDrag({ ...d, moved: true });
       }
+    } else if (d.kind === "grip") {
+      // a grip follows the pointer, caught by what is near it like a drawing tool (a few pixels of play before it starts)
+      if (!d.moved && Math.abs(e.clientX - d.cx) + Math.abs(e.clientY - d.cy) <= 3) return;
+      const s = snapEx(toWorld(e.clientX, e.clientY));
+      setDrag({ ...d, to: s.p, caught: s.kind, moved: true });
     } else {
       const w = toWorld(e.clientX, e.clientY);
       const arr = d.axis === "X" ? xs : ys;
@@ -283,6 +302,8 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
   const onPointerUp = (e: React.PointerEvent) => {
     const d = drag;
     if (d?.kind === "grid") onMoveGrid(d.axis, d.index, d.pos);
+    // a grip dropped: only where the element is still a valid one
+    if (d?.kind === "grip" && d.moved && (!gripShape || gripShape(d.id, d.to))) onGrip?.(d.id, d.to);
     // a click (no drag) on the plan places a new axis
     if (d?.kind === "pan" && !d.moved && (tool === "addX" || tool === "addY") && onAddAxis) {
       const w = toWorld(e.clientX, e.clientY);
@@ -535,12 +556,13 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         {/* the pieces the engineer cut out of the slabs: no slab there */}
         {L.slabs && (layout.slabCuts ?? []).map((c) => {
           const sel = isSel("cut", c.uid);
+          const off = !!layout.slabCutsOff?.includes(c.uid);
           return (
             <polygon
               key={c.uid}
               points={c.poly.map((q) => `${q.x},${-q.y}`).join(" ")}
-              fill={sel ? "rgba(245,158,11,0.3)" : "rgba(220,38,38,0.10)"}
-              stroke={sel ? PICK : "#dc2626"}
+              fill={sel ? "rgba(245,158,11,0.3)" : off ? "rgba(100,116,139,0.12)" : "rgba(220,38,38,0.10)"}
+              stroke={sel ? PICK : off ? "#64748b" : "#dc2626"}
               strokeWidth={u * (sel ? 0.25 : 0.1)}
               strokeDasharray={`${u * 0.35} ${u * 0.25}`}
               pointerEvents={picking ? undefined : "none"}
@@ -549,7 +571,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
               onClick={(e) => picking && onPick?.({ kind: "cut", id: c.uid }, e.shiftKey)}
               onContextMenu={(e) => menu(e, { kind: "cut", id: c.uid })}
             >
-              <title>{t("st.lg.cut")}</title>
+              <title>{t(off ? "st.lg.cutOff" : "st.lg.cut")}</title>
             </polygon>
           );
         })}
@@ -903,6 +925,44 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             {caught !== "free" && <text x={hover.x + u * 0.8} y={-hover.y - u * 0.7} fontSize={textH * 0.7} fill="#15803d" fontWeight={700}>{t(`st.snap.${caught}`)}</text>}
           </g>
         )}
+        {/* the grips of the selected element, and the element as it would be while one is dragged */}
+        {tool === "pick" && grips.length > 0 && (() => {
+          const d = drag?.kind === "grip" && drag.moved ? drag : null;
+          const shape = d && gripShape ? gripShape(d.id, d.to) : null;
+          const bad = !!d && !!gripShape && !shape;
+          const size = u * 0.42;
+          return (
+            <g>
+              {shape && (shape.closed
+                ? <polygon points={shape.pts.map((q) => `${q.x},${-q.y}`).join(" ")} fill="rgba(245,158,11,0.18)" stroke={PICK} strokeWidth={u * 0.16} strokeDasharray={`${u * 0.5} ${u * 0.3}`} pointerEvents="none" />
+                : <polyline points={shape.pts.map((q) => `${q.x},${-q.y}`).join(" ")} fill="none" stroke={PICK} strokeWidth={u * 0.4} strokeLinecap="round" opacity={0.7} pointerEvents="none" />)}
+              {shape && !shape.closed && shape.pts.length === 2 && (() => {
+                const [a, b] = shape.pts, len = Math.hypot(b.x - a.x, b.y - a.y);
+                return <text x={(a.x + b.x) / 2} y={-(a.y + b.y) / 2 - textH * 0.9} fontSize={textH * 0.85} textAnchor="middle" fill="#b45309" fontWeight={700} direction="ltr" pointerEvents="none">{`${(len / 1000).toFixed(3)} m`}</text>;
+              })()}
+              {grips.map((g) => {
+                if (d && d.id !== g.id) return null;
+                const at = d ? d.to : g.at;
+                const common = {
+                  fill: d ? (bad ? "#dc2626" : PICK) : g.kind === "mid" ? "#fff" : g.kind === "move" ? PICK : "#fff",
+                  stroke: bad ? "#dc2626" : PICK,
+                  strokeWidth: u * 0.14,
+                  className: g.kind === "move" ? "cursor-move" : "cursor-crosshair",
+                  onPointerDown: (e: React.PointerEvent) => startGrip(e, g),
+                  onClick: (e: React.MouseEvent) => e.stopPropagation(),
+                  onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (g.kind === "corner") onGripRemove?.(g.id); },
+                };
+                return g.kind === "mid"
+                  ? <circle key={g.id} cx={at.x} cy={-at.y} r={size * 0.7} opacity={d ? 1 : 0.75} {...common}><title>{t("st.grip.mid")}</title></circle>
+                  : g.kind === "move"
+                    ? <circle key={g.id} cx={at.x} cy={-at.y} r={size} {...common}><title>{t("st.grip.move")}</title></circle>
+                    : <rect key={g.id} x={at.x - size} y={-at.y - size} width={size * 2} height={size * 2} {...common}><title>{t(g.kind === "end" ? "st.grip.end" : "st.grip.corner")}</title></rect>;
+              })}
+              {d && d.caught !== "free" && <text x={d.to.x + u * 0.9} y={-d.to.y - u * 0.8} fontSize={textH * 0.7} fill="#15803d" fontWeight={700} pointerEvents="none">{t(`st.snap.${d.caught}`)}</text>}
+              {bad && <text x={d!.to.x + u * 0.9} y={-d!.to.y + u * 1.2} fontSize={textH * 0.75} fill="#dc2626" fontWeight={700} pointerEvents="none">{t("st.grip.bad")}</text>}
+            </g>
+          );
+        })()}
         {(tool === "beam" || tool === "column" || tool === "opening") && hover && (() => {
           const a = anchorNow, b = hover;
           const mark = caught === "free" ? null : (

@@ -283,6 +283,8 @@ export interface Layout {
   skipSloped?: string[];
   /** the pieces the engineer cut out of the slabs (slabCuts.ts): no slab there, and none is expected by the checks */
   slabCuts?: import("./slabCuts").SlabCut[];
+  /** of those, the ones that were NOT made (they split a slab, lie inside one, touch none, or are not valid): by uid */
+  slabCutsOff?: string[];
   /** halls divided by a beam grid ("auto" system): their rectangles and the grid's column / beam settings */
   halls?: { rects: { min: Pt; max: Pt }[]; columns: Record<string, boolean>; beams: Record<string, boolean> };
 }

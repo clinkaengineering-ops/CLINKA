@@ -174,7 +174,7 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
       (layout.roundStairs ?? []).some((s) => dist(p, s.c) <= s.outer + 100) ||
       (layout.cantilevers ?? []).some((k) => p.x >= k.min.x && p.x <= k.max.x && p.y >= k.min.y && p.y <= k.max.y) ||
       // what the engineer cut out of a slab: he said there is no slab there
-      (layout.slabCuts ?? []).some((c) => pointInPolygon(p, c.poly));
+      (layout.slabCuts ?? []).some((c) => !layout.slabCutsOff?.includes(c.uid) && pointInPolygon(p, c.poly));
     const cell = (step * step) / 1e6;
     let floorIn = 0, gap = 0, out = 0, slabArea = 0, twice = 0;
     const gapAt: Pt[] = [], outAt: Pt[] = [];

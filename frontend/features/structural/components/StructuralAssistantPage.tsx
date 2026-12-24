@@ -922,6 +922,8 @@ export function StructuralAssistantPage() {
   const drawOpening = (min: Pt, max: Pt, src?: { layer: string }) =>
     setEdits((e) => withFree(e, (f) => ({ ...f, openings: [...(f.openings ?? []), { uid: newUid("fo"), at: { x: Math.round((min.x + max.x) / 2), y: Math.round((min.y + max.y) / 2) }, w: Math.round(max.x - min.x), h: Math.round(max.y - min.y), ...(src ? { src } : {}) }] })));
   const drawCut = (poly: Pt[]) => setEdits((e) => withFree(e, (f) => ({ ...f, cuts: [...(f.cuts ?? []), { uid: newUid("sc"), poly: poly.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) })) }] })));
+  const updateFreeOpening = (uid: string, patch: { at: Pt; w: number; h: number }) => setEdits((e) => withFree(e, (f) => ({ ...f, openings: (f.openings ?? []).map((o) => (o.uid === uid ? { ...o, ...patch } : o)) })));
+  const updateCut = (uid: string, poly: Pt[]) => setEdits((e) => withFree(e, (f) => ({ ...f, cuts: (f.cuts ?? []).map((c) => (c.uid === uid ? { ...c, poly } : c)) })));
   const updateFreeBeam = (uid: string, patch: Partial<FreeBeam>) => setEdits((e) => withFree(e, (f) => ({ ...f, beams: (f.beams ?? []).map((b) => (b.uid === uid ? { ...b, ...patch } : b)) })));
   const updateFreeColumn = (uid: string, patch: Partial<FreeColumn>) => setEdits((e) => withFree(e, (f) => ({ ...f, columns: (f.columns ?? []).map((c) => (c.uid === uid ? { ...c, ...patch } : c)) })));
   const removeFree = (uid: string) =>
@@ -1316,6 +1318,8 @@ export function StructuralAssistantPage() {
           onDrawCut={drawCut}
           onUpdateFreeBeam={updateFreeBeam}
           onUpdateFreeColumn={updateFreeColumn}
+          onUpdateFreeOpening={updateFreeOpening}
+          onUpdateCut={updateCut}
           onRemoveFree={removeFree}
           onRemoveOpening={removeOpening}
           onRemoveBeam={removeGridBeam}
