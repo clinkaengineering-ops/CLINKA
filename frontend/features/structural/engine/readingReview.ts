@@ -3,15 +3,15 @@
 // that is not a wall is taken out of it, and then nothing downstream (the outline, the slabs, the loads, the beams, a
 // different floor laid over the design floor) can still see it as one. The file is never changed; the answers are kept
 // beside it and can be taken back.
-import { slopedRuns } from "./slopedBeams";
+import { SLOPED_WALL_GAP, slopedRuns } from "./slopedBeams";
 import { MAX_WELL } from "./openings";
 import { roleFromName } from "./layerRoles";
-import { NOT_WALL, wallRuns } from "./walls";
+import { NOT_WALL, cubicleWalls, wallRuns } from "./walls";
 import type { ArchColumn } from "./archColumns";
 import type { OffAxisWall } from "./unread";
 import type { ParsedDrawing, Pt, Segment, Wall } from "./types";
 
-export type MarkKind = "wall" | "sloped" | "circle" | "column" | "void";
+export type MarkKind = "wall" | "partition" | "sloped" | "circle" | "column" | "void";
 export type Shape =
   | { t: "line"; a: Pt; b: Pt; w: number }
   | { t: "circle"; c: Pt; r0: number; r1: number }
@@ -78,9 +78,11 @@ export interface ReadPlan { drawing: ParsedDrawing; walls: Wall[]; offAxis: OffA
 export function reviewReading(p: ReadPlan): ReadingReview {
   const marks: Mark[] = [], asks: Ask[] = [];
   const add = (kind: MarkKind, id: string, shape: Shape): Mark => { const m = { id, kind, shape }; marks.push(m); return m; };
-  const line = (kind: "wall" | "sloped", w: { a: Pt; b: Pt; thickness: number }) => add(kind, lineId(kind, w.a, w.b), { t: "line", a: w.a, b: w.b, w: w.thickness });
+  const line = (kind: "wall" | "partition" | "sloped", w: { a: Pt; b: Pt; thickness: number }) => add(kind, lineId(kind, w.a, w.b), { t: "line", a: w.a, b: w.b, w: w.thickness });
 
-  const straight = wallRuns(p.walls).map((w) => line("wall", w));
+  const cubicle = cubicleWalls(p.walls);
+  const straight = wallRuns(p.walls.filter((w) => !cubicle.has(w))).map((w) => line("wall", w));
+  for (const w of cubicle) line("partition", w);
   // three walls or more side by side inside a stair, evenly close: treads read in pairs as walls
   for (const s of p.stairs ?? []) {
     const inside = straight.filter((m) => { const q = m.shape as Extract<Shape, { t: "line" }>; return [q.a, q.b].every((e) => e.x > s.min.x - 150 && e.x < s.max.x + 150 && e.y > s.min.y - 150 && e.y < s.max.y + 150); });
@@ -102,7 +104,7 @@ export function reviewReading(p: ReadPlan): ReadingReview {
     share.set(s.layer, (share.get(s.layer) ?? 0) + l); total += l;
   }
   const wallLayer = (n: string) => roleFromName(n) === "wall" || (share.get(n) ?? 0) >= 0.15 * total;
-  const runs = slopedRuns(p.offAxis);
+  const runs = slopedRuns(p.offAxis, SLOPED_WALL_GAP);
   runs.forEach((q, i) => {
     const m = line("sloped", q);
     if (q.length < 1500) return;

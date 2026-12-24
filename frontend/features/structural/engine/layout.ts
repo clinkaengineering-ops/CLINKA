@@ -4,7 +4,7 @@ import { coversCell, drawnReach, onAxes, validFreeSlab, type DrawnReach } from "
 import { slopedRuns } from "./slopedBeams";
 import { cellsOutline, regionArea } from "./polygon";
 import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, Segment, SlabPanel, Wall } from "./types";
-import { distToWall, type Door } from "./walls";
+import { cubicleWalls, distToWall, type Door } from "./walls";
 import type { ArchColumn } from "./archColumns";
 
 const CLUSTER_TOL = 350; // mm: wall faces closer than this share a grid line
@@ -233,7 +233,8 @@ export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs
   if (!arch) return L;
   const maxBeam = inputs.maxSpan * 1.35;
   const xs = L.grid.x.map((g) => g.pos), ys = L.grid.y.map((g) => g.pos);
-  const onWall = (p: Pt) => walls.some((w) => distToWall(p, w) <= Math.max(300, w.thickness));
+  const thin = cubicleWalls(walls);
+  const onWall = (p: Pt) => walls.some((w) => !thin.has(w) && distToWall(p, w) <= Math.max(300, w.thickness));
   for (let guard = 0; guard < 60; guard++) {
     const long = L.beams
       .filter((b) => b.length > maxBeam && b.to - b.from > 1)
@@ -272,8 +273,10 @@ export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs
 
 function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>, restOn: Set<string> = new Set()): Layout {
   const warnings: string[] = [];
-  const vWalls = walls.filter((w) => w.orientation === "V");
-  const hWalls = walls.filter((w) => w.orientation === "H");
+  // toilet cubicles' partitions load the slab (below) and nothing else: no axis, no beam, no column by them
+  const cubicle = cubicleWalls(walls);
+  const vWalls = walls.filter((w) => w.orientation === "V" && !cubicle.has(w));
+  const hWalls = walls.filter((w) => w.orientation === "H" && !cubicle.has(w));
   const len = (w: Wall) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
 
   const arch = opts.archColumns && opts.archColumns.length >= 4 ? opts.archColumns : null;
@@ -414,7 +417,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       const touches = around.some(Boolean);
       const perimeter = touches && !around.every(Boolean);
       const p = { x: xs[i], y: ys[j] };
-      const nearWall = walls.some((w) => distToWall(p, w) <= Math.max(300, w.thickness));
+      const nearWall = walls.some((w) => !cubicle.has(w) && distToWall(p, w) <= Math.max(300, w.thickness));
       present[i][j] = touches && !bare([[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]], (r) => r.node(p));
       inRoom[i][j] = present[i][j] && !perimeter && !nearWall;
     }
@@ -549,7 +552,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       const i = c.xi, j = c.yi;
       if (cellIn(i - 1, j - 1) && cellIn(i, j - 1) && cellIn(i - 1, j) && cellIn(i, j)) continue; // not at the edge
       // a column on a straight wall is where that wall wants it (the corner the sloped wall starts from)
-      if (walls.some((w) => distToWall(c.at, w) <= Math.max(300, w.thickness))) continue;
+      if (walls.some((w) => !cubicle.has(w) && distToWall(c.at, w) <= Math.max(300, w.thickness))) continue;
       let best: Move | null = null;
       for (const r of edgeRuns) {
         const ux = (r.b.x - r.a.x) / r.length, uy = (r.b.y - r.a.y) / r.length;

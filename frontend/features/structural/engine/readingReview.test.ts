@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { applyAnswers, reviewReading, type Answers, type Mark } from "./readingReview";
-import { detectWalls } from "./walls";
+import { cubicleWalls, detectWalls, outlineEdges } from "./walls";
+import { proposeLayout } from "./layout";
+import { TEST_INPUTS } from "./testInputs";
 import { offAxisWalls } from "./unread";
 import { findStairs, findSteps } from "./stairs";
 import { findArchColumns, findShafts } from "./archColumns";
-import type { ParsedDrawing, Pt, Segment } from "./types";
+import type { DesignInputs, ParsedDrawing, Pt, Segment } from "./types";
 
 const seg = (x0: number, y0: number, x1: number, y1: number, layer = "WALL"): Segment => ({ a: { x: x0, y: y0 }, b: { x: x1, y: y1 }, layer });
 /** a wall as an architect draws it: two faces, 250 mm apart */
@@ -93,5 +95,46 @@ describe("the reading put to the engineer", () => {
     const d = draw(room), m = reviewReading(read(d)).marks[0];
     expect(applyAnswers(d, { [m.id]: { mark: m, is: true } })).toBe(d);
     expect(applyAnswers(d, undefined)).toBe(d);
+  });
+});
+
+// Found on the owner's own mosque, on this screen: a sloped side wall in pieces, and cubicle partitions shown as walls.
+describe("a sloped wall with windows, and toilet cubicles", () => {
+  const at = (s: number): Pt => ({ x: 2000 + s * 0.6, y: 2000 + s * 0.8 });
+  // 3 m of wall, a 1 m window, 30 cm of wall, a 1 m window, 3 m of wall
+  const side = [...faces(at(0), at(3000)), ...faces(at(4000), at(4300)), ...faces(at(5300), at(8300))];
+
+  it("the 30 cm between two windows is read as the wall it is on the line of, and the wall is one", () => {
+    const off = offAxisWalls(draw([...room, ...side]));
+    expect(off.map((w) => Math.round(Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y))).sort((p, q) => p - q)).toEqual([300, 3000, 3000]);
+    expect(reviewReading(read(draw([...room, ...side]))).marks.filter((m) => m.kind === "sloped")).toHaveLength(1);
+  });
+  it("a window's frame on the wall's line, thinner than the wall, is not a piece of it", () => {
+    expect(offAxisWalls(draw([...room, ...faces(at(0), at(3000)), ...faces(at(3300), at(3800), "WALL", 100)]))).toHaveLength(1);
+  });
+  it("a window as thick as the wall, its glass drawn between the two faces, is not a piece of it", () => {
+    const glass = { a: at(3300), b: at(3800), layer: "WALL" };
+    expect(offAxisWalls(draw([...room, ...faces(at(0), at(3000)), ...faces(at(3300), at(3800)), glass]))).toHaveLength(1);
+  });
+  it("a short sloped pair on no wall's line is still nothing", () => {
+    expect(offAxisWalls(draw([...room, ...side, ...faces({ x: 12000, y: 4000 }, { x: 12180, y: 4240 })]))).toHaveLength(3);
+  });
+
+  const row = (n: number, t = 120) => Array.from({ length: n }, (_, k) => faces({ x: 9000 + k * 1020, y: 15000 }, { x: 9000 + k * 1020, y: 16400 }, "WALL", t)).flat();
+  it("five partitions in a row are cubicles: shown apart, their weight kept, no wall to put an axis by", () => {
+    const p = read(draw([...room, ...row(5)]));
+    expect(cubicleWalls(p.walls).size).toBe(5);
+    const v = reviewReading(p);
+    expect(v.marks.filter((m) => m.kind === "partition")).toHaveLength(5);
+    const inputs = { ...TEST_INPUTS, floors: 2 } as DesignInputs;
+    const edges = outlineEdges(p.drawing), bare = read(draw(room));
+    const L = proposeLayout(p.walls, [], inputs, { edges }), L0 = proposeLayout(bare.walls, [], inputs, { edges: outlineEdges(bare.drawing) });
+    expect(L.grid.x.map((g) => g.pos)).toEqual(L0.grid.x.map((g) => g.pos));
+    const load = (q: typeof L) => q.slabs.reduce((s, x) => s + (x.wallLoad ?? 0), 0);
+    expect(load(L)).toBeGreaterThan(load(L0));
+  });
+  it("two in a row, or thick ones, are walls", () => {
+    expect(cubicleWalls(read(draw([...room, ...row(2)])).walls).size).toBe(0);
+    expect(cubicleWalls(read(draw([...room, ...row(5, 250)])).walls).size).toBe(0);
   });
 });

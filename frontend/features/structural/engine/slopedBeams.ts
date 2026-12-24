@@ -103,7 +103,7 @@ export function slopedRuns(walls: OffAxisWall[], maxGap = 1500): SlopedRun[] {
     if (w.curved) continue;
     let dx = w.b.x - w.a.x, dy = w.b.y - w.a.y;
     const len = Math.hypot(dx, dy);
-    if (len < 300) continue;
+    if (len < 150) continue;
     if (dx < 0 || (dx === 0 && dy < 0)) { dx = -dx; dy = -dy; }
     const ux = dx / len, uy = dy / len;
     const t0 = w.a.x * ux + w.a.y * uy, t1 = w.b.x * ux + w.b.y * uy;
@@ -223,7 +223,8 @@ export function slopedLoadsOnGrid(layout: Layout, slabT: number, inputs: DesignI
  * an edge beam runs the whole edge, over the windows. A gap that is not on a slab edge is not bridged.
  */
 export function beamRuns(layout: Layout, walls: OffAxisWall[]): SlopedRun[] {
-  return wallRunsOf(layout, walls).map((r) => toColumns(layout, r));
+  const onEdge = edgeTest(layout);
+  return wallRunsOf(layout, walls).map((r) => toColumns(layout, r, onEdge));
 }
 
 /** how far beyond the wall's end a column may stand and still be where the beam ends, mm */
@@ -233,7 +234,7 @@ const END_REACH = 600;
  * into (on a mosque, against the office's own beam sheet: the line, the width and the angle were exact, the ends 36
  * to 324 mm short). The beam runs on, along its own line, to the column that stands on that line just beyond.
  */
-function toColumns(layout: Layout, r: SlopedRun): SlopedRun {
+function toColumns(layout: Layout, r: SlopedRun, onEdge: (p: Pt) => boolean): SlopedRun {
   if (r.length < 1) return r;
   const ux = (r.b.x - r.a.x) / r.length, uy = (r.b.y - r.a.y) / r.length;
   let lo = 0, hi = r.length;
@@ -241,20 +242,26 @@ function toColumns(layout: Layout, r: SlopedRun): SlopedRun {
     const dx = c.at.x - r.a.x, dy = c.at.y - r.a.y;
     if (Math.abs(dx * -uy + dy * ux) > 400) continue;
     const s = dx * ux + dy * uy;
-    if (s < 0 && s >= -END_REACH) lo = Math.min(lo, s);
-    if (s > r.length && s <= r.length + END_REACH) hi = Math.max(hi, s);
+    // farther — over the wall's last window — only while the slab's edge goes on along the line
+    const goes = (t: number) => onEdge({ x: r.a.x + ux * t, y: r.a.y + uy * t });
+    if (s < 0 && (s >= -END_REACH || (s >= -SLOPED_WALL_GAP && goes(s / 2)))) lo = Math.min(lo, s);
+    if (s > r.length && (s <= r.length + END_REACH || (s <= r.length + SLOPED_WALL_GAP && goes((r.length + s) / 2)))) hi = Math.max(hi, s);
   }
   if (lo === 0 && hi === r.length) return r;
   return { ...r, a: { x: r.a.x + ux * lo, y: r.a.y + uy * lo }, b: { x: r.a.x + ux * hi, y: r.a.y + uy * hi }, length: hi - lo };
+}
+
+/** is a point on the slab's edge, along a sloped wall the slab was cut by (slabEdges.ts)? */
+function edgeTest(layout: Layout): (p: Pt) => boolean {
+  const cells = layout.edgeCells ?? [], xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  return (p) => cells.some((c) => Math.abs((p.x - c.line.a.x) * c.line.nx + (p.y - c.line.a.y) * c.line.ny) <= 150 && p.x >= xs[c.xi] - 300 && p.x <= xs[c.xi + 1] + 300 && p.y >= ys[c.yi] - 300 && p.y <= ys[c.yi + 1] + 300);
 }
 
 function wallRunsOf(layout: Layout, walls: OffAxisWall[]): SlopedRun[] {
   const base = slopedRuns(walls);
   const cells = layout.edgeCells ?? [];
   if (!cells.length) return base;
-  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
-  const onEdge = (p: Pt) =>
-    cells.some((c) => Math.abs((p.x - c.line.a.x) * c.line.nx + (p.y - c.line.a.y) * c.line.ny) <= 150 && p.x >= xs[c.xi] - 300 && p.x <= xs[c.xi + 1] + 300 && p.y >= ys[c.yi] - 300 && p.y <= ys[c.yi + 1] + 300);
+  const onEdge = edgeTest(layout);
   const out: SlopedRun[] = [];
   const taken = new Set<SlopedRun>();
   for (const w of slopedRuns(walls, SLOPED_WALL_GAP)) {
@@ -356,7 +363,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     for (const c of layout.edgeCells ?? []) {
       const cx0 = gx[c.xi], cx1 = gx[c.xi + 1], cy0 = gy[c.yi], cy1 = gy[c.yi + 1];
       const len = clippedLength(r.a, r.b, cx0, cy0, cx1, cy1);
-      if (len < 300) continue;
+      if (len < 150) continue;
       trib += Math.min(c.area, (len / 1000) * (Math.min(cx1 - cx0, cy1 - cy0) / 1000)) / 2;
     }
     // a beam the engineer drew inside the floor takes the slab nearer to it than to the panel's other supports

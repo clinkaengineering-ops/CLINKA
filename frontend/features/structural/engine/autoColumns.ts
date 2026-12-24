@@ -9,7 +9,7 @@
 // 93–100 % where the architect drew the columns).
 import type { Pt, Wall } from "./types";
 import type { ArchColumn } from "./archColumns";
-import { wallRuns } from "./walls";
+import { cubicleWalls, wallRuns } from "./walls";
 
 interface Node {
   at: Pt;
@@ -32,7 +32,8 @@ export interface AutoColumnOptions {
 
 /** Where the walls meet or end, with what meets there. */
 export function wallNodes(walls: Wall[], minWall = 100): Node[] {
-  const W = walls.filter((w) => w.thickness >= minWall && Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) >= 400);
+  const cubicle = cubicleWalls(walls);
+  const W = walls.filter((w) => !cubicle.has(w) && w.thickness >= minWall && Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) >= 400);
   const H = W.filter((w) => w.orientation === "H").map((w) => ({ y: w.a.y, x0: Math.min(w.a.x, w.b.x), x1: Math.max(w.a.x, w.b.x), t: w.thickness }));
   const V = W.filter((w) => w.orientation === "V").map((w) => ({ x: w.a.x, y0: Math.min(w.a.y, w.b.y), y1: Math.max(w.a.y, w.b.y), t: w.thickness }));
   const pts: Pt[] = [];

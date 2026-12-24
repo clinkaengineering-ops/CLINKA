@@ -3289,5 +3289,7 @@
   "st.chk.q.treads": "Parallel lines inside a stair were read as walls: are they treads?",
   "st.chk.why.treads": "Left as walls, their weight goes on the slab.",
   "st.chk.yes.treads": "Really walls",
-  "st.chk.no.treads": "Treads"
+  "st.chk.no.treads": "Treads",
+  "st.chk.kind.partition": "Cubicle partition (weight only)",
+  "st.chk.not.partition": "Take it out, weight too"
 }

@@ -456,6 +456,30 @@ export function detectWalls(d0: ParsedDrawing): Wall[] {
   return walls;
 }
 
+const CUBICLES = new WeakMap<Wall[], Set<Wall>>();
+/**
+ * The partitions between toilet cubicles: three or more thin walls side by side, all of one length and in line. They
+ * are not walls to put an axis, a beam or a column by — light, often stopping short of the ceiling. Their weight stays
+ * on the slab they stand on.
+ */
+export function cubicleWalls(walls: Wall[]): Set<Wall> {
+  const known = CUBICLES.get(walls);
+  if (known) return known;
+  const out = new Set<Wall>();
+  for (const o of ["H", "V"] as const) {
+    const at = (w: Wall) => (o === "H" ? w.a.y : w.a.x), lo = (w: Wall) => (o === "H" ? Math.min(w.a.x, w.b.x) : Math.min(w.a.y, w.b.y)), hi = (w: Wall) => (o === "H" ? Math.max(w.a.x, w.b.x) : Math.max(w.a.y, w.b.y));
+    const thin = walls.filter((w) => w.orientation === o && w.thickness <= 150 && hi(w) - lo(w) >= 800 && hi(w) - lo(w) <= 2500).sort((p, q) => at(p) - at(q));
+    for (const w of thin) {
+      if (out.has(w)) continue;
+      const row = [w];
+      for (const q of thin) { const last = row[row.length - 1], step = at(q) - at(last); if (step >= 600 && step <= 2000 && Math.abs(lo(q) - lo(w)) <= 150 && Math.abs(hi(q) - hi(w)) <= 150) row.push(q); }
+      if (row.length >= 3) for (const q of row) out.add(q);
+    }
+  }
+  CUBICLES.set(walls, out);
+  return out;
+}
+
 /**
  * Walls as the engineer sees them: one line along a façade or a partition,
  * running across its doors and windows. Collinear pieces of about the same

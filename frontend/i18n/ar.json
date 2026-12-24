@@ -3289,5 +3289,7 @@
   "st.chk.q.treads": "خطوط متوازية داخل سلم قُرئت حوائط: هل هي درجات؟",
   "st.chk.why.treads": "إن بقيت حوائط حُسب وزنها على البلاطة.",
   "st.chk.yes.treads": "حوائط فعلاً",
-  "st.chk.no.treads": "درجات سلم"
+  "st.chk.no.treads": "درجات سلم",
+  "st.chk.kind.partition": "فاصل حمام (وزن فقط)",
+  "st.chk.not.partition": "استبعده، ولا تحسب وزنه"
 }

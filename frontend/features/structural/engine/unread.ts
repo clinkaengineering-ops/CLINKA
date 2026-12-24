@@ -36,7 +36,7 @@ export interface UnreadGeometry {
 interface Line { s: Segment; len: number; ang: number; nx: number; ny: number; off: number; lo: number; hi: number }
 
 /** pairs of parallel lines a wall's thickness apart, overlapping at least 30 cm: total length of the pairs */
-function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<number, number>; pieces: OffAxisWall[] } {
+function pairs(lines: Line[], minOver = 300): { count: number; length: number; byAngle: Map<number, number>; pieces: OffAxisWall[] } {
   let count = 0, length = 0;
   const byAngle = new Map<number, number>();
   const pieces: OffAxisWall[] = [];
@@ -63,14 +63,14 @@ function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<num
         const ux = A.ny, uy = -A.nx; // A's own direction (its normal turned back)
         const b0 = B.s.a.x * ux + B.s.a.y * uy, b1 = B.s.b.x * ux + B.s.b.y * uy;
         const over = Math.min(A.hi, Math.max(b0, b1)) - Math.max(A.lo, Math.min(b0, b1));
-        if (over < 300) continue;
+        if (over < minOver) continue;
         met.add(i < j ? i * lines.length + j : j * lines.length + i);
         // A face is done with once most of it has found its other face. A long face whose other face is
         // drawn in pieces — broken at every window — stays, to pair with the next piece: marked used at its
         // first piece, a 13 m sloped wall of a mosque was read for its first 4 m only.
         if (over >= 0.8 * B.len) used.add(j);
         covered[i] += over;
-        if (covered[i] >= 0.8 * A.len) used.add(i);
+        if (covered[i] >= 0.8 * A.len && A.len - covered[i] < 600) used.add(i); // (a long face with a metre and a half left still has a piece to pair)
         count++; length += over;
         byAngle.set(k, (byAngle.get(k) ?? 0) + over);
         {
@@ -87,13 +87,13 @@ function pairs(lines: Line[]): { count: number; length: number; byAngle: Map<num
 }
 
 /** every line that could be a wall's face, with its direction */
-function wallLines(d: ParsedDrawing): Line[] {
+function wallLines(d: ParsedDrawing, minLen = 600): Line[] {
   const lines: Line[] = [];
   for (const s of d.segments) {
     if (s.layer.startsWith(NOT_WALL) || IGNORE_LAYER.test(s.layer)) continue;
     const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
     const len = Math.hypot(dx, dy);
-    if (len < 600) continue;
+    if (len < minLen) continue;
     let ang = Math.atan2(dy, dx);
     if (ang < 0) ang += Math.PI;
     if (ang >= Math.PI) ang -= Math.PI; // 0 … π
@@ -163,12 +163,48 @@ function curvedPairs(d: ParsedDrawing): { c: { x: number; y: number }; r: number
 }
 
 /**
+ * The short pieces of a sloped wall: between two windows, or from the last window to the corner. Alone they are too
+ * short to be told from furniture and symbols (600 mm); ON THE LINE of a sloped wall already read, and within a window's
+ * reach of it, they are that wall. (A mosque's side wall was read in three, its 24–35 cm pieces dropped.)
+ */
+function shortPieces(d: ParsedDrawing, read: OffAxisWall[]): OffAxisWall[] {
+  if (!read.length) return [];
+  const lines = read.filter((w) => !w.curved).map((w) => { const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1; return { w, L, ux: (w.b.x - w.a.x) / L, uy: (w.b.y - w.a.y) / L }; });
+  /** how far along the wall's line p is, and how far off it */
+  const on = (q: (typeof lines)[number], p: { x: number; y: number }) => ({ s: (p.x - q.w.a.x) * q.ux + (p.y - q.w.a.y) * q.uy, o: Math.abs((p.x - q.w.a.x) * -q.uy + (p.y - q.w.a.y) * q.ux) });
+  const near = wallLines(d, 200).filter((l) => offBy(l) > READ_TOL && lines.some((q) => [l.s.a, l.s.b].every((p) => { const v = on(q, p); return v.o < MAX_WALL / 2 + 80 && v.s > -SHORT_REACH && v.s < q.L + SHORT_REACH; })));
+  // a solid piece has nothing drawn between its faces; a window has its frame and its glass
+  const hollow = (p: OffAxisWall) => {
+    const L = Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y) || 1, ux = (p.b.x - p.a.x) / L, uy = (p.b.y - p.a.y) / L;
+    return d.segments.some((s) => {
+      const l = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+      if (l < 100 || Math.abs((s.b.x - s.a.x) * uy - (s.b.y - s.a.y) * ux) / l > 0.05) return false;
+      const o = (q: { x: number; y: number }) => Math.abs((q.x - p.a.x) * -uy + (q.y - p.a.y) * ux), t = (q: { x: number; y: number }) => (q.x - p.a.x) * ux + (q.y - p.a.y) * uy;
+      return Math.max(o(s.a), o(s.b)) < p.thickness / 2 - 20 && Math.min(L, Math.max(t(s.a), t(s.b))) - Math.max(0, Math.min(t(s.a), t(s.b))) > 100;
+    });
+  };
+  return pairs(near, 150).pieces.filter((p) => {
+    // (a longer pair was seen by the first reading, and left out as a pattern)
+    if (Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y) >= 700 || hollow(p)) return false;
+    const mid = { x: (p.a.x + p.b.x) / 2, y: (p.a.y + p.b.y) / 2 };
+    const at = lines.map((q) => ({ q, v: on(q, mid) }));
+    // on the line of one, as thick as it or thicker (a thinner pair on a wall's line is a window's frame: a Saudi
+    // mosque's windows came in as 50 m of wall), and not a stretch already read
+    return at.some(({ q, v }) => v.o <= 100 && p.thickness >= q.w.thickness - 40 && p.thickness <= q.w.thickness + 150) && !at.some(({ q, v }) => v.o <= 150 && v.s > -50 && v.s < q.L + 50);
+  });
+}
+/** a short piece belongs to a sloped wall no farther from it than this along its line, mm: a window, or a door */
+const SHORT_REACH = 3000;
+
+/**
  * The walls the grid does not hold — sloped ones (more than 3° off the axes, where
  * walls.ts stops reading) and curved ones cut into short chords — as centre lines
  * with a thickness. The layout puts their weight on the slab they stand on.
  */
 export function offAxisWalls(d: ParsedDrawing): OffAxisWall[] {
   const out = pairs(dropPatterns(wallLines(d).filter((l) => offBy(l) > READ_TOL))).pieces;
+  // again from what that adds: the next piece along may be a window farther on
+  for (let k = 0; k < 3; k++) { const more = shortPieces(d, out); if (!more.length) break; out.push(...more); }
   for (const a of curvedPairs(d)) {
     const steps = Math.max(2, Math.ceil(a.sweep / 10));
     const at = (k: number) => { const g = ((a.start + (a.sweep * k) / steps) * Math.PI) / 180; return { x: a.c.x + a.r * Math.cos(g), y: a.c.y + a.r * Math.sin(g) }; };
