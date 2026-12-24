@@ -156,6 +156,10 @@ export interface LayoutOptions {
   archAxes?: { x: number[]; y: number[] };
   /** sloped and curved walls (centre lines, mm): they get no axis, their weight goes on the slab under them */
   offAxisWalls?: { a: Pt; b: Pt; thickness: number }[];
+  /** the size of a column the engineer drew himself, by its crossing "xi,yi" (freeElements.ts) */
+  columnSizes?: Record<string, { w: number; h: number; round?: boolean; angle?: number; uid: string }>;
+  /** beams the engineer drew anywhere on the plan (freeElements.ts) */
+  freeBeams?: import("./freeElements").FreeBeam[];
 }
 
 /** the length of segment a–b inside a rectangle (Liang–Barsky) */
@@ -487,8 +491,13 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
         inRoom: inRoom[i][j],
         manual: opts.columnOverrides?.[`${i},${j}`] !== undefined,
       };
-      const a = archAt(at.x, at.y);
-      if (a) col.arch = { w: a.w, h: a.h, round: a.round, ...(a.angle !== undefined ? { angle: a.angle } : {}) };
+      const drawn = opts.columnSizes?.[`${i},${j}`];
+      const a = drawn ? null : archAt(at.x, at.y);
+      if (drawn) {
+        // the engineer's own column: the size and angle he gave it
+        col.arch = { w: drawn.w, h: drawn.h, ...(drawn.round ? { round: true } : {}), ...(drawn.angle ? { angle: drawn.angle } : {}) };
+        col.freeUid = drawn.uid;
+      } else if (a) col.arch = { w: a.w, h: a.h, round: a.round, ...(a.angle !== undefined ? { angle: a.angle } : {}) };
       else if (added.has(`${i},${j}`)) {
         col.added = true;
         warnings.push(`column-added:${grid.x[i].id}${grid.y[j].id}`);
@@ -871,5 +880,5 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
 
   // the floor area inside the walls within the grid's extent, by the raster: what the panels' areas are checked against
   const insideArea = om && heard ? Math.round(om.insideShare({ x: xs[0], y: ys[0] }, { x: xs[nx - 1], y: ys[ny - 1] }) * (xs[nx - 1] - xs[0]) * (ys[ny - 1] - ys[0]) / 1e4) / 100 : undefined;
-  return { grid, inside, columns, beams, slabs, warnings, ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
+  return { grid, inside, columns, beams, slabs, warnings, ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
 }

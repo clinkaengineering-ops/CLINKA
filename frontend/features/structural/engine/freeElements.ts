@@ -1,0 +1,111 @@
+// Elements the engineer draws himself, anywhere on the plan — not switched on at
+// a crossing of two axes.
+//
+// The model is a grid: a column is a crossing, a beam an edge between two
+// crossings. A drawn element is kept as what the engineer drew (its points, its
+// size, a key of its own) and is brought into that model by the paths the
+// engine already designs and analyses:
+//
+//  · a free COLUMN gets an axis through it each way (an existing axis within
+//    30 cm is used instead, and the move is reported — never hidden), is
+//    switched on at that crossing, and keeps the size and angle it was given;
+//  · a free BEAM, in any direction, is designed with the beams under sloped
+//    walls (slopedBeams.ts): it rests on the columns and beams it meets, is in
+//    the analysis model, the 3-D view, the sheets and the bar schedule.
+//
+// What a free beam does NOT do yet: divide the slab it crosses. The slab keeps
+// spanning between the grid's beams, so no slab load is put on a free beam
+// inside the floor. The design says so wherever a free beam is listed.
+import type { LayoutEdits } from "./edits";
+import { addAxis, MIN_AXIS_GAP } from "./edits";
+import type { Beam, Column, Pt, SlabPanel } from "./types";
+
+export interface FreeColumn {
+  /** its own key, given when it is drawn; never reused */
+  uid: string;
+  at: Pt;
+  /** size along its own sides, mm (a round column: w = h = diameter) */
+  w: number;
+  h: number;
+  round?: boolean;
+  /** turned by this angle from the X axis, degrees */
+  angle?: number;
+}
+
+export interface FreeBeam {
+  uid: string;
+  a: Pt;
+  b: Pt;
+  /** its section when the engineer fixes it, mm; left out, the engine sizes it */
+  width?: number;
+  depth?: number;
+  /** thickness of a wall standing on it, mm (0 or left out: none) */
+  wall?: number;
+}
+
+export interface FreeElements {
+  columns?: FreeColumn[];
+  beams?: FreeBeam[];
+}
+
+export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length);
+
+/** Where a free column ended up on the grid. */
+export interface PlacedColumn {
+  uid: string;
+  /** "xi,yi" on the grid after the axes were added */
+  key: string;
+  at: Pt;
+  /** how far it was moved to sit on an axis that was already within 30 cm, mm (0: not moved) */
+  moved: number;
+}
+
+/**
+ * The edits with the free columns brought onto the grid: an axis through each
+ * (unless one is within MIN_AXIS_GAP), the column switched on at the crossing.
+ * Keys of the edits that were there move with the added axes (addAxis).
+ */
+export function resolveFreeColumns(
+  edits: LayoutEdits,
+  baseX: number[],
+  baseY: number[],
+): { edits: LayoutEdits; sizes: Record<string, { w: number; h: number; round?: boolean; angle?: number; uid: string }>; placed: PlacedColumn[] } {
+  const free = edits.free?.columns ?? [];
+  let e: LayoutEdits = { ...edits, gridX: [...(edits.gridX ?? baseX)], gridY: [...(edits.gridY ?? baseY)], columns: { ...edits.columns } };
+  if (!free.length) return { edits, sizes: {}, placed: [] };
+  const near = (grid: number[], pos: number) => grid.reduce<number | null>((best, p) => (Math.abs(p - pos) < MIN_AXIS_GAP && (best === null || Math.abs(p - pos) < Math.abs(best - pos)) ? p : best), null);
+  // every axis first: an axis added later would move the keys of the columns before it
+  const where: { c: FreeColumn; x: number; y: number }[] = [];
+  for (const c of free) {
+    const px = Math.round(c.at.x), py = Math.round(c.at.y);
+    let x = near(e.gridX!, px), y = near(e.gridY!, py);
+    if (x === null) { e = addAxis(e, "X", e.gridX!, px) ?? e; x = px; }
+    if (y === null) { e = addAxis(e, "Y", e.gridY!, py) ?? e; y = py; }
+    where.push({ c, x, y });
+  }
+  const sizes: Record<string, { w: number; h: number; round?: boolean; angle?: number; uid: string }> = {};
+  const placed: PlacedColumn[] = [];
+  const columns = { ...e.columns };
+  for (const { c, x, y } of where) {
+    const key = `${e.gridX!.indexOf(x)},${e.gridY!.indexOf(y)}`;
+    columns[key] = true;
+    sizes[key] = { w: c.w, h: c.h, ...(c.round ? { round: true } : {}), ...(c.angle ? { angle: c.angle } : {}), uid: c.uid };
+    placed.push({ uid: c.uid, key, at: { x, y }, moved: Math.round(Math.hypot(x - c.at.x, y - c.at.y)) });
+  }
+  return { edits: { ...e, columns }, sizes, placed };
+}
+
+// A key for an element that does not change when another element is added or
+// deleted: where it stands, to the millimetre. (Its label — C7, B12 — is its
+// number on the sheet, and sheets are renumbered.)
+const r = (v: number) => Math.round(v);
+export const columnUid = (c: Pick<Column, "at">): string => `c:${r(c.at.x)},${r(c.at.y)}`;
+export const beamUid = (b: Pick<Beam, "a" | "b">): string => {
+  const [p, q] = b.a.x < b.b.x || (b.a.x === b.b.x && b.a.y <= b.b.y) ? [b.a, b.b] : [b.b, b.a];
+  return `b:${r(p.x)},${r(p.y)}-${r(q.x)},${r(q.y)}`;
+};
+export const slabUid = (s: Pick<SlabPanel, "min" | "max">): string => `s:${r((s.min.x + s.max.x) / 2)},${r((s.min.y + s.max.y) / 2)}`;
+
+let seq = 0;
+/** a key for a newly drawn element */
+export const newUid = (kind: "fc" | "fb"): string => `${kind}-${Date.now().toString(36)}-${(seq++).toString(36)}`;

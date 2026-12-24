@@ -2846,5 +2846,7 @@
   "stplan.gate.unreachableBody": "We could not reach the plans service to count the project, so nothing was downloaded and nothing was counted. Check your internet connection, then press download again. Your work on the page is kept.",
   "stplan.gate.sharedBody": "The free projects are three per engineer, and they were used from another account on this device, this network or with the same mailbox. If you think this is a mistake, contact us.",
   "st.sheets.previewMark": "PREVIEW — NOT FOR USE",
-  "st.sheets.previewNote": "This is a marked preview for review only. The clean sheets (DXF and PDF) come with the final download, and then show here unmarked."
+  "st.sheets.previewNote": "This is a marked preview for review only. The clean sheets (DXF and PDF) come with the final download, and then show here unmarked.",
+  "st.tool.redo": "Redo",
+  "st.warn.free-beams": "Beams you drew yourself: {id}. They are designed and are in the analysis model, the 3-D view and the sheets. Note: the slab is not divided at them, so no slab load is put on them inside the floor — they carry their own weight and the wall on them only. For a beam that carries the slab, add an axis in its place."
 }

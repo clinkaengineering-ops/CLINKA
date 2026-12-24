@@ -24,6 +24,7 @@ import { beamBars, flexureSteel } from "./design";
 import { beamDeflection } from "./deflection";
 import { clippedLength } from "./layout";
 import { PRACTICE_MIN_BEAM_DEPTH } from "./codes/assumptions";
+import type { FreeBeam } from "./freeElements";
 
 export interface SlopedRun { a: Pt; b: Pt; thickness: number; length: number }
 
@@ -64,6 +65,10 @@ export interface SlopedBeamDesign {
   deflection: { total: number; allowed: number; ok: boolean };
   supports: SlopedSupport[];
   ok: boolean;
+  /** drawn by the engineer (freeElements.ts), not found under a wall: the key it was drawn with */
+  freeUid?: string;
+  /** its section was fixed by the engineer: checked as given, never enlarged */
+  fixed?: boolean;
 }
 
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
@@ -125,11 +130,11 @@ const COLUMN_REACH = 800; // mm: a column this near the beam's end holds it
 const BEAM_REACH = 500; // mm: a grid beam this near holds it
 const MIN_RUN = 1500; // mm: a shorter sloped piece is a splay, carried by the slab
 
-export function designSlopedBeams(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[]): SlopedBeamDesign[] {
-  return withCode(inputs.profile, () => impl(layout, slabT, inputs, walls));
+export function designSlopedBeams(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[], free: FreeBeam[] = []): SlopedBeamDesign[] {
+  return withCode(inputs.profile, () => impl(layout, slabT, inputs, walls, free));
 }
 
-function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[]): SlopedBeamDesign[] {
+function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[], free: FreeBeam[]): SlopedBeamDesign[] {
   const out: SlopedBeamDesign[] = [];
   if (!layout.slabs.length) return out;
   // the building's box, a little wider: a run outside it is not this floor's
@@ -137,13 +142,18 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
   const y0 = Math.min(...layout.slabs.map((p) => p.min.y)) - 600, y1 = Math.max(...layout.slabs.map((p) => p.max.y)) + 600;
   const gx = layout.grid.x.map((g) => g.pos), gy = layout.grid.y.map((g) => g.pos);
   const inBox = (p: Pt) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
-  const runs = slopedRuns(walls)
+  const wallRuns: (SlopedRun & { free?: FreeBeam })[] = slopedRuns(walls)
     .filter((r) => r.length >= MIN_RUN && inBox(r.a) && inBox(r.b))
     .sort((p, q) => q.length - p.length);
+  // the beams the engineer drew: each exactly as drawn — not joined, not dropped for being short or outside
+  const drawn: (SlopedRun & { free?: FreeBeam })[] = free
+    .map((f) => ({ a: f.a, b: f.b, thickness: f.wall ?? 0, length: dist(f.a, f.b), free: f }))
+    .filter((r) => r.length >= 300);
+  const runs = [...wallRuns, ...drawn];
   for (const r of runs) {
     // a beam of the grid already runs under it, between columns moved onto the wall (layout.ts): no second beam
     const under = layout.beams.filter((bm) => bm.skew && bm.carriesWall && distToSeg(bm.a, r.a, r.b) <= 300 && distToSeg(bm.b, r.a, r.b) <= 300);
-    if (under.reduce((s, bm) => s + bm.length, 0) >= 0.6 * r.length) continue;
+    if (!r.free && under.reduce((s, bm) => s + bm.length, 0) >= 0.6 * r.length) continue;
     // where it can rest along its way: the two ends, every column standing on its
     // line and every grid beam it crosses; a stretch still longer than the
     // allowed span is divided equally
@@ -180,11 +190,13 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     }
     const perM = trib / (r.length / 1000); // m² of slab on a metre of beam
     const slabDead = perM * ((slabT / 1000) * CONCRETE_UNIT + inputs.floorCover), slabLive = perM * inputs.liveLoad;
-    const b0 = span > 7000 ? 300 : 250;
+    const b0 = r.free?.width ?? (span > 7000 ? 300 : 250);
     const div = n > 1 ? 10 : 8;
+    // a section the engineer fixed is checked as it is: one depth, and no other is tried
+    const fixedH = r.free?.depth;
     const wallKn = (h: number) => (r.thickness / 1000) * (Math.max(0, inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight;
     let res: Omit<SlopedBeamDesign, "id" | "supports" | "a" | "b" | "length" | "span" | "spans" | "angle"> | null = null;
-    for (let h = Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50)); h <= 1200; h += 50) {
+    for (let h = fixedH ?? Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50)); h <= (fixedH ?? 1200); h += 50) {
       const wd = wallKn(h) + (b0 / 1000) * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + slabDead; // service, kN/m
       const wu = DEAD_FACTOR * wd + LIVE_FACTOR * slabLive;
       const mPos = (wu * L * L) / div, mNeg = n > 1 ? (wu * L * L) / 10 : 0;
@@ -193,7 +205,16 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       const asPos = flexureSteel(mPos, b0, d, inputs.fcu, inputs.fy);
       const asNeg = flexureSteel(mNeg, b0, d, inputs.fcu, inputs.fy);
       const qu = (vu * 1000) / (b0 * d);
-      if (asPos === null || asNeg === null || qu > shearQmax(inputs.fcu)) continue;
+      if (asPos === null || asNeg === null || qu > shearQmax(inputs.fcu)) {
+        if (fixedH === undefined) continue;
+        // the engineer's own section does not carry it: said so with the forces it has to carry — not enlarged, not dropped
+        const none = beamBars(area(12) * 2, b0);
+        res = {
+          b0, h, wu: Math.round(wu * 10) / 10, mPos: Math.round(mPos * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, vu: Math.round(vu * 10) / 10,
+          bottom: none, top: none, stirrups: "—", ok: false, slab: Math.round(trib * 10) / 10, deflection: { total: 0, allowed: 0, ok: false },
+        };
+        break;
+      }
       const asMin = beamMinSteel(inputs.fcu, inputs.fy, b0, d), floor = beamFloorSteel(inputs.fcu, inputs.fy, b0, h);
       const pick = (as: number) => Math.max(as, Math.min(asMin, 1.3 * as), floor, area(12) * 2);
       const bottom = beamBars(pick(asPos), b0);
@@ -220,6 +241,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     }
     if (!res) continue;
     if (!res.deflection.ok) res.ok = false;
+    const drawnAs = r.free ? { freeUid: r.free.uid, ...(fixedH !== undefined || r.free.width !== undefined ? { fixed: true } : {}) } : {};
     // supports: the two ends and every span's end between them
     const supports: SlopedSupport[] = [];
     for (let k = 0; k <= n; k++) {
@@ -236,7 +258,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     }
     let angle = (Math.atan2(r.b.y - r.a.y, r.b.x - r.a.x) * 180) / Math.PI;
     if (angle < 0) angle += 180;
-    out.push({ id: `SB${out.length + 1}`, a: r.a, b: r.b, length: Math.round(r.length), span: Math.round(span), spans: n, angle: Math.round(angle), ...res, supports });
+    out.push({ id: `SB${out.length + 1}`, a: r.a, b: r.b, length: Math.round(r.length), span: Math.round(span), spans: n, angle: Math.round(angle), ...res, supports, ...drawnAs });
   }
   // sloped beams that meet: the later one shares the support the earlier has there,
   // or rests on the earlier beam itself

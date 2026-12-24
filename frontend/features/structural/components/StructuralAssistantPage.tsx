@@ -49,6 +49,7 @@ import { arLabel } from "../engine/drawings";
 import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
+import { resolveFreeColumns } from "../engine/freeElements";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
@@ -195,21 +196,32 @@ export function StructuralAssistantPage() {
   };
   /** earlier edit states, newest last (undo) */
   const [history, setHistory] = useState<Edits[]>([]);
+  /** the states undone, newest last (redo); a new edit empties it */
+  const [future, setFuture] = useState<Edits[]>([]);
   // every edit is one click, so the current state is the one on screen: no updater side effects
   const setEdits = (next: Edits | ((e: Edits) => Edits)) => {
     const n = typeof next === "function" ? next(edits) : next;
     if (n === edits) return;
     setHistory((h) => [...h.slice(-49), edits]);
+    setFuture([]);
     setEditsRaw(n);
   };
   const undo = () => {
     if (!history.length) return;
+    setFuture((f) => [...f.slice(-49), edits]);
     setEditsRaw(history[history.length - 1]);
     setHistory(history.slice(0, -1));
   };
-  const undoRef = useRef(undo);
+  const redo = () => {
+    if (!future.length) return;
+    setHistory((h) => [...h.slice(-49), edits]);
+    setEditsRaw(future[future.length - 1]);
+    setFuture(future.slice(0, -1));
+  };
+  const undoRef = useRef(undo), redoRef = useRef(redo);
   useEffect(() => {
     undoRef.current = undo;
+    redoRef.current = redo;
   });
   const [tool, setTool] = useState<EditTool>("select");
   const [mode, setMode] = useState<CanvasMode>("layout");
@@ -296,6 +308,7 @@ export function StructuralAssistantPage() {
     });
     setEditsRaw(NO_EDITS);
     setHistory([]);
+    setFuture([]);
     setError(null);
     setPlanAck(false);
     setStage("inputs");
@@ -560,6 +573,8 @@ export function StructuralAssistantPage() {
     const edits = deferredEdits;
     if (!loaded || !auto) return null;
     if (!isEdited(edits)) return auto;
+    // columns the engineer drew off the grid get their axes first (freeElements.ts); with none drawn this changes nothing
+    const drawn = resolveFreeColumns(edits, auto.grid.x.map((g) => g.pos), auto.grid.y.map((g) => g.pos));
     const editedLayout = finishLayout(
       proposeWithSystems(
         loaded.walls,
@@ -567,10 +582,12 @@ export function StructuralAssistantPage() {
         inputs,
         {
           ...baseOpts,
-          gridX: edits.gridX ?? auto.grid.x.map((g) => g.pos),
-          gridY: edits.gridY ?? auto.grid.y.map((g) => g.pos),
-          columnOverrides: edits.columns,
-          beamOverrides: edits.beams,
+          gridX: drawn.edits.gridX ?? auto.grid.x.map((g) => g.pos),
+          gridY: drawn.edits.gridY ?? auto.grid.y.map((g) => g.pos),
+          columnOverrides: drawn.edits.columns,
+          beamOverrides: drawn.edits.beams,
+          ...(Object.keys(drawn.sizes).length ? { columnSizes: drawn.sizes } : {}),
+          ...(edits.free?.beams?.length ? { freeBeams: edits.free.beams } : {}),
         },
         auto,
       ),
@@ -833,6 +850,7 @@ export function StructuralAssistantPage() {
     window.setTimeout(() => {
       setEditsRaw(saved);
       setHistory([]);
+    setFuture([]);
       setTool("select");
       setStage("result");
     }, 350);
@@ -883,11 +901,14 @@ export function StructuralAssistantPage() {
   useEffect(() => {
     if (stage !== "result") return;
     const onKey = (ev: KeyboardEvent) => {
-      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "z") {
+      const key = ev.key.toLowerCase(), cmd = ev.ctrlKey || ev.metaKey;
+      // Ctrl+Z undoes; Ctrl+Y and Ctrl+Shift+Z redo
+      if (cmd && (key === "z" || key === "y")) {
         const tag = (ev.target as HTMLElement)?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA") return;
         ev.preventDefault();
-        undoRef.current();
+        if (key === "y" || ev.shiftKey) redoRef.current();
+        else undoRef.current();
       }
       if (ev.key === "Escape") setTool("select");
     };
@@ -1727,6 +1748,7 @@ export function StructuralAssistantPage() {
                     setFillHoles(!fillHoles);
                     setEditsRaw(NO_EDITS);
                     setHistory([]);
+    setFuture([]);
                   }}
                   className="rounded-full border border-teal-600 px-3 py-1 text-teal-800 dark:text-teal-200"
                 >
@@ -1748,6 +1770,7 @@ export function StructuralAssistantPage() {
                       setColMode(k);
                       setEditsRaw(NO_EDITS);
                       setHistory([]);
+    setFuture([]);
                     }}
                     className={cn(
                       "rounded-full border px-3 py-1",
@@ -1788,6 +1811,15 @@ export function StructuralAssistantPage() {
                   className="rounded-full border border-slate-300 px-3 py-1 text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300"
                 >
                   ↶ {t("st.tool.undo")}
+                </button>
+                <button
+                  type="button"
+                  onClick={redo}
+                  disabled={!future.length}
+                  title="Ctrl+Y"
+                  className="rounded-full border border-slate-300 px-3 py-1 text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300"
+                >
+                  ↷ {t("st.tool.redo")}
                 </button>
                 <span className="text-xs text-slate-500">{t(`st.tool.${tool}.hint`)}</span>
                 {/* a flat slab is the whole floor, not one panel: chosen here for all of it */}

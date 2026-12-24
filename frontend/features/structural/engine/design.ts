@@ -995,9 +995,12 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // A beam under every sloped wall (slopedBeams.ts). Designed here — it used to be added by the page after the
   // design was finished, so the beams stood on the sheets and in the bar schedule and in neither the analysis
   // model nor the 3-D view (a mosque: ten of them, the longest 9.4 m).
-  const slopedBeams = layout.slopedWalls?.length ? designSlopedBeams(layout, r.slabThickness, inputs, layout.slopedWalls) : [];
+  const slopedBeams = layout.slopedWalls?.length || layout.freeBeams?.length ? designSlopedBeams(layout, r.slabThickness, inputs, layout.slopedWalls ?? [], layout.freeBeams ?? []) : [];
+  const underWalls = slopedBeams.filter((b) => !b.freeUid).length, drawnBeams = slopedBeams.filter((b) => b.freeUid);
+  // the engineer's own beams: listed, and what they do not carry said (the slab is not divided by them)
+  if (drawnBeams.length) warnings.push(`free-beams:${drawnBeams.map((b) => b.id).join("، ")}`);
   if (slopedBeams.length) {
-    warnings.push(`sloped-beams:${slopedBeams.length}`);
+    if (underWalls) warnings.push(`sloped-beams:${underWalls}`);
     const failed = slopedBeams.filter((b) => !b.ok).map((b) => b.id);
     if (failed.length) warnings.push(`sloped-beam-failed:${failed.join(",")}`);
     // an end that rests on nothing: the engineer adds a column there, or the beam is a cantilever he must check

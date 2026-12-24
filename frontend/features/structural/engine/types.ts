@@ -178,6 +178,8 @@ export interface Column {
   arch?: { w: number; h: number; round?: boolean; /** drawn turned by this angle, degrees (archColumns.ts): w and h are then its own sides */ angle?: number };
   /** moved along its axis off the grid's corner, onto the sloped wall at the building's edge */
   onSloped?: boolean;
+  /** drawn by the engineer anywhere on the plan (freeElements.ts): the key it was drawn with */
+  freeUid?: string;
 }
 
 export interface Beam {
@@ -270,6 +272,8 @@ export interface Layout {
    * 3-D view, the sheets and the quantities all hold the same beams.
    */
   slopedWalls?: { a: Pt; b: Pt; thickness: number; curved?: boolean }[];
+  /** beams the engineer drew anywhere on the plan: designed with the beams under sloped walls */
+  freeBeams?: import("./freeElements").FreeBeam[];
   /** halls divided by a beam grid ("auto" system): their rectangles and the grid's column / beam settings */
   halls?: { rects: { min: Pt; max: Pt }[]; columns: Record<string, boolean>; beams: Record<string, boolean> };
 }
