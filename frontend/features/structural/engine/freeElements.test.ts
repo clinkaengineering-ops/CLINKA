@@ -153,6 +153,21 @@ describe("a beam drawn by the engineer, in any direction", () => {
   });
 });
 
+describe("a drawn beam that no section can carry", () => {
+  // 40 m in one span, from far outside the floor to far outside it: nothing holds it on the way
+  const huge: FreeBeam = { uid: "fb-h", a: { x: -14000, y: 30000 }, b: { x: 26000, y: 30000 } };
+  const h = build({ columns: {}, free: { beams: [huge] } });
+  it("is not dropped: it is listed as failing, with what it would carry, and said in the warnings", () => {
+    const sb = h.r.slopedBeams?.find((s) => s.freeUid === "fb-h");
+    expect(sb).toBeDefined();
+    expect(sb!.ok).toBe(false);
+    expect(sb!.length).toBe(40000);
+    expect(sb!.mPos).toBeGreaterThan(0);
+    expect(h.r.warnings.some((w) => w.startsWith("sloped-beam-failed:") && w.includes(sb!.id))).toBe(true);
+    expect(Math.abs(h.r.model3d!.equilibrium - 1)).toBeLessThan(0.001);
+  });
+});
+
 describe("a beam that rests on a beam of the grid", () => {
   // from the column at (4 m, 0) to the middle of the grid beam along the top edge, between x = 4 m and x = 8 m
   const onGirder: FreeBeam = { uid: "fb-g", a: { x: 4000, y: 0 }, b: { x: 6000, y: 8000 }, wall: 250 };

@@ -41,6 +41,8 @@ export interface FreeBeam {
   depth?: number;
   /** thickness of a wall standing on it, mm (0 or left out: none) */
   wall?: number;
+  /** made from a line of the original drawing: the layer that line is on (the drawing itself is never changed) */
+  src?: { layer: string };
 }
 
 /** a hole through the slab the engineer drew: a rectangle along the axes */
@@ -50,6 +52,8 @@ export interface FreeOpening {
   at: Pt;
   w: number;
   h: number;
+  /** made from a boundary of the original drawing: the layer of its lines */
+  src?: { layer: string };
 }
 
 export interface FreeElements {

@@ -267,11 +267,15 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     const fixedH = r.free?.depth;
     const wallKn = (h: number) => (r.thickness / 1000) * (Math.max(0, inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight;
     let res: Omit<SlopedBeamDesign, "id" | "supports" | "a" | "b" | "length" | "span" | "spans" | "angle"> | null = null;
-    for (let h = fixedH ?? Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50)); h <= (fixedH ?? 1200); h += 50) {
+    /** the forces of the last depth tried, for a drawn beam that no depth carries */
+    let tried: { b0: number; h: number; wu: number; mPos: number; mNeg: number; vu: number } | null = null;
+    // (a drawn beam so long that even its first depth is beyond 1.2 m is tried at 1.2 m, so that it is listed and not skipped)
+    for (let h = fixedH ?? Math.min(r.free ? 1200 : Infinity, Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50))); h <= (fixedH ?? 1200); h += 50) {
       const wd = wallKn(h) + (b0 / 1000) * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + slabDead; // service, kN/m
       const wu = DEAD_FACTOR * wd + LIVE_FACTOR * slabLive;
       const mPos = (wu * L * L) / div, mNeg = n > 1 ? (wu * L * L) / 10 : 0;
       const vu = ((wu * L) / 2) * (n > 1 ? 1.15 : 1);
+      tried = { b0, h, wu: Math.round(wu * 10) / 10, mPos: Math.round(mPos * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, vu: Math.round(vu * 10) / 10 };
       const d = h - 25 - 8 - 10;
       const asPos = flexureSteel(mPos, b0, d, inputs.fcu, inputs.fy);
       const asNeg = flexureSteel(mNeg, b0, d, inputs.fcu, inputs.fy);
@@ -309,6 +313,13 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
         deflection: { total: Math.round(defl.total * 10) / 10, allowed: Math.round(defl.allowed * 10) / 10, ok: defl.ok },
       };
       if (defl.ok) break;
+    }
+    // A beam the engineer drew that no depth up to 1.2 m carries is NOT dropped: it is listed as failing, with the
+    // forces it would have to carry, so that he sees it and shortens it or puts a support under it. (A beam the
+    // platform itself proposed under a wall is left out as before: the wall then stays on its slab.)
+    if (!res && r.free && tried) {
+      const none = beamBars(area(12) * 2, tried.b0);
+      res = { ...tried, bottom: none, top: none, stirrups: "—", ok: false, slab: Math.round(trib * 10) / 10, deflection: { total: 0, allowed: 0, ok: false } };
     }
     if (!res) continue;
     if (!res.deflection.ok) res.ok = false;

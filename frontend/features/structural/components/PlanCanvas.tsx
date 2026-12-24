@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DesignResult, Layout, PanelSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
 import { panelKey } from "../engine/systemChoice";
 import { openingKey } from "../engine/freeElements";
+import { buildCadIndex, cadSnap, followLine, nearestSegment, rectAround, type CadSnapKind } from "../engine/cadRef";
 import { columnOrientation, columnRect } from "../engine/orientation";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -23,12 +24,13 @@ export type CanvasMode = "layout" | "slab";
 /** pick: click an element to select it (the editor); measure: two clicks give a distance and an angle */
 /** beam: two clicks draw a beam in any direction; column: a click places one; opening: two corners cut a hole in the slab */
 /** erase: a click on an element asks for its deletion */
-export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure" | "beam" | "column" | "opening" | "paste" | "erase";
+/** fromLine: a click on a line of the original drawing makes a beam along it; openCad: a click inside a rectangle of its lines makes an opening */
+export type EditTool = "select" | "addX" | "addY" | "delAxis" | "system" | "pick" | "measure" | "beam" | "column" | "opening" | "paste" | "erase" | "fromLine" | "openCad";
 /** an element selected on the plan: its kind and its label (C3, B12, S4, SB2), an opening by its key */
 export interface Picked { kind: "column" | "beam" | "slab" | "sloped" | "opening"; id: string }
 /** what caught the pointer */
-export type SnapKind = "column" | "cross" | "end" | "mid" | "axis" | "free";
-const DRAWS: EditTool[] = ["measure", "beam", "column", "opening", "paste"];
+export type SnapKind = "column" | "cross" | "end" | "mid" | "axis" | "free" | CadSnapKind;
+const DRAWS: EditTool[] = ["measure", "beam", "column", "opening", "paste", "fromLine", "openCad"];
 /** what the plan shows */
 export interface CanvasLayers { arch: boolean; walls: boolean; grid: boolean; columns: boolean; beams: boolean; slabs: boolean; special: boolean }
 export const ALL_LAYERS: CanvasLayers = { arch: true, walls: true, grid: true, columns: true, beams: true, slabs: true, special: true };
@@ -66,9 +68,11 @@ interface Props {
   /** the pointer's place on the plan, mm (null when it leaves) — called on every move, so it must not re-render the plan */
   onCursor?: (p: Pt | null) => void;
   /** the drawing tools: what was drawn, in plan coordinates (mm) */
-  onDrawBeam?: (a: Pt, b: Pt) => void;
+  onDrawBeam?: (a: Pt, b: Pt, src?: { layer: string }) => void;
   onDrawColumn?: (at: Pt) => void;
-  onDrawOpening?: (min: Pt, max: Pt) => void;
+  onDrawOpening?: (min: Pt, max: Pt, src?: { layer: string }) => void;
+  /** the pointer also catches the lines of the original drawing (their ends, middles, crossings, arc centres) */
+  cadSnapOn?: boolean;
   /** the column the column tool places: shown under the pointer */
   ghost?: { w: number; h: number; angle?: number; round?: boolean };
   /** typed values the second point of a beam must keep: its length (mm) and its angle from X (degrees) */
@@ -82,7 +86,7 @@ type Drag =
   | { kind: "grid"; axis: "X" | "Y"; index: number; pos: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false }: Props) {
   const { t } = useI18n();
   const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
   /** the tools in which a click on an element is about that element */
@@ -96,6 +100,11 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
   const xs = layout.grid.x.map((g) => g.pos);
   const ys = layout.grid.y.map((g) => g.pos);
 
+  // the original drawing's lines, found quickly near the pointer
+  const cadIdx = useMemo(() => buildCadIndex(drawing.segments), [drawing]);
+  /** the line of the drawing under the pointer (followed through its pieces), and the rectangle of lines the pointer is in */
+  const [overLine, setOverLine] = useState<{ a: Pt; b: Pt; layer: string } | null>(null);
+  const [overRect, setOverRect] = useState<{ min: Pt; max: Pt } | null>(null);
   const extent = useMemo(() => {
     const minX = Math.min(xs[0] ?? 0, drawing.bounds.min.x);
     const maxX = Math.max(xs[xs.length - 1] ?? 0, drawing.bounds.max.x);
@@ -187,12 +196,17 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
     const reach = u * 1.2;
     let best: Pt | null = null, kind: SnapKind = "free", bd = reach;
     const tryPt = (p: Pt, k: SnapKind) => { const d = Math.hypot(p.x - w.x, p.y - w.y); if (d < bd) { bd = d; best = p; kind = k; } };
+    // the original drawing, when it is shown and catching is on: its points compete with the model's by distance
+    const cad = cadSnapOn && showArch && L.arch ? cadSnap(cadIdx, drawing.segments, drawing.arcs, w, reach) : null;
+    if (cad && cad.kind !== "cadOn") tryPt(cad.p, cad.kind);
     for (const c of layout.columns) tryPt(c.at, "column");
     for (const x of xs) for (const y of ys) tryPt({ x, y }, "cross");
     for (const b of slopedBeams) { tryPt(b.a, "end"); tryPt(b.b, "end"); tryPt({ x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 }, "mid"); }
     for (const b of layout.beams) tryPt({ x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 }, "mid");
     for (const wl of walls) { tryPt(wl.a, "end"); tryPt(wl.b, "end"); }
     if (best) return { p: best, kind };
+    // on a line of the drawing, before an axis: the engineer is tracing that line
+    if (cad) return cad;
     const near = (arr: number[], v: number) => arr.reduce<number | null>((q, a) => (Math.abs(a - v) < reach * 0.6 && (q === null || Math.abs(a - v) < Math.abs(q - v)) ? a : q), null);
     const ax = near(xs, w.x), ay = near(ys, w.y);
     if (ax !== null || ay !== null) return { p: { x: ax ?? Math.round(w.x / 10) * 10, y: ay ?? Math.round(w.y / 10) * 10 }, kind: "axis" };
@@ -220,6 +234,11 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
       const w = toWorld(e.clientX, e.clientY);
       onCursor?.(w);
       if (tool === "measure") setHover(snap(w));
+      else if (tool === "fromLine") {
+        const n = nearestSegment(cadIdx, drawing.segments, w, u * 1.5);
+        const line = n ? followLine(cadIdx, drawing.segments, n.i) : null;
+        setOverLine(line && n ? { a: line.a, b: line.b, layer: drawing.segments[n.i].layer } : null);
+      } else if (tool === "openCad") setOverRect(rectAround(drawing.segments, w));
       else if (DRAWS.includes(tool)) { const s = aim(e); setHover(s.p); setCaught(s.kind); }
     }
     if (tool === "addX" || tool === "addY") {
@@ -261,6 +280,9 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
       setMeas((m) => (!m || m.b ? { a: p } : { a: m.a, b: p }));
     }
     // the drawing tools: a click is a point of what is being drawn
+    // a line of the original drawing becomes a beam along it; a rectangle of its lines becomes an opening
+    if (d?.kind === "pan" && !d.moved && tool === "fromLine" && overLine && Math.hypot(overLine.b.x - overLine.a.x, overLine.b.y - overLine.a.y) >= 300) onDrawBeam?.(overLine.a, overLine.b, { layer: overLine.layer });
+    if (d?.kind === "pan" && !d.moved && tool === "openCad" && overRect) onDrawOpening?.(overRect.min, overRect.max, { layer: "CAD" });
     if (d?.kind === "pan" && !d.moved && tool === "paste" && pasteVec) {
       const p = aim(e).p;
       onDrawBeam?.(p, { x: p.x + pasteVec.x, y: p.y + pasteVec.y });
@@ -766,6 +788,24 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           );
         })}
         {/* the drawing tools: what would be drawn if the engineer clicked now, and what caught the pointer */}
+        {tool === "fromLine" && overLine && (
+          <g pointerEvents="none">
+            <line x1={overLine.a.x} y1={-overLine.a.y} x2={overLine.b.x} y2={-overLine.b.y} stroke="#be123c" strokeWidth={u * 0.5} strokeLinecap="round" opacity={0.65} />
+            <circle cx={overLine.a.x} cy={-overLine.a.y} r={u * 0.3} fill="#be123c" />
+            <circle cx={overLine.b.x} cy={-overLine.b.y} r={u * 0.3} fill="#be123c" />
+            <text x={(overLine.a.x + overLine.b.x) / 2} y={-(overLine.a.y + overLine.b.y) / 2 - u * 0.7} fontSize={textH * 0.8} textAnchor="middle" fill="#9f1239" fontWeight={700} direction="ltr">
+              {`${(Math.hypot(overLine.b.x - overLine.a.x, overLine.b.y - overLine.a.y) / 1000).toFixed(2)} m · ${overLine.layer}`}
+            </text>
+          </g>
+        )}
+        {tool === "openCad" && overRect && (
+          <g pointerEvents="none">
+            <rect x={overRect.min.x} y={-overRect.max.y} width={overRect.max.x - overRect.min.x} height={overRect.max.y - overRect.min.y} fill="rgba(190,18,60,0.18)" stroke="#be123c" strokeWidth={u * 0.16} />
+            <text x={(overRect.min.x + overRect.max.x) / 2} y={-(overRect.min.y + overRect.max.y) / 2} fontSize={textH * 0.85} textAnchor="middle" fill="#9f1239" fontWeight={700} direction="ltr">
+              {`${((overRect.max.x - overRect.min.x) / 1000).toFixed(2)} × ${((overRect.max.y - overRect.min.y) / 1000).toFixed(2)} m`}
+            </text>
+          </g>
+        )}
         {tool === "paste" && pasteVec && hover && (
           <g pointerEvents="none">
             <line x1={hover.x} y1={-hover.y} x2={hover.x + pasteVec.x} y2={-(hover.y + pasteVec.y)} stroke="#be123c" strokeWidth={u * 0.45} strokeLinecap="round" opacity={0.6} />

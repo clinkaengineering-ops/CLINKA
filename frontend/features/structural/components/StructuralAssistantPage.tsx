@@ -879,10 +879,10 @@ export function StructuralAssistantPage() {
   /** a beam along one grid edge: on if it is not there, off if it is */
   // ── what the engineer draws in the editor (freeElements.ts): each is one edit, so one step of undo ──
   const withFree = (e: Edits, f: (x: FreeElements) => FreeElements): Edits => ({ ...e, free: f(e.free ?? {}) });
-  const drawBeam = (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall">) => setEdits((e) => withFree(e, (f) => ({ ...f, beams: [...(f.beams ?? []), { uid: newUid("fb"), a, b, ...o }] })));
+  const drawBeam = (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall" | "src">) => setEdits((e) => withFree(e, (f) => ({ ...f, beams: [...(f.beams ?? []), { uid: newUid("fb"), a, b, ...o }] })));
   const drawColumn = (at: Pt, o: Pick<FreeColumn, "w" | "h" | "angle" | "round">) => setEdits((e) => withFree(e, (f) => ({ ...f, columns: [...(f.columns ?? []), { uid: newUid("fc"), at, ...o }] })));
-  const drawOpening = (min: Pt, max: Pt) =>
-    setEdits((e) => withFree(e, (f) => ({ ...f, openings: [...(f.openings ?? []), { uid: newUid("fo"), at: { x: Math.round((min.x + max.x) / 2), y: Math.round((min.y + max.y) / 2) }, w: Math.round(max.x - min.x), h: Math.round(max.y - min.y) }] })));
+  const drawOpening = (min: Pt, max: Pt, src?: { layer: string }) =>
+    setEdits((e) => withFree(e, (f) => ({ ...f, openings: [...(f.openings ?? []), { uid: newUid("fo"), at: { x: Math.round((min.x + max.x) / 2), y: Math.round((min.y + max.y) / 2) }, w: Math.round(max.x - min.x), h: Math.round(max.y - min.y), ...(src ? { src } : {}) }] })));
   const updateFreeBeam = (uid: string, patch: Partial<FreeBeam>) => setEdits((e) => withFree(e, (f) => ({ ...f, beams: (f.beams ?? []).map((b) => (b.uid === uid ? { ...b, ...patch } : b)) })));
   const updateFreeColumn = (uid: string, patch: Partial<FreeColumn>) => setEdits((e) => withFree(e, (f) => ({ ...f, columns: (f.columns ?? []).map((c) => (c.uid === uid ? { ...c, ...patch } : c)) })));
   const removeFree = (uid: string) =>

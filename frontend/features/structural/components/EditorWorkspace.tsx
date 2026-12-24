@@ -63,9 +63,9 @@ interface Props {
   onApproved: (v: boolean) => void;
   /** what the engineer has drawn so far */
   free: FreeElements;
-  onDrawBeam: (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall">) => void;
+  onDrawBeam: (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall" | "src">) => void;
   onDrawColumn: (at: Pt, o: Pick<FreeColumn, "w" | "h" | "angle" | "round">) => void;
-  onDrawOpening: (min: Pt, max: Pt) => void;
+  onDrawOpening: (min: Pt, max: Pt, src?: { layer: string }) => void;
   onUpdateFreeBeam: (uid: string, patch: Partial<FreeBeam>) => void;
   onUpdateFreeColumn: (uid: string, patch: Partial<FreeColumn>) => void;
   onRemoveFree: (uid: string) => void;
@@ -77,11 +77,13 @@ interface Props {
 }
 
 /** the tools of this stage: what each is called, its key, and its picture (a path on a 24 × 24 grid) */
-const TOOLS: { k: EditTool; key: string; d: string; group: "pick" | "draw" | "edit" | "axes" | "measure" }[] = [
+const TOOLS: { k: EditTool; key: string; d: string; group: "pick" | "draw" | "cad" | "edit" | "axes" | "measure" }[] = [
   { k: "pick", key: "V", group: "pick", d: "M5 3l14 7-6 2-2 6z" },
   { k: "beam", key: "B", group: "draw", d: "M4 19L20 5M3 17l4 4M17 3l4 4" },
   { k: "column", key: "C", group: "draw", d: "M8 4h8v16H8zM8 9h8M8 15h8" },
   { k: "opening", key: "O", group: "draw", d: "M5 5h14v14H5zM5 5l14 14M19 5L5 19" },
+  { k: "fromLine", key: "L", group: "cad", d: "M3 20L21 4M3 20l5-1M3 20l1-5M14 4h7v7" },
+  { k: "openCad", key: "P", group: "cad", d: "M4 4h16v16H4zM9 9h6v6H9z" },
   { k: "erase", key: "E", group: "edit", d: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6" },
   { k: "select", key: "T", group: "edit", d: "M4 12h6M7 9v6M14 6h6v6h-6zM14 15h6v3h-6z" },
   { k: "system", key: "S", group: "edit", d: "M4 4h16v16H4zM4 10h16M4 15h16M10 4v16" },
@@ -103,6 +105,8 @@ export function EditorWorkspace(p: Props) {
   const [picked, setPicked] = useState<Picked | null>(null);
   const [layers, setLayers] = useState<CanvasLayers>(ALL_LAYERS);
   const [archOpacity, setArchOpacity] = useState(0.6);
+  /** the pointer catches the original drawing's lines while drawing */
+  const [cadSnapOn, setCadSnapOn] = useState(true);
   const [panel, setPanel] = useState<"layers" | "help" | "legend" | null>(null);
   /** what is typed in the tool guide's search */
   const [helpQ, setHelpQ] = useState("");
@@ -193,7 +197,7 @@ export function EditorWorkspace(p: Props) {
   const chip = "rounded-md border px-2.5 py-1 text-sm transition";
   const on = "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950";
   const off = "border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800";
-  const groups = ["pick", "draw", "edit", "axes", "measure"] as const;
+  const groups = ["pick", "draw", "cad", "edit", "axes", "measure"] as const;
 
   // ── selection: one element, or several with Shift ──
   const exists = (q: Picked) =>
@@ -398,18 +402,22 @@ export function EditorWorkspace(p: Props) {
       <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <ReviewStrip compact state={p.review} onDone={p.onReviewed} onApprove={p.onApproved} />
       </div>
-      {view === "2d" && (p.tool === "beam" || p.tool === "column" || p.tool === "opening") && (
+      {view === "2d" && (p.tool === "beam" || p.tool === "column" || p.tool === "opening" || p.tool === "fromLine" || p.tool === "openCad") && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-200 bg-rose-50/60 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-rose-500/5">
           <b className="text-rose-800 dark:text-rose-200">{t(`st.ed.tool.${p.tool}.name`)}</b>
-          {p.tool === "beam" && (
+          {(p.tool === "beam" || p.tool === "fromLine") && (
             <>
               <label className="flex items-center gap-1">{t("st.ed.opt.width")}<input className={field} inputMode="numeric" placeholder={t("st.ed.opt.auto")} value={beamOpt.width} onChange={(e) => setBeamOpt((o) => ({ ...o, width: e.target.value }))} /></label>
               <label className="flex items-center gap-1">{t("st.ed.opt.depth")}<input className={field} inputMode="numeric" placeholder={t("st.ed.opt.auto")} value={beamOpt.depth} onChange={(e) => setBeamOpt((o) => ({ ...o, depth: e.target.value }))} /></label>
               <label className="flex items-center gap-1">{t("st.ed.opt.wall")}<input className={field} inputMode="numeric" placeholder="0" value={beamOpt.wall} onChange={(e) => setBeamOpt((o) => ({ ...o, wall: e.target.value }))} /></label>
-              <span className="h-4 w-px bg-slate-300 dark:bg-slate-700" />
-              <label className="flex items-center gap-1">{t("st.ed.opt.length")}<input className={field} inputMode="decimal" placeholder="—" value={beamOpt.length} onChange={(e) => setBeamOpt((o) => ({ ...o, length: e.target.value }))} /></label>
-              <label className="flex items-center gap-1">{t("st.ed.opt.angle")}<input className={field} inputMode="decimal" placeholder="—" value={beamOpt.angle} onChange={(e) => setBeamOpt((o) => ({ ...o, angle: e.target.value }))} /></label>
-              <span className="text-slate-500">{t("st.ed.opt.beamHint")}</span>
+              {p.tool === "beam" && (
+                <>
+                  <span className="h-4 w-px bg-slate-300 dark:bg-slate-700" />
+                  <label className="flex items-center gap-1">{t("st.ed.opt.length")}<input className={field} inputMode="decimal" placeholder="—" value={beamOpt.length} onChange={(e) => setBeamOpt((o) => ({ ...o, length: e.target.value }))} /></label>
+                  <label className="flex items-center gap-1">{t("st.ed.opt.angle")}<input className={field} inputMode="decimal" placeholder="—" value={beamOpt.angle} onChange={(e) => setBeamOpt((o) => ({ ...o, angle: e.target.value }))} /></label>
+                </>
+              )}
+              <span className="text-slate-500">{t(p.tool === "beam" ? "st.ed.opt.beamHint" : "st.ed.opt.lineHint")}</span>
             </>
           )}
           {p.tool === "column" && (
@@ -422,6 +430,7 @@ export function EditorWorkspace(p: Props) {
             </>
           )}
           {p.tool === "opening" && <span className="text-slate-500">{t("st.ed.opt.openHint")}</span>}
+          {p.tool === "openCad" && <span className="text-slate-500">{t("st.ed.opt.openCadHint")}</span>}
         </div>
       )}
 
@@ -475,7 +484,8 @@ export function EditorWorkspace(p: Props) {
               also={others}
               onPick={pick}
               onMenu={(q, x, y) => { if (!selection.some((s) => same(s, q))) { setPicked(q); setMulti([]); } setConfirm(null); setMenu({ q, x, y }); }}
-              onDrawBeam={(a, b) => {
+              cadSnapOn={cadSnapOn}
+              onDrawBeam={(a, b, src) => {
                 if (p.tool === "paste") {
                   // what is carried is put down: a move changes the drawn beam's place, a copy draws another like it
                   if (carried?.mode === "move" && carried.uid) p.onUpdateFreeBeam(carried.uid, { a, b });
@@ -483,14 +493,19 @@ export function EditorWorkspace(p: Props) {
                   if (carried?.mode === "move") { setCarry(null); p.onTool("pick"); }
                   return;
                 }
-                p.onDrawBeam(a, b, { ...(beamDraw.width ? { width: beamDraw.width } : {}), ...(beamDraw.depth ? { depth: beamDraw.depth } : {}), ...(beamDraw.wall ? { wall: beamDraw.wall } : {}) });
+                p.onDrawBeam(a, b, { ...(beamDraw.width ? { width: beamDraw.width } : {}), ...(beamDraw.depth ? { depth: beamDraw.depth } : {}), ...(beamDraw.wall ? { wall: beamDraw.wall } : {}), ...(src ? { src } : {}) });
               }}
               onDrawColumn={(at) => {
                 if (carried?.mode === "move" && carried.uid) { p.onUpdateFreeColumn(carried.uid, { at }); setCarry(null); p.onTool("pick"); return; }
                 p.onDrawColumn(at, { w: ghost.w, h: ghost.h, ...(ghost.angle ? { angle: ghost.angle } : {}), ...(ghost.round ? { round: true } : {}) });
               }}
               pasteVec={carried?.kind === "beam" ? carried.vec : undefined}
-              onDrawOpening={p.onDrawOpening}
+              onDrawOpening={(min, max, src) => {
+                // the same opening twice (one read from the drawing, one made from its boundary) would be two holes in one place
+                const c = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 };
+                if ((p.layout.openings ?? []).some((o) => Math.abs(o.at.x - c.x) < 150 && Math.abs(o.at.y - c.y) < 150)) { setToast(t("st.ed.open.exists")); return; }
+                p.onDrawOpening(min, max, src);
+              }}
               ghost={ghost}
               exact={exact}
               layers={layers}
@@ -561,6 +576,10 @@ export function EditorWorkspace(p: Props) {
               <label className="mt-2 block text-xs text-slate-500">
                 {t("st.ed.archOpacity")} — {Math.round(archOpacity * 100)}%
                 <input type="range" min={10} max={100} step={5} value={Math.round(archOpacity * 100)} onChange={(e) => setArchOpacity(Number(e.target.value) / 100)} className="mt-1 w-full" disabled={!layers.arch} />
+              </label>
+              <label className="mt-2 flex cursor-pointer items-center gap-2">
+                <input type="checkbox" checked={cadSnapOn} onChange={(e) => setCadSnapOn(e.target.checked)} disabled={!layers.arch} />
+                <span>{t("st.ed.cadSnap")}</span>
               </label>
               <p className="mt-2 text-[11px] text-slate-500">{t("st.ed.archLocked")}</p>
             </div>
@@ -635,7 +654,7 @@ export function EditorWorkspace(p: Props) {
         <span>{t("st.ed.status.tool")}: <b>{view === "2d" ? (carried ? t(`st.ed.${carried.mode}`) : t(`st.ed.tool.${p.tool}.name`)) : t(`st.ed.view.${view}`)}</b></span>
         <span>{t("st.ed.status.selected")}: <b dir="ltr">{selection.length > 1 ? `${selection.length}` : live ? nameOf(live) : "—"}</b></span>
         <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
-        <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste"].includes(p.tool) && view === "2d" ? t("st.ed.on") : t("st.ed.off")}</b></span>
+        <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste"].includes(p.tool) && view === "2d" ? (cadSnapOn && layers.arch ? t("st.ed.onCad") : t("st.ed.on")) : t("st.ed.off")}</b></span>
         <span>{t("st.rv.title")}: <b>{t(p.review.approved ? "st.rv.s7" : p.review.done ? "st.rv.s5" : "st.rv.s4")}</b></span>
         <span className={cn("ms-auto font-semibold", p.redesigning ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
           {p.redesigning ? t("st.ed.state.redesigning") : checks.fail ? t("st.ed.state.fail", { n: checks.fail }) : t("st.ed.state.ok")}
@@ -749,7 +768,7 @@ function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBea
         <Row k={t("st.ed.p.pos")} v={`${m(o.at.x, 3)} , ${m(o.at.y, 3)}`} ltr />
         <Row k={t("st.ed.p.box")} v={`${m(o.w)} × ${m(o.h)} m`} ltr />
         <Row k={t("st.ed.p.area")} v={`${((o.w * o.h) / 1e6).toFixed(2)} m²`} ltr />
-        <Row k={t("st.ed.p.source")} v={t(o.uid ? "st.ed.src.free" : o.kind === "shaft" ? "st.ed.src.shaft" : "st.ed.src.read")} />
+        <Row k={t("st.ed.p.source")} v={t(o.uid ? (free.openings?.find((x) => x.uid === o.uid)?.src ? "st.ed.src.boundary" : "st.ed.src.free") : o.kind === "shaft" ? "st.ed.src.shaft" : "st.ed.src.read")} />
         <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.open.note")}</p>
       </div>
     );
@@ -846,7 +865,7 @@ function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBea
         <Row k={t("st.ed.p.stirrups")} v={b.stirrups} ltr />
         <Row k={t("st.ed.p.wu")} v={`${b.wu.toFixed(1)} kN/m`} ltr />
         <Row k={t("st.ed.p.supports")} v={b.supports.map((s) => t(`st.ed.sup.${s.kind}`)).join(" · ")} />
-        <Row k={t("st.ed.p.source")} v={t(b.freeUid ? "st.ed.src.free" : "st.ed.src.wall")} />
+        <Row k={t("st.ed.p.source")} v={t(b.freeUid ? (free.beams?.find((x) => x.uid === b.freeUid)?.src ? "st.ed.src.line" : "st.ed.src.free") : "st.ed.src.wall", { layer: free.beams?.find((x) => x.uid === b.freeUid)?.src?.layer ?? "" })} />
         <Row k={t("st.ed.p.status")} v={state(b.ok)} />
         {/* every end that rests on nothing: where it is, what stands near it, and what can be done — nothing is joined for the engineer */}
         {b.supports.filter((s) => s.kind === "new").map((s, k) => {
