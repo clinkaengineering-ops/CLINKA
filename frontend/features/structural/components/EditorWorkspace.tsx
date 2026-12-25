@@ -14,6 +14,7 @@ import type { DeleteOp } from "../engine/editOps";
 import { compareFloors } from "../engine/floorCompare";
 import { SAME_AXIS, TO_ROOF } from "../engine/floorEdits";
 import { heldAt } from "../engine/floorDesign";
+import type { Backdrop } from "../engine/scanTrace";
 import { ALL_LAYERS, PlanCanvas, type CanvasLayers, type CanvasMode, type EditTool, type Picked } from "./PlanCanvas";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { ModelViewer3D } from "./ModelViewer3D";
@@ -50,6 +51,8 @@ export interface EditorFloor {
 
 interface Props {
   drawing: ParsedDrawing;
+  /** the scanned sheet the plan was drawn over */
+  backdrop?: Backdrop | null;
   walls: Wall[];
   layout: Layout;
   design: DesignResult;
@@ -659,6 +662,7 @@ export function EditorWorkspace(input: Props) {
           {view === "2d" ? (
             <PlanCanvas
               drawing={p.drawing}
+              backdrop={p.backdrop}
               walls={p.walls}
               layout={p.layout}
               design={p.design}

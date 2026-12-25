@@ -67,6 +67,8 @@ interface Props {
   layers?: Partial<CanvasLayers>;
   /** how strongly the original drawing shows under the model, 0…1 */
   archOpacity?: number;
+  /** a scanned sheet under the drawing (scanTrace.ts): its picture, and its lines for the pointer to catch */
+  backdrop?: import("../engine/scanTrace").Backdrop | null;
   /** the pointer's place on the plan, mm (null when it leaves) — called on every move, so it must not re-render the plan */
   onCursor?: (p: Pt | null) => void;
   /** the drawing tools: what was drawn, in plan coordinates (mm) */
@@ -112,7 +114,7 @@ type Drag =
   | { kind: "grip"; id: string; to: Pt; caught: SnapKind; moved: boolean; cx: number; cy: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut, grips = [], gripShape, onGrip, onGripRemove, onDrawSlab, overlay, focus = null }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut, grips = [], gripShape, onGrip, onGripRemove, onDrawSlab, overlay, focus = null, backdrop = null }: Props) {
   const { t } = useI18n();
   const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
   /** the tools in which a click on an element is about that element */
@@ -127,7 +129,8 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
   const ys = layout.grid.y.map((g) => g.pos);
 
   // the original drawing's lines, found quickly near the pointer
-  const cadIdx = useMemo(() => buildCadIndex(drawing.segments), [drawing]);
+  const cadSegs = useMemo(() => (backdrop ? [...drawing.segments, ...backdrop.lines] : drawing.segments), [drawing, backdrop]);
+  const cadIdx = useMemo(() => buildCadIndex(cadSegs), [cadSegs]);
   /** the line of the drawing under the pointer (followed through its pieces), and the rectangle of lines the pointer is in */
   const [overLine, setOverLine] = useState<{ a: Pt; b: Pt; layer: string } | null>(null);
   const [overRect, setOverRect] = useState<{ min: Pt; max: Pt } | null>(null);
@@ -244,7 +247,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
     let best: Pt | null = null, kind: SnapKind = "free", bd = reach;
     const tryPt = (p: Pt, k: SnapKind) => { const d = Math.hypot(p.x - w.x, p.y - w.y); if (d < bd) { bd = d; best = p; kind = k; } };
     // the original drawing, when it is shown and catching is on: its points compete with the model's by distance
-    const cad = cadSnapOn && showArch && L.arch ? cadSnap(cadIdx, drawing.segments, drawing.arcs, w, reach) : null;
+    const cad = cadSnapOn && showArch && L.arch ? cadSnap(cadIdx, cadSegs, drawing.arcs, w, reach) : null;
     if (cad && cad.kind !== "cadOn") tryPt(cad.p, cad.kind);
     for (const c of layout.columns) tryPt(c.at, "column");
     for (const x of xs) for (const y of ys) tryPt({ x, y }, "cross");
@@ -282,10 +285,10 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
       onCursor?.(w);
       if (tool === "measure") setHover(snap(w));
       else if (tool === "fromLine") {
-        const n = nearestSegment(cadIdx, drawing.segments, w, u * 1.5);
-        const line = n ? followLine(cadIdx, drawing.segments, n.i) : null;
-        setOverLine(line && n ? { a: line.a, b: line.b, layer: drawing.segments[n.i].layer } : null);
-      } else if (tool === "openCad") setOverRect(rectAround(drawing.segments, w));
+        const n = nearestSegment(cadIdx, cadSegs, w, u * 1.5);
+        const line = n ? followLine(cadIdx, cadSegs, n.i) : null;
+        setOverLine(line && n ? { a: line.a, b: line.b, layer: cadSegs[n.i].layer } : null);
+      } else if (tool === "openCad") setOverRect(rectAround(cadSegs, w));
       else if (DRAWS.includes(tool)) { const s = aim(e); setHover(s.p); setCaught(s.kind); }
     }
     if (tool === "addX" || tool === "addY") {
@@ -412,6 +415,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         {/* architectural reference */}
         {showArch && L.arch && (
           <g className="stroke-slate-300 dark:stroke-slate-700" strokeWidth={u * 0.12} fill="none" opacity={archOpacity}>
+            {backdrop && <image href={backdrop.href} x={backdrop.x} y={backdrop.y} width={backdrop.w} height={backdrop.h} preserveAspectRatio="none" className="dark:invert" />}
             {drawing.segments.map((s, i) => (
               <line key={i} x1={s.a.x} y1={-s.a.y} x2={s.b.x} y2={-s.b.y} />
             ))}

@@ -16,6 +16,9 @@ import { cropToSheet, findSheets, type Sheet, sheetOfArea } from "../engine/shee
 import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { GroundCheckPanel } from "./GroundCheckPanel";
 import { AreaPicker } from "./AreaPicker";
+import { ScanStep } from "./ScanStep";
+import { isPicture, loadPicture, loadScannedPage } from "./scanLoad";
+import { backdropOf, scanProjectKey, tracedDrawing, type ScanSource } from "../engine/scanTrace";
 import { findArchColumns, findShafts } from "../engine/archColumns";
 import { findStairs, findSteps } from "../engine/stairs";
 import { proposeLayout } from "../engine/layout";
@@ -79,7 +82,7 @@ import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, type Floor
 import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
 import { finishLayout, layoutWithEdits, readPlan, type Loaded } from "../engine/planLayout";
 
-type Stage = "upload" | "sheet" | "inputs" | "result";
+type Stage = "upload" | "scan" | "sheet" | "inputs" | "result";
 
 interface RawFile {
   name: string;
@@ -138,6 +141,8 @@ interface DrawingRecord {
   files: SourceFile[] | null;
   pdf: SourcePdf | null;
   pendingPick: TypicalPick | null;
+  /** (a project saved before scans were taken has none) */
+  scan?: ScanSource | null;
 }
 interface SourcePdf { name: string; pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user"; sure: boolean; title: number | null }
 interface SourceFile { name: string; pdf?: { pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user" | "siblings"; sure: boolean }; drawing: ParsedDrawing }
@@ -372,7 +377,24 @@ export function StructuralAssistantPage() {
   const [roleOverride, setRoleOverride] = useState<Record<number, SheetRole>>({});
   const [refPick, setRefPick] = useState<number | null>(null);
   const [pendingPick, setPendingPick] = useState<TypicalPick | null>(null);
+  /** a scanned sheet the engineer draws the plan over (scanTrace.ts), and the PDF it is a page of while this page is open */
+  const [scan, setScan] = useState<ScanSource | null>(null);
+  const [scanPdf, setScanPdf] = useState<{ file: File; n: number; at: number } | null>(null);
+  const openScan = (s: ScanSource) => {
+    forgetLayerRoles();
+    setGroundFile(null); setGroundSheet(null); setPicking(false); setFiles(null); setPdf(null);
+    setRaw(null); setBase(null); setLoaded(null); setPlain(null);
+    setError(null);
+    setScan(s);
+    setStage("scan");
+  };
+  const traceDone = () => {
+    const d = scan && tracedDrawing(scan);
+    if (scan && d) pickSheet(scan.name, d, "");
+  };
+  const backdrop = useMemo(() => (scan && loaded && loaded.drawing.leveledBy === undefined ? backdropOf(scan) : null), [scan, loaded]);
   const openProjectSheets = (name: string, drawing: ParsedDrawing, sheets: Sheet[]) => {
+    setScan(null);
     rawOrigRef.current = drawing;
     setRaw({ name, drawing: applyLayerRoles(drawing, rolesRef.current), sheets });
     setRoleOverride({});
@@ -401,6 +423,7 @@ export function StructuralAssistantPage() {
         return;
       }
       setRaw(null);
+      setScan(null);
       pickSheet(name, drawing, sheets[0]?.title ?? "");
     } catch (e) {
       if (e instanceof DxfError && e.message === "binary") setError(t("st.err.binary"));
@@ -411,7 +434,7 @@ export function StructuralAssistantPage() {
   /** A PDF read in the browser: its pages, the scale in use and where it came from (the engineer's choice: source "user"). */
   const [pdf, setPdf] = useState<SourcePdf | null>(null);
   const [pdfScaleOpen, setPdfScaleOpen] = useState(false);
-  const readPdf = async (file: File) => {
+  const readPdf = async (file: File, alone = false) => {
     let pages: PdfPage[];
     try {
       pages = await loadPdfPages(file);
@@ -421,7 +444,13 @@ export function StructuralAssistantPage() {
     }
     const vector = pages.reduce((s, p) => s + p.lines.length, 0);
     if (vector < 50) {
-      setError(t(pages.some((p) => p.images > 0) ? "st.err.pdfScan" : "st.err.pdfEmpty"));
+      const at = pages.findIndex((p) => p.images > 0);
+      if (at < 0) setError(t("st.err.pdfEmpty"));
+      else if (!alone) setError(t("st.err.scanAlone"));
+      else {
+        // pictures instead of lines: the engineer draws over the page
+        try { openScan(await loadScannedPage(file, at + 1)); setScanPdf({ file, n: pages.length, at: at + 1 }); } catch { setError(t("st.err.pdfRead")); }
+      }
       return null;
     }
     const s = detectPdfScale(pages);
@@ -429,7 +458,7 @@ export function StructuralAssistantPage() {
   };
   /** The engineer corrects the PDF's scale: read it again at that scale. */
   /** the file, as a project of this browser */
-  const fileId = () => projectId(raw?.name ?? base?.name ?? "", (raw ? rawOrigRef.current ?? raw.drawing : base?.whole)?.segments.length ?? 0);
+  const fileId = () => scan ? `${scan.name}:scan${scan.hash}` : projectId(raw?.name ?? base?.name ?? "", (raw ? rawOrigRef.current ?? raw.drawing : base?.whole)?.segments.length ?? 0);
   const setPdfScale = (scale: number) => {
     if (!pdf) return;
     setPdf({ ...pdf, scale, how: "user", sure: true });
@@ -472,8 +501,13 @@ export function StructuralAssistantPage() {
     setError(null);
     try {
       setFiles(null);
+      setScanPdf(null);
+      if (isPicture(file.name)) {
+        try { openScan(await loadPicture(file)); } catch { setError(t("st.err.picture")); }
+        return;
+      }
       if (/\.pdf$/i.test(file.name)) {
-        const r = await readPdf(file);
+        const r = await readPdf(file, true);
         if (!r) return;
         setPdf({ name: file.name, ...r });
         setPdfScaleOpen(!r.sure);
@@ -511,6 +545,7 @@ export function StructuralAssistantPage() {
       setFiles(null);
       return onFile(list[0]);
     }
+    if (list.some((f) => isPicture(f.name))) { setError(t("st.err.scanAlone")); return; }
     setBusy(true);
     setError(null);
     try {
@@ -855,7 +890,8 @@ export function StructuralAssistantPage() {
   }, [layout, design, inputs, drawingSet, levels]);
 
   // an elevation or a section "has walls" too: doubt it before designing
-  const doubt = useMemo(() => (loaded ? planDoubt(loaded.rooms, loaded.doors.length) : null), [loaded]);
+  // (a plan the engineer drew over a scan is one: it has no doors and no room names to go by)
+  const doubt = useMemo(() => (loaded && !scan ? planDoubt(loaded.rooms, loaded.doors.length) : null), [loaded, scan]);
   const doubtBlocks = blocksDesign(doubt) && !planAck;
   // sloped walls, curved walls and round stairs: the platform does not read them, and says so
   const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);
@@ -1033,26 +1069,26 @@ export function StructuralAssistantPage() {
   const [restoring, setRestoringState] = useState(false);
   // the drawing: written when it is read again (it is large)
   useEffect(() => {
-    if (stage === "upload" || sampleLoaded || (!raw && !base)) return;
+    if (stage === "upload" || sampleLoaded || (!raw && !base && !scan)) return;
     const id = window.setTimeout(() => {
-      saveDrawing(fileId(), { raw, base, loaded, plain, rawOrig: raw ? rawOrigRef.current : null, groundFile, files, pdf, pendingPick } satisfies DrawingRecord).catch(() => setSavedAt("failed"));
+      saveDrawing(fileId(), { raw, base, loaded, plain, rawOrig: raw ? rawOrigRef.current : null, groundFile, files, pdf, pendingPick, scan } satisfies DrawingRecord).catch(() => setSavedAt("failed"));
     }, 1200);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw, base, loaded, plain, groundFile, files, pdf, pendingPick, stage === "upload", sampleLoaded]);
+  }, [raw, base, loaded, plain, groundFile, files, pdf, pendingPick, scan, stage === "upload", sampleLoaded]);
   // everything else: written after every change (it is small)
   useEffect(() => {
-    if (stage === "upload" || sampleLoaded || (!raw && !base)) return;
+    if (stage === "upload" || sampleLoaded || (!raw && !base && !scan)) return;
     const timer = window.setTimeout(() => {
       const id = fileId(), now = Date.now();
       saveState(
-        { id, name: raw?.name ?? base!.name, sheet: loaded?.sheetTitle ?? "", project: project.trim(), savedAt: now },
+        { id, name: raw?.name ?? base?.name ?? scan!.name, sheet: loaded?.sheetTitle ?? "", project: project.trim(), savedAt: now },
         { stage, edits, inputs, roleOverride, refPick, answers, answersKey: answersOf.current, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, autoPick, groundSheet, reviewTab } satisfies StateRecord,
       ).then(() => { setOpenProject(id); setSavedAt(now); }, () => setSavedAt("failed"));
     }, 400);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw, base, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, autoPick, groundSheet, reviewTab, sampleLoaded]);
+  }, [raw, base, scan, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, autoPick, groundSheet, reviewTab, sampleLoaded]);
   const openSaved = async (id: string) => {
     setRestoringState(true);
     setRestoring(true);
@@ -1071,7 +1107,7 @@ export function StructuralAssistantPage() {
     answersOf.current = v.answersKey;
     sampleRef.current = false;
     setSampleLoaded(false);
-    setRaw(d.raw); setBase(d.base); setLoaded(d.loaded); setPlain(d.plain); setGroundFile(d.groundFile); setFiles(d.files); setPdf(d.pdf); setPendingPick(d.pendingPick);
+    setRaw(d.raw); setBase(d.base); setLoaded(d.loaded); setPlain(d.plain); setGroundFile(d.groundFile); setFiles(d.files); setPdf(d.pdf); setPendingPick(d.pendingPick); setScan(d.scan ?? null); setScanPdf(null);
     // the edits are also written at once, on every edit: the later of the two
     const again = d.loaded ? savedEdits(editsKey(id, d.plain?.key ?? "0")) ?? v.edits : NO_EDITS;
     setEditsRaw(again); setHistory([]); setFuture([]);
@@ -1081,7 +1117,7 @@ export function StructuralAssistantPage() {
     // let the overlay paint before the calculation holds the page
     window.setTimeout(() => {
       setTool("select");
-      setStage(v.stage);
+      setStage(v.stage === "scan" && !d.scan ? "upload" : v.stage);
       setRestoringState(false);
       window.setTimeout(() => setRestoring(false), 0); // after the design is done and drawn: it opened
     }, 350);
@@ -1096,7 +1132,7 @@ export function StructuralAssistantPage() {
     if (id) void openSavedRef.current(id);
   }, []);
   /** back to the upload step: the project stays in the list there, and a refresh does not come back to it */
-  const leaveProject = () => { setOpenProject(null); setSavedAt(null); setStage("upload"); setLoaded(null); setRaw(null); setBase(null); };
+  const leaveProject = () => { setOpenProject(null); setSavedAt(null); setStage("upload"); setLoaded(null); setRaw(null); setBase(null); setScan(null); setScanPdf(null); };
   // Ctrl+Z undoes the last edit
   useEffect(() => {
     if (stage !== "result") return;
@@ -1205,7 +1241,7 @@ export function StructuralAssistantPage() {
     );
   /** The key this building is counted under (file name, walls, plan area). */
   // the whole file, so that another floor or another boxed area of it is the same project
-  const projectKey = loaded ? projectKeyOfFile(loaded.name, raw?.drawing ?? loaded.drawing) : "";
+  const projectKey = loaded && scan ? scanProjectKey(scan, loaded.drawing) : loaded ? projectKeyOfFile(loaded.name, raw?.drawing ?? loaded.drawing) : "";
   /** Final downloads go through the plan gate (sign-in, one project counted once). */
   const [pendingNote, setPendingNote] = useState(false);
   const guard = (run: () => void | Promise<void>) => {
@@ -1216,7 +1252,11 @@ export function StructuralAssistantPage() {
       void run();
       return;
     }
-    void gate(projectKey, run);
+    void gate(projectKey, () => {
+      // counted: from here a correction of these walls is the same project
+      if (scan?.mm && scan.counted?.key !== projectKey) setScan({ ...scan, counted: { key: projectKey, walls: scan.walls, mm: scan.mm } });
+      return run();
+    });
   };
 
   const openReport = () => guard(openReportNow);
@@ -1291,7 +1331,7 @@ export function StructuralAssistantPage() {
 
   const steps: { id: Stage; label: string }[] = [
     { id: "upload", label: t("st.step.upload") },
-    ...(raw ? [{ id: "sheet" as Stage, label: t("st.step.sheet") }] : []),
+    ...(raw ? [{ id: "sheet" as Stage, label: t("st.step.sheet") }] : scan ? [{ id: "scan" as Stage, label: t("st.step.scan") }] : []),
     { id: "inputs", label: t("st.step.inputs") },
     { id: "result", label: t("st.step.result") },
   ];
@@ -1385,6 +1425,7 @@ export function StructuralAssistantPage() {
       {editorOpen && stage === "result" && loaded && layout && design && (
         <EditorWorkspace
           drawing={loaded.drawing}
+          backdrop={backdrop}
           walls={loaded.walls}
           layout={layout}
           design={design}
@@ -1483,7 +1524,7 @@ export function StructuralAssistantPage() {
             <input
               ref={fileRef}
               type="file"
-              accept=".dxf,.dwg,.ifc,.rvt,.pdf"
+              accept=".dxf,.dwg,.ifc,.rvt,.pdf,.png,.jpg,.jpeg,.webp"
               multiple
               className="hidden"
               onChange={(e) => {
@@ -1510,6 +1551,7 @@ export function StructuralAssistantPage() {
                   { k: "st.fmt.dwg", ok: true },
                   { k: "st.fmt.revit", ok: false },
                   { k: "st.fmt.pdf", ok: true },
+                  { k: "st.fmt.scan", ok: true },
                 ].map((f) => (
                   <li key={f.k} className="flex items-start gap-2">
                     <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", f.ok ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600")} />
@@ -1538,6 +1580,24 @@ export function StructuralAssistantPage() {
             </Card>
           </div>
         </div>
+      )}
+
+      {/* 1b. a scanned sheet: drawn over by the engineer */}
+      {stage === "scan" && scan && (
+        <ScanStep
+          key={scan.hash}
+          scan={scan}
+          onChange={setScan}
+          onContinue={traceDone}
+          onLeave={leaveProject}
+          busy={busy}
+          pages={scanPdf ? { n: scanPdf.n, at: scanPdf.at } : null}
+          onPage={(at) => {
+            if (!scanPdf) return;
+            setBusy(true);
+            loadScannedPage(scanPdf.file, at).then((s) => { openScan(s); setScanPdf({ ...scanPdf, at }); }, () => setError(t("st.err.pdfRead"))).finally(() => setBusy(false));
+          }}
+        />
       )}
 
       {/* 1b. pick the floor sheet */}
@@ -1743,6 +1803,13 @@ export function StructuralAssistantPage() {
           {floors.length >= 2 && (
             <div className="mt-5">
               <BuildingFloorsCard floors={floors} designIndex={designFloor} through={null} plantedAck={false} onPlantedAck={() => undefined} />
+            </div>
+          )}
+
+          {scan && (
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-teal/30 bg-brand-teal/5 p-4 text-sm">
+              <span>{t("st.scan.from")}</span>
+              <Button variant="ghost" onClick={() => setStage("scan")}>{t("st.scan.again")}</Button>
             </div>
           )}
 
@@ -2207,6 +2274,7 @@ export function StructuralAssistantPage() {
             <div className={cn("h-[62vh] min-h-[420px]", shownFloor && "hidden")}>
               <PlanCanvas
                 drawing={loaded.drawing}
+                backdrop={backdrop}
                 walls={loaded.walls}
                 layout={previewLayout ?? layout}
                 design={design}
