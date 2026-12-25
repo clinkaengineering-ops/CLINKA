@@ -1110,7 +1110,11 @@ export function StructuralAssistantPage() {
     answersOf.current = v.answersKey;
     sampleRef.current = false;
     setSampleLoaded(false);
-    setRaw(d.raw); setBase(d.base); setLoaded(d.loaded); setPlain(d.plain); setGroundFile(d.groundFile); setFiles(d.files); setPdf(d.pdf); setPendingPick(d.pendingPick); setScan(d.scan ?? null); setScanPdf(null);
+    setRaw(d.raw); setBase(d.base); setPlain(d.plain);
+    // a project saved before the circles the engineer said are no wall were kept (a dome's): taken again from the answers
+    const rings = d.loaded && d.plain && !d.loaded.drawing.ceilingRings ? applyAnswers(d.plain.drawing, v.answers?.[d.plain.key]).ceilingRings : undefined;
+    setLoaded(d.loaded && rings ? { ...d.loaded, drawing: { ...d.loaded.drawing, ceilingRings: rings } } : d.loaded);
+    setGroundFile(d.groundFile); setFiles(d.files); setPdf(d.pdf); setPendingPick(d.pendingPick); setScan(d.scan ?? null); setScanPdf(null);
     // the edits are also written at once, on every edit: the later of the two
     const again = d.loaded ? savedEdits(editsKey(id, d.plain?.key ?? "0")) ?? v.edits : NO_EDITS;
     setEditsRaw(again); setHistory([]); setFuture([]);

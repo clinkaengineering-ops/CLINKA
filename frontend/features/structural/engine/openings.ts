@@ -172,7 +172,15 @@ export function removeVoidPanels(l: Layout): Layout {
     }
     return area > 0 ? inside / area : 0;
   };
-  const slabs = l.slabs.filter((p) => covered(p) < 0.7);
+  // a minaret is a tower of its own, parted from the building: where it fills a panel but for a ledge round it, no slab hangs there
+  const LEDGE = 2000;
+  const tower = (p: Layout["slabs"][number]) => (l.minarets ?? []).some((m) => {
+    if (m.c.x < p.min.x || m.c.x > p.max.x || m.c.y < p.min.y || m.c.y > p.max.y) return false;
+    const box = openings.find((o) => o.kind !== "well" && Math.abs(m.c.x - o.at.x) < o.w / 2 && Math.abs(m.c.y - o.at.y) < o.h / 2 && o.w < 6000 && o.h < 6000);
+    if (!box) return false;
+    return Math.max(box.at.x - box.w / 2 - p.min.x, p.max.x - box.at.x - box.w / 2, box.at.y - box.h / 2 - p.min.y, p.max.y - box.at.y - box.h / 2) < LEDGE;
+  });
+  const slabs = l.slabs.filter((p) => covered(p) < 0.7 && !tower(p));
   if (slabs.length === l.slabs.length || !slabs.length) return l;
   // A beam with the void on BOTH its sides, along all of it, crosses open air: a hall open to the floor below has no
   // beam of this floor across it. (A beam with the void on one side is the void's edge beam and stays; so does a beam

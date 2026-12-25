@@ -173,7 +173,9 @@ export function applyAnswers(d: ParsedDrawing, answers: Answers | undefined): Pa
     for (const [u, v] of parts) if ((v - u) * l > 50) segments.push({ ...s, a: at(u), b: at(v) });
     for (const [u, v] of marked) segments.push({ ...s, a: at(u), b: at(v), layer: NOT_WALL + s.layer });
   }
-  const arcs = d.arcs.filter((a) => !rings.some((q) => dist(a.c, q.c) < 300 && a.r > q.r0 - 30 && a.r < q.r1 + 30));
+  // a circle that is no wall leaves the walls' drawing, but is kept: it is a dome, or a line of the ceiling
+  const isRing = (a: ParsedDrawing["arcs"][number]) => rings.some((q) => dist(a.c, q.c) < 300 && a.r > q.r0 - 30 && a.r < q.r1 + 30);
+  const arcs = d.arcs.filter((a) => !isRing(a)), ceilingRings = d.arcs.filter(isRing);
   const fills = d.fills?.filter((f) => !f.pts.every(inBox));
-  return { ...d, segments, arcs, ...(fills ? { fills } : {}) };
+  return { ...d, segments, arcs, ...(fills ? { fills } : {}), ...(ceilingRings.length ? { ceilingRings } : {}) };
 }

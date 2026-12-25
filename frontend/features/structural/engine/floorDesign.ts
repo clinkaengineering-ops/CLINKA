@@ -280,7 +280,7 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
   });
   const openings = applyFreeOpenings([...findShafts(d), ...roundStairOpenings(findRoundStairs(d)), ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
   const edged = applySlabEdges(
-    removeVoidPanels(markWetPanels({ ...base, openings, stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d))),
+    removeVoidPanels(markWetPanels({ ...base, openings, ...(design.minarets?.length ? { minarets: design.minarets } : {}), stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d))),
     offAxis, edges, inputs, walls, more.edits?.beams,
   );
   const cutOut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged;

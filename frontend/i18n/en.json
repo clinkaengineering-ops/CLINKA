@@ -2814,6 +2814,8 @@
   "st.layers.by.model": "read by the platform's model ({p}%)",
   "st.warn.round-stairs": "{id} round stair(s) inside the building: a hole was left in the floor for each, and the stair itself was not designed — its helical slab and supports are designed apart, and the steel round the hole's edges is to be checked",
   "st.warn.minarets": "{id} minaret(s) found on the plan (a tight spiral stair in a mosque or a hall): a minaret is a tower of its own on its own foundation, ruled by wind and earthquake, not carried by the building's columns and parted from it by a joint — design it from \"Special elements\" (its diameter is read off the plan). If it is not a minaret, ignore this note",
+  "st.warn.domes": "{id} dome(s) found on the plan: the roof is now designed closed under it and without its weight. Open its place in the hall's roof on the drawing screen, then enter its data in \"Special elements\" — the beam round the opening is the engineer's to check. If it is not a dome, ignore this note",
+  "st.warn.lateral-shaft-apart": "A shaft or tower stands apart from the building's slabs (a minaret, say): its walls are not counted against the earthquake — it is a structure of its own, on its own foundation",
   "st.sp.min.fromPlan": "Outer diameter read off the plan: {d} m — check it, and enter the height from the elevation.",
   "st.warn.column-on-sloped": "Columns moved along their axes to stand on the sloped wall at the building's edge (not at the grid's corner beyond it) at: {id} — the beam between them follows the wall. Check their places",
   "st.geo.title": "Geometry check before the analysis",

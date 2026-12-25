@@ -143,11 +143,26 @@ function planExtent(layout: Layout) {
   };
 }
 
-/** Core walls: the four sides of every elevator shaft (not of a light well). */
+/** a shaft nearer than this to a slab is held by it: a wall's thickness and a little more, mm */
+const TIED = 600;
+
+/**
+ * Does the floor hold this shaft? Its walls take the earthquake only if the slabs bring it to them. A box standing
+ * clear of every slab — a minaret beside a mosque, a tower beyond a joint — is a structure of its own, and so is a
+ * shaft with a minaret's stair in it.
+ */
+export function shaftTied(layout: Layout, o: { at: Pt; w: number; h: number }): boolean {
+  const x0 = o.at.x - o.w / 2, x1 = o.at.x + o.w / 2, y0 = o.at.y - o.h / 2, y1 = o.at.y + o.h / 2;
+  if ((layout.minarets ?? []).some((m) => m.c.x > x0 && m.c.x < x1 && m.c.y > y0 && m.c.y < y1)) return false;
+  const near = (a: Pt, b: Pt) => a.x < x1 + TIED && b.x > x0 - TIED && a.y < y1 + TIED && b.y > y0 - TIED;
+  return layout.slabs.some((s) => near(s.min, s.max));
+}
+
+/** Core walls: the four sides of every elevator shaft (not of a light well) that the floor holds. */
 export function coreWalls(layout: Layout, t: number): Omit<WallDesign, "share" | "vu" | "mu" | "web" | "ends" | "endLength" | "ok" | "notes">[] {
   const walls: Omit<WallDesign, "share" | "vu" | "mu" | "web" | "ends" | "endLength" | "ok" | "notes">[] = [];
   let n = 0;
-  for (const o of (layout.openings ?? []).filter((q) => q.kind !== "well")) {
+  for (const o of (layout.openings ?? []).filter((q) => q.kind !== "well" && shaftTied(layout, q))) {
     const x0 = o.at.x - o.w / 2 - t / 2, x1 = o.at.x + o.w / 2 + t / 2;
     const y0 = o.at.y - o.h / 2 - t / 2, y1 = o.at.y + o.h / 2 + t / 2;
     const push = (a: Pt, b: Pt, dir: "X" | "Y") =>
@@ -226,12 +241,16 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   });
   // slab by slab: a floor with its own plan its own weight; the roof the weight of the plan it is built on
   const seqW = floorSequence(n, others);
-  const wSlab = Array.from({ length: n }, (_, i) => { const of = i === n - 1 ? design.roof?.floor ?? null : seqW[i] ?? null; return of === null ? wFloor : weightOf[of]; });
+  // a storey under a slab taller than the typical one: half its extra columns' height moves with that slab
+  const colArea = design.columns.reduce((q, c) => q + (c.b / 1000) * (c.t / 1000), 0);
+  const taller = (i: number) => (Math.max(0, hs[i] - h) / 2) * colArea * CONCRETE_UNIT;
+  const wSlab = Array.from({ length: n }, (_, i) => { const of = i === n - 1 ? design.roof?.floor ?? null : seqW[i] ?? null; return (of === null ? wFloor : weightOf[of]) + taller(i); });
   const W = wSlab.reduce((s, w) => s + w, 0);
 
   // Period and design spectrum.
   const walls0 = coreWalls(layout, 250);
   const hasCore = walls0.length > 0;
+  if ((layout.openings ?? []).some((q) => q.kind !== "well" && !shaftTied(layout, q))) warnings.push("shaft-apart");
   let T: number, ag: number, gI: number, R: number, sd: number, Fb: number;
   /** elastic drift → design drift, and the drift limit */
   let driftAmp = 1, driftLim = 0.02, kDist = 1;

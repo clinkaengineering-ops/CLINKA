@@ -51,6 +51,8 @@ export interface ParsedDrawing {
   fills?: Fill[];
   /** the lengths the architect wrote (DIMENSION): his own word on how far things are apart */
   dims?: Dimension[];
+  /** full circles the engineer said are no wall (readingReview.ts): a dome's, still to be found as one */
+  ceilingRings?: Arc[];
 }
 
 /** A length dimension: from a to b, measured along `dir` (a unit vector). */

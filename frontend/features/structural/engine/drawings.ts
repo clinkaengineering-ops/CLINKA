@@ -209,6 +209,34 @@ class Pen {
   }
 }
 
+/** a text cut between its words into lines of at most `most` characters */
+function wrapWords(s: string, most: number): string[] {
+  const out: string[] = [];
+  let cur = "";
+  for (const word of s.split(" ")) {
+    if ((cur + " " + word).trim().length > most && cur) {
+      out.push(cur);
+      cur = word;
+    } else cur = (cur + " " + word).trim();
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** Numbered notes wrapped to a width; returns the y under the last line. */
+function wrapNotes(pen: Pen, x: number, yTop: number, w: number, notes: { en: string; ar: string }[], size: number, o: { boldFirst?: boolean; dash?: boolean } = {}): number {
+  let y = yTop;
+  const perLine = Math.max(30, Math.floor(w / (size * 0.52)));
+  notes.forEach((n, i) => {
+    const en = wrapWords(`${i + 1}. ${n.en}`, perLine), ar = wrapWords(`${i + 1}${o.dash ? "-" : "."} ${n.ar}`, perLine);
+    const lines = Math.max(en.length, ar.length);
+    for (let k = 0; k < lines; k++)
+      pen.text({ x: x + 1, y: y - k * size * 1.45 }, size, en[k] ?? "", ar[k] ?? "", "TEXT", { align: "l", arRight: x + w - 1, bold: o.boldFirst && i === 0 });
+    y -= lines * size * 1.45 + 0.8;
+  });
+  return y;
+}
+
 function frame(pen: Pen, meta: SheetMeta, no: string, title: { en: string; ar: string }, scaleNote: string) {
   pen.rect(0, 0, PAPER.w, PAPER.h, "FRAME");
   pen.rect(FRAME.x0, FRAME.y0, FRAME.x1 - FRAME.x0, FRAME.y1 - FRAME.y0, "FRAME");
@@ -230,7 +258,13 @@ function frame(pen: Pen, meta: SheetMeta, no: string, title: { en: string; ar: s
   });
   row(30, (top) => {
     pen.text({ x: cx, y: top - 7 }, 3, "DRAWING", "اللوحة", "TITLE");
-    pen.text({ x: cx, y: top - 18 }, 5, title.en, title.ar, "TITLE", { bold: true });
+    // a title wider than the block takes two or three smaller lines
+    const room = TB_W - 8, fit = (h: number, wide: number) => Math.floor(room / (h * wide));
+    if (title.en.length <= fit(5, 0.62) && title.ar.length <= fit(5, 0.5)) pen.text({ x: cx, y: top - 18 }, 5, title.en, title.ar, "TITLE", { bold: true });
+    else {
+      const h = 4, en = wrapWords(title.en, fit(h, 0.62)), ar = wrapWords(title.ar, fit(h, 0.5)), k = Math.max(en.length, ar.length);
+      for (let i = 0; i < k; i++) pen.text({ x: cx, y: top - (k > 2 ? 13.5 : 15.5) - i * 6 }, h, en[i] ?? "", ar[i] ?? "", "TITLE", { bold: true });
+    }
   });
   const cell2 = (lab: { en: string; ar: string }, val: string) =>
     row(16, (top) => {
@@ -562,7 +596,10 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   const pen = new Pen();
   const capOf = new Map((piles?.caps ?? []).map((c) => [c.id, c]));
   const footingTypes = new Set(footings.map((f) => f.type)).size;
-  const { planArea, m, box } = arrange(layout, ((raft ? 5 : footingTypes) + 1) * 8 + 55);
+  // the tables' own height: the footings', then the tie beams' and their sections (the notes stand beside them)
+  const tieTypes = new Set(ties.map((t) => t.type)).size;
+  const tables = ((raft ? 5 : footingTypes) + 1) * 8 + 55, tieRoom = !raft && !piles && ties.length ? (tieTypes + 1) * 8 + 17 + 22 + Math.max(...ties.map((t) => t.h)) / 20 : 0;
+  const { planArea, m, box } = arrange(layout, tieRoom ? (footingTypes + 1) * 8 + 21 + tieRoom : tables);
   const title = { en: "FOUNDATION PLAN", ar: "لوحة الأساسات" };
   frame(pen, meta, "S-02", title, `1:${m.scale}`);
   drawGrid(pen, layout, m);
@@ -798,7 +835,9 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       notes.push({ en: "CF = combined footing under neighbouring columns whose footings would overlap: bottom mesh both ways and a top mesh between the columns.", ar: "ق م = قاعدة مشتركة تحت أعمدة متجاورة كانت قواعدها ستتداخل: شبكة سفلية في الاتجاهين وشبكة علوية بين الأعمدة." });
   }
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
-  notesBlock(pen, x, y - 2, W, { en: "FOUNDATION NOTES", ar: "ملاحظات الأساسات" }, [...notes, ...foundationNotes(inputs)]);
+  // under the plan the tables leave the sheet's other side free: the notes go there; beside the plan, under the tables
+  const under = planArea.y0 > AREA.y0;
+  notesBlock(pen, under ? x + W + 8 : x, under ? box.yTop : y - 2, under ? AREA.x1 - (x + W + 8) - 2 : W, { en: "FOUNDATION NOTES", ar: "ملاحظات الأساسات" }, [...notes, ...foundationNotes(inputs)]);
   return { no: "S-02", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
@@ -1170,7 +1209,7 @@ function slabSheet(
     });
   }
   if (freeEdges) {
-    pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 14.5 }, 2.4,
+    pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 17 }, 2.4,
       `FREE EDGE (${freeEdges}): no beam and no wall under this side of the slab. Along it: U-bars of the slab's main bars (same diameter and spacing), legs 50 cm each face, and 2Φ12 inside the bend, top and bottom. Typical edge detail — the engineer confirms it, or puts a beam under the edge.`,
       `حافة حرة (${freeEdges}): لا كمرة ولا حائط تحت هذا الضلع من البلاطة. يوضع بطولها: كانات على شكل U بقطر وتقسيط التسليح الرئيسي للبلاطة، طول كل فرع 50 سم، و2Φ12 داخل الثنية علوي وسفلي. تفصيلة حافة نمطية — يعتمدها المهندس أو يضع كمرة تحت الحافة.`,
       "TEXT", { align: "l", arRight: AREA.x1 - 2, bold: true });
@@ -1245,7 +1284,7 @@ function slabSheet(
       : sys === "flat"
         ? { en: `FLAT SLAB t = ${t10} cm`, ar: `فلات سلاب سمك ${t10} سم` }
         : { en: `SLAB t = ${t10} cm`, ar: `سمك البلاطة ${t10} سم` };
-  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 8 }, 5, `${title.en}  1:${m.scale} — ${sysNote.en}`, `${title.ar}  1:${m.scale} — ${sysNote.ar}`, "TEXT", { bold: true });
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 10.5 }, 5, `${title.en}  1:${m.scale} — ${sysNote.en}`, `${title.ar}  1:${m.scale} — ${sysNote.ar}`, "TEXT", { bold: true });
   pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams and balcony top bars, with their length L (m) — dashed double line off the axes: a beam under a sloped wall or drawn by the engineer", "الأزرق: تسليح سفلي — البرتقالي: تسليح علوي فوق الكمرات وتسليح البلكونات العلوي بطوله ط (م) — الخط المزدوج المتقطع خارج المحاور: كمرة تحت حائط مائل أو مرسومة", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   if (o.extraNote) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 5.5 }, 2.4, o.extraNote.en, o.extraNote.ar, "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
@@ -1904,7 +1943,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
       v("The floor slab on grade is separate.", "بلاطة الأرضية على التربة منفصلة."),
       v(`Tie force ${Math.round(TIE_BEAM.tieShare * 100)} % of the larger column load (seismic tie), half each face.`, `قوة ربط ${Math.round(TIE_BEAM.tieShare * 100)}% من حمل العمود الأكبر (ربط ضد الزلازل)، نصفها في كل وجه.`),
     ];
-    notes.forEach((n, i) => pen.text({ x, y: sy - 10 - i * 6 }, 2.4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + tieW }));
+    wrapNotes(pen, x, sy - 10, tieW, notes, 2.4);
     pen.line({ x: AREA.x0 + tieW + 5, y: AREA.y0 }, { x: AREA.x0 + tieW + 5, y: AREA.y1 }, "TABLE");
   }
   if (footings.length && new Set(footings.map((f) => f.type)).size > 6) pen.text({ x: AREA.x0 + tieW + 12, y: AREA.y0 + 2 }, 2.4, "Details for the first 6 footing types; the others follow the schedule on the foundation plan.", "التفاصيل لأول 6 أنواع قواعد، والباقي حسب الجدول في لوحة الأساسات.", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
@@ -2080,6 +2119,7 @@ function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     v("STAIR SCHEDULE", "جدول السلالم"));
   const notes = [
     v("Flight and landing act as one waist slab simply supported between the floor beam and the landing beam (wL²/8, on the safe side).", "الشاحط والبسطة بلاطة واحدة بسيطة الارتكاز بين كمرة الدور وكمرة البسطة (wL²/8 في جانب الأمان)."),
+    v(`The risers are taken for a storey ${((types[0].storey ?? inputs.floorHeight) / 1000).toFixed(2)} m high: a storey of another height needs its own number of steps, on the architect's drawing.`, `القوائم محسوبة على دور ارتفاعه ${((types[0].storey ?? inputs.floorHeight) / 1000).toFixed(2)} م: الدور الذي يختلف ارتفاعه يلزمه عدد درجات خاص به على رسم المعماري.`),
     v("At the knee the bottom bars of the flight and of the landing cross and continue a development length — never bend one bar around the inner corner.", "عند الكسرة يتقاطع التسليح السفلي للشاحط والبسطة ويمتد كلٌّ منهما طول تماسك — ويُمنع ثني السيخ حول الركن الداخلي."),
     v(`Steps cast with the waist; live load ${stairLiveMin(inputs.buildingType, inputs.floors)} kN/m² at least.`, `تُصبّ الدرجات مع البلاطة؛ الحمل الحي ${stairLiveMin(inputs.buildingType, inputs.floors)} كن/م² على الأقل.`),
     v("The landing beam spans across the stair and carries half of each flight's load (taken over its whole length, on the safe side). Its two ends stand, at mid-height of the storey, on columns of the stair core or on walls: the plan of a floor does not show them — the engineer confirms these supports and carries the end reaction given down to the foundation.", "كمرة البسطة تمتد بعرض السلم وتحمل نصف حمل كل قلبة (مأخوذاً على طولها كله في جانب الأمان). ويرتكز طرفاها، عند منتصف ارتفاع الدور، على أعمدة بيت السلم أو على حوائط: مسقط الدور لا يُظهرها — يتأكد المهندس من هذه الركائز وينقل رد فعل الطرف المذكور إلى الأساسات."),
@@ -2087,7 +2127,7 @@ function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   ];
   if (types.length > 2) notes.push(v("Sections drawn for the first two types; the others follow the schedule.", "القطاعات لأول نوعين، والباقي حسب الجدول."));
   if (types.some((s) => !s.ok)) notes.unshift(v("Types marked ! need a thicker waist slab.", "الأنواع المعلَّمة بعلامة ! تحتاج إلى سُمك أكبر."));
-  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + tableW }));
+  wrapNotes(pen, x, y - 4, tableW, notes, 2.6);
   return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
@@ -2367,28 +2407,7 @@ type Note = { en: string; ar: string };
  */
 function notesBlock(pen: Pen, x: number, yTop: number, w: number, title: Note, notes: Note[], size = 2.2): number {
   pen.text({ x: x + w / 2, y: yTop - 4 }, 3.2, title.en, title.ar, "TEXT", { bold: true });
-  let y = yTop - 9;
-  const perLine = Math.max(30, Math.floor(w / (size * 0.52)));
-  const wrap = (s: string) => {
-    const out: string[] = [];
-    let cur = "";
-    for (const word of s.split(" ")) {
-      if ((cur + " " + word).trim().length > perLine && cur) {
-        out.push(cur);
-        cur = word;
-      } else cur = (cur + " " + word).trim();
-    }
-    if (cur) out.push(cur);
-    return out;
-  };
-  notes.forEach((n, i) => {
-    const en = wrap(`${i + 1}. ${n.en}`), ar = wrap(`${i + 1}- ${n.ar}`);
-    const lines = Math.max(en.length, ar.length);
-    for (let k = 0; k < lines; k++)
-      pen.text({ x: x + 1, y: y - k * size * 1.45 }, size, en[k] ?? "", ar[k] ?? "", "TEXT", { align: "l", arRight: x + w - 1 });
-    y -= lines * size * 1.45 + 0.8;
-  });
-  return y - 2;
+  return wrapNotes(pen, x, yTop - 9, w, notes, size, { dash: true }) - 2;
 }
 
 const gradeOf = (inputs: DesignInputs) => (inputs.fy >= 400 ? "40/60" : inputs.fy >= 360 ? "36/52" : "24/35");
@@ -2829,19 +2848,27 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   frame(pen, meta, no, title, "—");
   const lap = lapDiameters(inputs);
   const grade = inputs.fy >= 400 ? "40/60" : inputs.fy >= 360 ? "36/52" : "24/35";
+  const tall = storeyHeights(inputs).map((h) => (h / 1000).toFixed(2)), even = tall.every((h) => h === tall[0]);
+  const floorsOf = even
+    ? { en: `${inputs.floors} floors of ${tall[0]} m`, ar: `عدد ${inputs.floors} دور بارتفاع ${tall[0]} م` }
+    : { en: `${inputs.floors} floors, from the bottom: ${tall.join(", ")} m`, ar: `عدد ${inputs.floors} دور بارتفاعات من أسفل: ${tall.join("، ")} م` };
   const notes: { en: string; ar: string }[] = [
     ...materialNotes(inputs, grade),
     { en: `Clear cover: slabs 20 mm, beams ${BEAM_COVER} mm, columns ${BEAM_COVER} mm, footings ${FOOTING_COVER} mm.`, ar: `الغطاء الخرساني: البلاطات 20 مم، الكمرات ${BEAM_COVER} مم، الأعمدة ${BEAM_COVER} مم، القواعد ${FOOTING_COVER} مم.` },
     { en: `Development and lap lengths not less than ${lap}Φ; laps staggered.`, ar: `أطوال التماسك والوصلات لا تقل عن ${lap} مرة قطر السيخ، وتكون الوصلات بالتبادل.` },
-    { en: `Solid slab thickness ${design.slabThickness / 10} cm unless noted otherwise.`, ar: `سمك جميع البلاطات المصمتة ${design.slabThickness / 10} سم ما لم يُذكر خلاف ذلك.` },
+    design.system === "auto" || design.slabs.some((s) => s.kind === "ribbed")
+      ? { en: "Slab thickness: as written in each panel's diamond on the slab sheets.", ar: "سمك كل بلاطة كما هو مكتوب في المعيّن الخاص بها على لوحات البلاطات." }
+      : { en: `Solid slab thickness ${design.slabThickness / 10} cm unless noted otherwise.`, ar: `سمك جميع البلاطات المصمتة ${design.slabThickness / 10} سم ما لم يُذكر خلاف ذلك.` },
     { en: "Top steel over supports extends L/4 of the larger adjacent span on each side.", ar: "يمتد التسليح العلوي فوق الركائز مسافة ربع البحر الأكبر المجاور من كل جانب." },
     { en: "Column ties continue through beams, slabs and footings.", ar: "تستمر كانات الأعمدة خلال تقاطعها مع الكمرات والبلاطات والقواعد." },
     { en: "Beams deeper than 70 cm: side bars 2Φ10 every 30 cm.", ar: "الكمرات التي يزيد عمقها عن 70 سم: تسليح جانبي 2Φ10 كل 30 سم." },
-    { en: `Loads used: live ${inputs.liveLoad} kN/m², finishes ${inputs.floorCover} kN/m², masonry ${inputs.wallUnitWeight} kN/m³, ${inputs.floors} floors of ${(inputs.floorHeight / 1000).toFixed(2)} m.`, ar: `الأحمال المستخدمة: حمل حي ${inputs.liveLoad} كن/م²، تشطيبات ${inputs.floorCover} كن/م²، مباني ${inputs.wallUnitWeight} كن/م³، عدد ${inputs.floors} دور بارتفاع ${(inputs.floorHeight / 1000).toFixed(2)} م.` },
+    { en: `Loads used: live ${inputs.liveLoad} kN/m², finishes ${inputs.floorCover} kN/m², masonry ${inputs.wallUnitWeight} kN/m³, ${floorsOf.en}.`, ar: `الأحمال المستخدمة: حمل حي ${inputs.liveLoad} كن/م²، تشطيبات ${inputs.floorCover} كن/م²، مباني ${inputs.wallUnitWeight} كن/م³، ${floorsOf.ar}.` },
     family === "EC"
       ? { en: `Design to ${codeNames().concrete} with the UK National Annex (limit states, γc = 1.5, γs = 1.15) for gravity loads; lateral loads per EN 1998-1 / EN 1991-1-4 where shown.`, ar: `التصميم وفق ${codeNames().concrete} مع الملحق البريطاني (حالات الحدود، γc = 1.5، γs = 1.15) للأحمال الرأسية، والأحمال الأفقية حسب EN 1998-1 / EN 1991-1-4 حيث مبيّن.` }
       : family === "ACI"
       ? { en: `Design to ${codeNames().concrete} (strength design, φ factors) for gravity loads; lateral loads per ${codeNames().loads} where shown.`, ar: `التصميم وفق ${codeNames().concrete} (طريقة المقاومة بمعاملات φ) للأحمال الرأسية، والأحمال الأفقية حسب ${codeNames().loads} حيث مبيّن.` }
+      : design.lateral
+      ? { en: "Design to ECP 203 (limit states); earthquake and wind to ECP 201 by the equivalent static method — see the lateral loads sheet for what it covers.", ar: "التصميم وفق الكود المصري ECP 203 (حالات الحدود)، والزلازل والرياح وفق ECP 201 بطريقة القوى الاستاتيكية المكافئة — راجع لوحة الأحمال الأفقية لما يشمله الحساب." }
       : { en: "Design to ECP 203 (limit states) for gravity loads only. Lateral loads (seismic ECP 201, wind) are NOT checked.", ar: "التصميم وفق الكود المصري ECP 203 (حالات الحدود) للأحمال الرأسية فقط. لم تُراجَع الأحمال الأفقية (الزلازل ECP 201 والرياح)." },
     { en: "Check axes, dimensions and levels against the architectural drawings before construction.", ar: "تُراجع المحاور والأبعاد والمناسيب مع اللوحات المعمارية قبل البدء في التنفيذ." },
     { en: "Cure concrete with water for at least 7 days after casting.", ar: "تُعالج الخرسانة بالرش بالماء لمدة لا تقل عن 7 أيام بعد الصب." },
@@ -2887,8 +2914,8 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     });
   } else if (L) {
     notes.push({
-      en: `Earthquake: ECP 201 zone ${L.zone} (ag = ${L.ag}g), soil class ${L.soil}, equivalent static method, R = ${L.R}; wind ${inputs.windSpeed ?? 33} m/s, exposure zone ${inputs.windTerrain ?? "B"}. Lateral loads carried by the core shear walls — see the lateral loads sheet.`,
-      ar: `الزلازل: الكود المصري ECP 201 منطقة ${ZONE_AR(L.zone)} (ag = ${L.ag}g)، تربة ${L.soil}، طريقة القوى الاستاتيكية المكافئة، R = ${L.R}؛ الرياح ${inputs.windSpeed ?? 33} م/ث، منطقة تعرض ${inputs.windTerrain ?? "B"}. الحوائط الخرسانية تتحمل الأحمال الأفقية — راجع لوحة الأحمال الأفقية.`,
+      en: `Earthquake: ECP 201 zone ${L.zone} (ag = ${L.ag}g), soil class ${L.soil}, equivalent static method, R = ${L.R}; wind ${inputs.windSpeed ?? 33} m/s, exposure zone ${inputs.windTerrain ?? "B"}. Lateral loads carried by the ${L.walls.length ? "core shear walls" : "frames of columns and beams"} — see the lateral loads sheet.`,
+      ar: `الزلازل: الكود المصري ECP 201 منطقة ${ZONE_AR(L.zone)} (ag = ${L.ag}g)، تربة ${L.soil}، طريقة القوى الاستاتيكية المكافئة، R = ${L.R}؛ الرياح ${inputs.windSpeed ?? 33} م/ث، منطقة تعرض ${inputs.windTerrain ?? "B"}. ${L.walls.length ? "الحوائط الخرسانية تتحمل" : "إطارات الأعمدة والكمرات تتحمل"} الأحمال الأفقية — راجع لوحة الأحمال الأفقية.`,
     });
     notes.push({
       en: "Column moments from frame action and full 3-D lateral analysis are the structural engineer's responsibility.",
@@ -2923,7 +2950,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   const pen = new Pen();
   const L = design.lateral!;
   const lc = codeNames().loads;
-  const title = { en: `LATERAL LOADS (${lc}) & SHEAR WALLS`, ar: `أحمال الزلازل والرياح (${lc}) والحوائط الخرسانية` };
+  const title = L.walls.length ? { en: `LATERAL LOADS (${lc}) & SHEAR WALLS`, ar: `أحمال الزلازل والرياح (${lc}) والحوائط الخرسانية` } : { en: `LATERAL LOADS (${lc}) ON THE FRAMES`, ar: `أحمال الزلازل والرياح (${lc}) على الإطارات` };
   // left: tables; right: plan of the core walls
   const panelW = (AREA.x1 - AREA.x0) * 0.46;
   const planArea = { ...AREA, x0: AREA.x0 + panelW + 8 };
@@ -2931,7 +2958,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   frame(pen, meta, no, title, `1:${m.scale}`);
   drawGrid(pen, layout, m);
   drawColumns(pen, layout, design, walls, m, false);
-  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `CORE SHEAR WALLS  1:${m.scale}`, `الحوائط الخرسانية (القلب)  1:${m.scale}`, "TEXT", { bold: true });
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, L.walls.length ? `CORE SHEAR WALLS  1:${m.scale}` : `COLUMNS OF THE FRAMES  1:${m.scale}`, L.walls.length ? `الحوائط الخرسانية (القلب)  1:${m.scale}` : `أعمدة الإطارات المقاومة للأحمال الأفقية  1:${m.scale}`, "TEXT", { bold: true });
 
   const x = AREA.x0 + 4;
   let y = AREA.y1 - 4;
@@ -2950,7 +2977,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     [w("Wind base shear X / Y", "قص القاعدة من الرياح X / Y"), `${L.baseShearWind.x} / ${L.baseShearWind.y} kN`],
     [w("Governs X / Y", "الحاكم X / Y"), w(`${L.governs.x} / ${L.governs.y}`, `${L.governs.x === "seismic" ? "زلازل" : "رياح"} / ${L.governs.y === "seismic" ? "زلازل" : "رياح"}`)],
     [w("Drift X / Y (limit)", "الإزاحة النسبية X / Y (الحد)"), `${L.drift.x} / ${L.drift.y} (${L.drift.limit})`],
-    [w("Eccentricity X / Y", "اللامركزية X / Y"), `${L.eccentricity.x} / ${L.eccentricity.y}`],
+    [w("Eccentricity X / Y", "اللامركزية X / Y"), L.walls.length ? `${L.eccentricity.x} / ${L.eccentricity.y}` : w("not calculated for frames", "غير محسوبة للإطارات")],
     [w("Frames' share of stiffness X / Y", "نصيب الإطارات من الجساءة X / Y"), `${Math.round(L.frameShare.x * 100)}% / ${Math.round(L.frameShare.y * 100)}%`],
     [w("Max column moment (frame action)", "أقصى عزم عمود من الإطارات"), `${L.columnMoment} kN.m`],
   ], w("SEISMIC & WIND DATA", "بيانات الزلازل والرياح"));
@@ -2968,14 +2995,17 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
       w("SHEAR WALL SCHEDULE", "جدول الحوائط الخرسانية"));
   }
 
-  const notes: { en: string; ar: string }[] = [
+  const notes: { en: string; ar: string }[] = L.walls.length ? [
     w("Equivalent static method; walls and frames share the lateral load by stiffness, frames take at least 25 %. Columns must be designed for axial load + the moments shown.", "طريقة القوى الاستاتيكية المكافئة؛ تتقاسم الحوائط والإطارات الحمل الأفقي بحسب الجساءة، وتتحمل الإطارات 25% على الأقل. يجب تصميم الأعمدة على الضغط + العزوم الموضحة."),
     w("Wall end bars over 0.15 L each end, closed ties Φ8@100.", "أسياخ الأطراف على طول 0.15 من طول الحائط في كل طرف، بكانات مقفولة Φ8@100."),
+    w("The foundations of the walls are not designed by the platform: the engineer designs them.", "أساسات الحوائط الخرسانية لا تصممها المنصة: يصممها المهندس."),
+  ] : [
+    w("Equivalent static method; the frames of columns and beams carry the whole lateral load. The torsion of the building, and the footings under these moments, are not calculated: the engineer checks them.", "طريقة القوى الاستاتيكية المكافئة؛ تتحمل إطارات الأعمدة والكمرات الحمل الأفقي كله. التواء المبنى، والقواعد تحت هذه العزوم، غير محسوبين: يراجعهما المهندس."),
   ];
   if (L.needsDynamic) {
     notes.unshift(w("NOT FOR CONSTRUCTION: this building needs a full dynamic analysis (ETABS / SAP) — see reasons in the review notes.", "غير صالح للتنفيذ: هذا المبنى يحتاج إلى تحليل ديناميكي كامل (ETABS / SAP) — انظر الأسباب في ملاحظات المراجعة."));
   }
-  notes.forEach((n, i) => pen.text({ x, y: y - 2 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + panelW, bold: i === 0 && L.needsDynamic }));
+  wrapNotes(pen, x, y - 2, panelW, notes, 2.6, { boldFirst: L.needsDynamic });
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
@@ -3029,7 +3059,7 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     w("Where a beam rests on another beam, the point load (kN, ultimate, one floor) is given, and the HANGERS: closed two-leg stirrups that hang the whole of it up into the carrying beam, placed at the crossing within the resting beam's width and half the carrying beam's depth each side, in addition to the carrying beam's own stirrups.", "حيث ترتكز الكمرة على كمرة أخرى ذُكر الحمل المركز (ك.ن، أقصى، لدور واحد) وكانات التعليق: كانات مقفولة بفرعين ترفع الحمل كله إلى الكمرة الحاملة، وتوضع عند التقاطع في عرض الكمرة المرتكزة ونصف عمق الكمرة الحاملة من كل جانب، زيادةً على كانات الكمرة الحاملة."),
     w("NEW COL.: no column or beam under this support — a column and its footing are to be added by the engineer (dashed square on the plan).", "عمود جديد: لا يوجد عمود ولا كمرة تحت هذه الركيزة — يضيف المهندس عموداً وقاعدته (المربع المتقطع على المسقط)."),
   ];
-  notes.forEach((nt, i) => pen.text({ x, y: y - 3 - i * 6 }, 2.6, `${i + 1}. ${nt.en}`, `${i + 1}. ${nt.ar}`, "TEXT", { align: "l", arRight: x + panelW }));
+  wrapNotes(pen, x, y - 3, panelW, notes, 2.6);
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 

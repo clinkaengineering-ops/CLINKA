@@ -230,5 +230,7 @@ function findColumnLayerShafts(d: ParsedDrawing): { at: Pt; w: number; h: number
     const w = box.x1 - box.x0, h = box.y1 - box.y0;
     if (w > 1200 && h > 1200 && w < 6000 && h < 6000) out.push({ at: { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 }, w, h });
   });
-  return out;
+  // the two faces of one shaft's wall, drawn as two boxes one round the other, are one shaft: its inner face
+  const size = (o: { w: number; h: number }) => o.w * o.h;
+  return out.filter((o, i) => !out.some((p, j) => j !== i && Math.hypot(p.at.x - o.at.x, p.at.y - o.at.y) < 500 && Math.abs(p.w - o.w) < 1000 && Math.abs(p.h - o.h) < 1000 && (size(p) < size(o) || (size(p) === size(o) && j < i))));
 }

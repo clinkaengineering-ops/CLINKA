@@ -156,7 +156,7 @@ export interface DomeMark { c: Pt; r: number }
  */
 export function findDomes(d: ParsedDrawing, mosque: boolean): DomeMark[] {
   if (!mosque) return [];
-  const full = d.arcs.filter((a) => a.r >= 2000 && a.r <= 10_000 && sweepOf(a) >= 350).sort((a, b) => b.r - a.r);
+  const full = [...d.arcs, ...(d.ceilingRings ?? [])].filter((a) => a.r >= 2000 && a.r <= 10_000 && sweepOf(a) >= 350).sort((a, b) => b.r - a.r);
   const out: DomeMark[] = [];
   for (const a of full) {
     if (out.some((o) => Math.hypot(o.c.x - a.c.x, o.c.y - a.c.y) < o.r)) continue;

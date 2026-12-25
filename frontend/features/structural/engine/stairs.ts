@@ -20,6 +20,7 @@ import type { BarSet, DesignInputs, ParsedDrawing, Pt } from "./types";
 import { designLandingBeam } from "./landingBeam";
 import { CONCRETE_UNIT, STAIR, stairLiveMin, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
+import { storeyHeights } from "./storeys";
 
 export interface StairDesign {
   id: string;
@@ -29,6 +30,8 @@ export interface StairDesign {
   t: number;
   risers: number;
   riser: number; // mm
+  /** the height of the storey the riser is taken for, mm */
+  storey?: number;
   going: number; // mm
   width: number; // mm
   wu: number; // kN/m² on plan
@@ -58,7 +61,10 @@ export function designStair(s: Stair, inputs: DesignInputs): StairDesign {
   const landing = f.width; // the landing beyond the flight, about one flight width
   const span = run + landing;
   const totalRisers = s.flights.length > 1 ? s.flights.reduce((a, x) => a + x.treads + 1, 0) : 2 * (f.treads + 1);
-  const riser = inputs.floorHeight / Math.max(1, totalRisers);
+  // the steps drawn climb one storey: the typical one, unless they only suit another (a taller ground storey's stair)
+  const fits = (h: number) => h / totalRisers <= STAIR.riserMax && h / totalRisers >= STAIR.riserMin;
+  const storey = s.flights.length > 1 ? [inputs.floorHeight, ...storeyHeights(inputs)].find(fits) ?? inputs.floorHeight : inputs.floorHeight;
+  const riser = storey / Math.max(1, totalRisers);
   const notes: string[] = [];
   // the riser is only known when the whole stair was found (a single flight
   // may be half of a dog-leg or a straight stair)
@@ -82,7 +88,7 @@ export function designStair(s: Stair, inputs: DesignInputs): StairDesign {
   const landingBeam = designLandingBeam({ span, wd: dead, wl: live }, across, inputs);
   if (!landingBeam.ok) notes.push("stair-landing-beam");
   return {
-    id: s.id, span: Math.round(span), t, risers: totalRisers, riser: Math.round(riser), going: f.going, width: f.width,
+    id: s.id, span: Math.round(span), t, risers: totalRisers, riser: Math.round(riser), storey, going: f.going, width: f.width,
     wu: Math.round(wu * 100) / 100, mu: Math.round(mu * 10) / 10, main, distribution, top, ok: as !== null, notes,
     wd: Math.round(dead * 100) / 100, wl: Math.round(live * 100) / 100, landingBeam,
   };

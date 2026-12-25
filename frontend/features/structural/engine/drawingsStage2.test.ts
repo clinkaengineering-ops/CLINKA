@@ -71,7 +71,9 @@ describe("a tie beam says what it is for", () => {
     expect(texts(sheet)).toContain("ROLE");
     expect(texts(sheet).some((t) => t.startsWith("under wall ") || t === "tie only")).toBe(true);
     // …and the sheet says which walls have no beam under them
-    expect(texts(sheet).some((t) => t.includes("NOT on a column line") && t.includes("not designed by the platform"))).toBe(true);
+    const said = texts(sheet).join(" ");
+    expect(said).toContain("NOT on a column line");
+    expect(said).toContain("not designed by the platform");
   });
 });
 
