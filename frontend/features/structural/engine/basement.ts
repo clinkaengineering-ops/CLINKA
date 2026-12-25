@@ -60,7 +60,7 @@ export function designRetainingWall(b: BasementInputs, inputs: DesignInputs, per
     const asSpan = flexureSteel(mSpan, 1000, d, inputs.fcu, inputs.fy);
     const q = (vBase * 1000) / (1000 * d);
     if (asBase === null || asSpan === null || q > qcu) continue;
-    const asMin = slabMinSteel(inputs.fy, 1000, d);
+    const asMin = slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu);
     return {
       H: b.height, t, pBase: round(pBase), qSur: round(qSur), mBase: round(mBase), mSpan: round(mSpan), vBase: round(vBase),
       outside: slabBars(Math.max(asBase, asMin)),
@@ -73,7 +73,7 @@ export function designRetainingWall(b: BasementInputs, inputs: DesignInputs, per
   const t = 600, d = t - 58;
   return {
     H: b.height, t, pBase: round(pBase), qSur: round(qSur), mBase: round(mBase), mSpan: round(mSpan), vBase: round(vBase),
-    outside: slabBars(slabMinSteel(inputs.fy, 1000, d) * 3), inside: slabBars(slabMinSteel(inputs.fy, 1000, d)), horizontal: slabBars(0.001 * 1000 * t),
+    outside: slabBars(slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu) * 3), inside: slabBars(slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu)), horizontal: slabBars(0.001 * 1000 * t),
     perimeter: round(perimeter), ok: false,
   };
 }
@@ -142,7 +142,7 @@ export function checkUplift(
     const as = flexureSteel(M, 1000, d, inputs.fcu, inputs.fy);
     const q = (wNet * span * 0.5 * 1000) / (1000 * d);
     if ((as === null || q > qcu) && t < 3000) continue;
-    const asMin = slabMinSteel(inputs.fy, 1000, d);
+    const asMin = slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu);
     const steel = slabBars(Math.max(as ?? asMin, asMin));
     const weight = w0 + gc * A * (t / 1000);
     const uplift = gw * head * A;

@@ -5,7 +5,8 @@ import { Button, Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import { buildModel, type BuildingModel } from "../engine/buildingModel";
-import { edgePieces, concreteSolids, type Solid, type SolidKind } from "../engine/solids";
+import { edgePieces, concreteSolids, floorDetail, type Solid, type SolidKind } from "../engine/solids";
+import { storeyName } from "../engine/floorSet";
 import type { FootingDesign, RaftDesign } from "../engine/footings";
 import type { DesignInputs, DesignResult, Layout } from "../engine/types";
 import type { Picked } from "./PlanCanvas";
@@ -30,8 +31,8 @@ interface Props {
 }
 
 /** concrete greys, a little different per element so the eye tells them apart */
-const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, footing: 0x8a867f };
-const KINDS: SolidKind[] = ["slab", "beam", "column", "footing"];
+const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, footing: 0x8a867f, stair: 0xb8a98c };
+const KINDS: SolidKind[] = ["slab", "beam", "column", "footing", "stair"];
 
 /**
  * The whole building as concrete: every column, beam, slab and footing a solid
@@ -59,7 +60,7 @@ export function ConcreteView3D(props: Props) {
 }
 
 function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Props) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const model = useMemo<BuildingModel | null>(() => {
     try {
       return buildModel(layout, design, inputs);
@@ -68,7 +69,7 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
     }
   }, [layout, design, inputs]);
   // the floor's openings go with it: a slab is drawn with its own outline and the holes through it
-  const solids = useMemo<Solid[]>(() => (model ? concreteSolids(model, footings ?? [], raft ?? null, layout.openings ?? [], (floor) => edgePieces(layout, design, floor)) : []), [model, footings, raft, layout, design]);
+  const solids = useMemo<Solid[]>(() => (model ? concreteSolids(model, footings ?? [], raft ?? null, layout.openings ?? [], (floor) => edgePieces(layout, design, floor), floorDetail(layout, design, inputs)) : []), [model, footings, raft, layout, design, inputs]);
   const storeys = model?.storeys.length ?? 0;
 
   const [upTo, setUpTo] = useState(Infinity);
@@ -217,7 +218,7 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
         const plain = new THREE.Color(1, 1, 1), hot = new THREE.Color(2.2, 1.25, 0.25);
         const select = (ref: string | null) => {
           for (const { mesh, items } of meshes.values()) {
-            items.forEach((s, i) => mesh.setColorAt(i, ref !== null && s.kind !== "footing" && refOf(s) === ref ? hot : plain));
+            items.forEach((s, i) => mesh.setColorAt(i, ref !== null && s.kind !== "footing" && s.kind !== "stair" && refOf(s) === ref ? hot : plain));
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
           }
           for (const q of shaped) q.mesh.material = ref !== null && refOf(q.s) === ref ? hotMat : slabMat;
@@ -324,6 +325,8 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
 
   const count = (k: SolidKind) => solids.filter((s) => s.kind === k).length;
   const top = Math.min(upTo, storeys - 1);
+  // the storey under the slab the slider is on, in words: storey 1 is the ground floor, 0 the basement
+  const floorName = (i: number) => storeyName(i + (model.storeys[0]?.kind === "ground" ? 0 : 1))[lang === "ar" ? "ar" : "en"];
   const chip = "rounded-md border px-2.5 py-1 text-sm";
   const on = "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950";
   const off = "border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800";
@@ -343,7 +346,7 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
           <label className="flex items-center gap-2 text-sm">
             <span className="text-slate-500">{t("st.m3d.upTo")}</span>
             <input type="range" min={0} max={storeys - 1} value={top} onChange={(e) => setUpTo(Number(e.target.value))} />
-            <b dir="ltr">{model.storeys[top]?.name}</b>
+            <b>{floorName(top)}</b>
           </label>
         )}
         {storeys > 1 && (
@@ -366,7 +369,7 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
       </div>
       <div ref={host} className="w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800" />
       <p className="text-xs text-slate-500">
-        {t("st.c3d.stats", { c: count("column"), b: count("beam"), s: count("slab"), f: count("footing"), n: storeys })} · {t("st.c3d.mouse")}
+        {t("st.c3d.stats", { c: count("column"), b: count("beam"), s: count("slab"), f: count("footing"), n: storeys })}{count("stair") > 0 && ` · ${t("st.c3d.stairs")}`} · {t("st.c3d.mouse")}
       </p>
     </div>
   );

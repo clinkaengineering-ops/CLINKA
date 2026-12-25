@@ -70,7 +70,7 @@ describe("what does not change", () => {
   });
   it("every sheet is named in the file with its scale", () => {
     const dxf = drawingSetDxf(set.sheets, { lang: "en" });
-    for (const s of set.sheets) expect(dxf).toContain(`${s.no}  ${s.title.en}`);
+    for (const s of set.sheets) expect(dxf).toContain(`${s.no}  ${s.title.en.replace(/—/g, "\\U+2014")}`);
     expect(dxf).toContain("(details at their own scale, true size)");
   });
 });

@@ -13,7 +13,7 @@
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { load, type FootingDesign } from "./footings";
 import { flexureSteel } from "./design";
-import { punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
+import { WORKING_DIVISOR, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
 
 export interface PileInputs {
   /** pile diameter, mm */
@@ -138,7 +138,7 @@ export function designPiles(
    */
   const capFor = (group: Stand[]): PileCap => {
     const pu = group.reduce((a, g) => a + g.pu, 0);
-    const pWork = pu / 1.45;
+    const pWork = pu / WORKING_DIVISOR;
     const n = Math.max(1, Math.ceil((1.1 * pWork) / Q));
     const at = { x: group.reduce((a, g) => a + g.at.x * g.pu, 0) / pu, y: group.reduce((a, g) => a + g.at.y * g.pu, 0) / pu };
     // faces of the loaded area (the column, or the outline of the columns), from the resultant
@@ -171,7 +171,7 @@ export function designPiles(
       const qp = (outside * Ru * 1000) / (2 * (cx + d + cy + d) * d);
       const punch = qp <= punchingQcupFooting(inputs.fcu, Math.min(cx, cy), Math.max(cx, cy), d);
       // wide-beam shear across the cap at d from each face
-      const asMin0 = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
+      const asMin0 = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
       const lim = shearQcu(inputs.fcu, d, asMin0 / (1000 * d));
       const vX = (Math.max(pts.filter((p) => p.dx > x1 + d).length, pts.filter((p) => p.dx < x0 - d).length) * Ru * 1000) / (B * d);
       const vY = (Math.max(pts.filter((p) => p.dy > y1 + d).length, pts.filter((p) => p.dy < y0 - d).length) * Ru * 1000) / (L * d);
@@ -184,7 +184,7 @@ export function designPiles(
     // bending at the faces: the piles on one side times their lever arms
     const mX = Math.max(pts.reduce((m, p) => m + Math.max(0, p.dx - x1) * Ru, 0), pts.reduce((m, p) => m + Math.max(0, x0 - p.dx) * Ru, 0)) / 1000; // kN·m
     const mY = Math.max(pts.reduce((m, p) => m + Math.max(0, p.dy - y1) * Ru, 0), pts.reduce((m, p) => m + Math.max(0, y0 - p.dy) * Ru, 0)) / 1000;
-    const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
+    const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
     const per = (M: number, width: number) => {
       const as = flexureSteel(M, width, d, inputs.fcu, inputs.fy);
       if (as === null) ok = false;

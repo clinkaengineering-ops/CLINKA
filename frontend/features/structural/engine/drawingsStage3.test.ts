@@ -82,7 +82,7 @@ describe("the bar schedule and the column details agree", () => {
 });
 
 describe("a beam's elevation is drawn with its own ends", () => {
-  const sheets = set.sheets.filter((s) => s.title.en.startsWith("BEAMS DETAILS"));
+  const sheets = set.sheets.filter((s) => s.title.en.startsWith("BEAMS DETAILS") && !/ROOF/.test(s.title.en));
   const all = sheets.flatMap(texts);
   it("an outer end has its top bars a fifth of the span, a continuous end a quarter", () => {
     const types = beamSchedule(r);

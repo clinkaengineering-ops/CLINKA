@@ -303,8 +303,8 @@ export const EFFECTIVE_HEIGHT_FLEXIBLE = 1.0;
 /** Slenderness limit of a short braced column (He / side). */
 export const SHORT_COLUMN_LIMIT = 15;
 /** Additional moment of a long braced column, kN·m: Pu · λ² · side / 2000. */
-export const slenderMoment = (pu: number, lambda: number, side: number) =>
-  lambda > SHORT_COLUMN_LIMIT ? (pu * ((lambda * lambda * side) / 2000)) / 1000 : 0;
+export const slenderMoment = (pu: number, lambda: number, side: number, limit = SHORT_COLUMN_LIMIT) =>
+  lambda > limit ? (pu * ((lambda * lambda * side) / 2000)) / 1000 : 0;
 /** Approximate frame coefficients for the gravity moment a floor puts on a column. */
 export const GRAVITY_MOMENT = { exterior: 1 / 16, exteriorFlat: 0.3 / 8, interior: 0.07 } as const;
 /** Deflection under service loads: limit span/250, creep ×2 on the sustained load (D + 0.25 L), fctr = 0.6 √fcu. */

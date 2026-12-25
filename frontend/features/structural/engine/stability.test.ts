@@ -9,7 +9,8 @@ import { TEST_INPUTS } from "./testInputs";
 import type { Segment, Wall } from "./types";
 
 describe("equilibrium and second-order stability of the 3-D results", () => {
-  const inputs = { ...TEST_INPUTS, floors: 4 };
+  // the lowest seismic zone: the drift limit is met with slender columns, and the storeys' own weight counts for more
+  const inputs = { ...TEST_INPUTS, floors: 4, seismicZone: 1 as const };
   const wall = (x0: number, y0: number, x1: number, y1: number): Wall => ({ a: { x: x0, y: y0 }, b: { x: x1, y: y1 }, thickness: 250, orientation: y0 === y1 ? "H" : "V" });
   const walls = [wall(0, 0, 12000, 0), wall(12000, 0, 12000, 8000), wall(0, 8000, 12000, 8000), wall(0, 0, 0, 8000), wall(4000, 0, 4000, 8000), wall(8000, 0, 8000, 8000)];
   const edges: Segment[] = walls.map((w) => ({ a: w.a, b: w.b, layer: "WALL" }));

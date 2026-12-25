@@ -407,6 +407,8 @@ export interface ColumnDesign {
   ties: string;
   ok: boolean;
   notes: string[];
+  /** a column that passes a floor unheld (a hall open to the floor below): the height it is unbraced over, mm */
+  unbraced?: number;
   /** load of one floor on this column (slab + beams + walls, ultimate, without the column), kN */
   perFloor?: number;
   /**
@@ -456,6 +458,8 @@ export interface OtherFloorDesign {
   ids: Record<string, string>;
   /** this floor's own beams under its own sloped walls (slopedBeams.ts) */
   slopedBeams?: import("./slopedBeams").SlopedBeamDesign[];
+  /** this floor's own balconies */
+  cantilevers?: CantileverDesign[];
   /** the brick walls standing on its beams: thickness and length, mm (for the independent check) */
   beamWalls: { t: number; len: number }[];
   warnings: string[];
@@ -483,6 +487,14 @@ export interface DesignResult {
     slabs: SlabDesign[];
     beams: BeamDesign[];
     quantities: { concrete: number; steel: number };
+    thinSlabThickness?: number;
+    /**
+     * The plan it is built on, when that is not the design floor's: a roof over a set-back floor has that floor's
+     * plan (`floor`: its index in otherFloors; `ids`: its column ids → the building's).
+     */
+    layout?: Layout;
+    ids?: Record<string, string>;
+    floor?: number;
     /** total ultimate load of the roof floor reaching the columns, kN (for the checks) */
     floorLoad: number;
     /** the roof's load on each column, kN */

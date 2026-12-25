@@ -150,7 +150,11 @@ describe("final drawing set", () => {
     expect(titles[1]).toMatch(/FOUNDATION/);
     expect(titles[2]).toMatch(/FOOTINGS & TIE BEAMS/);
     expect(titles[3]).toMatch(/COLUMNS DETAILS/);
-    expect(titles[4]).toMatch(/SLAB/);
+    // then every floor of the building, bottom to top: the floor slabs, and the roof last — each with its beams' details
+    const slabs = titles.filter((x) => /SLAB REINFORCEMENT/.test(x));
+    expect(slabs[0]).toMatch(/OVER THE GROUND FLOOR/);
+    expect(slabs[slabs.length - 1]).toMatch(/^ROOF SLAB/);
+    expect(titles.some((x) => /BEAMS DETAILS — ROOF/.test(x))).toBe(true);
     expect(titles.some((x) => /BEAMS DETAILS/.test(x))).toBe(true);
     expect(titles[titles.length - 1]).toMatch(/NOTES/);
     expect(set.sheets.map((s) => s.no)).toEqual(set.sheets.map((_, i) => `S-${String(i + 1).padStart(2, "0")}`));
@@ -192,7 +196,9 @@ describe("final drawing set", () => {
   });
 
   it("details each beam type with its curtailment and two sections", () => {
-    const beamsSheets = set.sheets.filter((s) => s.title.en.startsWith("BEAMS DETAILS"));
+    const beamsSheets = set.sheets.filter((s) => s.title.en.startsWith("BEAMS DETAILS") && !/ROOF/.test(s.title.en));
+    const roofSheets = set.sheets.filter((s) => /^BEAMS DETAILS — ROOF/.test(s.title.en));
+    expect(roofSheets.length).toBe(Math.ceil(new Set(r.roof!.beams.map((b) => b.type)).size / 4));
     expect(beamsSheets.length).toBe(Math.ceil(new Set(r.beams.map((b) => b.type)).size / 4));
     const svg = sheetSvg(beamsSheets[0], "en");
     expect(svg).toContain("A-A");

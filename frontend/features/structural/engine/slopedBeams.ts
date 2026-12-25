@@ -19,7 +19,8 @@
 // design took as a spread one.
 import type { BarSet, DesignInputs, Layout, Pt } from "./types";
 import type { OffAxisWall } from "./unread";
-import { CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, family, shearQcuCracked, shearQmax, stirrupFyd, withCode } from "./codes/active";
+import { beamStirrups } from "./stirrups";
+import { BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, shearQmax, withCode } from "./codes/active";
 import { beamBars, flexureSteel } from "./design";
 import { beamDeflection } from "./deflection";
 import { clippedLength } from "./layout";
@@ -83,7 +84,6 @@ export interface SlopedBeamDesign {
 
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
 const area = (d: number) => (Math.PI * d * d) / 4;
-const stirrupGrade = () => (family === "ACI" ? 420 : family === "EC" ? 500 : 240);
 const dist = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y);
 
 /**
@@ -390,11 +390,12 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       const mPos = (wu * L * L) / div, mNeg = n > 1 ? (wu * L * L) / 10 : 0;
       const vu = ((wu * L) / 2) * (n > 1 ? 1.15 : 1);
       tried = { b0, h, wu: Math.round(wu * 10) / 10, mPos: Math.round(mPos * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, vu: Math.round(vu * 10) / 10 };
-      const d = h - 25 - 8 - 10;
+      const d = h - BEAM_COVER - 8 - 10;
       const asPos = flexureSteel(mPos, b0, d, inputs.fcu, inputs.fy);
       const asNeg = flexureSteel(mNeg, b0, d, inputs.fcu, inputs.fy);
       const qu = (vu * 1000) / (b0 * d);
-      if (asPos === null || asNeg === null || qu > shearQmax(inputs.fcu)) {
+      const stirrups = qu > shearQmax(inputs.fcu) ? null : beamStirrups(qu, b0, d, inputs.fcu);
+      if (asPos === null || asNeg === null || stirrups === null) {
         if (fixedH === undefined) continue;
         // the engineer's own section does not carry it: said so with the forces it has to carry — not enlarged, not dropped
         const none = beamBars(area(12) * 2, b0);
@@ -408,15 +409,6 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       const pick = (as: number) => Math.max(as, Math.min(asMin, 1.3 * as), floor, area(12) * 2);
       const bottom = beamBars(pick(asPos), b0);
       const top = beamBars(Math.max(mNeg > 0 ? pick(asNeg) : area(12) * 2, BEAM_TOP_SHARE * bottom.area), b0);
-      const qsu = Math.max(0, qu - shearQcuCracked(inputs.fcu));
-      let stirrups = "5Φ8/m'";
-      if (qsu > 0) {
-        for (const dia of [8, 10, 12]) {
-          const s = (2 * area(dia) * stirrupFyd(stirrupGrade())) / (qsu * b0);
-          const spacing = Math.min(200, Math.floor(s / 25) * 25);
-          if (spacing >= 100) { stirrups = `${Math.ceil(1000 / spacing)}Φ${dia}/m'`; break; }
-        }
-      }
       const fixedEnd = ((wd + slabLive) * L * L) / 12;
       const endM = n > 1 ? Math.min(fixedEnd, (mNeg * (wd + slabLive)) / wu) : 0;
       // the middle spans of a continuous run are held at both ends, the end spans at one: the end span governs

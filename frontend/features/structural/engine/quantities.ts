@@ -17,9 +17,10 @@ import { PC_PROJECTION, PC_THICKNESS } from "./footings";
 import type { TieBeamDesign } from "./tieBeams";
 import type { BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign } from "./types";
 import { storeyHeights } from "./storeys";
+import { columnsStanding, realFloors } from "./floorSet";
 
 export interface QuantityRow {
-  key: "slabs" | "beams" | "columns" | "stairs" | "balconies" | "footings" | "raft" | "tie-beams" | "plain";
+  key: "slabs" | "beams" | "columns" | "stairs" | "balconies" | "footings" | "raft" | "tie-beams" | "basement-walls" | "plain";
   concrete: number; // m³
   formwork: number; // m²
 }
@@ -33,8 +34,10 @@ export interface BuildingQuantities {
   blocks: number;
   /** steel of the bar schedule: kg by diameter, the total, and kg per m³ of reinforced concrete */
   steel: { byDiameter: { dia: number; kg: number }[]; totalKg: number; perM3: number } | null;
-  /** floor slabs counted */
+  /** slabs counted: the floors, the roof, and the slab over a basement */
   floors: number;
+  /** each floor of the building on its own: concrete of its slabs and beams (balconies with them), for all its slabs together */
+  byFloor: { key: string; title: { en: string; ar: string }; times: number; slabs: number; beams: number; formwork: number }[];
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
@@ -82,39 +85,42 @@ export function buildingQuantities(
   bbs?: BarSchedule,
 ): BuildingQuantities {
   const n = Math.max(1, inputs.floors);
-  // which plan each floor slab has: the roof, the floors that differ, and the design floor for the rest
-  const others = design.otherFloors ?? [];
-  const nOther = others.reduce((s, o) => s + o.count, 0), nRoof = design.roof ? 1 : 0;
-  const nTypical = Math.max(0, n - nOther - nRoof);
   const sum = { slabC: 0, slabF: 0, beamC: 0, beamF: 0, blocks: 0 };
-  const addFloor = (slabs: SlabDesign[], beams: BeamDesign[], times: number) => {
-    if (times <= 0) return;
-    const f = floor(slabs, beams);
-    for (const k of Object.keys(sum) as (keyof typeof sum)[]) sum[k] += f[k] * times;
-  };
-  addFloor(design.slabs, design.beams, nTypical);
-  if (design.roof) addFloor(design.roof.slabs, design.roof.beams, 1);
-  for (const o of others) addFloor(o.slabs, o.beams, o.count);
-  // beams off the grid, every floor
-  const offGrid = (list: NonNullable<DesignResult["slopedBeams"]>, slab: number, times: number) => {
-    for (const sb of list) {
-      const below = Math.max(0, sb.h - slab) / 1000, L = sb.length / 1000, w = sb.b0 / 1000;
-      sum.beamC += w * below * L * times;
-      sum.beamF += (2 * below + w) * L * times;
+  let balC = 0, balF = 0;
+  // every floor of the building with its own plan (floorSet.ts): slabs, beams, the beams off the grid, the balconies
+  const byFloor: BuildingQuantities["byFloor"] = [];
+  for (const fl of realFloors(layout, design, inputs, parts.levels)) {
+    const times = fl.slabs.length, d = fl.design;
+    const f = floor(d.slabs, d.beams);
+    for (const sb of d.slopedBeams ?? []) {
+      const below = Math.max(0, sb.h - d.slabThickness) / 1000, L = sb.length / 1000, w = sb.b0 / 1000;
+      f.beamC += w * below * L;
+      f.beamF += (2 * below + w) * L;
     }
-  };
-  // a different floor has its own sloped walls and its own beams under them
-  offGrid(design.slopedBeams ?? [], design.slabThickness, Math.max(0, n - nOther));
-  for (const o of others) offGrid(o.slopedBeams ?? [], o.slabThickness, o.count);
-
-  // columns: each type's section at each group of floors × the storeys' heights
-  const hs = storeyHeights(inputs);
-  let colC = 0, colF = 0;
-  for (const t of parts.levels) for (const l of t.levels) {
-    const H = hs.slice(l.fromFloor - 1, l.toFloor).reduce((s, h) => s + h, 0) / 1000;
-    colC += t.count * (l.b / 1000) * (l.t / 1000) * H;
-    colF += t.count * 2 * ((l.b + l.t) / 1000) * H;
+    let bc = 0, bf = 0;
+    for (const c of d.cantilevers ?? []) { const a = (c.projection / 1000) * (c.length / 1000); bc += a * (c.t / 1000); bf += a; }
+    balC += bc * times; balF += bf * times;
+    for (const k of Object.keys(sum) as (keyof typeof sum)[]) sum[k] += f[k] * times;
+    byFloor.push({ key: fl.key, title: fl.title, times, slabs: r1((f.slabC + bc) * times), beams: r1(f.beamC * times), formwork: r1((f.slabF + f.beamF + bf) * times) });
   }
+
+  // columns: each type's section in each storey × the storey's height, for the columns that stand there
+  const hs = storeyHeights(inputs), standing = columnsStanding(layout, design, inputs);
+  const typeOf = new Map(design.columns.map((c) => [c.id, c.type]));
+  let colC = 0, colF = 0;
+  const colsOf = (type: string, ids: Set<string>, b: number, t: number, H: number) => {
+    const count = [...ids].filter((id) => typeOf.get(id) === type).length;
+    colC += count * (b / 1000) * (t / 1000) * H;
+    colF += count * 2 * ((b + t) / 1000) * H;
+  };
+  for (const t of parts.levels) {
+    for (const l of t.levels) for (let s = l.fromFloor; s <= l.toFloor; s++) colsOf(t.type, standing[s - 1] ?? standing[0], l.b, l.t, (hs[s - 1] ?? inputs.floorHeight) / 1000);
+    // the basement storey: the lowest storey's sections
+    if (inputs.basement && t.levels[0]) colsOf(t.type, standing[0], t.levels[0].b, t.levels[0].t, inputs.basement.height / 1000);
+  }
+  // the basement's retaining walls, all round
+  let wallC = 0, wallF = 0;
+  if (design.basement) { const w = design.basement.wall; wallC = w.perimeter * (w.H / 1000) * (w.t / 1000); wallF = 2 * w.perimeter * (w.H / 1000); }
 
   // stairs: the waist on its slope and the steps, one stair a storey
   let stairC = 0, stairF = 0;
@@ -123,14 +129,6 @@ export function buildingQuantities(
     stairC += (run * slope * (s.t / 1000) + (s.risers * (s.going / 1000) * (s.riser / 1000)) / 2) * w * n;
     stairF += run * slope * w * n;
   }
-  // balconies
-  let balC = 0, balF = 0;
-  for (const c of design.cantilevers ?? []) {
-    const a = (c.projection / 1000) * (c.length / 1000);
-    balC += a * (c.t / 1000) * n;
-    balF += a * n;
-  }
-
   // foundations
   let footC = 0, footF = 0, pc = 0, raftC = 0;
   if (parts.raft) {
@@ -152,10 +150,9 @@ export function buildingQuantities(
 
   const rows: QuantityRow[] = ([
     ["slabs", sum.slabC, sum.slabF], ["beams", sum.beamC, sum.beamF], ["columns", colC, colF], ["stairs", stairC, stairF],
-    ["balconies", balC, balF], ["footings", footC, footF], ["raft", raftC, 0], ["tie-beams", tieC, tieF], ["plain", pc, 0],
+    ["balconies", balC, balF], ["footings", footC, footF], ["raft", raftC, 0], ["tie-beams", tieC, tieF], ["basement-walls", wallC, wallF], ["plain", pc, 0],
   ] as [QuantityRow["key"], number, number][]).filter(([, c]) => c > 0).map(([key, c, f]) => ({ key, concrete: r1(c), formwork: r1(f) }));
   const rc = r1(rows.filter((r) => r.key !== "plain").reduce((s, r) => s + r.concrete, 0));
   const steel = bbs ? { byDiameter: bbs.byDiameter, totalKg: Math.round(bbs.totalKg), perM3: rc > 0 ? Math.round(bbs.totalKg / rc) : 0 } : null;
-  void layout;
-  return { rows, rc, pc: r1(pc), formwork: r1(rows.reduce((s, r) => s + r.formwork, 0)), blocks: Math.round(sum.blocks), steel, floors: n };
+  return { rows, rc, pc: r1(pc), formwork: r1(rows.reduce((s, r) => s + r.formwork, 0)), blocks: Math.round(sum.blocks), steel, floors: byFloor.reduce((s, f) => s + f.times, 0) || n, byFloor };
 }

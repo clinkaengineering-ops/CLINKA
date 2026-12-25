@@ -18,7 +18,7 @@
 //     read: both are listed now, for the engineer to see and decide.
 import type { BarSet, DesignInputs, ParsedDrawing, Pt } from "./types";
 import { designLandingBeam } from "./landingBeam";
-import { CONCRETE_UNIT, STAIR, gravityUltimate, slabMinSteel } from "./codes/active";
+import { CONCRETE_UNIT, STAIR, stairLiveMin, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 
 export interface StairDesign {
@@ -66,12 +66,12 @@ export function designStair(s: Stair, inputs: DesignInputs): StairDesign {
   const slope = Math.hypot(riser, f.going) / f.going; // 1 / cos θ
   const t = Math.max(STAIR.minThickness, Math.ceil(span / STAIR.spanDepth / 10) * 10);
   const dead = (t / 1000) * CONCRETE_UNIT * slope + (riser / 2000) * CONCRETE_UNIT + inputs.floorCover;
-  const live = Math.max(inputs.liveLoad, STAIR.liveMin);
+  const live = Math.max(inputs.liveLoad, stairLiveMin(inputs.buildingType, inputs.floors));
   const wu = gravityUltimate(dead, live);
   const L = span / 1000;
   const mu = (wu * L * L) / 8;
   const d = t - inputs.cover - 6;
-  const asMin = slabMinSteel(inputs.fy, 1000, d);
+  const asMin = slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu);
   const as = flexureSteel(mu, 1000, d, inputs.fcu, inputs.fy);
   if (as === null) notes.push("stair-thicken");
   const main = slabBars(Math.max(as ?? asMin * 3, asMin));

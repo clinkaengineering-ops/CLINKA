@@ -2,7 +2,7 @@
 // pressure, depth from punching shear, bottom mesh from bending.
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
-import { punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
+import { WORKING_DIVISOR, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
 
 export interface FootingDesign {
   id: string; // column id it carries
@@ -162,7 +162,7 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
       });
       // wide beam: a 1 m strip, at d from the face of the column, half the span loaded
       const v = qu * Math.max(0, span / 2 - minSide / 2 - d) / 1000; // kN per m
-      const asR = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
+      const asR = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
       const rho = Math.max(flexureSteel((qu * (span / 1000) ** 2) / 10, 1000, d, inputs.fcu, inputs.fy) ?? asR, asR) / (1000 * d);
       const oneWay = (v * 1000) / (1000 * d) <= shearQcu(inputs.fcu, d, rho);
       if (punch && oneWay) break;
@@ -182,7 +182,7 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
   }
   const A = u.area;
   const qu = sumPu / A;
-  const qAverage = (1.1 * sumPu) / 1.45 / A; // + 10 % for the raft itself
+  const qAverage = (1.1 * sumPu) / WORKING_DIVISOR / A; // + 10 % for the raft itself
   // The loads' resultant against the raft's centroid: a heavier side presses
   // the soil harder at its edge, q = P/A · (1 + 6ex/Lx + 6ey/Ly) — the usual
   // rigid-raft check (the raft's own rectangle for Lx, Ly).
@@ -209,7 +209,7 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
     if (a !== null && a <= 0.006 * 1000 * (h - 80)) break;
   }
   const d = h - 80;
-  const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
+  const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
   const as = Math.max(flexureSteel(M, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
   const mesh = (v: number) => {
     // no closer than 12.5 cm: a heavy raft takes Φ28 or Φ32 rather than Φ25 at 8 cm
@@ -241,7 +241,7 @@ export function designFootings(
     if (!col) continue;
     const b0 = cd.b / 1000, t0 = cd.t / 1000; // m
     const pu = load(cd);
-    const pWork = pu / 1.45;
+    const pWork = pu / WORKING_DIVISOR;
     const A = (1.1 * pWork) / q;
     // equal projections from the column faces: (t0+2e)(b0+2e) = A
     const s = b0 + t0;
@@ -263,7 +263,7 @@ export function designFootings(
       const qL = (qu * reachL * (B / 1000) * 1000) / (B * d), qB = (qu * reachB * (L / 1000) * 1000) / (L * d); // N/mm²
       // the bending steel this depth needs (ACI 318-19 shear depends on it)
       const cL0 = (L - cd.t) / 2 / 1000, cB0 = (B - cd.b) / 2 / 1000;
-      const asMin0 = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
+      const asMin0 = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
       const rho = Math.max(flexureSteel((qu * Math.max(cL0, cB0) ** 2) / 2, 1000, d, inputs.fcu, inputs.fy) ?? asMin0, asMin0) / (1000 * d);
       const oneWay = shearQcu(inputs.fcu, d, rho);
       if (qp <= lim && qL <= oneWay && qB <= oneWay) break;
@@ -273,7 +273,7 @@ export function designFootings(
     const cL = (L - cd.t) / 2 / 1000, cB = (B - cd.b) / 2 / 1000;
     // each way: the slab minimum 0.6/fy·b·d (a Saudi office benchmark used
     // 0.18 % b·h; the old 0.075 % b·h gave 5Φ12/m in a 50 cm footing)
-    const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
+    const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
     const asL = Math.max(flexureSteel((qu * cL * cL) / 2, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
     const asB = Math.max(flexureSteel((qu * cB * cB) / 2, 1000, d - 15, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
     out.push({
@@ -421,7 +421,7 @@ export function designFootings(
     const pW = members.reduce((s, f) => s + f.pWork, 0);
     const L = up(r.x1 - r.x0, 50), B = up(r.y1 - r.y0, 50);
     const at = { x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 };
-    const sumPu = members.reduce((s, f) => s + f.pWork * 1.45, 0);
+    const sumPu = members.reduce((s, f) => s + f.pWork * WORKING_DIVISOR, 0);
     const qu = sumPu / ((L / 1000) * (B / 1000));
     // between the columns the footing hogs (tension on top); beyond the outer
     // columns it cantilevers each way (tension at the bottom)
@@ -439,12 +439,12 @@ export function designFootings(
     for (; h < 2000; h += 50) {
       const d = h - 70;
       const bend = [(qu * (s / 1000) ** 2) / 10, (qu * ox * ox) / 2, (qu * oy * oy) / 2].every((m) => flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) !== null);
-      const rho = Math.max(slabMinSteel(inputs.fy, 1000, d, h), flexureSteel((qu * Math.max(ox, oy) ** 2) / 2, 1000, d, inputs.fcu, inputs.fy) ?? 0) / (1000 * d);
+      const rho = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), flexureSteel((qu * Math.max(ox, oy) ** 2) / 2, 1000, d, inputs.fcu, inputs.fy) ?? 0) / (1000 * d);
       const shear = (qu * Math.max(0, Math.max(ox, oy) - d / 1000)) / d <= shearQcu(inputs.fcu, d, rho); // N/mm² (kN/m ÷ mm)
       if (bend && shear) break;
     }
     const d = h - 70;
-    const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h), 0.0015 * 1000 * h * 0.5);
+    const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
     const steel = (m: number) => Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
     const asTop = steel((qu * (s / 1000) ** 2) / 10);
     const heaviest = (k: "meshL" | "meshB") => members.reduce((m, f) => (f[k].area > m.area ? f[k] : m), members[0][k]);

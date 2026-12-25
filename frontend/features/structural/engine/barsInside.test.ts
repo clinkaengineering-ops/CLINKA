@@ -50,7 +50,7 @@ describe("the check itself", () => {
     const inputs = { ...TEST_INPUTS, floors: 4 } as DesignInputs;
     const layout = proposeLayout(walls, detectDoors(d), inputs);
     const set = buildDrawingSet(layout, { ...designStructure(layout, inputs), stairs: [stair(4000, 150)] }, walls, inputs, { project: "x", date: "-" });
-    const withSteel = set.sheets.filter((s) => s.items.some((it) => it.layer === "STEEL")).map((s) => s.title.en.split(" (")[0]);
+    const withSteel = set.sheets.filter((s) => s.items.some((it) => it.layer === "STEEL")).map((s) => s.title.en.split(/ \(| — /)[0]);
     expect(withSteel).toEqual(expect.arrayContaining(["FOOTINGS & TIE BEAMS DETAILS", "COLUMNS DETAILS", "BEAMS DETAILS", "STAIR DETAILS", "TYPICAL FLOOR SLAB REINFORCEMENT"]));
   });
 });

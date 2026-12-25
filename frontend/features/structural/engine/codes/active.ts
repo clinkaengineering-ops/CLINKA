@@ -16,7 +16,11 @@ export type CodeFamily = "ECP" | "ACI" | "EC";
 export const familyOf = (profile?: ProfileId): CodeFamily => (profile === "SA" || profile === "US" ? "ACI" : profile === "UK" ? "EC" : "ECP");
 
 // ---- values that do not depend on the code family (platform data, practice) ----
-export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, SPAN_DEPTH, SEISMIC_AXIAL, DEFLECTION, GRAVITY_MOMENT, EFFECTIVE_HEIGHT_BRACED, EFFECTIVE_HEIGHT_FLEXIBLE, minEccentricity, slenderMoment } = ECP;
+export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, SPAN_DEPTH, SEISMIC_AXIAL, DEFLECTION, GRAVITY_MOMENT, EFFECTIVE_HEIGHT_BRACED, EFFECTIVE_HEIGHT_FLEXIBLE, minEccentricity } = ECP;
+/** additional moment of a long braced column, from the limit of the code in force (15 ECP, 10 ACI, 6 EC2) */
+export const slenderMoment = (pu: number, lambda: number, side: number) => ECP.slenderMoment(pu, lambda, side, SHORT_COLUMN_LIMIT);
+/** least live load of a stair, kN/m²: ASCE 7 / SBC 301 ask 4.8 except inside houses */
+export const stairLiveMin = (building: string, floors: number) => (family === "ACI" && building !== "villa" && !(building === "residential" && floors <= 2) ? 4.8 : ECP.STAIR.liveMin);
 
 // ---- the code family's values (live bindings) ----
 export let family: CodeFamily = "ECP";
@@ -31,6 +35,12 @@ export const codeNames = (p: ProfileId = profileId) =>
       : p === "UK"
         ? { concrete: "EN 1992-1-1", loads: "EN 1998-1", basis: { en: "Eurocodes with the UK National Annex", ar: "اليوروكود مع الملحق البريطاني" } }
         : { concrete: "ECP 203", loads: "ECP 201", basis: { en: "Egyptian codes", ar: "الأكواد المصرية" } };
+/** clear cover to the stirrups of beams and the ties of columns, mm (ACI 318 Table 20.5.1.3.1: 40; ECP / EC2 indoors: 25) */
+export let BEAM_COVER = 25;
+/** ultimate load ÷ working load of a usual building (dead : live about 5 : 2) with the code's own load factors */
+export let WORKING_DIVISOR = 1.45;
+/** the least tie bar of a column, mm (ACI 318 25.7.2.2: No. 10) */
+export let TIE_DIA = 8;
 export let GAMMA_C: number = ECP.GAMMA_C;
 export let GAMMA_S: number = ECP.GAMMA_S;
 export let CONCRETE_UNIT: number = ECP.CONCRETE_UNIT;
@@ -82,12 +92,13 @@ export let lapDiameters: (fc: number, fy: number) => number = (fc, fy) => Math.c
 const ECP_SET = {
   family: "ECP" as CodeFamily, GAMMA_C, GAMMA_S, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, WIND_FACTOR, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT,
   PATTERN_UNLOADED_DEAD, RUPTURE_FACTOR, gravityUltimate, stressBlock, blockDepthRatio, cMaxRatio, fyd, stirrupFyd, shearQcu, shearQcuCracked,
+  BEAM_COVER: 25, WORKING_DIVISOR: 1.45, TIE_DIA: 8,
   ribShearQcu, shearQmax, punchingQcup, punchingQcupFooting, columnAxial, columnAxialSteel, columnAreaFor, columnStressBlock, columnFyd,
   concreteE, beamMinSteel, slabMinSteel, beamFloorSteel, lapDiameters, BEAM_TOP_SHARE: 0.1,
 };
 type CodeSet = typeof ECP_SET;
 const ACI_SET: CodeSet = {
-  family: "ACI", GAMMA_C: ACI.GAMMA_C, GAMMA_S: ACI.GAMMA_S, CONCRETE_UNIT: ACI.CONCRETE_UNIT, DEAD_FACTOR: ACI.DEAD_FACTOR,
+  family: "ACI", BEAM_COVER: 40, WORKING_DIVISOR: 1.3, TIE_DIA: 10, GAMMA_C: ACI.GAMMA_C, GAMMA_S: ACI.GAMMA_S, CONCRETE_UNIT: ACI.CONCRETE_UNIT, DEAD_FACTOR: ACI.DEAD_FACTOR,
   LIVE_FACTOR: ACI.LIVE_FACTOR, WIND_FACTOR: ACI.WIND_FACTOR, COLUMN_MIN_STEEL: ACI.COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT: ACI.SHORT_COLUMN_LIMIT,
   PATTERN_UNLOADED_DEAD: 1.0 / ACI.DEAD_FACTOR, RUPTURE_FACTOR: ACI.RUPTURE_FACTOR, gravityUltimate: ACI.gravityUltimate,
   stressBlock: ACI.stressBlock, blockDepthRatio: ACI.beta1, cMaxRatio: ACI.cMaxRatio, fyd: ACI.fyd, stirrupFyd: ACI.stirrupFyd,
@@ -98,7 +109,7 @@ const ACI_SET: CodeSet = {
   beamFloorSteel: () => 0, lapDiameters: ACI.lapDiameters, BEAM_TOP_SHARE: 0,
 };
 const EC_SET: CodeSet = {
-  family: "EC", GAMMA_C: EC.GAMMA_C, GAMMA_S: EC.GAMMA_S, CONCRETE_UNIT: EC.CONCRETE_UNIT, DEAD_FACTOR: EC.DEAD_FACTOR,
+  family: "EC", BEAM_COVER: 25, WORKING_DIVISOR: 1.38, TIE_DIA: 8, GAMMA_C: EC.GAMMA_C, GAMMA_S: EC.GAMMA_S, CONCRETE_UNIT: EC.CONCRETE_UNIT, DEAD_FACTOR: EC.DEAD_FACTOR,
   LIVE_FACTOR: EC.LIVE_FACTOR, WIND_FACTOR: EC.WIND_FACTOR, COLUMN_MIN_STEEL: EC.COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT: EC.SHORT_COLUMN_LIMIT,
   PATTERN_UNLOADED_DEAD: EC.PATTERN_UNLOADED_DEAD, RUPTURE_FACTOR: EC.RUPTURE_FACTOR, gravityUltimate: EC.gravityUltimate,
   stressBlock: EC.stressBlock, blockDepthRatio: () => EC.LAMBDA, cMaxRatio: EC.cMaxRatio, fyd: EC.fyd, stirrupFyd: EC.stirrupFyd,
@@ -110,7 +121,7 @@ const EC_SET: CodeSet = {
 };
 
 function apply(s: CodeSet) {
-  family = s.family; GAMMA_C = s.GAMMA_C; GAMMA_S = s.GAMMA_S; CONCRETE_UNIT = s.CONCRETE_UNIT; DEAD_FACTOR = s.DEAD_FACTOR;
+  family = s.family; BEAM_COVER = s.BEAM_COVER; WORKING_DIVISOR = s.WORKING_DIVISOR; TIE_DIA = s.TIE_DIA; GAMMA_C = s.GAMMA_C; GAMMA_S = s.GAMMA_S; CONCRETE_UNIT = s.CONCRETE_UNIT; DEAD_FACTOR = s.DEAD_FACTOR;
   LIVE_FACTOR = s.LIVE_FACTOR; WIND_FACTOR = s.WIND_FACTOR; COLUMN_MIN_STEEL = s.COLUMN_MIN_STEEL; SHORT_COLUMN_LIMIT = s.SHORT_COLUMN_LIMIT;
   PATTERN_UNLOADED_DEAD = s.PATTERN_UNLOADED_DEAD; RUPTURE_FACTOR = s.RUPTURE_FACTOR; gravityUltimate = s.gravityUltimate;
   stressBlock = s.stressBlock; blockDepthRatio = s.blockDepthRatio; cMaxRatio = s.cMaxRatio; fyd = s.fyd; stirrupFyd = s.stirrupFyd;

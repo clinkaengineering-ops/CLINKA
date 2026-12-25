@@ -85,7 +85,7 @@ describe("hourdi (hollow-block ribbed) system", () => {
 
   it("draws blocks and hidden beams on the slab sheet", () => {
     const set = buildDrawingSet(layout, r, walls, inputs, { project: "x", date: "-" });
-    const slab = set.sheets.find((s) => s.title.en === "TYPICAL FLOOR SLAB REINFORCEMENT")!;
+    const slab = set.sheets.find((s) => s.title.en.startsWith("TYPICAL FLOOR SLAB REINFORCEMENT"))!;
     expect(slab.items.filter((i) => i.k === "rect" && i.layer === "SLAB-BOT").length).toBeGreaterThan(50);
     expect(slab.items.some((i) => i.k === "text" && /hidden/.test(i.en))).toBe(true);
     expect(slab.items.some((i) => i.k === "text" && /RIB SECTION/.test(i.en))).toBe(true);

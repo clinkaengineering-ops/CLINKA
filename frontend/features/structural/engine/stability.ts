@@ -39,6 +39,7 @@
 // of the columns and the walls. What this does not do: it does not rerun the
 // analysis with the geometric stiffness (a true P-Δ analysis), which the code
 // asks for when θ is past the range of the factor — that is said, not done.
+import { ECP201 } from "./codes/ecp201";
 import type { BuildingModel, ModelResults, Pattern } from "./buildingModel";
 import type { LateralResult } from "./lateral";
 
@@ -100,7 +101,7 @@ export function checkStability(res: ModelResults, lateral: Pick<LateralResult, "
   }
   // ---- 2 and 3. storey by storey
   const ec = family === "EC", aci = family === "ACI";
-  const driftFactor = ec ? lateral?.ec8?.q ?? 1 : aci ? 1 : 0.7 * (lateral?.R ?? 1);
+  const driftFactor = ec ? lateral?.ec8?.q ?? 1 : aci ? 1 : ECP201.drift.displacement * (lateral?.R ?? 1);
   const limits = aci ? { ignore: 0.1, amplify: Math.min(0.25, 0.5 / Math.max(1, lateral?.sbc?.Cd ?? 2)), max: Math.min(0.25, 0.5 / Math.max(1, lateral?.sbc?.Cd ?? 2)) } : { ignore: 0.1, amplify: 0.2, max: 0.3 };
   const storeys: StoreyStability[] = model.storeys.map((st, si) => {
     const P = GRAVITY.reduce((s, p) => s + applied(model, p, 2, si), 0); // everything, for the free-body check

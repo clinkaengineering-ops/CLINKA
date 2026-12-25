@@ -32,7 +32,8 @@ describe("every check of the design leaves a calculation record tied to its rule
 
   it("a slab designed from its plate analysis: its moments, its bars' capacity, the analysis' equilibrium", () => {
     const recs = of("analysis.plate");
-    expect(recs).toHaveLength(r.slabs.filter((s) => s.plate).length);
+    // on every floor of the building: the floor slabs, and the roof's own
+    expect(recs).toHaveLength([...r.slabs, ...(r.roof?.slabs ?? [])].filter((s) => s.plate).length);
     expect(recs.length).toBeGreaterThan(0);
     expect(recs[0].inputs["reactions/load"]).toBeCloseTo(1, 2);
     expect(recs[0].check!.ok).toBe(true);

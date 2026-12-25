@@ -18,6 +18,8 @@ type AciKey = keyof typeof ACI318_RULES;
 const pick = (ecp: { id: string }, aci?: AciKey) => (family !== "ECP" && aci ? concreteRules()[aci].id : ecp.id);
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
+import { builtFloors } from "../floorSet";
+import { shearCapacity } from "../stirrups";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -37,12 +39,17 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   const out: CalcRecord[] = [];
 
   // Loads
-  out.push({
-    rule: pick(ECP203_RULES.gravityCombo, "loads"),
-    subject: { en: "typical floor slab", ar: "بلاطة الدور المتكرر" },
-    inputs: { finishes: inputs.floorCover, live: inputs.liveLoad, slab: design.slabThickness },
-    output: { wu: r2(design.slabs[0]?.wu ?? 0) },
-  });
+  // every floor the building has, with its own loads (a plan met twice — a mezzanine again above — is recorded once)
+  const floors = builtFloors(design, inputs).filter((f, i, all) => all.findIndex((g) => g.beams === f.beams && g.slabs === f.slabs) === i);
+  for (const f of floors) {
+    const s = f.slabs[0];
+    out.push({
+      rule: pick(ECP203_RULES.gravityCombo, "loads"),
+      subject: f.title,
+      inputs: { finishes: f.finishes, live: f.live, slab: s?.thickness ?? f.slabThickness },
+      output: { wu: r2(s?.wu ?? 0) },
+    });
+  }
 
   // Gravity analysis: how the beam and column moments were found
   if (design.analysis) {
@@ -135,29 +142,40 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
 
   // Beams: shear stress against the code maximum
   const qmax = shearQmax(inputs.fcu);
-  for (const b of worstOfType(design.beams, (k) => k.vu)) {
+  for (const f of floors) for (const b of worstOfType(f.beams, (k) => k.vu)) {
     const d = b.h - 50;
     const qu = (b.vu * 1000) / (b.b * d);
     out.push({
       rule: pick(ECP203_RULES.shearQmax, "shear"),
-      subject: { en: `beam ${b.type} (${b.id})`, ar: `الكمرة ${b.type} (${b.id})` },
+      subject: { en: `beam ${b.type} (${b.id}) — ${f.title.en}`, ar: `الكمرة ${b.type} (${b.id}) — ${f.title.ar}` },
       inputs: { b: b.b, h: b.h, Vu: Math.round(b.vu), fcu: inputs.fcu },
       output: { qu: r2(qu), qmax: r2(qmax), stirrups: b.stirrups, bottom: b.bottom.label, top: b.top.label },
       check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: qu <= qmax + 1e-9 && b.ok },
     });
+    // …and what the concrete with the stirrups given carries
+    if (b.ok) {
+      const cap = shearCapacity(b.stirrups, b.b, d, inputs.fcu);
+      out.push({
+        rule: pick(ECP203_RULES.shearQmax, "shear"),
+        subject: { en: `beam ${b.type} (${b.id}), stirrups — ${f.title.en}`, ar: `الكمرة ${b.type} (${b.id})، الكانات — ${f.title.ar}` },
+        inputs: { b: b.b, d, stirrups: b.stirrups, fcu: inputs.fcu },
+        output: { "Vu kN": r2(b.vu), "concrete + stirrups kN": r2(cap) },
+        check: { demand: r2(b.vu), capacity: r2(cap), unit: "kN", ok: b.vu <= cap * 1.02 },
+      });
+    }
   }
 
   // Beams: bending, the worst member of each type — the moment against what the bars given can carry
   {
     const k = stressBlock(inputs.fcu), fy = fyd(inputs.fy);
     const mCap = (as: number, bw: number, d: number) => { const a = (as * fy) / (k * bw); return a >= d ? 0 : (as * fy * (d - a / 2)) / 1e6; };
-    for (const b of worstOfType(design.beams.filter((x) => x.ok), (x) => Math.max(x.mPos, x.mNeg))) {
+    for (const f of floors) for (const b of worstOfType(f.beams.filter((x) => x.ok), (x) => Math.max(x.mPos, x.mNeg))) {
       const d = b.h - 43;
       const sag = mCap(b.bottom.area, b.b, d), hog = mCap(b.top.area, b.b, d);
       const use = Math.max(b.mPos / Math.max(1e-9, sag), b.mNeg > 0 ? b.mNeg / Math.max(1e-9, hog) : 0);
       out.push({
         rule: pick(ECP203_RULES.stressBlock, "flexure"),
-        subject: { en: `beam ${b.type} (${b.id}), bending`, ar: `الكمرة ${b.type} (${b.id})، الانحناء` },
+        subject: { en: `beam ${b.type} (${b.id}), bending — ${f.title.en}`, ar: `الكمرة ${b.type} (${b.id})، الانحناء — ${f.title.ar}` },
         inputs: { b: b.b, h: b.h, d, "M+": r2(b.mPos), "M−": r2(b.mNeg), fcu: inputs.fcu, fy: inputs.fy, bottom: b.bottom.label, top: b.top.label },
         output: { "capacity M+": r2(sag), "capacity M−": r2(hog) },
         check: { demand: r2(use), capacity: 1, unit: "M / capacity", ok: use <= 1.02 },
@@ -169,14 +187,14 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   {
     const k = stressBlock(inputs.fcu), fy = fyd(inputs.fy);
     const mCap = (as: number, d: number) => { const a = (as * fy) / (k * 1000); return a >= d ? 0 : (as * fy * (d - a / 2)) / 1e6; };
-    for (const s of design.slabs.filter((x) => x.plate)) {
+    for (const f of floors) for (const s of f.slabs.filter((x) => x.plate)) {
       const p = s.plate!, d = s.thickness - inputs.cover - 6;
       // the two bottom layers: the stronger carries the larger moment (which is which follows the panel's short side)
       const capA = mCap(s.bottomShort.area, d), capB = mCap(s.bottomLong.area, d - 10), capTop = mCap(s.top.area, d);
       const use = Math.max(Math.max(p.mX, p.mY) / Math.max(1e-9, Math.max(capA, capB)), Math.min(p.mX, p.mY) / Math.max(1e-9, Math.min(capA, capB)), p.mNeg > 0 ? p.mNeg / Math.max(1e-9, capTop) : 0);
       out.push({
         rule: ECP203_RULES.plateAnalysis.id,
-        subject: { en: `slab ${s.id} (${p.shape})`, ar: `البلاطة ${s.id} (${p.shape})` },
+        subject: { en: `slab ${s.id} (${p.shape}) — ${f.title.en}`, ar: `البلاطة ${s.id} (${p.shape}) — ${f.title.ar}` },
         inputs: { "area m²": s.area ?? 0, t: s.thickness, wu: r2(s.wu), triangles: p.triangles, "reactions/load": p.equilibrium, wells: p.wells, "continuity known": p.continuityKnown ? "yes" : "no" },
         output: { "Mx*": p.mX, "My*": p.mY, "M− edge": p.mNeg, "elastic w mm": p.wElastic, bottom: `${s.bottomShort.label} / ${s.bottomLong.label}`, top: s.top.label },
         check: { demand: r2(use), capacity: 1, unit: "M / capacity", ok: s.ok && use <= 1.02 && Math.abs(p.equilibrium - 1) <= 0.01 },
@@ -205,12 +223,11 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   });
 
   // Beams: long-term deflection of the worst member of each type
-  const withDefl = design.beams.filter((b) => b.deflection);
-  for (const b of worstOfType(withDefl, (k) => k.deflection!.total / Math.max(1e-9, k.deflection!.allowed))) {
+  for (const f of floors) for (const b of worstOfType(f.beams.filter((q) => q.deflection), (k) => k.deflection!.total / Math.max(1e-9, k.deflection!.allowed))) {
     const dfl = b.deflection!;
     out.push({
       rule: ECP203_RULES.deflection.id,
-      subject: { en: `beam ${b.type} (${b.id})${b.hidden ? ", hidden" : ""}`, ar: `الكمرة ${b.type} (${b.id})${b.hidden ? "، مخفية" : ""}` },
+      subject: { en: `beam ${b.type} (${b.id})${b.hidden ? ", hidden" : ""} — ${f.title.en}`, ar: `الكمرة ${b.type} (${b.id})${b.hidden ? "، مخفية" : ""} — ${f.title.ar}` },
       inputs: { b: b.b, h: b.h, L: b.length, bottom: b.bottom.label },
       output: { "δ (mm)": dfl.total, "L/250 (mm)": dfl.allowed },
       check: { demand: dfl.total, capacity: dfl.allowed, unit: "mm", ok: dfl.ok },
@@ -229,7 +246,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   }
 
   // Balconies: cantilever slabs
-  for (const c of design.cantilevers ?? []) {
+  for (const f of floors) for (const c of f.cantilevers) {
     out.push({
       rule: ECP203_RULES.cantilever.id,
       subject: { en: `balcony ${c.id} on beam ${c.beamId}`, ar: `البلكونة ${c.id} على الكمرة ${c.beamId}` },
@@ -335,7 +352,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     out.push({
       rule: ECP201_RULES.drift.id,
       subject: { en: "building", ar: "المبنى" },
-      inputs: { R: L.R, nu: ECP201.drift.nu },
+      inputs: { R: L.R, displacement: ECP201.drift.displacement, nu: ECP201.drift.nu },
       output: { driftX: L.drift.x, driftY: L.drift.y },
       check: { demand: Math.max(L.drift.x, L.drift.y), capacity: L.drift.limit, unit: "h", ok: L.drift.ok },
     });

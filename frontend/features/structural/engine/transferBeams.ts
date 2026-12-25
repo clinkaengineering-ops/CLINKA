@@ -27,7 +27,8 @@
 // receive its reactions, and its behaviour in an earthquake (a discontinuous
 // column is a vertical irregularity in every code) are the engineer's to design.
 import type { BarSet, DesignInputs, DesignResult, Layout, Pt } from "./types";
-import { CONCRETE_UNIT, DEAD_FACTOR, beamFloorSteel, beamMinSteel, family, shearQcuCracked, shearQmax, stirrupFyd, withCode } from "./codes/active";
+import { stirrupGrade } from "./stirrups";
+import { BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, beamFloorSteel, beamMinSteel, shearQcuCracked, shearQmax, stirrupFyd, withCode } from "./codes/active";
 import { beamBars, flexureSteel } from "./design";
 
 export interface PlantedColumn {
@@ -71,7 +72,6 @@ export interface TransferBeamDesign {
 
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
 const bar = (d: number) => (Math.PI * d * d) / 4;
-const stirrupGrade = () => (family === "ACI" ? 420 : family === "EC" ? 500 : 240);
 
 export function designTransferBeams(layout: Layout, design: DesignResult, inputs: DesignInputs, planted: PlantedColumn[]): TransferBeamDesign[] {
   return withCode(inputs.profile, () => impl(layout, design, inputs, planted));
@@ -121,7 +121,7 @@ function impl(layout: Layout, design: DesignResult, inputs: DesignInputs, plante
       const wu = pick.wu + DEAD_FACTOR * (b0 / 1000) * (h / 1000) * CONCRETE_UNIT;
       const mu = cantilever ? P * L + (wu * L * L) / 2 : (wu * L * L) / 8 + (P * a * bb) / L;
       const vu = cantilever ? P + wu * L : (wu * L) / 2 + (P * Math.max(a, bb)) / L;
-      const d = h - 25 - 10 - 12;
+      const d = h - BEAM_COVER - 10 - 12;
       const as = flexureSteel(mu, b0, d, inputs.fcu, inputs.fy);
       const qu = (vu * 1000) / (b0 * d);
       if (as === null || qu > shearQmax(inputs.fcu)) continue;

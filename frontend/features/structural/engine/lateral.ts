@@ -15,7 +15,8 @@
 import { slabLevels, storeyHeights } from "./storeys";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 
-import { CONCRETE_UNIT, WIND_FACTOR, fyd, shearQcuCracked, shearQmax, stressBlock, concreteE, family } from "./codes/active";
+import { floorSequence } from "./floorDesign";
+import { CONCRETE_UNIT, WIND_FACTOR, fyd, stirrupFyd, shearQcuCracked, shearQmax, stressBlock, concreteE, family } from "./codes/active";
 import * as SBC from "./codes/sbc301";
 import * as EC8 from "./codes/en1998";
 import { ECP201, designSpectrum, windExposure, type SeismicZone, type SoilClass, type WindTerrain } from "./codes/ecp201";
@@ -167,7 +168,7 @@ function wallWeb(vu: number, L: number, t: number, fcu: number, fy: number) {
   const qcu = shearQcuCracked(fcu); // concrete's share when there is web steel
   const qmax = shearQmax(fcu);
   const minRatio = 0.0025;
-  const need = Math.max(minRatio * t * 1000, qu > qcu ? ((qu - qcu) * t * 1000) / fyd(fy) : 0); // mm² per metre, both faces
+  const need = Math.max(minRatio * t * 1000, qu > qcu ? ((qu - qcu) * t * 1000) / Math.min(fyd(fy), stirrupFyd(fy)) : 0); // mm² per metre, both faces
   const perFace = need / 2;
   for (const d of [10, 12, 16]) {
     const s = Math.floor(((barArea(d) * 1000) / perFace) / 25) * 25;
@@ -218,13 +219,15 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   // floors that differ from the design floor weigh what their own plan weighs
   const liveMass = aci ? 0 : ec ? EC8.LIVE_MASS : ECP201.liveMass[inputs.buildingType];
   const others = n > 1 ? design.otherFloors ?? [] : [];
-  const otherSlabs = Math.min(n - 1, others.reduce((s, f) => s + f.count, 0));
-  const wOthers = others.reduce((s, f) => {
-    const a = f.slabs.reduce((q, p) => q + (p.la / 1000) * (p.lb / 1000), 0);
+  const weightOf = others.map((f) => {
+    const a = f.slabs.reduce((q, p) => q + (p.area ?? (p.la / 1000) * (p.lb / 1000)), 0);
     const wallsF = f.beamWalls.reduce((q, w) => q + (w.len / 1000) * (w.t / 1000) * Math.max(0, h - 0.5) * inputs.wallUnitWeight, 0);
-    return s + f.count * (f.quantities.concrete * CONCRETE_UNIT + a * inputs.floorCover + wallsF + liveMass * inputs.liveLoad * a);
-  }, 0);
-  const W = wFloor * (n - otherSlabs) + wOthers;
+    return (f.quantities.concrete * CONCRETE_UNIT + a * inputs.floorCover + wallsF + liveMass * inputs.liveLoad * a);
+  });
+  // slab by slab: a floor with its own plan its own weight; the roof the weight of the plan it is built on
+  const seqW = floorSequence(n, others);
+  const wSlab = Array.from({ length: n }, (_, i) => { const of = i === n - 1 ? design.roof?.floor ?? null : seqW[i] ?? null; return of === null ? wFloor : weightOf[of]; });
+  const W = wSlab.reduce((s, w) => s + w, 0);
 
   // Period and design spectrum.
   const walls0 = coreWalls(layout, 250);
@@ -288,8 +291,9 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     const TC = Math.max(ECP201.spectrum[1][opts.soil][2], ECP201.spectrum[2][opts.soil][2]);
     const lambda = T <= 2 * TC && n > 2 ? 0.85 : 1.0;
     Fb = sd * W * lambda;
-    driftAmp = driftAmp;
-    driftLim = driftLim;
+    // ECP 201: the design drift 0.7 R·de, reduced by ν for the frequent earthquake, within 0.005 of the storey
+    driftAmp = ECP201.drift.displacement * R * ECP201.drift.nu;
+    driftLim = ECP201.drift.limit;
     // Static method limits (regular buildings, T1 ≤ 4·TC and ≤ 2 s).
     if (T > Math.min(4 * TC, 2)) reasons.push("period");
     if (n > 10) reasons.push("height");
@@ -297,7 +301,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
 
   // Storey forces: Fi = Fb·zi·Wi / Σ zj·Wj ; wind per storey on the facade.
   const q = (0.5 * ECP201.wind.rho * opts.windSpeed * opts.windSpeed) / 1000; // kN/m²
-  const sumZW = Array.from({ length: n }, (_, i) => Math.pow(zs[i], kDist) * wFloor).reduce((a, b) => a + b, 0);
+  const sumZW = Array.from({ length: n }, (_, i) => Math.pow(zs[i], kDist) * wSlab[i]).reduce((a, b) => a + b, 0);
   const storeys: StoreyForce[] = Array.from({ length: n }, (_, i) => {
     const z = zs[i];
     const trib = i === n - 1 ? hs[i] / 2 : (hs[i] + hs[i + 1]) / 2; // half the storey below and half the one above
@@ -305,7 +309,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     // EN 1991-1-4: the reference height and the lack of correlation depend on the face the wind meets
     const px = ec ? EC8.windPressure(z, H, plan.ly, plan.lx, opts.windSpeed) : p;
     const py = ec ? EC8.windPressure(z, H, plan.lx, plan.ly, opts.windSpeed) : p;
-    return { level: i + 1, z, w: wFloor, fx: Fb > 0 ? (Fb * Math.pow(z, kDist) * wFloor) / sumZW : 0, wx: px * plan.ly * trib, wy: py * plan.lx * trib };
+    return { level: i + 1, z, w: wSlab[i], fx: Fb > 0 ? (Fb * Math.pow(z, kDist) * wSlab[i]) / sumZW : 0, wx: px * plan.ly * trib, wy: py * plan.lx * trib };
   });
   const windX = storeys.reduce((s, f) => s + f.wx, 0);
   const windY = storeys.reduce((s, f) => s + f.wy, 0);

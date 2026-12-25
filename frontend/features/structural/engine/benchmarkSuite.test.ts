@@ -100,15 +100,26 @@ describe("benchmark: buildings on their axes", () => {
     expect(r.model3d!.stability!.storeys.map((s) => s.height)).toEqual([3.6, 2.8, 3.2, 3]);
   });
 
-  it("a tall soft ground storey is caught: the second-order check does not pass it, and says what to do", () => {
+  it("a tall soft ground storey is caught by the drift limit: the columns are enlarged until it is met", () => {
     const even = build(hallWalls, [], { ...TEST_INPUTS, floors: 4 });
     const soft = build(hallWalls, [], { ...TEST_INPUTS, floors: 4, storeyHeights: [5000, 2800, 3200, 3000] });
-    const a = even.r.model3d!.stability!, b = soft.r.model3d!.stability!;
-    expect(b.theta).toBeGreaterThan(1.5 * a.theta); // the 5 m storey sways far more under the same weight
-    expect(b.at.startsWith("F1")).toBe(true); // …and it is the ground storey that governs
+    const grown = (w: string[]) => Number(/columns-enlarged-drift:\+(\d+)/.exec(w.join(" "))?.[1] ?? 0);
+    expect(grown(soft.r.warnings)).toBeGreaterThan(grown(even.r.warnings));
+    // ECP 201: elastic drift × 0.7 R × ν within 0.005 of the storey — or the design says it is not met
+    for (const q of [even, soft]) {
+      expect(q.r.lateral!.drift.limit).toBe(0.005);
+      expect(q.r.lateral!.drift.ok || q.r.lateral!.warnings.includes("drift")).toBe(true);
+    }
+  });
+
+  it("many storeys on slender columns: the second-order check does not pass them, and says what to do", () => {
+    const low = { ...TEST_INPUTS, seismicZone: 1 as const };
+    const four = build(hallWalls, [], { ...low, floors: 4 }), six = build(hallWalls, [], { ...low, floors: 6 });
+    const a = four.r.model3d!.stability!, b = six.r.model3d!.stability!;
+    expect(b.theta).toBeGreaterThan(1.5 * a.theta);
     expect(b.verdict).not.toBe("none");
-    expect(item(soft.r, "second-order")!.status).not.toBe("pass");
-    expect(soft.r.warnings.some((w) => w.startsWith("p-delta-"))).toBe(true);
+    expect(item(six.r, "second-order")!.status).not.toBe("pass");
+    expect(six.r.warnings.some((w) => w.startsWith("p-delta-second-order"))).toBe(true);
     // the rest of the building is still in equilibrium: it is soft, not wrongly analysed
     expect(b.worstPattern).toBeLessThan(0.005);
     expect(b.worstStorey).toBeLessThan(0.01);

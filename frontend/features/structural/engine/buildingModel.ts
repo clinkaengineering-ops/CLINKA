@@ -24,7 +24,8 @@ import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type En
 import { columnLevels } from "./levels";
 import { roofLayoutOf } from "./design";
 import { cantileverBeamLoads } from "./cantilevers";
-import { BASEMENT, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, concreteE, family, gravityUltimate, withCode } from "./codes/active";
+import { BASEMENT, BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, WIND_FACTOR, concreteE, family, gravityUltimate, shearQmax, withCode } from "./codes/active";
+import { beamStirrups, mostStirrups } from "./stirrups";
 
 export type Pattern = "DEAD" | "SDL" | "LIVE" | "EQX" | "EQY" | "WX" | "WY";
 export const PATTERNS: Pattern[] = ["DEAD", "SDL", "LIVE", "EQX", "EQY", "WX", "WY"];
@@ -144,7 +145,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       ...(of !== null ? { floor: of } : {}),
       z,
       height: h,
-      slabThickness: of !== null ? others[of].slabThickness : roof && n > 1 ? design.roof?.slabThickness ?? design.slabThickness : design.slabThickness,
+      slabThickness: of !== null && !(roof && design.roof?.layout) ? others[of].slabThickness : roof && n > 1 ? design.roof?.slabThickness ?? design.slabThickness : design.slabThickness,
       live: roof ? (inputs.roofAccessible === false ? ROOF.liveInaccessible : ROOF.liveAccessible) : inputs.liveLoad,
       cover: roof ? ROOF.finishes : inputs.floorCover,
     });
@@ -198,6 +199,12 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   /** what a storey's slab is made of: its plan, the designed beams and slabs, the walls on it, the columns under it */
   const variant = (st: ModelStorey) => {
     const f = st.floor !== undefined ? others[st.floor] : undefined;
+    // the roof over a floor with its own plan: that plan, with the roof's own beams and slabs
+    if (f && st.kind === "roof" && design.roof?.layout)
+      return {
+        lay: f.layout, beams: design.roof.beams, slabs: design.roof.slabs, exact: true,
+        walls: design.roof.layout, cols: new Set(Object.values(f.ids)) as Set<string> | null, t: design.roof.slabThickness,
+      };
     if (f)
       return {
         lay: f.layout, beams: f.beams, slabs: f.slabs, exact: true,
@@ -621,6 +628,10 @@ export interface ModelComparison {
   columns: ForceCheck[];
   beamsPos: ForceCheck[];
   beamsNeg: ForceCheck[];
+  /** shear at the beams' ends, kN */
+  beamsShear: ForceCheck[];
+  /** the lateral combinations are in the beams' envelope: only a building of frames, with no shear walls (the model has none) */
+  lateralInBeams: boolean;
   /** largest storey drift ratio of the 3-D model under EQX / EQY (elastic, before the code's amplification) */
   drift: { x: number; y: number };
   /** total gravity reaction vs the loads applied (equilibrium, should be 1.000) */
@@ -631,9 +642,42 @@ export interface ModelComparison {
 
 const ratio = (d: number, m: number) => (m > 1e-6 ? Math.round((d / m) * 1000) / 1000 : 1);
 
+/**
+ * The lateral combinations for the beams of a building held by frames alone, both ways and both signs:
+ * ECP 201: 1.12 D + αL ± S and 0.8 (1.4 D + 1.6 L ± 1.6 W); ACI 318 / ASCE 7: (1.2 + 0.2 SDS) D + L ± E,
+ * (0.9 − 0.2 SDS) D ± E and 1.2 D + L ± W; EN 1990: D + 0.3 L ± E and 1.35 D + 1.05 L ± 1.5 W.
+ * The earthquake is multiplied by the second-order factor when the storeys' stability asked for one.
+ */
+export function lateralCombos(design: DesignResult): Partial<Record<Pattern, number>>[] {
+  const L = design.lateral;
+  if (!L || L.walls.length) return [];
+  const out: Partial<Record<Pattern, number>>[] = [];
+  const add = (dl: number, ll: number, lat: Partial<Record<Pattern, number>>) => out.push({ DEAD: dl, SDL: dl, ...(ll ? { LIVE: ll } : {}), ...lat });
+  const eq = L.baseShearSeismic > 0, sds = L.sbc?.sds ?? 0;
+  for (const sign of [1, -1]) {
+    if (eq) for (const p of ["EQX", "EQY"] as const) {
+      const f = sign * Math.max(1, (p === "EQX" ? L.secondOrder?.x : L.secondOrder?.y) ?? 1);
+      if (family === "ACI") { add(1.2 + 0.2 * sds, 1, { [p]: f }); add(0.9 - 0.2 * sds, 0, { [p]: f }); }
+      else if (family === "EC") add(1, 0.3, { [p]: f });
+      else { add(1.12, 0.5, { [p]: f }); add(0.9, 0, { [p]: f }); }
+    }
+    for (const p of ["WX", "WY"] as const) {
+      if (family === "ACI") add(1.2, 1, { [p]: sign * WIND_FACTOR });
+      else if (family === "EC") add(1.35, 1.05, { [p]: sign * WIND_FACTOR });
+      else add(0.8 * 1.4, 0.8 * 1.6, { [p]: sign * WIND_FACTOR });
+    }
+  }
+  return out;
+}
+
 export function compareWithDesign(res: ModelResults, design: DesignResult): ModelComparison {
   const { model } = res;
   const envs = model.combos.map((c) => res.combine(c.factors));
+  // The beams of a building held by its frames alone also carry the earthquake's and the wind's moments. With shear
+  // walls the walls take them, and the walls are not in this model: its frames would be given all of it, so then the
+  // beams stay on the gravity combinations (and the note says so).
+  const lateral = lateralCombos(design);
+  const beamEnvs = [...envs, ...lateral.map((c) => res.combine(c))];
   // columns: axial force at the foot of the lowest storey
   const firstStorey = 0;
   const colDesign = new Map(design.columns.map((c) => [c.id, c]));
@@ -646,17 +690,18 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
     columns.push({ id: m.ref, type: d.type, design: Math.round(d.pu), model: Math.round(N), ratio: ratio(d.pu, N) });
   });
   // beams of the lowest typical floor (or the only floor) and the roof
-  const beamChecks = (si: number[], list: { id: string; type: string; mPos: number; mNeg: number }[]) => {
-    const pos: ForceCheck[] = [], neg: ForceCheck[] = [];
+  const beamChecks = (si: number[], list: { id: string; type: string; mPos: number; mNeg: number; vu: number }[]) => {
+    const pos: ForceCheck[] = [], neg: ForceCheck[] = [], shear: ForceCheck[] = [];
     const by = new Map(list.map((b) => [b.id, b]));
-    const agg = new Map<string, { pos: number; neg: number }>();
+    const agg = new Map<string, { pos: number; neg: number; v: number }>();
     model.members.forEach((m, k) => {
       if (m.kind !== "beam" || !si.includes(m.storey)) return;
-      const a = agg.get(m.ref) ?? { pos: 0, neg: 0 };
-      for (const e of envs) {
+      const a = agg.get(m.ref) ?? { pos: 0, neg: 0, v: 0 };
+      for (const e of beamEnvs) {
         a.pos = Math.max(a.pos, maxSaggingZ(e.ends[k]));
         const h = hoggingZ(e.ends[k]);
         a.neg = Math.max(a.neg, h.i, h.j);
+        a.v = Math.max(a.v, Math.abs(e.ends[k].i[1]), Math.abs(e.ends[k].j[1]));
       }
       agg.set(m.ref, a);
     });
@@ -666,15 +711,16 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
       const tag = si.length > 1 ? "F*" : model.storeys[si[0]].name;
       pos.push({ id: `${id} ${tag}`, type: d.type, design: r2(d.mPos), model: r2(a.pos), ratio: ratio(d.mPos, a.pos) });
       if (a.neg > 1) neg.push({ id: `${id} ${tag}`, type: d.type, design: r2(d.mNeg), model: r2(a.neg), ratio: ratio(d.mNeg, a.neg) });
+      if (a.v > 1) shear.push({ id: `${id} ${tag}`, type: d.type, design: r2(d.vu), model: r2(a.v), ratio: ratio(d.vu, a.v) });
     }
-    return { pos, neg };
+    return { pos, neg, shear };
   };
   const typ = model.storeys.map((s, i) => (s.kind === "typical" ? i : -1)).filter((i) => i >= 0);
   const roofIdx = model.storeys.length - 1;
   const hasOther = model.storeys.some((s) => s.kind === "other");
-  // a roof over a different floor has that floor's beams: the design's roof beams are not in the model
-  const ownRoof = model.storeys[roofIdx].floor === undefined;
-  const none = { pos: [] as ForceCheck[], neg: [] as ForceCheck[] };
+  // the roof's own beams are in the model, on whatever plan it is built (a design saved before that: only on the design floor's)
+  const ownRoof = model.storeys[roofIdx].floor === undefined || !!design.roof?.layout;
+  const none = { pos: [] as ForceCheck[], neg: [] as ForceCheck[], shear: [] as ForceCheck[] };
   const t = typ.length ? beamChecks(typ, design.beams) : hasOther ? none : beamChecks([roofIdx], design.beams);
   const r = (typ.length || hasOther) && design.roof && ownRoof ? beamChecks([roofIdx], design.roof.beams) : none;
   // each different floor against its own beams (tag O1, O2 …: never mixed with the design floor's beams)
@@ -682,8 +728,11 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
     const si = model.storeys.map((st, i) => (st.kind === "other" && st.floor === k ? i : -1)).filter((i) => i >= 0);
     const c = si.length ? beamChecks(si, f.beams) : none;
     const tag = (x: ForceCheck): ForceCheck => ({ ...x, id: `${x.id.split(" ")[0]} O${k + 1}` });
-    return { pos: c.pos.map(tag), neg: c.neg.map(tag) };
+    return { pos: c.pos.map(tag), neg: c.neg.map(tag), shear: c.shear.map(tag) };
   });
+  // the ground floor's slab over a basement, against its own beams (tag GF)
+  const gi = model.storeys.findIndex((q) => q.kind === "ground");
+  const g = gi >= 0 && design.basement ? beamChecks([gi], design.basement.beams) : none;
   // drift: storey by storey at the masters
   const drift = { x: 0, y: 0 };
   for (const [p, d] of [["EQX", 0], ["EQY", 1]] as const) {
@@ -705,8 +754,10 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
   const reacted = (["DEAD", "SDL", "LIVE"] as Pattern[]).reduce((s, p) => s + res.byPattern[p].reactions.reduce((a, v) => a + v[2], 0), 0);
   return {
     columns,
-    beamsPos: [...t.pos, ...r.pos, ...o.flatMap((x) => x.pos)],
-    beamsNeg: [...t.neg, ...r.neg, ...o.flatMap((x) => x.neg)],
+    beamsPos: [...t.pos, ...r.pos, ...o.flatMap((x) => x.pos), ...g.pos],
+    beamsNeg: [...t.neg, ...r.neg, ...o.flatMap((x) => x.neg), ...g.neg],
+    beamsShear: [...t.shear, ...r.shear, ...o.flatMap((x) => x.shear), ...g.shear],
+    lateralInBeams: lateral.length > 0,
     drift: { x: Math.round(drift.x * 1e5) / 1e5, y: Math.round(drift.y * 1e5) / 1e5 },
     equilibrium: applied > 0 ? Math.round((reacted / applied) * 10000) / 10000 : 1,
     dof: model.nodes.length * 6,
@@ -722,7 +773,7 @@ export function comparisonSummary(c: ModelComparison) {
     min: l.length ? Math.min(...l.map((x) => x.ratio)) : 1,
     mean: l.length ? Math.round((l.reduce((a, x) => a + x.ratio, 0) / l.length) * 1000) / 1000 : 1,
   });
-  return { columns: s(c.columns), beamsPos: s(c.beamsPos), beamsNeg: s(c.beamsNeg) };
+  return { columns: s(c.columns), beamsPos: s(c.beamsPos), beamsNeg: s(c.beamsNeg), beamsShear: s(c.beamsShear) };
 }
 
 // ------------------------------------------------------------------ the 3-D check of a design
@@ -768,8 +819,14 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     let failed: string[] = []; // beam types (reset each pass: a resized beam may fit)
     const failedCols = new Set<string>(); // column types (kept until a pass makes them fit)
     const firstBars = new Map(design.columns.map((k) => [k.id, k.bars.area])); // the 2-D design's steel: never less
-    const fitsFor = (nd: { pos: number; neg: number }) => (w: number, h: number) =>
-      [nd.pos, nd.neg].every((m) => m <= 0 || helpers.flexureSteel(m, w, h - 43, inputs.fcu, inputs.fy) !== null);
+    const toSteel = BEAM_COVER + 8 + 10;
+    /** the stirrups of a section for its shear; null: the section is too small for it */
+    const stirrupsFor = (v: number, w: number, h: number) => {
+      const qu = (v * 1000) / (w * (h - toSteel));
+      return qu > shearQmax(inputs.fcu) ? null : beamStirrups(qu, w, h - toSteel, inputs.fcu);
+    };
+    const fitsFor = (nd: { pos: number; neg: number; v: number }) => (w: number, h: number) =>
+      [nd.pos, nd.neg].every((m) => m <= 0 || helpers.flexureSteel(m, w, h - toSteel, inputs.fcu, inputs.fy) !== null) && (nd.v <= 0 || stirrupsFor(nd.v, w, h) !== null);
     /**
      * The section an engineer would move to when the 3-D moments do not fit:
      * a hidden beam gets wider up to 2 m (the design's own limit), then becomes a dropped
@@ -804,13 +861,13 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       // the earthquake's moment, made 88 beams of a mosque 25×90 where 25×60 carried all but a few (measured
       // against the office's own design of that mosque: 16 beam ends of 186 over 300 kN·m, the median 124).
       const raiseBeams = (beams: DesignResult["beams"], tagOk: (id: string) => boolean, prefix = "") => {
-        const need = new Map<string, { pos: number; neg: number }>(); // per beam
+        const need = new Map<string, { pos: number; neg: number; v: number }>(); // per beam
         const known = new Set(beams.map((b) => b.id));
-        for (const [list, key] of [[cmp.beamsPos, "pos"], [cmp.beamsNeg, "neg"]] as const)
+        for (const [list, key] of [[cmp.beamsPos, "pos"], [cmp.beamsNeg, "neg"], [cmp.beamsShear, "v"]] as const)
           for (const x of list) {
             const [id] = x.id.split(" ");
             if (!tagOk(x.id) || !short(x) || !known.has(id)) continue;
-            const o = need.get(id) ?? { pos: 0, neg: 0 };
+            const o = need.get(id) ?? { pos: 0, neg: 0, v: 0 };
             o[key] = Math.max(o[key], x.model);
             need.set(id, o);
           }
@@ -820,7 +877,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
           const nd = need.get(b.id);
           if (!nd) return { ...b };
           const { bw, bh, hidden } = resize(b, fitsFor(nd));
-          const d = bh - 25 - 8 - 10;
+          const d = bh - toSteel;
           let { bottom, top } = b;
           const notes = [...b.notes];
           if (bw !== b.b || bh !== b.h) {
@@ -846,10 +903,18 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
               else top = bars;
             }
           }
+          // the stirrups for the larger shear (and for a new section, whatever the shear)
+          let { stirrups } = b;
+          const vu = Math.max(b.vu, nd.v);
+          if (vu > b.vu || bw !== b.b || bh !== b.h) {
+            const st = stirrupsFor(vu, bw, bh);
+            if (st === null) fits = false;
+            else stirrups = bw === b.b && bh === b.h ? mostStirrups([b.stirrups, st]) : st;
+          }
           if (!fits) unfit.add(b.id);
           if (!notes.includes("3d")) notes.push("3d");
           raised.add(b.id);
-          return { ...b, b: bw, h: bh, hidden, bottom, top, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && fits };
+          return { ...b, b: bw, h: bh, hidden, bottom, top, stirrups, vu, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && fits };
         });
         // types again, the way the design made them: the dropped beams first, then the beams hidden in the slab
         const down = out.filter((b) => !b.hidden), inside = out.filter((b) => b.hidden);
@@ -865,7 +930,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       };
       const roofTag = model.storeys[model.storeys.length - 1].name;
       const hasTyp = model.storeys.some((s) => s.kind === "typical");
-      const isOther = (id: string) => / O\d+$/.test(id);
+      const isOther = (id: string) => / (O\d+|GF)$/.test(id);
       // The roof's beams are raised from the roof storey whenever the roof has its own design. (With no typical storey
       // and no roof design — a one-storey building — the design's beams ARE the roof's. A building whose only floor
       // under the roof is a different one — a mosque: gallery, then roof — has a roof design and no typical storey:
@@ -875,6 +940,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       const roof = cur.roof ? { ...cur.roof, beams: raiseBeams(cur.roof.beams, (id) => id.endsWith(" " + roofTag)) } : cur.roof;
       // each different floor's beams from its own storeys of the 3-D model
       const otherFloors = cur.otherFloors?.map((f, k) => ({ ...f, beams: raiseBeams(f.beams, (id) => id.endsWith(` O${k + 1}`), `F${k + 1}-`) }));
+      const basement = cur.basement ? { ...cur.basement, beams: raiseBeams(cur.basement.beams, (id) => id.endsWith(" GF"), "BS-") } : cur.basement;
       // columns: the axial load of the 3-D analysis at the foot, by type
       const colNeed = new Map<string, number>();
       const typeOfCol = new Map(cur.columns.map((k) => [k.id, k.type]));
@@ -934,7 +1000,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       const heaviest = new Map<string, (typeof columns)[number]["bars"]>();
       for (const k of columns) if (!heaviest.has(k.type) || heaviest.get(k.type)!.area < k.bars.area) heaviest.set(k.type, k.bars);
       for (const k of columns) k.bars = heaviest.get(k.type) ?? k.bars;
-      return { next: { ...cur, beams, columns, ...(roof ? { roof } : {}), ...(otherFloors ? { otherFloors } : {}) } as DesignResult, resized };
+      return { next: { ...cur, beams, columns, ...(roof ? { roof } : {}), ...(otherFloors ? { otherFloors } : {}), ...(basement ? { basement } : {}) } as DesignResult, resized };
     };
 
     let model: BuildingModel, cmp: ModelComparison, res: ModelResults;
@@ -963,7 +1029,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     const afterCmp = compareWithDesign(finalRes, cur);
     // every pattern and every storey in equilibrium, and the storeys stable under their own weight (P-Δ)
     const stability = checkStability(finalRes, cur.lateral, family, family === "ACI" ? 1 : family === "EC" ? EC8.LIVE_MASS : ECP201.liveMass[inputs.buildingType]);
-    const worst = [...first.columns, ...first.beamsPos, ...first.beamsNeg].sort((a, b) => a.ratio - b.ratio).slice(0, 8);
+    const worst = [...first.columns, ...first.beamsPos, ...first.beamsNeg, ...first.beamsShear].sort((a, b) => a.ratio - b.ratio).slice(0, 8);
     // the load each column brings to its foundation: never less than the 3-D analysis found at its foot
     const foot = new Map(afterCmp.columns.map((x) => [x.id, x.model]));
     cur = { ...cur, columns: cur.columns.map((k) => ({ ...k, axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0) })) };

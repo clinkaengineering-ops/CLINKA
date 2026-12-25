@@ -4,7 +4,7 @@
 // (+ beam schedule), general notes. Everything is built in paper millimetres
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
 import { checkStatus, type CheckStatus } from "./checkStatus";
-import type { DesignInputs, DesignResult, Layout, OtherFloorDesign, Pt, SlabDesign, Wall } from "./types";
+import type { DesignInputs, DesignResult, Layout, Pt, SlabDesign, Wall } from "./types";
 import { columnOrientation, columnRect } from "./orientation";
 import { capsAsFootings, designPiles, type PileFoundation } from "./piles";
 import { columnLevels, floorRange, type ColumnTypeLevels } from "./levels";
@@ -12,8 +12,7 @@ import { designFootings, designRaft, PC_PROJECTION, PC_THICKNESS, type FootingDe
 import { beamSchedule } from "./schedules";
 import { verificationSummary } from "./codes";
 import { checkDesignInputs } from "./codes/basis";
-import { roofLayoutOf } from "./design";
-import { STAIR, TIE_BEAM, codeNames, family, lapDiameters as codeLap, withCode } from "./codes/active";
+import { BEAM_COVER, TIE_BEAM, stairLiveMin, codeNames, family, lapDiameters as codeLap, withCode } from "./codes/active";
 import { designTieBeams, type TieBeamDesign } from "./tieBeams";
 import { pointInPolygon } from "./polygon";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
@@ -24,6 +23,8 @@ import { storeyHeights as storeyHeightsOf } from "./storeys";
 import { barSchedule } from "./bbs";
 import { buildingQuantities, type BuildingQuantities } from "./quantities";
 import { slabLevels, storeyHeights } from "./storeys";
+import { columnPlans, columnsStanding, realFloors, storeyRange, type RealFloor } from "./floorSet";
+import { parseStirrups } from "./stirrups";
 
 export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
@@ -133,6 +134,7 @@ export function arLabel(s: string): string {
     .replace(/\b([CBFSW])(\d+)/g, (_m, k: string, n: string) => code[k] + n)
     .replace(/\/m''?/g, "/م")
     .replace(/\(2 layers\)/g, "(صفين)")
+    .replace(/\((\d+) legs\)/g, "($1 فروع)")
     .replace(/\bL=/g, "ط=")
     .replace(/\bt=/g, "ت=")
     .replace(/ hidden\b/g, " مخفية")
@@ -479,19 +481,29 @@ export function levelRows(inputs: DesignInputs): { from: number; to: number; h: 
   });
   return rows;
 }
-function levelTable(pen: Pen, x: number, yTop: number, w: number, inputs: DesignInputs, design: DesignResult): number {
-  const f = (v: number) => `+${v.toFixed(2)}`;
-  const rows = levelRows(inputs).map((r) => [
-    r.from === r.to ? String(r.from) : `${r.from} – ${r.to}`,
-    (r.h / 1000).toFixed(2),
-    r.from === r.to ? f(r.lo) : `${f(r.lo)} … ${f(r.hi)}`,
-  ]);
-  const h = pen.table(x, yTop, [w * 0.24, w * 0.3, w * 0.46],
-    [{ en: "SLAB No.", ar: "السقف رقم" }, { en: "STOREY HEIGHT m", ar: "ارتفاع الدور م" }, { en: "TOP OF SLAB m", ar: "منسوب ظهر البلاطة م" }],
-    rows, { en: "LEVELS (above the top of the footings)", ar: "جدول المناسيب (من ظهر القواعد)" });
+function levelTable(pen: Pen, x: number, yTop: number, w: number, inputs: DesignInputs, design: DesignResult, floors: RealFloor[]): number {
+  const f = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
+  const hs = storeyHeights(inputs), n = hs.length;
+  // one row for neighbouring slabs of the same plan and the same storey height
+  const rows: { from: number; to: number; h: number; lo: number; hi: number; t: string }[] = [];
+  for (const fl of floors) {
+    const t = [...new Set(fl.design.slabs.map((s) => s.thickness))].sort((a, b) => a - b).map((v) => v / 10).join(" / ") || String(fl.design.slabThickness / 10);
+    fl.slabs.forEach((s, i) => {
+      const h = s === 0 ? inputs.basement?.height ?? 0 : hs[s - 1], last = rows[rows.length - 1];
+      if (i > 0 && last && last.h === h) { last.to = s; last.hi = fl.levels[i]; }
+      else rows.push({ from: s, to: s, h, lo: fl.levels[i], hi: fl.levels[i], t });
+    });
+  }
+  const name = (a: number, b: number) => (a === n && a === b ? { en: `${a} — roof`, ar: `${a} — السطح` } : (({ en, ar }) => ({ en: `${a === b ? a : `${a}–${b}`} — over ${en}`, ar: `${a === b ? a : `${a}–${b}`} — سقف ${ar}` }))(storeyRange(a, b)));
+  const h = pen.table(x, yTop, [w * 0.44, w * 0.16, w * 0.24, w * 0.16],
+    [{ en: "SLAB", ar: "السقف" }, { en: "STOREY m", ar: "ارتفاع الدور م" }, { en: "TOP OF SLAB m", ar: "منسوب ظهر البلاطة م" }, { en: "t cm", ar: "السُمك سم" }],
+    rows.map((r) => [name(r.from, r.to), (r.h / 1000).toFixed(2), r.from === r.to ? f(r.lo) : `${f(r.lo)} … ${f(r.hi)}`, r.t]),
+    inputs.basement ? { en: "LEVELS (above the ground floor's slab)", ar: "جدول المناسيب (من ظهر بلاطة الدور الأرضي)" } : { en: "LEVELS (above the top of the footings)", ar: "جدول المناسيب (من ظهر القواعد)" });
+  const datum = inputs.basement ? { en: "top of the slab over the basement", ar: "ظهر بلاطة سقف البدروم" } : { en: "top of the reinforced footings", ar: "ظهر القواعد المسلحة" };
+  void design;
   pen.text({ x, y: yTop - h - 1 }, 2.2,
-    `Datum 0.00 = top of the reinforced footings. Slab ${design.slabThickness / 10} cm thick is below these levels. The architect's ±0.00 and the founding depth (soil report) are not known to this design: the engineer ties this table to them.`,
-    `المنسوب 0.00 = ظهر القواعد المسلحة. سُمك البلاطة ${design.slabThickness / 10} سم أسفل هذه المناسيب. منسوب ±0.00 المعماري وعمق التأسيس (تقرير التربة) غير معلومين لهذا التصميم: يربط المهندس هذا الجدول بهما.`,
+    `Datum 0.00 = ${datum.en}. The slabs are below these levels by their thickness. The architect's ±0.00 and the founding depth (soil report) are not known to this design: the engineer ties this table to them.`,
+    `المنسوب 0.00 = ${datum.ar}. البلاطات أسفل هذه المناسيب بسُمكها. منسوب ±0.00 المعماري وعمق التأسيس (تقرير التربة) غير معلومين لهذا التصميم: يربط المهندس هذا الجدول بهما.`,
     "TEXT", { align: "l", arRight: x + w });
   return h + 8;
 }
@@ -500,7 +512,15 @@ function levelTable(pen: Pen, x: number, yTop: number, w: number, inputs: Design
 
 function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], levels: ColumnTypeLevels[], inputs: DesignInputs): DrawingSheet {
   const pen = new Pen();
-  const { planArea, m, box } = arrange(layout, (levels.length + 1) * 8 + 30);
+  // the notes and the level table are measured first: under a long building they stand beside the schedule, and the
+  // strip kept for them is as high as they need (they ran off the sheet's edge)
+  const floors = realFloors(layout, design, inputs, levels);
+  const notesAndLevels = (on: Pen, nx: number, ny: number, nw: number) => {
+    const yl = notesBlock(on, nx, ny, nw, { en: "COLUMN NOTES", ar: "ملاحظات الأعمدة" }, columnNotes(inputs));
+    return yl - 4 - levelTable(on, nx, yl - 4, Math.min(nw, 150), inputs, design, floors);
+  };
+  const wide = AREA.x1 - AREA.x0, sideX = AREA.x0 + 4 + wide * 0.6 + 10, sideW = AREA.x1 - 4 - sideX;
+  const { planArea, m, box } = arrange(layout, Math.max((levels.length + 1) * 8 + 30, 10 - notesAndLevels(new Pen(), 0, 0, sideW)));
   const title = { en: "SETTING-OUT OF AXES & COLUMNS", ar: "لوحة المحاور وتوقيع الأعمدة" };
   frame(pen, meta, "S-01", title, `1:${m.scale}`);
   drawGrid(pen, layout, m);
@@ -533,8 +553,8 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
   pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
   pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });
-  const yLevels = notesBlock(pen, x, y - 12, W, { en: "COLUMN NOTES", ar: "ملاحظات الأعمدة" }, columnNotes(inputs));
-  levelTable(pen, x, yLevels - 4, Math.min(W, 150), inputs, design);
+  if (planArea.y0 > AREA.y0) notesAndLevels(pen, sideX, box.yTop, sideW);
+  else notesAndLevels(pen, x, y - 12, W);
   return { no: "S-01", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
@@ -1231,22 +1251,86 @@ function slabSheet(
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
-/** The roof slab: same plan as the typical floor, with the roof's own design. */
-function roofSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], inputs: DesignInputs, no: string): DrawingSheet {
-  const roof = design.roof!;
-  const roofDesign: DesignResult = { ...design, slabs: roof.slabs, beams: roof.beams, slabThickness: roof.slabThickness };
-  const used = inputs.roofAccessible !== false;
-  const rr = design.roofRoom;
-  const cols = rr ? Object.keys(rr.perColumn).join(", ") : "";
-  return slabSheet(meta, roofLayoutOf(layout), roofDesign, walls, {
-    inputs,
-    no,
-    title: { en: "ROOF SLAB REINFORCEMENT", ar: "تسليح بلاطة السطح" },
-    extraNote: {
-      en: `Roof: finishes + insulation, live load ${used ? "for a used roof" : "for maintenance only"}; parapet on the edge beams, no partition walls.${rr ? ` Stair room${inputs.roofRoom?.tanks ? ` + ${inputs.roofRoom.tanks} m³ tanks` : ""} over the core on columns ${cols}.` : ""}`,
-      ar: `السطح: تشطيبات وعزل، وحمل حي ${used ? "لسطح مستخدم" : "للصيانة فقط"}؛ جدار حاجز على الكمرات الطرفية، ولا حوائط داخلية.${rr ? ` غرفة سلم${inputs.roofRoom?.tanks ? ` + خزانات ${inputs.roofRoom.tanks} م³` : ""} فوق بيت السلم على الأعمدة ${cols}.` : ""}`,
-    },
-  });
+/** the marks of a floor's beams in the bar schedule begin with this (bbs.ts) */
+export const floorMark = (f: RealFloor) => (f.kind === "ground" ? "BS-" : f.kind === "other" ? `F${(f.other ?? 0) + 1}-` : f.kind === "roof" && f.key === "R" ? "R-" : "");
+
+/** The sheets of one real floor of the building: its slab, then its beams' details, then its beams under sloped walls. */
+function floorSheets(meta: SheetMeta, f: RealFloor, design: DesignResult, walls: Wall[], inputs: DesignInputs, next: (made: number) => string, all: RealFloor[]): DrawingSheet[] {
+  const out: DrawingSheet[] = [];
+  const no = () => next(out.length);
+  const own = !!design.roof;
+  const mark = f.kind === "roof" && !own ? "" : floorMark(f);
+  const name = f.plan ? { en: `${f.title.en} (${f.plan})`, ar: `${f.title.ar} (${f.plan})` } : f.title;
+  const typical = f.kind === "typical" && f.slabs.length > 1;
+  const title = f.kind === "roof"
+    ? { en: "ROOF SLAB REINFORCEMENT", ar: "تسليح بلاطة السطح" }
+    : { en: `${typical ? "TYPICAL FLOOR " : ""}SLAB REINFORCEMENT — ${name.en.toUpperCase()}`, ar: `تسليح ${typical ? "البلاطة المتكررة" : "بلاطة"} — ${name.ar}` };
+  const used = inputs.roofAccessible !== false, rr = design.roofRoom, cols = rr ? Object.keys(rr.perColumn).join(", ") : "";
+  const ended = f.other !== undefined ? design.otherFloors?.[f.other]?.ended ?? [] : [];
+  const lv = f.levels.map((v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`).join(", ");
+  const en = [`${f.title.en}; top of slab ${lv} m.`], ar = [`${f.title.ar}؛ منسوب ظهر البلاطة ${lv} م.`];
+  if (f.kind === "roof") {
+    en.push(`Roof: finishes + insulation, live load ${used ? "for a used roof" : "for maintenance only"}; parapet on the edge beams, no partition walls.${rr ? ` Stair room${inputs.roofRoom?.tanks ? ` + ${inputs.roofRoom.tanks} m³ tanks` : ""} over the core on columns ${cols}.` : ""}`);
+    ar.push(`السطح: تشطيبات وعزل، وحمل حي ${used ? "لسطح مستخدم" : "للصيانة فقط"}؛ جدار حاجز على الكمرات الطرفية، ولا حوائط داخلية.${rr ? ` غرفة سلم${inputs.roofRoom?.tanks ? ` + خزانات ${inputs.roofRoom.tanks} م³` : ""} فوق بيت السلم على الأعمدة ${cols}.` : ""}`);
+  }
+  if (f.kind === "other") {
+    en.push(`This floor's own plan${f.plan ? ` (${f.plan})` : ""} on the building's columns.${ended.length ? ` Columns that do not reach it: ${ended.join(", ")}.` : ""}`);
+    ar.push(`مسقط هذا الدور${f.plan ? ` (${f.plan})` : ""} على أعمدة المبنى نفسها.${ended.length ? ` أعمدة لا تصل إليه: ${ended.map(arLabel).join("، ")}.` : ""}`);
+  }
+  if (f.kind === "ground") {
+    en.push("The ground floor's slab, over the basement.");
+    ar.push("بلاطة أرضية الدور الأرضي، فوق البدروم.");
+  }
+  if (mark) { en.push(`Its marks begin with ${mark} in the bar schedule.`); ar.push(`رموزه في جدول تفريد الحديد تبدأ بـ ${mark}`); }
+  out.push(slabSheet(meta, f.layout, f.design, walls, { inputs: { ...inputs, liveLoad: f.live, floorCover: f.finishes }, no: no(), title, extraNote: { en: en.join(" "), ar: ar.join(" ") } }));
+  const types = beamSchedule(f.design);
+  for (let i = 0; i * 4 < Math.max(1, types.length); i++) out.push(beamSheet(meta, f.design, inputs, no(), i + 1, types.slice(i * 4, i * 4 + 4), name, f.layout));
+  // beams under sloped walls: a key plan and their schedule, 22 a sheet
+  const sloped = f.design.slopedBeams ?? [];
+  // the roof has the same ones as the floor under it when both are built on one plan: once, on that floor's sheet
+  if (!all.some((g) => g !== f && f.kind === "roof" && g.design.slopedBeams === f.design.slopedBeams))
+    for (let i = 0; i < sloped.length; i += 22) out.push(slopedBeamSheet(meta, f.layout, f.design, walls, no(), sloped.slice(i, i + 22), Math.floor(i / 22) + 1, Math.ceil(sloped.length / 22), name));
+  return out;
+}
+
+/** The columns of the storeys above, where their sections change or some of them end: the setting-out of those storeys. */
+function upperColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], plan: ReturnType<typeof columnPlans>[number], below: ReturnType<typeof columnPlans>[number], no: string): DrawingSheet {
+  const pen = new Pen();
+  const r = storeyRange(plan.from, plan.to);
+  const title = { en: `COLUMNS PLAN — ${r.en.toUpperCase()}`, ar: `مسقط الأعمدة — ${r.ar}` };
+  const was = new Map(below.columns.map((c) => [c.id, c]));
+  const kinds = new Map<string, { c: DesignResult["columns"][number]; count: number; from: string }>();
+  for (const c of plan.columns) {
+    const w = was.get(c.id);
+    const from = w && (w.b !== c.b || w.t !== c.t || w.bars.label !== c.bars.label) ? `${w.b / 10}×${w.t / 10}  ${w.bars.label}` : "";
+    const key = `${c.type}|${c.b}|${c.t}|${c.bars.label}|${from}`, k = kinds.get(key);
+    if (k) k.count++;
+    else kinds.set(key, { c, count: 1, from });
+  }
+  const { planArea, m, box } = arrange(layout, (kinds.size + 1) * 8 + 24);
+  frame(pen, meta, no, title, `1:${m.scale}`);
+  drawGrid(pen, layout, m);
+  drawColumns(pen, layout, { ...design, columns: plan.columns }, walls, m, true, true);
+  // the ones that ended below: their place, crossed out
+  const ended = new Set(plan.ended);
+  for (const c of layout.columns) {
+    if (!ended.has(c.id)) continue;
+    const q = m.P(c.at);
+    pen.line({ x: q.x - 1.4, y: q.y - 1.4 }, { x: q.x + 1.4, y: q.y + 1.4 }, "PC");
+    pen.line({ x: q.x - 1.4, y: q.y + 1.4 }, { x: q.x + 1.4, y: q.y - 1.4 }, "PC");
+  }
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
+  const W = box.w;
+  let y = box.yTop;
+  y -= pen.table(box.x, y, [W * 0.12, W * 0.1, W * 0.36, W * 0.42],
+    [{ en: "TYPE", ar: "النوع" }, { en: "No.", ar: "العدد" }, { en: "HERE", ar: "هنا" }, { en: "IN THE STOREY BELOW", ar: "في الدور الأسفل" }],
+    [...kinds.values()].sort((a, b) => a.c.type.localeCompare(b.c.type, "en", { numeric: true })).map((k) => [k.c.type, String(k.count), `${k.c.b / 10}×${k.c.t / 10}  ${k.c.bars.label}`, k.from || { en: "the same", ar: "نفسه" }]),
+    { en: `COLUMNS OF THE ${r.en.toUpperCase()} (cm)`, ar: `أعمدة ${r.ar} (سم)` });
+  pen.text({ x: box.x, y: y - 2 }, 2.4,
+    `Dimensions from the axes: sheet S-01.${plan.ended.length ? ` Crossed out: the column ends at the slab below (${plan.ended.join(", ")}).` : ""}`,
+    `أبعاد الأعمدة من المحاور: لوحة S-01.${plan.ended.length ? ` المشطوب: عمود ينتهي عند السقف الأسفل (${plan.ended.map(arLabel).join("، ")}).` : ""}`,
+    "TEXT", { align: "l", arRight: box.x + W });
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
 /** Bars of a column section placed round its perimeter: corners first, the rest along the long faces. */
@@ -1496,7 +1580,11 @@ function sectionSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   const pen = new Pen();
   const axis = layout.grid.y[line].id;
   const title = { en: `STRUCTURAL SECTION ALONG AXIS ${axis}`, ar: `قطاع إنشائي على المحور ${axis}` };
-  const hs = storeyHeightsOf(inputs), lv = slabLevels(inputs);
+  // measured from the foundation: a basement storey first, when there is one
+  const bh = inputs.basement?.height ?? 0, first = bh ? 0 : 1;
+  const hs = [...(bh ? [bh] : []), ...storeyHeightsOf(inputs)], lv = [...(bh ? [bh / 1000] : []), ...slabLevels(inputs).map((v) => v + bh / 1000)];
+  const standing = columnsStanding(layout, design, inputs);
+  const floors = realFloors(layout, design, inputs, levels);
   const total = hs.reduce((s, h) => s + h, 0);
   const deepest = raft ? raft.h : Math.max(0, ...footings.map((f) => f.h));
   const below = deepest + PC_THICKNESS + 400;
@@ -1537,39 +1625,49 @@ function sectionSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     const groups = levelsOf.get(cd.type) ?? [];
     let z = 0;
     hs.forEach((h, s) => {
-      const g = groups.find((q) => q.fromFloor <= s + 1 && q.toFloor >= s + 1);
+      const at = Math.max(1, s + first); // the basement storey has the lowest storey's section
+      if (standing[at - 1] && !standing[at - 1].has(c.id)) { z += h; return; }
+      const g = groups.find((q) => q.fromFloor <= at && q.toFloor >= at);
       // its side along this axis: the long side when the column lies along X
       const b = g ? Math.min(g.b, g.t) : cd.b, t = g ? Math.max(g.b, g.t) : cd.t;
       const w = alongX ? t : b;
       pen.rect(X(c.at.x) - (w / 2) * k, Z(z), w * k, h * k, "COLUMN");
       // the size is written where it changes
-      const prev = s > 0 ? groups.find((q) => q.fromFloor <= s && q.toFloor >= s) : undefined;
+      const prev = s > 0 ? groups.find((q) => q.fromFloor <= Math.max(1, at - 1) && q.toFloor >= Math.max(1, at - 1)) : undefined;
       if (g && g !== prev) pen.text({ x: X(c.at.x) + (w / 2) * k + 1, y: Z(z + h / 2) }, 1.8, `${b / 10}×${t / 10}`, `${b / 10}×${t / 10}`, "COLUMN", { align: "l", ltr: true });
       z += h;
     });
     pen.label({ x: X(c.at.x), y: Z(total) + 2 }, 2.4, cd.type, "COLUMN", { bold: true });
   }
   // every floor: the slab by its thickness, the beams on this axis by their depth
-  const bd = new Map(design.beams.map((b) => [b.id, b]));
-  const onAxis = layout.beams.filter((b) => b.axis === "X" && b.line === line);
-  const ext = 600;
+  const ext = 600, yAxis = layout.grid.y[line].pos;
+  const lvl = (m: number) => { const v = m - bh / 1000; return `${v >= 0 ? "+" : ""}${v.toFixed(2)}`; };
   lv.forEach((m, s) => {
     const z = m * 1000;
-    const roof = s === lv.length - 1 && design.roof;
-    const t = roof ? design.roof!.slabThickness : design.slabThickness;
-    pen.rect(X(x0w) - ext * k, Z(z - t), (x1w - x0w + 2 * ext) * k, t * k, "BEAM");
+    const fl = floors.find((f) => f.slabs.includes(s + first));
+    const fd = fl?.design ?? design, fLay = fl?.layout ?? layout;
+    const bd = new Map(fd.beams.map((b) => [b.id, b]));
+    // its panels that meet this axis, by their own thickness: no slab is drawn where the floor has none
+    const tOf = new Map(fd.slabs.map((q) => [q.id, q.thickness]));
+    const runs = fLay.slabs.filter((p) => p.min.y <= yAxis + 10 && p.max.y >= yAxis - 10).map((p) => ({ a: p.min.x, b: p.max.x, t: tOf.get(p.id) ?? fd.slabThickness })).sort((p, q) => p.a - q.a);
+    const merged: typeof runs = [];
+    for (const r of runs) { const last = merged[merged.length - 1]; if (last && last.t === r.t && r.a <= last.b + 10) last.b = Math.max(last.b, r.b); else merged.push({ ...r }); }
+    const t = merged.length ? Math.max(...merged.map((r) => r.t)) : fd.slabThickness;
+    for (const r of merged) pen.rect(X(r.a) - 150 * k, Z(z - r.t), (r.b - r.a + 300) * k, r.t * k, "BEAM");
+    const onAxis = fLay.beams.filter((b) => b.axis === "X" && Math.abs(b.a.y - yAxis) < 10);
+    const named = !fl || fl.slabs[0] === s + first; // the beams' names once for each plan
     for (const b of onAxis) {
       const d = bd.get(b.id);
       if (!d || d.hidden || d.h <= t) continue;
       pen.rect(X(b.a.x), Z(z - d.h), (b.b.x - b.a.x) * k, (d.h - t) * k, "BEAM");
-      if (s === 0) pen.label({ x: X((b.a.x + b.b.x) / 2), y: Z(z - d.h) - 2.4 }, 1.8, `${d.type} (${d.b / 10}×${d.h / 10})`, "BEAM");
+      if (named) pen.label({ x: X((b.a.x + b.b.x) / 2), y: Z(z - d.h) - 2.4 }, 1.8, `${d.type} (${d.b / 10}×${d.h / 10})`, "BEAM");
     }
     // the level of the slab's top, and the storey's height
     const lx = X(x1w) + ext * k + 6;
     pen.line({ x: X(x1w) + ext * k, y: Z(z) }, { x: lx + 22, y: Z(z) }, "DIM");
     pen.line({ x: lx, y: Z(z) }, { x: lx + 1.4, y: Z(z) + 2 }, "DIM");
     pen.line({ x: lx + 1.4, y: Z(z) + 2 }, { x: lx + 2.8, y: Z(z) }, "DIM");
-    pen.text({ x: lx + 5, y: Z(z) + 0.8 }, 2.6, `+${m.toFixed(2)}`, `+${m.toFixed(2)}`, "DIM", { align: "l", bold: true, ltr: true });
+    pen.text({ x: lx + 5, y: Z(z) + 0.8 }, 2.6, lvl(m), lvl(m), "DIM", { align: "l", bold: true, ltr: true });
     pen.text({ x: lx + 5, y: Z(z) - 3 }, 1.9, `slab t=${t / 10}`, `بلاطة ت=${t / 10}`, "DIM", { align: "l", ltr: true });
     const dx = X(x0w) - ext * k - 8;
     pen.line({ x: dx, y: Z(z - hs[s]) }, { x: dx, y: Z(z) }, "DIM");
@@ -1578,7 +1676,7 @@ function sectionSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   });
   // the datum
   pen.line({ x: X(x0w) - ext * k - 12, y: Z(0) }, { x: X(x1w) + ext * k + 28, y: Z(0) }, "DIM", true);
-  pen.text({ x: X(x1w) + ext * k + 11, y: Z(0) + 0.8 }, 2.6, "0.00", "0.00", "DIM", { align: "l", bold: true, ltr: true });
+  pen.text({ x: X(x1w) + ext * k + 11, y: Z(0) + 0.8 }, 2.6, bh ? lvl(0) : "0.00", bh ? lvl(0) : "0.00", "DIM", { align: "l", bold: true, ltr: true });
   // the axes of the columns
   for (const c of cols) {
     const g = layout.grid.x[c.xi];
@@ -1593,8 +1691,8 @@ function sectionSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   }
   pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y0 + 12 }, 5, `${title.en}  1:${sc}`, `${title.ar}  1:${sc}`, "TEXT", { bold: true });
   pen.text({ x: AREA.x0 + 4, y: AREA.y0 + 5 }, 2.4,
-    "A section of the structure as designed, to scale: sizes, depths and levels. Levels from the top of the footings (0.00). The ground level, the finishes and the founding depth are not known to the design and are not drawn; the reinforcement is on the detail sheets.",
-    "قطاع في الهيكل الإنشائي كما صُمِّم، بمقياس الرسم: القطاعات والأعماق والمناسيب. المناسيب من ظهر القواعد (0.00). منسوب الأرض والتشطيبات وعمق التأسيس غير معلومة للتصميم وغير مرسومة؛ والتسليح في لوحات التفاصيل.",
+    `A section of the structure as designed, to scale: sizes, depths and levels. ${bh ? "Levels from the slab over the basement (0.00); the basement walls are on their own sheet." : "Levels from the top of the footings (0.00)."} The ground level, the finishes and the founding depth are not known to the design and are not drawn; the reinforcement is on the detail sheets.`,
+    `قطاع في الهيكل الإنشائي كما صُمِّم، بمقياس الرسم: القطاعات والأعماق والمناسيب. ${bh ? "المناسيب من ظهر بلاطة سقف البدروم (0.00)؛ وحوائط البدروم في لوحتها." : "المناسيب من ظهر القواعد (0.00)."} منسوب الأرض والتشطيبات وعمق التأسيس غير معلومة للتصميم وغير مرسومة؛ والتسليح في لوحات التفاصيل.`,
     "TEXT", { align: "l", arRight: AREA.x1 - 4 });
   return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
@@ -1607,7 +1705,7 @@ function quantitiesSheet(meta: SheetMeta, q: BuildingQuantities, no: string): Dr
   const v = (en: string, ar: string) => ({ en, ar });
   const name: Record<string, { en: string; ar: string }> = {
     slabs: v("Slabs", "البلاطات"), beams: v("Beams (below the slab)", "الكمرات (أسفل البلاطة)"), columns: v("Columns", "الأعمدة"), stairs: v("Stairs", "السلالم"),
-    balconies: v("Balconies", "البلكونات"), footings: v("Footings", "القواعد المسلحة"), raft: v("Raft", "اللبشة المسلحة"), "tie-beams": v("Tie beams", "الميدات"), plain: v("Plain concrete", "الخرسانة العادية"),
+    balconies: v("Balconies", "البلكونات"), "basement-walls": v("Basement walls", "حوائط البدروم"), footings: v("Footings", "القواعد المسلحة"), raft: v("Raft", "اللبشة المسلحة"), "tie-beams": v("Tie beams", "الميدات"), plain: v("Plain concrete", "الخرسانة العادية"),
   };
   const x = AREA.x0 + 10, w = 250;
   let y = AREA.y1 - 6;
@@ -1619,6 +1717,13 @@ function quantitiesSheet(meta: SheetMeta, q: BuildingQuantities, no: string): Dr
       [v("PLAIN CONCRETE", "إجمالي الخرسانة العادية"), q.pc.toFixed(1), "—"],
     ], v(`CONCRETE AND FORMWORK — ${q.floors} floor slab${q.floors === 1 ? "" : "s"}`, `الخرسانة والشدة — ${q.floors} سقف`));
   if (q.blocks > 0) { pen.text({ x, y: y - 2 }, 3, `Hollow blocks: about ${q.blocks} pieces`, `بلوكات الهوردي: حوالي ${q.blocks} بلوك`, "TEXT", { align: "l", arRight: x + w, bold: true }); y -= 8; }
+  if (q.byFloor.length) {
+    y -= 4;
+    y -= pen.table(x, y, [w * 0.4, w * 0.12, w * 0.16, w * 0.16, w * 0.16],
+      [v("FLOOR", "الدور"), v("SLABS", "عدد الأسقف"), v("SLABS m³", "البلاطات م³"), v("BEAMS m³", "الكمرات م³"), v("FORMWORK m²", "الشدة م²")],
+      q.byFloor.map((f) => [f.title, String(f.times), f.slabs.toFixed(1), f.beams.toFixed(1), f.formwork.toFixed(1)]),
+      v("SLABS AND BEAMS FLOOR BY FLOOR", "البلاطات والكمرات دورًا بدور"));
+  }
   let yLow = y;
   if (q.steel) {
     const x2 = x + w + 20, w2 = 150;
@@ -1633,7 +1738,7 @@ function quantitiesSheet(meta: SheetMeta, q: BuildingQuantities, no: string): Dr
     v("Slabs by their real area × thickness (a ribbed slab: its topping and ribs); every floor slab is counted with its own plan.", "البلاطات بمساحتها الحقيقية × السُمك (الهوردي: البلاطة العلوية والأعصاب)؛ وكل سقف محسوب بمسقطه."),
     v("Beams by what hangs below the slab; columns by their section × the storey height, through the slab.", "الكمرات بما يسقط أسفل البلاطة؛ والأعمدة بقطاعها × ارتفاع الدور مارّة خلال البلاطة."),
     v("Formwork: slab soffits; sides and soffit of dropped beams; the four faces of columns; sides of footings and tie beams.", "الشدة: بطنيات البلاطات؛ جوانب وبطنيات الكمرات الساقطة؛ أوجه الأعمدة الأربعة؛ جوانب القواعد والميدات."),
-    v("Openings in the slabs are not deducted and nothing is added for waste. Shear walls, the basement walls and special elements are not in this table.", "لا تُخصم فتحات البلاطات ولا تُضاف نسبة هالك. حوائط القص وحوائط البدروم والعناصر الخاصة خارج هذا الجدول."),
+    v("Openings in the slabs are not deducted and nothing is added for waste. Shear walls and special elements are not in this table.", "لا تُخصم فتحات البلاطات ولا تُضاف نسبة هالك. حوائط القص والعناصر الخاصة خارج هذا الجدول."),
     v("Measured quantities of the design as it stands, for a first estimate — not a contractor's bill of quantities.", "كميات مقيسة للتصميم كما هو، لتقدير أولي — وليست مقايسة مقاول."),
   ];
   notes.forEach((n, i) => pen.text({ x, y: yLow - 6 - i * 6.5 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + w + 170 }));
@@ -1823,7 +1928,7 @@ function stairTypes(design: DesignResult) {
   });
 }
 const STAIRS_PER_SHEET = 2;
-function stairSheet(meta: SheetMeta, design: DesignResult, no: string, page = 0, pages = 1): DrawingSheet {
+function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, page = 0, pages = 1): DrawingSheet {
   const pen = new Pen();
   const part = pages > 1 ? ` (${page + 1}/${pages})` : "";
   const title = { en: `STAIR DETAILS${part}`, ar: `تفاصيل السلالم${part}` };
@@ -1976,7 +2081,7 @@ function stairSheet(meta: SheetMeta, design: DesignResult, no: string, page = 0,
   const notes = [
     v("Flight and landing act as one waist slab simply supported between the floor beam and the landing beam (wL²/8, on the safe side).", "الشاحط والبسطة بلاطة واحدة بسيطة الارتكاز بين كمرة الدور وكمرة البسطة (wL²/8 في جانب الأمان)."),
     v("At the knee the bottom bars of the flight and of the landing cross and continue a development length — never bend one bar around the inner corner.", "عند الكسرة يتقاطع التسليح السفلي للشاحط والبسطة ويمتد كلٌّ منهما طول تماسك — ويُمنع ثني السيخ حول الركن الداخلي."),
-    v(`Steps cast with the waist; live load ${STAIR.liveMin} kN/m² at least.`, `تُصبّ الدرجات مع البلاطة؛ الحمل الحي ${STAIR.liveMin} كن/م² على الأقل.`),
+    v(`Steps cast with the waist; live load ${stairLiveMin(inputs.buildingType, inputs.floors)} kN/m² at least.`, `تُصبّ الدرجات مع البلاطة؛ الحمل الحي ${stairLiveMin(inputs.buildingType, inputs.floors)} كن/م² على الأقل.`),
     v("The landing beam spans across the stair and carries half of each flight's load (taken over its whole length, on the safe side). Its two ends stand, at mid-height of the storey, on columns of the stair core or on walls: the plan of a floor does not show them — the engineer confirms these supports and carries the end reaction given down to the foundation.", "كمرة البسطة تمتد بعرض السلم وتحمل نصف حمل كل قلبة (مأخوذاً على طولها كله في جانب الأمان). ويرتكز طرفاها، عند منتصف ارتفاع الدور، على أعمدة بيت السلم أو على حوائط: مسقط الدور لا يُظهرها — يتأكد المهندس من هذه الركائز وينقل رد فعل الطرف المذكور إلى الأساسات."),
     v(`The floor beam at the foot of the flight is a beam of the floor (see the slab sheet). The floor's design loads the stair's bay as an ordinary slab, not as a stair: the engineer checks that beam for the flight's reaction, ${Math.max(...types.map((s) => Math.round((s.wu * s.span) / 2000)))} kN per metre of flight width (ultimate).`, `كمرة الدور عند بداية القلبة من كمرات الدور (انظر لوحة السقف). تصميم الدور يحمّل باكية السلم كبلاطة عادية لا كسلم: يراجع المهندس هذه الكمرة على رد فعل القلبة، ${Math.max(...types.map((s) => Math.round((s.wu * s.span) / 2000)))} ك.ن لكل متر من عرض القلبة (أقصى).`),
   ];
@@ -2346,7 +2451,7 @@ function columnNotes(inputs: DesignInputs): Note[] {
   return [
     { en: "Check axes and dimensions against the architectural drawings before work starts.", ar: "تُراجع المحاور والأبعاد مع الرسومات المعمارية قبل البدء في التنفيذ." },
     ...materialNotes(inputs, gradeOf(inputs)),
-    { en: "Clear cover to column bars 25 mm.", ar: "الغطاء الخرساني لتسليح الأعمدة 25 مم." },
+    { en: `Clear cover to column ties ${BEAM_COVER} mm.`, ar: `الغطاء الخرساني لكانات الأعمدة ${BEAM_COVER} مم.` },
     { en: `Starter bars and laps not less than ${lap}Φ, staggered.`, ar: `قضبان انتظار الأعمدة والوصلات لا تقل عن ${lap} مرة قطر السيخ، وبالتبادل.` },
     { en: "Tie spacing not more than 15Φ of the main bars nor 20 cm; ties continue through beams and slabs.", ar: "المسافة بين الكانات لا تزيد عن 15 مرة قطر السيخ الرئيسي ولا عن 20 سم، وتستمر الكانات داخل الكمرات والبلاطات." },
     { en: "Every main bar is held by a tie corner or a cross tie.", ar: "يُربط كل سيخ رئيسي بركن كانة أو برباط عرضي." },
@@ -2369,7 +2474,7 @@ function foundationNotes(inputs?: DesignInputs): Note[] {
       { en: "Ground water, if met, is lowered so that the soil under the founding level is not disturbed and nearby buildings are not affected.", ar: "إذا ظهرت مياه جوفية يتم نزحها بطريقة لا تخلخل التربة أسفل منسوب التأسيس ولا تؤثر على المنشآت المجاورة." },
     ] : []),
     { en: "Excavate to the founding level of the soil report and compact the bottom well.", ar: "يتم الحفر حتى منسوب التأسيس المحدد في تقرير التربة، ودمك القاع جيداً." },
-    { en: "Clear cover to footing bars 50 mm.", ar: "الغطاء الخرساني لتسليح القواعد 50 مم." },
+    { en: `Clear cover to footing bars ${FOOTING_COVER} mm.`, ar: `الغطاء الخرساني لتسليح القواعد ${FOOTING_COVER} مم.` },
     { en: "Plain concrete with at least 250 kg of cement per m³.", ar: "الخرسانة العادية بمحتوى أسمنت لا يقل عن 250 كجم/م³." },
     { en: "Sulphate-resisting cement where the soil report asks for it.", ar: "يُستخدم أسمنت مقاوم للكبريتات إذا أوصى تقرير التربة بذلك." },
     { en: "Footings, tie beams and column necks are insulated with two coats of bitumen up to the ground floor level.", ar: "تُعزل القواعد والميدات وأعناق الأعمدة بوجهين بيتومين حتى منسوب الدور الأرضي." },
@@ -2533,7 +2638,7 @@ function punchingTable(pen: Pen, design: DesignResult, x: number, top: number, w
   return top - h;
 }
 
-function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>, floor?: string, layout?: Layout): DrawingSheet {
+function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>, floor?: { en: string; ar: string }, layout?: Layout): DrawingSheet {
   const pen = new Pen();
   /** does the type's longest member run on past its start, and past its end? (false, false with no layout) */
   const contOf = (t: ReturnType<typeof beamSchedule>[number]): [boolean, boolean] => {
@@ -2541,8 +2646,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     const lb = member ? layout?.beams.find((x) => x.id === member.id) : undefined;
     return [!!lb?.contStart, !!lb?.contEnd];
   };
-  const of = floor ? ` — ${floor}` : "";
-  const title = { en: `BEAMS DETAILS${of}${part > 1 ? ` (${part})` : ""}`, ar: `تفاصيل الكمرات${of}${part > 1 ? ` (${part})` : ""}` };
+  const title = { en: `BEAMS DETAILS${floor ? ` — ${floor.en.toUpperCase()}` : ""}${part > 1 ? ` (${part})` : ""}`, ar: `تفاصيل الكمرات${floor ? ` — ${floor.ar}` : ""}${part > 1 ? ` (${part})` : ""}` };
   frame(pen, meta, no, title, "AS SHOWN");
   const W = AREA.x1 - AREA.x0;
   // schedule on top
@@ -2656,6 +2760,9 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
       pen.solidRect(sx, sy - bh, bw, bh);
       const c2 = 30 / cs;
       pen.rect(sx + c2, sy - bh + c2, bw - 2 * c2, bh - 2 * c2, "STEEL");
+      // more than two legs: the inner stirrups, evenly across the width
+      const legs = parseStirrups(b.stirrups)?.legs ?? 2, gap = (bw - 2 * c2) / Math.max(1, legs - 1);
+      for (let q = 1; q < legs - 2; q += 2) pen.rect(sx + c2 + q * gap, sy - bh + c2, gap, bh - 2 * c2, "STEEL");
       const dot = (cnt: number, yy: number, dia: number) => {
         const r = Math.max(0.6, dia / 2 / cs);
         for (let k = 0; k < cnt; k++) {
@@ -2724,7 +2831,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   const grade = inputs.fy >= 400 ? "40/60" : inputs.fy >= 360 ? "36/52" : "24/35";
   const notes: { en: string; ar: string }[] = [
     ...materialNotes(inputs, grade),
-    { en: "Clear cover: slabs 20 mm, beams 25 mm, columns 25 mm, footings 50 mm.", ar: "الغطاء الخرساني: البلاطات 20 مم، الكمرات 25 مم، الأعمدة 25 مم، القواعد 50 مم." },
+    { en: `Clear cover: slabs 20 mm, beams ${BEAM_COVER} mm, columns ${BEAM_COVER} mm, footings ${FOOTING_COVER} mm.`, ar: `الغطاء الخرساني: البلاطات 20 مم، الكمرات ${BEAM_COVER} مم، الأعمدة ${BEAM_COVER} مم، القواعد ${FOOTING_COVER} مم.` },
     { en: `Development and lap lengths not less than ${lap}Φ; laps staggered.`, ar: `أطوال التماسك والوصلات لا تقل عن ${lap} مرة قطر السيخ، وتكون الوصلات بالتبادل.` },
     { en: `Solid slab thickness ${design.slabThickness / 10} cm unless noted otherwise.`, ar: `سمك جميع البلاطات المصمتة ${design.slabThickness / 10} سم ما لم يُذكر خلاف ذلك.` },
     { en: "Top steel over supports extends L/4 of the larger adjacent span on each side.", ar: "يمتد التسليح العلوي فوق الركائز مسافة ربع البحر الأكبر المجاور من كل جانب." },
@@ -2873,10 +2980,10 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
 }
 
 /** Beams under sloped walls: where they lie on the plan, and their schedule. */
-function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], no: string, beams: NonNullable<DesignResult["slopedBeams"]>, part: number, total: number, floor?: string): DrawingSheet {
+function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], no: string, beams: NonNullable<DesignResult["slopedBeams"]>, part: number, total: number, floor?: { en: string; ar: string }): DrawingSheet {
   const pen = new Pen();
-  const suffix = `${floor ? ` — ${floor}` : ""}${total > 1 ? ` (${part}/${total})` : ""}`;
-  const title = { en: `BEAMS UNDER SLOPED WALLS${suffix}`, ar: `كمرات الحوائط المائلة${suffix}` };
+  const pages = total > 1 ? ` (${part}/${total})` : "";
+  const title = { en: `BEAMS UNDER SLOPED WALLS${floor ? ` — ${floor.en.toUpperCase()}` : ""}${pages}`, ar: `كمرات الحوائط المائلة${floor ? ` — ${floor.ar}` : ""}${pages}` };
   // left: the schedule; right: the key plan
   const panelW = (AREA.x1 - AREA.x0) * 0.5;
   const planArea = { ...AREA, x0: AREA.x0 + panelW + 8 };
@@ -2977,33 +3084,7 @@ export interface DrawingSet {
   quantities: BuildingQuantities;
 }
 
-/**
- * A different floor as a design the sheet functions can draw: its slabs and
- * beams, and the building's columns under this floor's own column ids.
- */
-export function otherFloorAsDesign(design: DesignResult, f: OtherFloorDesign): DesignResult {
-  const byId = new Map(design.columns.map((c) => [c.id, c]));
-  const columns = f.layout.columns.flatMap((c) => {
-    const b = byId.get(f.ids[c.id]);
-    return b ? [{ ...b, id: c.id }] : [];
-  });
-  return {
-    ...design,
-    slabs: f.slabs,
-    beams: f.beams,
-    columns,
-    slabThickness: f.slabThickness,
-    thinSlabThickness: f.thinSlabThickness,
-    system: f.system,
-    quantities: f.quantities,
-    stairs: [],
-    cantilevers: [],
-    slopedBeams: f.slopedBeams,
-    roof: undefined,
-    basement: undefined,
-    otherFloors: undefined,
-  };
-}
+export { otherFloorAsDesign } from "./floorSet";
 
 export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wall[], inputs: DesignInputs, meta: SheetMeta) : DrawingSet {
   return withCode(inputs.profile, () => buildDrawingSetImpl(layout, design, walls, inputs, meta));
@@ -3039,7 +3120,6 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     }
   }
   const footings = piles ? capsAsFootings(piles) : isolated.footings;
-  const types = beamSchedule(design);
   // no tie beam between two columns standing on the same combined footing
   const gxs = layout.grid.x.map((g) => g.pos), gys = layout.grid.y.map((g) => g.pos);
   const footingAt = (x: number, y: number) =>
@@ -3065,44 +3145,26 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   // column details, six types a sheet
   const colPages = Math.ceil(levels.length / 6);
   for (let p = 0; p < colPages; p++) sheets.push(columnDetailSheet(meta, levels.slice(p * 6, p * 6 + 6), inputs, next(), p + 1, colPages));
-  sheets.push(slabSheet(meta, layout, design, walls, { no: next(), inputs }));
-  if (design.roof) sheets.push(roofSheet(meta, layout, design, walls, inputs, next()));
-  for (let i = 0; i * 4 < Math.max(1, types.length); i++) {
-    sheets.push(beamSheet(meta, design, inputs, next(), i + 1, types.slice(i * 4, i * 4 + 4), undefined, layout));
-  }
-  // beams under sloped walls: a key plan and their schedule, 22 a sheet
-  const sloped = design.slopedBeams ?? [];
-  for (let i = 0; i < sloped.length; i += 22) sheets.push(slopedBeamSheet(meta, layout, design, walls, next(), sloped.slice(i, i + 22), Math.floor(i / 22) + 1, Math.ceil(sloped.length / 22)));
-  // every floor that differs from the design floor: its own slab sheet and beam details
-  for (const f of design.otherFloors ?? []) {
-    const fd = otherFloorAsDesign(design, f);
-    const name = f.title.trim() || "—";
-    sheets.push(
-      slabSheet(meta, f.layout, fd, walls, {
-        inputs,
-        no: next(),
-        title: { en: `SLAB REINFORCEMENT — ${name}`, ar: `تسليح بلاطة — ${name}` },
-        extraNote: {
-          en: `This floor's own plan on the building's columns; ${f.count} floor slab${f.count === 1 ? "" : "s"} of the building ${f.count === 1 ? "has" : "have"} it.${f.ended.length ? ` Columns that do not reach it: ${f.ended.join(", ")}.` : ""}`,
-          ar: `مسقط هذا الدور على أعمدة المبنى نفسها؛ عدد الأسقف التي لها هذا المسقط: ${f.count}.${f.ended.length ? ` أعمدة لا تصل إليه: ${f.ended.map(arLabel).join("، ")}.` : ""}`,
-        },
-      }),
-    );
-    const fs = f.slopedBeams ?? [];
-    for (let i = 0; i < fs.length; i += 22) sheets.push(slopedBeamSheet(meta, f.layout, fd, walls, next(), fs.slice(i, i + 22), Math.floor(i / 22) + 1, Math.ceil(fs.length / 22), name));
-    const ft = beamSchedule(fd);
-    for (let i = 0; i * 4 < Math.max(1, ft.length); i++) sheets.push(beamSheet(meta, fd, inputs, next(), i + 1, ft.slice(i * 4, i * 4 + 4), name, f.layout));
+  // the storeys above, where the columns change or some of them end
+  const plans = columnPlans(layout, design, inputs, levels);
+  plans.slice(1).forEach((p, i) => sheets.push(upperColumnsSheet(meta, layout, design, walls, p, plans[i], next())));
+  // every floor the building really has, bottom to top: its slab, its beams' details, its beams under sloped walls
+  const floors = realFloors(layout, design, inputs, levels);
+  for (const f of floors) { const at = sheets.length; sheets.push(...floorSheets(meta, f, design, walls, inputs, (made) => `S-${String(at + made + 1).padStart(2, "0")}`, floors)); }
+  if (!floors.length) {
+    sheets.push(slabSheet(meta, layout, design, walls, { no: next(), inputs }));
+    sheets.push(beamSheet(meta, design, inputs, next(), 1, beamSchedule(design).slice(0, 4), undefined, layout));
   }
   if (design.stairs?.length) {
     // a section for every stair type: two a sheet
     const sPages = Math.max(1, Math.ceil(stairTypes(design).length / STAIRS_PER_SHEET));
-    for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, design, next(), p, sPages));
+    for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, design, inputs, next(), p, sPages));
   }
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
   // a section through the structure, and the quantities of the whole building
   const section = sectionSheet(meta, layout, design, walls, inputs, levels, footings, raft, ties, next());
   if (section) sheets.push(section);
-  const quantities = buildingQuantities(layout, design, inputs, { levels, footings, raft, ties }, barSchedule(layout, design, inputs, levels, { footings, ties, raft }));
+  const quantities = buildingQuantities(layout, design, inputs, { levels, footings, raft, ties }, barSchedule(layout, design, inputs, levels, { footings: raft ? [] : footings, ties, raft }));
   sheets.push(quantitiesSheet(meta, quantities, next()));
   if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));

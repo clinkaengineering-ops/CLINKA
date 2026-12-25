@@ -125,7 +125,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       const as = flexureSteel(mu, RIB_SPACING, dd, inputs.fcu, inputs.fy);
       if (as === null) return true;
       const mEnd = ((wd + wl) * L * L) / 10;
-      const df = beamDeflection({ b: RIB_W, h: tt, d: dd, as: Math.max(as, slabMinSteel(inputs.fy, RIB_W, dd)), L: s.la, wd, wl, m1: a1 ? mEnd : 0, m2: a2 ? mEnd : 0, fcu: inputs.fcu, flange: { bf: RIB_SPACING, hf: TOPPING } });
+      const df = beamDeflection({ b: RIB_W, h: tt, d: dd, as: Math.max(as, slabMinSteel(inputs.fy, RIB_W, dd, undefined, inputs.fcu)), L: s.la, wd, wl, m1: a1 ? mEnd : 0, m2: a2 ? mEnd : 0, fcu: inputs.fcu, flange: { bf: RIB_SPACING, hf: TOPPING } });
       return !df.ok || (partitionOf(p) > 0 && df.afterWalls > s.la / afterWallsLimit());
     });
   if (!inputs.blockHeight) {
@@ -166,7 +166,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     let ok = true;
     const steel = (m: number) => {
       const as = flexureSteel(m, RIB_SPACING, d, inputs.fcu, inputs.fy); // T-section: 50 cm flange
-      const bars = as === null ? null : ribBars(Math.max(as, slabMinSteel(inputs.fy, RIB_W, d)));
+      const bars = as === null ? null : ribBars(Math.max(as, slabMinSteel(inputs.fy, RIB_W, d, undefined, inputs.fcu)));
       if (!bars) {
         ok = false;
         notes.push("rib-too-weak");
@@ -219,7 +219,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       wu: wuP,
       bottomShort: short,
       bottomLong: long,
-      top: slabBars(slabMinSteel(inputs.fy, 1000, TOPPING - 15, TOPPING)), // top mesh in the topping
+      top: slabBars(slabMinSteel(inputs.fy, 1000, TOPPING - 15, TOPPING, inputs.fcu)), // top mesh in the topping
       ok,
       notes,
       kind: "ribbed",
@@ -283,7 +283,8 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
   const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions, inputs.liveLoad);
   const d = t - 30;
 
-  const strip = (m: number) => slabBars(Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? slabMinSteel(inputs.fy, 1000, d) * 3, slabMinSteel(inputs.fy, 1000, d)));
+  const fits = (m: number) => flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) !== null;
+  const strip = (m: number) => slabBars(Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu) * 3, slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu)));
 
   // Equivalent frames: the slab strip on every column line (half the panels
   // either side wide) with the columns above and below, solved like the beam
@@ -339,7 +340,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
     return {
       id: p.id, la: s.la, lb: s.lb, ...(p.area !== undefined ? { area: p.area } : {}), type: "two-way", thickness: t, wu,
       bottomShort: strips.csBot, bottomLong: strips.msBot, top: strips.csTop,
-      ok: true, notes: [], kind: "flat", strips,
+      ok: [cs.top, cs.bot, ms.top, ms.bot].every(fits), notes: [], kind: "flat", strips,
     };
   });
 

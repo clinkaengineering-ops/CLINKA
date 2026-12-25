@@ -140,6 +140,11 @@ export function analyzeGravityFrames(
     const tip = [false, false];
     if (firstB.onSloped) { const lo = mm(firstB.a) <= mm(firstB.b) ? "a" : "b"; if (firstB.onSloped[lo]) { pos[0] = mm(firstB[lo]); tip[0] = firstB.onSloped[lo] === "holds"; } }
     if (lastB.onSloped) { const hi = mm(lastB.a) <= mm(lastB.b) ? "b" : "a"; if (lastB.onSloped[hi]) { pos[pos.length - 1] = mm(lastB[hi]); tip[1] = lastB.onSloped[hi] === "holds"; } }
+    // a beam between columns that are not on one line runs slantwise: it spans its real length, not that length's
+    // projection on the axis (the plan coordinates along it are stretched by the same ratio)
+    const stretch = chain.map((b, k) => (b.skew && pos[k + 1] > pos[k] ? Math.max(1, b.length / 1000 / (pos[k + 1] - pos[k])) : 1));
+    const run = [pos[0]];
+    chain.forEach((_, k) => run.push(run[k] + (pos[k + 1] - pos[k]) * stretch[k]));
     const cols: (Column | undefined)[] = idx.map((k) => colAt.get(dir === "X" ? `${k},${line}` : `${line},${k}`));
     const girders = idx.map((k, n) => (cols[n] ? undefined : girderAt(dir, line, k)));
     if (!cols.some(Boolean) && !girders.some(Boolean)) continue; // nothing holds this line up
@@ -180,15 +185,15 @@ export function analyzeGravityFrames(
       for (const top of [false, true]) {
         // nodes: the beam joints, then column far ends
         // column joints free, girder joints on springs, other ends held (flagged by the layout)
-        const nodes: FrameNode[] = pos.map((p, k) => ({ x: p, y: 0, fix: [true, !cols[k] && !girders[k] && !(k === 0 && tip[0]) && !(k === pos.length - 1 && tip[1]), false], spring: girders[k] ? springs[k] : undefined }));
+        const nodes: FrameNode[] = run.map((p, k) => ({ x: p, y: 0, fix: [true, !cols[k] && !girders[k] && !(k === 0 && tip[0]) && !(k === pos.length - 1 && tip[1]), false], spring: girders[k] ? springs[k] : undefined }));
         const colMembers: { k: number; member: number; id: string }[] = [];
         const members: FrameMember[] = chain.map((b, k) => {
           const d = dById.get(b.id)!;
           const I = ((d.b / 1000) * (d.h / 1000) ** 3) / 12;
           // beams resting on this one: their reactions, at their positions along it
           const points = (pointLoads.get(b.id) ?? [])
-            .map((q) => ({ a: q.at - pos[k], P: q.P }))
-            .filter((q) => q.a > 1e-6 && q.a < pos[k + 1] - pos[k] - 1e-6);
+            .map((q) => ({ a: (q.at - pos[k]) * stretch[k], P: q.P }))
+            .filter((q) => q.a > 1e-6 && q.a < run[k + 1] - run[k] - 1e-6);
           return { i: k, j: k + 1, EI: E * I, EA: E * (d.b / 1000) * (d.h / 1000), points };
         });
         cols.forEach((c, k) => {
@@ -207,11 +212,11 @@ export function analyzeGravityFrames(
             const sumKc = (top ? 1 : 2) * ((4 * EI) / H);
             EI *= 1 / (1 + sumKc / Kt); // Kec / ΣKc
           }
-          nodes.push({ x: pos[k], y: -H, fix: FIXED });
+          nodes.push({ x: run[k], y: -H, fix: FIXED });
           colMembers.push({ k, member: members.length, id: c.id });
           members.push({ i: nodes.length - 1, j: k, EI, EA }); // below: base → joint
           if (!top) {
-            nodes.push({ x: pos[k], y: H, fix: FIXED });
+            nodes.push({ x: run[k], y: H, fix: FIXED });
             members.push({ i: k, j: nodes.length - 1, EI, EA }); // above: joint → top
           }
         });

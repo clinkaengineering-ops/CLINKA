@@ -53,8 +53,13 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
   const label = (s: Solid) => s.label.split(" ")[0];
   const storeys = model.storeys.length;
   // the storeys that have the design floor's own plan (a different floor has its own columns and beams)
-  const own = model.storeys.map((st, i) => (st.floor === undefined ? i : -1)).filter((i) => i >= 0);
-  const flat = model.notes.includes("flat-strips");
+  const others = design.otherFloors ?? [];
+  const plans = [
+    { tag: "", layout, beams: design.beams, sloped: design.slopedBeams ?? [], own: model.storeys.map((st, i) => (st.floor === undefined ? i : -1)).filter((i) => i >= 0), flat: model.notes.includes("flat-strips") },
+    // a floor with a plan of its own: its beams and slabs on its own storeys, named O1:B4
+    ...others.map((f, k) => ({ tag: `O${k + 1}:`, layout: f.layout, beams: f.beams, sloped: f.slopedBeams ?? [], own: model.storeys.map((st, i) => (st.floor === k ? i : -1)).filter((i) => i >= 0), flat: f.system === "flat" })),
+  ].filter((p) => p.own.length); // a plan no slab of the building has is in no model
+  const own = plans[0]?.tag === "" ? plans[0].own : [];
 
   // ---- columns: designed, a member on every storey they reach, a solid on each, the same place and section
   const designCol = new Map(design.columns.map((c) => [c.id, c]));
@@ -77,9 +82,11 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
     add(c.id, "column", ms.length === storeys || ms.length > 0 ? "agree" : "missing", want ? `turned ${want}° in every model` : "");
   }
 
+  for (const { tag, layout: lay, beams, sloped, own, flat } of plans) {
   // ---- beams of the grid: designed (unless a flat slab's strip), members on the floors of this plan, a solid for each member
-  const designBeam = new Map(design.beams.map((b) => [b.id, b]));
-  for (const b of layout.beams) {
+  const add = (id: string, kind: AgreementItem["kind"], status: Agreement, detail = "") => items.push({ id: tag + id, kind, status, detail });
+  const designBeam = new Map(beams.map((b) => [b.id, b]));
+  for (const b of lay.beams) {
     const d = designBeam.get(b.id);
     const ms = model.members.filter((m) => m.kind === "beam" && m.ref === b.id && own.includes(m.storey));
     if (floating.has(b.id)) { add(b.id, "beam", "apart", "rests on nothing: left out of the analysis and of the 3-D view (said to the engineer)"); continue; }
@@ -98,7 +105,7 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
   }
 
   // ---- beams under sloped walls: on the sheets and in the bar schedule by design.slopedBeams — and in the analysis and the 3-D view
-  for (const sb of design.slopedBeams ?? []) {
+  for (const sb of sloped) {
     const ms = model.members.filter((m) => m.kind === "beam" && m.ref === sb.id && own.includes(m.storey));
     const ss = solids.filter((s) => s.kind === "beam" && label(s) === sb.id && own.includes(s.storey));
     if (floating.has(sb.id)) { add(sb.id, "sloped-beam", "apart", "rests on nothing: left out of the analysis and of the 3-D view (said to the engineer)"); continue; }
@@ -113,7 +120,7 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
   }
 
   // ---- slabs: a panel of the analysis and a solid on every floor; a panel that is not its rectangle is still drawn as one
-  for (const p of layout.slabs) {
+  for (const p of lay.slabs) {
     const ps = model.panels.filter((q) => q.panel.id === p.id && own.includes(q.storey));
     const ss = solids.filter((s) => s.kind === "slab" && label(s) === p.id && own.includes(s.storey));
     if (!ps.length) { add(p.id, "slab", "missing", "not in the analysis model"); continue; }
@@ -134,14 +141,17 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
     }
     add(p.id, "slab", "agree", p.poly ? "drawn by its own outline" : "");
   }
+  }
 
   const counts: Record<Agreement, number> = { agree: 0, differs: 0, missing: 0, apart: 0 };
   for (const i of items) counts[i.status]++;
   const outside: string[] = [];
   if (layout.slopedWalls?.length) outside.push(`sloped walls ${layout.slopedWalls.length}: loads only, not drawn in 3-D`);
-  if (design.stairs?.length) outside.push(`stairs ${design.stairs.length}: designed, not in the analysis model, not drawn in 3-D`);
+  if (design.stairs?.length) outside.push(`stairs ${design.stairs.length}: designed, not in the analysis model, ${solids.some((s) => s.kind === "stair") ? "shown in 3-D in their place" : "not drawn in 3-D"}`);
+  if (design.basement) outside.push("basement walls: designed and on their sheet, not in the analysis model, not drawn in 3-D");
   if (layout.openings?.length) {
-    const cut = new Set(solids.filter((s) => s.kind === "slab" && own.includes(s.storey)).flatMap((s) => (s.holes ?? []).map((h) => `${Math.round(h[0].x * 100)}:${Math.round(h[0].y * 100)}`))).size;
+    const at = new Set(layout.openings.map((o) => `${Math.round((o.at.x - o.w / 2) / 10)}:${Math.round((o.at.y - o.h / 2) / 10)}`));
+    const cut = new Set(solids.filter((s) => s.kind === "slab" && own.includes(s.storey)).flatMap((s) => (s.holes ?? []).map((h) => `${Math.round(h[0].x * 100)}:${Math.round(h[0].y * 100)}`)).filter((k) => at.has(k))).size;
     if (cut < layout.openings.length) outside.push(`openings ${layout.openings.length}: ${cut} cut through the 3-D slabs, ${layout.openings.length - cut} not (they cross a panel's edge)`);
   }
   return { items, counts, ok: counts.missing === 0, outside };

@@ -49,7 +49,7 @@ export const ECP201_RULES = {
   distribution: rule("seismic.distribution", "Vertical distribution of the base shear", "توزيع قص القاعدة على الأدوار", "Fi = Fb · zi Wi / Σ zj Wj"),
   staticLimits: rule("seismic.staticLimits", "Limits of the equivalent static method", "حدود طريقة القوى الاستاتيكية المكافئة", "T1 ≤ min(4 TC, 2 s), regular building"),
   seismicMass: rule("seismic.mass", "Seismic weight", "الوزن الزلزالي", "W = D + 0.25 L (0.5 L for storage/industrial)"),
-  drift: rule("seismic.drift", "Storey drift limit", "حد الإزاحة النسبية للدور", "dr · ν ≤ 0.005 h (brittle partitions), ν = 0.5"),
+  drift: rule("seismic.drift", "Storey drift limit", "حد الإزاحة النسبية للدور", "dr · ν ≤ 0.005 h (brittle partitions), ν = 0.5, dr = 0.7 R de"),
   secondOrder: rule("seismic.secondOrder", "Second-order (P-Δ) effects: stability coefficient", "تأثيرات الدرجة الثانية (P-Δ): معامل الاستقرار", "θ = Ptot dr / (Vtot h), dr = 0.7 R de ; θ ≤ 0.10: neglected ; ≤ 0.20: × 1/(1 − θ) ; never above 0.30 — DRAFT, taken in the EN 1998-1 4.4.2.2 form; to be checked on the printed ECP 201"),
   windPressure: rule("wind.pressure", "Wind pressure", "ضغط الرياح", "q = 0.5 ρ V² Ct Cs, ρ = 1.25 kg/m³ ; p = Ce k(z) q, Ce = 0.8 + 0.5"),
   windExposure: rule(
@@ -77,7 +77,8 @@ export const ECP201 = {
   sdMinFactor: 0.2,
   /** share of the live load in the seismic weight, ECP 201-2012 Table 8-7: 0.25 housing, 0.5 public buildings (hospitals, offices, shops), 1.0 storage */
   liveMass: { residential: 0.25, villa: 0.25, office: 0.5, hospital: 0.5, factory: 0.5, assembly: 0.5 } as Record<DesignInputs["buildingType"], number>,
-  drift: { limit: 0.005, nu: 0.5 },
+  // the design displacement is ds = 0.7 R de; the same one is used for the P-Δ coefficient (stability.ts)
+  drift: { limit: 0.005, nu: 0.5, displacement: 0.7 },
   wind: { rho: 1.25, Ce: 1.3 },
 } as const;
 

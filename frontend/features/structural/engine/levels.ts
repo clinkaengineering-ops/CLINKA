@@ -5,8 +5,10 @@ import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { columnBars, withGravity } from "./design";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel } from "./gravityMoments";
+import { floorSequence } from "./floorDesign";
+import { storeyHeights } from "./storeys";
 import { PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
-import { columnAreaFor, columnAxialSteel, withCode } from "./codes/active";
+import { TIE_DIA, columnAreaFor, columnAxialSteel, withCode } from "./codes/active";
 
 export interface ColumnLevel {
   fromFloor: number; // 1 = lowest floor
@@ -47,20 +49,30 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
   // loads its own way: it used to assume a solid slab of the same thickness,
   // which put 15–20 % more load — and more steel — in the schedule of a ribbed
   // or flat-slab building than in its design.
+  const heights = storeyHeights(inputs);
+  const others = n > 1 ? design.otherFloors ?? [] : [];
+  const seq = floorSequence(n, others);
   const roofOf = (id: string, typical: number) => design.roof?.columnLoads[id] ?? typical;
-  const roomOf = (id: string) => design.roofRoom?.perColumn[id] ?? 0;
+  const domeOn = new Set(design.special?.dome?.columns ?? []);
+  const roomOf = (id: string) => (design.roofRoom?.perColumn[id] ?? 0) + (domeOn.has(id) ? design.special!.dome!.perColumn : 0);
   const baseOf = (id: string) => design.basement?.columnLoads[id] ?? 0;
   /** the column's ultimate load under the top `carried` floors (with the basement's ground slab at the lowest storey) */
   const puAt = (c: (typeof design.columns)[number], carried: number, lowest: boolean): number => {
     const per = c.perFloor ?? 0;
     if (!(per > 0)) return (c.pu * carried) / n;
-    const above = (k: number) => (k - 1) * per + roofOf(c.id, per) + roomOf(c.id);
+    // the slabs standing above, each with what it really puts on this column: a floor with its own plan its own load
+    const above = (k: number) => {
+      let s = roofOf(c.id, per) + roomOf(c.id);
+      for (let slab = n - 1; slab > n - k; slab--) { const of = seq[slab - 1] ?? null; s += of === null ? per : others[of].columnLoads[c.id] ?? 0; }
+      return s;
+    };
     const total = above(n) + baseOf(c.id);
     return total > 0 ? (c.pu * (above(carried) + (lowest ? baseOf(c.id) : 0))) / total : (c.pu * carried) / n;
   };
 
-  // the lowest storey's own height decides its slenderness (as in the design)
-  const lowInputs = inputs.groundHeight && inputs.groundHeight !== inputs.floorHeight ? { ...inputs, floorHeight: inputs.groundHeight } : inputs;
+  // every storey's own height decides the slenderness there (as in the design); a column that passes a floor unheld is
+  // as slender as its whole unbraced height, on every storey of it
+  const tallIn = (c: { unbraced?: number }, from: number, to: number) => ({ ...inputs, floorHeight: Math.max(c.unbraced ?? 0, ...heights.slice(from - 1, to)) });
   const starts: number[] = [];
   for (let start = 1; start <= n; start += g) starts.push(start);
   // The top storey on its own: its columns carry one floor and the whole roof
@@ -96,11 +108,11 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
           const pos = gr.position;
           const typ = { id: m.id, mX: gr.mX, mY: gr.mY, position: pos };
           const roof = { id: m.id, mX: gr.mXTop, mY: gr.mYTop, position: pos };
-          const checks: [number, typeof typ][] = [[m.pu, n > 1 ? typ : roof]];
-          if (end === n && n > 1) checks.push([m.top, roof]);
-          for (const [p, gm] of checks) {
+          const checks: [number, typeof typ, DesignInputs][] = [[m.pu, n > 1 ? typ : roof, tallIn(m, start, end)]];
+          if (end === n && n > 1) checks.push([m.top, roof, tallIn(m, n, n)]);
+          for (const [p, gm, at] of checks) {
             if (!gm.mX && !gm.mY) continue;
-            const d = gravityColumnSteel(col, b, tv, p, gm, 1, start === 1 ? lowInputs : inputs).steel;
+            const d = gravityColumnSteel(col, b, tv, p, gm, 1, at).steel;
             need = d === null || need === null ? null : Math.max(need, d);
           }
         }
@@ -144,7 +156,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
       }
       // the lowest storeys are the design's own columns: never less than its steel (the plan tags show it)
       if (gr.start === 1 && bars.area < base[0].bars.area) bars = base[0].bars;
-      const ties = `Φ8 @ ${Math.floor(Math.min(200, 15 * bars.dia, b) / 25) * 25}`;
+      const ties = `Φ${TIE_DIA} @ ${Math.floor(Math.min(200, 15 * bars.dia, b) / 25) * 25}`;
       // every type gets the same floor ranges so the schedule lines up
       below = { fromFloor: gr.start, toFloor: gr.end, b, t, bars, ties };
       row.levels.push(below);

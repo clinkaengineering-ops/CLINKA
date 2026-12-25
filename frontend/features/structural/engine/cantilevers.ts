@@ -161,7 +161,7 @@ export function designCantilever(c: Cantilever, floorT: number, inputs: DesignIn
   const parapet = DEAD_FACTOR * CANTILEVER.parapetThickness * CANTILEVER.parapetHeight * inputs.wallUnitWeight; // kN/m
   const mu = (wu * L * L) / 2 + parapet * L;
   const d = t - inputs.cover - 6;
-  const asMin = slabMinSteel(inputs.fy, 1000, d);
+  const asMin = slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu);
   const as = flexureSteel(mu, 1000, d, inputs.fcu, inputs.fy);
   const top = slabBars(Math.max(as ?? asMin * 3, asMin));
   const bottom = slabBars(asMin);

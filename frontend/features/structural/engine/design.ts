@@ -19,7 +19,7 @@ import type {
   SlabDesign,
   SlabPanel,
 } from "./types";
-import { shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
+import { floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
 import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid } from "./slopedBeams";
@@ -41,14 +41,14 @@ import { validateDesign } from "./validation";
 
 import { check3d } from "./buildingModel";
 import { columnLevels } from "./levels";
-import { BASEMENT, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQcuCracked, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, stirrupFyd, family, slabMinSteel, withCode, concreteE } from "./codes/active";
+import { beamStirrups, mostStirrups, parseStirrups, stirrupLabel, stirrupLegs } from "./stirrups";
+import { BASEMENT, BEAM_COVER, TIE_DIA, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, slabMinSteel, withCode, concreteE } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
 const MAX_DRIFT_ENLARGE = 300;
 
 const STEEL_DENSITY = 7.85; // t/m³
 // mild steel stirrups (240) under ECP; deformed 420 under ACI / SBC
-const stirrupGrade = () => (family === "ACI" ? 420 : family === "EC" ? 500 : 240);
 
 const area = (d: number) => (Math.PI * d * d) / 4;
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
@@ -161,7 +161,7 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
   const partition = p.wallLoad ? p.wallLoad / ((wx / 1000) * (wy / 1000)) : 0;
   const wu = DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partition) + LIVE_FACTOR * inputs.liveLoad; // kN/m²
   const d = t - inputs.cover - 6;
-  const asMin = slabMinSteel(inputs.fy, 1000, d, t);
+  const asMin = slabMinSteel(inputs.fy, 1000, d, t, inputs.fcu);
   const notes: string[] = [];
 
   const laM = la / 1000;
@@ -362,14 +362,15 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const s = f && f.w > 0 ? wu / f.w : 1;
       const mPos = f ? f.mPos * s : (wu * L * L) / div;
       const mNeg = f ? Math.max(f.mNegStart, f.mNegEnd) * s : bm.contStart || bm.contEnd ? (wu * L * L) / 10 : 0;
-      const d = h - 25 - 8 - 10;
+      const d = h - BEAM_COVER - 8 - 10;
       const asPos = flexureSteel(mPos, b, d, inputs.fcu, inputs.fy);
       const asNeg = flexureSteel(mNeg, b, d, inputs.fcu, inputs.fy);
       const vu = f ? f.vu * s : (wu * L) / 2 * (bm.contStart || bm.contEnd ? 1.15 : 1);
       const qu = (vu * 1000) / (b * d);
-      const qcuShare = shearQcuCracked(inputs.fcu); // concrete's share with stirrups
       const quMax = shearQmax(inputs.fcu);
-      if (asPos === null || asNeg === null || qu > quMax) continue; // deepen
+      // the stirrups (stirrups.ts): a section that needs them closer than 10 cm is too small, like one past qu,max
+      const stirrups = qu > quMax ? null : beamStirrups(qu, b, d, inputs.fcu);
+      if (asPos === null || asNeg === null || stirrups === null) continue; // deepen
 
       const asMin = beamMinSteel(inputs.fcu, inputs.fy, b, d);
       // the code minimum, or 1.3 × the need — never below the absolute least steel (ECP 203-2025 §4-2-1-2-ح)
@@ -380,19 +381,6 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       // UK NA 25 % (end supports of monolithic beams, β1 = 0.25)
       const top = beamBars(Math.max(mNeg > 0 ? pick(asNeg) : area(12) * 2, BEAM_TOP_SHARE * bottom.area), b);
 
-      // Stirrups: 2 legs; the concrete takes 0.12 √(fcu/γc), the stirrups the rest.
-      const qsu = Math.max(0, qu - qcuShare);
-      let stirrups = "5Φ8/m'";
-      if (qsu > 0) {
-        for (const dia of [8, 10, 12]) {
-          const s = (2 * area(dia) * stirrupFyd(stirrupGrade())) / (qsu * b);
-          const spacing = Math.min(200, Math.floor(s / 25) * 25);
-          if (spacing >= 100) {
-            stirrups = `${Math.ceil(1000 / spacing)}Φ${dia}/m'`;
-            break;
-          }
-        }
-      }
       // Deflection under service loads (long term ≤ L/250): too much → the next
       // size (deeper, or wider for hidden beams). The end restraint is the
       // analysis' support moment, never more than a fully fixed end.
@@ -532,6 +520,7 @@ export function designColumns(
     const floorsLoad = (roofPer !== undefined && n > 1 ? (n - 1) * perFloor + roofPer : n * perFloor) + (floors.extraLoad?.get(c.id) ?? 0);
     // every storey at its own height (storeys.ts); the tallest one decides the slenderness
     const Hg = tallestStorey(inputs) > inputs.floorHeight || storeyHeightsGiven(inputs) ? tallestStorey(inputs) : inputs.groundHeight ?? inputs.floorHeight;
+    const lastStorey = storeyHeights(inputs)[n - 1];
     const colSelf = (bb: number, tv: number) =>
       DEAD_FACTOR * (bb / 1000) * (tv / 1000) * ((buildingHeight(inputs) + (floors.extraHeight ?? 0)) / 1000) * CONCRETE_UNIT;
     const puFor = (bb: number, tv: number) => 1.1 * (floorsLoad + colSelf(bb, tv));
@@ -570,7 +559,7 @@ export function designColumns(
     // only on the top floors, in the floor-by-floor schedule (levels.ts); this
     // design is the lowest storey's.
     const topSteel = (bb: number, tv: number) =>
-      inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gmTop, 1, tall !== undefined && tall > Hg ? lowInputs : inputs).steel : 0;
+      inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gmTop, 1, tall !== undefined && tall > Hg ? lowInputs : { ...inputs, floorHeight: lastStorey }).steel : 0;
     let demand = gravityColumnSteel(c, b, tt, pu, gm, share, lowInputs);
     let top = topSteel(b, tt);
     // like an engineer: widen before going past 3 % steel, not only when 4 % fails
@@ -609,9 +598,10 @@ export function designColumns(
       axial: Math.round((pu / 1.1) * 10) / 10,
       tribArea: trib,
       bars,
-      ties: `Φ8 @ ${Math.floor(tieSpacing / 25) * 25}`,
+      ties: `Φ${TIE_DIA} @ ${Math.floor(tieSpacing / 25) * 25}`,
       ok: demand.steel !== null && top !== null && bars.area >= as - 1e-6,
       notes,
+      ...(tall !== undefined && tall > Hg ? { unbraced: Math.round(tall) } : {}),
       perFloor: Math.round(perFloor * 10) / 10,
       gravity: {
         mX: Math.round(typ.mX * 10) / 10,
@@ -710,11 +700,12 @@ export function standardizeBeams(beams: BeamDesign[], maxTypes = 12, firstNumber
     groups.push(merged);
   }
   groups.sort((p, q) => q.b * q.h - p.b * p.h);
-  const stirrupsPerM = (s: string) => Number(/^(\d+)/.exec(s)?.[1] ?? 0);
   groups.forEach((g, k) => {
     const bottom = beamBars(Math.max(...g.members.map((m) => m.bottom.area)), g.b);
     const top = beamBars(Math.max(...g.members.map((m) => m.top.area)), g.b);
-    const stirrups = g.members.reduce((a, m) => (stirrupsPerM(m.stirrups) > stirrupsPerM(a) ? m.stirrups : a), g.members[0].stirrups);
+    // the most stirrup steel of the members (count, diameter and legs), with the legs the type's width asks for
+    const most = mostStirrups(g.members.map((m) => m.stirrups)), set = parseStirrups(most);
+    const stirrups = set && set.legs < stirrupLegs(g.b) ? stirrupLabel({ ...set, legs: stirrupLegs(g.b) }) : most;
     const ok = g.members.every((m) => m.ok);
     for (const m of g.members) Object.assign(m, { type: `B${k + firstNumber}`, b: g.b, h: g.h, bottom, top, stirrups, ok });
   });
@@ -787,7 +778,7 @@ export function standardizeColumns(columns: ColumnDesign[], maxTypes = 6) {
       c.b = g.b;
       c.t = g.t;
       c.bars = bars;
-      c.ties = `Φ8 @ ${Math.floor(Math.min(200, 15 * bars.dia, g.b) / 25) * 25}`;
+      c.ties = `Φ${TIE_DIA} @ ${Math.floor(Math.min(200, 15 * bars.dia, g.b) / 25) * 25}`;
       c.type = `C${k + 1}`;
     }
   });
@@ -881,6 +872,7 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       layout: o.layout,
       ids: o.ids,
       ...(sloped.length ? { slopedBeams: sloped } : {}),
+      ...(o.layout.cantilevers?.length ? { cantilevers: o.layout.cantilevers.map((c) => ({ ...designCantilever(c, g.slabThickness, inputs), backed: balconyBacked(c, o.layout) })) } : {}),
       beamWalls: o.layout.beams.filter((b) => b.carriesWall).map((b) => ({ t: b.wallThickness, len: b.length })),
       warnings: g.warnings,
     });
@@ -899,8 +891,16 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const roofIn = roofInputsOf(inputs);
   const roofLay = roofLayoutOf(layout);
   const parapet = { wallHeight: ROOF.parapetHeight * 1000 };
-  const roofDesign = n > 1 && layout.slabs.length ? designGravity(roofLay, { ...roofIn, floors: 1 }, parapet) : null;
-  const roofLoad = roofDesign ? new Map(roofDesign.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
+  // floors that differ from the design floor: their own loads replace the design floor's on `count` slabs
+  const other = designOtherFloors(layout, inputs, n, building);
+  // The roof is built on the floor under it. Over a set-back floor it has that floor's plan, and the columns that
+  // ended below carry none of it; over a gallery round an open hall it is the building's own (the hall's roof).
+  const topPlan = other ? floorSequence(n, other.floors)[n - 2] ?? null : null;
+  const under = topPlan !== null && other && !galleryFloor(other.floors[topPlan].layout) ? other.floors[topPlan] : null;
+  const overLay = under ? roofLayoutOf(under.layout) : roofLay;
+  const roofDesign = n > 1 && layout.slabs.length ? designGravity(overLay, { ...roofIn, floors: 1 }, parapet) : null;
+  const roofLoad = roofDesign ? new Map(under ? layout.columns.map((c) => [c.id, 0] as [string, number]) : []) : undefined;
+  if (roofDesign && roofLoad) for (const c of roofDesign.columns) { const id = under ? under.ids[c.id] : c.id; if (id) roofLoad.set(id, c.perFloor ?? 0); }
   // A basement: the ground floor slab over it (the ground floor's own use and
   // walls) is one more floor on the columns, and the basement one more storey.
   const bm = inputs.basement;
@@ -913,8 +913,6 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const special = specialElements(layout, inputs);
   const roofExtras: Record<string, number> = { ...(room?.perColumn ?? {}) };
   for (const [id, kN] of Object.entries(special?.perColumn ?? {})) roofExtras[id] = (roofExtras[id] ?? 0) + kN;
-  // floors that differ from the design floor: their own loads replace the design floor's on `count` slabs
-  const other = designOtherFloors(layout, inputs, n, building);
   const extraLoad = mergeLoads(mergeLoads(basementLoad, Object.keys(roofExtras).length ? roofExtras : undefined), other?.change);
   const below = { extraLoad, extraHeight: bm?.height };
   // columns of a hall open to the floor below pass the gallery's level unheld: their unbraced height is the storeys together
@@ -947,6 +945,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
       ...r,
       roof: {
         slabThickness: roofDesign.slabThickness,
+        ...(roofDesign.thinSlabThickness !== undefined ? { thinSlabThickness: roofDesign.thinSlabThickness } : {}),
+        ...(under && topPlan !== null ? { layout: overLay, ids: under.ids, floor: topPlan } : {}),
         slabs: roofDesign.slabs,
         beams: roofDesign.beams,
         quantities: roofDesign.quantities,

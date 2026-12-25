@@ -8,9 +8,11 @@
 //   fail    inconsistent or unsafe as reported
 import { buildingHeight } from "./storeys";
 import type { DesignInputs, DesignResult, Layout } from "./types";
-import { COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
+import { shearCapacity } from "./stirrups";
+import { BEAM_COVER, COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
 import { roofRoomLoads } from "./roofRoom";
 import { specialElements } from "./special/link";
+import { realFloors } from "./floorSet";
 
 export type ValidationStatus = "pass" | "review" | "fail";
 
@@ -28,7 +30,7 @@ export interface ValidationResult {
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
-const COVER_TO_STEEL = 43; // mm, beam cover + stirrup + half bar (same as the bar layout drawn)
+const toSteel = () => BEAM_COVER + 18; // mm, beam cover + stirrup + half bar (same as the bar layout drawn)
 
 export function validateDesign(layout: Layout, design: DesignResult, inputs: DesignInputs) : ValidationResult {
   return withCode(inputs.profile, () => validateDesignImpl(layout, design, inputs));
@@ -40,6 +42,9 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     items.push({ id, title: { en, ar }, status, detail });
   const n = Math.max(1, inputs.floors);
   const t = design.slabThickness;
+  // every floor the building has: the checks of beams and slabs below look at each of them, not at one floor for all
+  const built0 = realFloors(layout, design, inputs), floorsAll = built0.length ? built0 : [{ key: "F", layout, design }];
+  const allBeams = floorsAll.flatMap((f) => f.design.beams), allSlabs = floorsAll.flatMap((f) => f.design.slabs);
 
   // 1. Gravity load balance: what the slabs carry must arrive at the columns.
   const slabLoad = design.slabs.reduce((s, p) => s + (p.area ?? (p.la / 1000) * (p.lb / 1000)) * p.wu, 0);
@@ -127,15 +132,17 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     return a >= d ? 0 : (as * fy * (d - a / 2)) / 1e6;
   };
   let beamFail = 0, beamReview = 0, worst = 0;
-  for (const b of design.beams) {
-    const d = b.h - COVER_TO_STEEL;
+  const failedOn = new Set<string>();
+  for (const f of floorsAll) for (const b of f.design.beams) {
+    const d = b.h - toSteel();
     const pos = b.mPos / Math.max(1e-9, mCap(b.bottom.area, b.b, d));
     const neg = b.mNeg > 0 ? b.mNeg / Math.max(1e-9, mCap(b.top.area, b.b, d)) : 0;
-    const shear = (b.vu * 1000) / (b.b * d) / qmax;
+    // the most the section takes, and what its own stirrups carry with the concrete
+    const shear = Math.max((b.vu * 1000) / (b.b * d) / qmax, b.ok ? b.vu / Math.max(1e-9, shearCapacity(b.stirrups, b.b, d, inputs.fcu)) : 0);
     const r = Math.max(pos, neg, shear);
     worst = Math.max(worst, r);
     // the designer sizes beams to their capacity, so up to 1.00 is normal
-    if (!b.ok || r > 1.05) beamFail++;
+    if (!b.ok || r > 1.05) { beamFail++; failedOn.add(f.key); }
     else if (r > 1.005) beamReview++;
   }
   add(
@@ -143,14 +150,14 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     "Beams: bars and section carry the moments and shear",
     "الكمرات: التسليح والقطاع يقاومان العزوم والقص",
     beamFail ? "fail" : beamReview ? "review" : "pass",
-    `${design.beams.length} beams, failing ${beamFail}, at the limit ${beamReview}, highest demand/capacity ${worst.toFixed(2)}`,
+    `${allBeams.length} beams on ${floorsAll.length} floor plan${floorsAll.length === 1 ? "" : "s"} (${floorsAll.map((f) => f.key).join(", ")}), failing ${beamFail}${failedOn.size ? ` on ${[...failedOn].join(", ")}` : ""}, at the limit ${beamReview}, highest demand/capacity ${worst.toFixed(2)}`,
   );
 
   // 2b. Statics of every beam: whatever the analysis, the free moment wL²/8 must
   // be carried between the span and the supports (sagging + hogging ≥ wL²/8;
   // with one hogging value per beam, sagging + hogging is the most it can be).
   let staticsLow = 0, staticsWorst = Infinity;
-  for (const b of design.beams) {
+  for (const b of allBeams) {
     if (b.analysis !== "frame") continue;
     const L = b.length / 1000;
     const free = (b.wu * L * L) / 8;
@@ -165,25 +172,27 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       "Beams: span + support moments carry the free moment wL²/8 (statics of the analysis)",
       "الكمرات: عزم البحر + عزم الركيزة يوازنان العزم الحر wL²/8 (اتزان التحليل)",
       staticsLow ? "fail" : "pass",
-      `${design.beams.filter((b) => b.analysis === "frame").length} analysed beams, below wL²/8: ${staticsLow}, lowest (M+ + M−)/(wL²/8) = ${staticsWorst.toFixed(2)}`,
+      `${allBeams.filter((b) => b.analysis === "frame").length} analysed beams, below wL²/8: ${staticsLow}, lowest (M+ + M−)/(wL²/8) = ${staticsWorst.toFixed(2)}`,
     );
 
   // 2c. Beam stiffness: span / depth against the code's limits for beams
   // without a deflection calculation. Beyond them the design's own deflection
   // calculation must say it is fine — else an engineer looks.
-  const cont = new Map(layout.beams.map((b) => [b.id, Number(b.contStart) + Number(b.contEnd)]));
   let slenderBeams = 0, deflFail = 0;
-  for (const b of design.beams) {
+  for (const f of floorsAll) {
+   const cont = new Map(f.layout.beams.map((b) => [b.id, Number(b.contStart) + Number(b.contEnd)]));
+   for (const b of f.design.beams) {
     const limit = [SPAN_DEPTH.simple, SPAN_DEPTH.oneEnd, SPAN_DEPTH.bothEnds][cont.get(b.id) ?? 0];
     if (b.length / b.h > limit) slenderBeams++;
     if (b.deflection && !b.deflection.ok) deflFail++;
+   }
   }
   add(
     "beams-deflection",
     "Beams: stiff enough (span/depth, deflection ≤ L/250)",
     "الكمرات: جساءة كافية (البحر/العمق، والترخيم ≤ البحر/250)",
     deflFail ? "review" : "pass",
-    `${design.beams.length} beams, beyond span/depth ${slenderBeams} (checked by calculation), deflection over L/250 ${deflFail}`,
+    `${allBeams.length} beams, beyond span/depth ${slenderBeams} (checked by calculation), deflection over L/250 ${deflFail}`,
   );
 
   // 3. Columns: axial capacity and steel ratio limits.
@@ -206,7 +215,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
 
   // 4. Slabs: span / thickness and minimum steel.
   let slabReview = 0, slabFail = 0;
-  for (const s of design.slabs) {
+  for (const s of allSlabs) {
     if (!s.ok) slabFail++;
     else if (s.kind !== "ribbed" && s.la / s.thickness > 45) slabReview++;
   }
@@ -215,16 +224,16 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     "Slabs: designed, span/thickness ≤ 45",
     "البلاطات: مصمَّمة، والبحر/السُمك ≤ 45",
     slabFail ? "fail" : slabReview ? "review" : "pass",
-    `${design.slabs.length} panels, failing ${slabFail}, slender ${slabReview}, thickness ${t} mm`,
+    `${allSlabs.length} panels, failing ${slabFail}, slender ${slabReview}, thickness ${floorsAll.map((f) => `${f.key} ${f.design.slabThickness}`).join(", ")} mm`,
   );
 
   // 4b. Ribs of hourdi slabs, by plain statics: the bottom bars carry wL²/12 of
   // a continuous rib (wL²/8 of a simply supported one), the top over a
   // continuous support wL²/10, lever arm 0.9 d.
   let ribFail = 0, ribs = 0;
-  for (const s of design.slabs) {
+  for (const f of floorsAll) for (const s of f.design.slabs) {
     if (s.kind !== "ribbed" || !s.rib) continue;
-    const p = layout.slabs.find((q) => q.id === s.id);
+    const p = f.layout.slabs.find((q) => q.id === s.id);
     if (!p) continue;
     ribs++;
     const wx = p.max.x - p.min.x, wy = p.max.y - p.min.y;
@@ -290,8 +299,8 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   const m3 = design.model3d;
   if (m3) {
     const a = m3.after, b = m3.before;
-    const under = a.columns.under + a.beamsPos.under + a.beamsNeg.under;
-    const minBefore = Math.min(b.columns.min, b.beamsPos.min, b.beamsNeg.min);
+    const under = a.columns.under + a.beamsPos.under + a.beamsNeg.under + a.beamsShear.under;
+    const minBefore = Math.min(b.columns.min, b.beamsPos.min, b.beamsNeg.min, b.beamsShear.min);
     add(
       "model-3d",
       "3-D analysis of the whole building (as ETABS / SAP2000): equilibrium, design ≥ 95 % of its forces",

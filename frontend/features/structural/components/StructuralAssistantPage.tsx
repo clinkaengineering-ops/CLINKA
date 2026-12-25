@@ -62,8 +62,10 @@ import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
 import { layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
+import { FloorsDesignCard } from "./FloorsDesignCard";
+import { realFloors } from "../engine/floorSet";
 import { buildPackage } from "./deliverable";
-import { beamSchedule, columnSchedule, schedulesCsv } from "../engine/schedules";
+import { buildingSchedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
 import { columnLevels } from "../engine/levels";
 import { sampleVillaDxf } from "../engine/sampleVilla";
@@ -831,12 +833,15 @@ export function StructuralAssistantPage() {
       date: new Date().toISOString().slice(0, 10),
     });
   }, [loaded, layout, design, inputs, project, engineer]);
+  const levels = useMemo(() => drawingSet?.levels ?? (layout && design ? columnLevels(layout, design, inputs) : []), [drawingSet, layout, design, inputs]);
+  // the slabs the building really has, each with its own plan (floorSet.ts)
+  const builtFloors = useMemo(() => (layout && design ? realFloors(layout, design, inputs, levels) : []), [layout, design, inputs, levels]);
   // bar bending schedule of the whole building (columns per group of floors, the foundations once)
   const bbs = useMemo(() => {
     if (!layout || !design) return null;
     const foundation = drawingSet ? { footings: drawingSet.raft ? [] : drawingSet.footings, ties: drawingSet.ties, raft: drawingSet.raft } : undefined;
-    return barSchedule(layout, design, inputs, drawingSet?.levels ?? columnLevels(layout, design, inputs), foundation);
-  }, [layout, design, inputs, drawingSet]);
+    return barSchedule(layout, design, inputs, levels, foundation);
+  }, [layout, design, inputs, drawingSet, levels]);
 
   // an elevation or a section "has walls" too: doubt it before designing
   const doubt = useMemo(() => (loaded ? planDoubt(loaded.rooms, loaded.doors.length) : null), [loaded]);
@@ -1222,9 +1227,8 @@ export function StructuralAssistantPage() {
     if (!design || !loaded || !layout || !drawingSet || packing !== null) return;
     setPacking(0);
     try {
-      const csv = [{ name: `${baseName}-schedules.csv`, text: schedulesCsv(design, (k) => tOut(k)) }];
-      // each different floor: its own beams and slabs schedules
-      (design.otherFloors ?? []).forEach((f, k) => csv.push({ name: `${baseName}-schedules-floor-F${k + 1}.csv`, text: schedulesCsv(otherFloorAsDesign(design, f), (key) => tOut(key)) }));
+      // the columns storey by storey, then every floor's own beams and slabs, in one file
+    const csv = [{ name: `${baseName}-schedules.csv`, text: layout ? buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang) : "" }];
       if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design)) });
       const blob = await buildPackage({
         set: drawingSet,
@@ -1980,12 +1984,12 @@ export function StructuralAssistantPage() {
       {stage === "result" && loaded && layout && design && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <Stat label={t("st.res.slabT")} value={`${design.slabThickness}`} unit={t("st.unit.mm")} />
+            <Stat label={t("st.res.slabT")} value={[...new Set(builtFloors.flatMap((f) => f.design.slabs.map((s) => s.thickness)))].sort((a, b) => a - b).join(" / ") || String(design.slabThickness)} unit={t("st.unit.mm")} />
             <Stat label={t("st.res.columns")} value={String(design.columns.length)} />
-            <Stat label={t("st.res.beams")} value={String(design.beams.length)} />
-            <Stat label={t("st.res.slabs")} value={String(design.slabs.length)} />
-            <Stat label={t("st.res.concrete")} value={String(design.quantities.concrete)} unit={t("st.unit.m3")} />
-            <Stat label={t("st.res.steel")} value={String(design.quantities.steel)} unit={t("st.unit.t")} />
+            <Stat label={t("st.res.beams")} value={String(builtFloors.reduce((s, f) => s + f.slabs.length * f.design.beams.length, 0))} />
+            <Stat label={t("st.res.slabs")} value={String(builtFloors.reduce((s, f) => s + f.slabs.length * f.design.slabs.length, 0))} />
+            <Stat label={t("st.res.concrete")} value={String(drawingSet?.quantities.rc ?? design.quantities.concrete)} unit={t("st.unit.m3")} />
+            <Stat label={t("st.res.steel")} value={bbs ? (bbs.totalKg / 1000).toFixed(1) : String(design.quantities.steel)} unit={t("st.unit.t")} />
           </div>
 
           <Card className="overflow-hidden">
@@ -2021,12 +2025,19 @@ export function StructuralAssistantPage() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => guard(() => download(`${baseName}-schedules.csv`, schedulesCsv(design, (k) => tOut(k)), "text/csv;charset=utf-8"))}
+                  onClick={() => guard(() => download(`${baseName}-schedules.csv`, buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang), "text/csv;charset=utf-8"))}
                 >
                   {t("st.dl.csv")}
                 </Button>
               </div>
             </div>
+            <p className="border-b border-slate-200 px-4 py-2 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-300">
+              {(() => {
+                const own = builtFloors.filter((f) => f.kind === "typical" || f.layout === layout || (f.kind === "roof" && f.other === undefined && !design.roof?.layout));
+                const names = own.map((f) => (lang === "ar" ? f.title.ar : f.title.en)).join(lang === "ar" ? "، " : ", ");
+                return own.some((f) => f.kind !== "roof") || builtFloors.length === 1 ? t("st.fl.canvas", { f: names }) : t("st.fl.canvasOnly", { f: names || "—" });
+              })()}
+            </p>
             {mode === "layout" && architectCols && holesToFill >= 4 && (
               <div className="flex flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-sm">
                 <span>{t(fillHoles ? "st.fill.on" : "st.fill.offer", { a: loaded.archColumns.length, n: holesToFill })}</span>
@@ -2340,46 +2351,7 @@ export function StructuralAssistantPage() {
             </Card>
           )}
 
-          <div className="grid gap-5 xl:grid-cols-2">
-            <Card className="overflow-x-auto p-5">
-              <h3 className="mb-3 font-semibold">{t("st.sch.columns")}</h3>
-              <Table
-                head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.load"), t("st.col.bars"), t("st.col.ties")]}
-                rows={columnSchedule(design).map((c) => [c.type, `${c.b}×${c.t}`, c.count, Math.round(c.maxPu), lab(c.bars.label), c.ties])}
-              />
-            </Card>
-            <Card className="overflow-x-auto p-5">
-              <h3 className="mb-3 font-semibold">{t("st.sch.beams")}</h3>
-              <Table
-                head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.span"), t("st.col.bottom"), t("st.col.top"), t("st.col.stirrups")]}
-                rows={beamSchedule(design).map((b) => [
-                  b.ok ? b.type : `${b.type} ⚠`,
-                  `${b.b}×${b.h}`,
-                  b.count,
-                  (b.maxLength / 1000).toFixed(2),
-                  lab(b.bottom.label),
-                  lab(b.top.label),
-                  lab(b.stirrups),
-                ])}
-              />
-            </Card>
-            <Card className="overflow-x-auto p-5 xl:col-span-2">
-              <h3 className="mb-3 font-semibold">
-                {t("st.sch.slabs")} — t = {design.slabThickness} {t("st.unit.mm")}
-              </h3>
-              <Table
-                head={[t("st.col.panel"), t("st.col.dims"), t("st.col.kind"), t("st.col.short"), t("st.col.long"), t("st.col.top")]}
-                rows={design.slabs.map((s) => [
-                  s.id,
-                  `${(s.la / 1000).toFixed(2)} × ${(s.lb / 1000).toFixed(2)}`,
-                  t(`st.slab.${s.type}`),
-                  lab(s.bottomShort.label),
-                  lab(s.bottomLong.label),
-                  lab(s.top.label),
-                ])}
-              />
-            </Card>
-          </div>
+          <FloorsDesignCard layout={layout} design={design} inputs={inputs} levels={levels} walls={loaded.walls} />
 
           <BuildingFloorsCard
             floors={floors}
@@ -2453,21 +2425,6 @@ export function StructuralAssistantPage() {
                   </p>
                 </div>
               )}
-              <h4 className="mb-2 mt-4 text-sm font-semibold">
-                {t("st.bsm.slab")} — t = {design.basement.slabThickness} {t("st.unit.mm")}
-              </h4>
-              <Table
-                head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.span"), t("st.col.bottom"), t("st.col.top"), t("st.col.stirrups")]}
-                rows={beamSchedule({ ...design, beams: design.basement.beams }).map((b) => [
-                  b.ok ? b.type : `${b.type} ⚠`,
-                  `${b.b}×${b.h}`,
-                  b.count,
-                  (b.maxLength / 1000).toFixed(2),
-                  lab(b.bottom.label),
-                  lab(b.top.label),
-                  lab(b.stirrups),
-                ])}
-              />
             </Card>
           )}
 
@@ -2490,39 +2447,6 @@ export function StructuralAssistantPage() {
             </Card>
           )}
 
-          {design.roof && (
-            <Card className="overflow-x-auto p-5">
-              <h3 className="mb-1 font-semibold">
-                {t("st.roof.title")} — t = {design.roof.slabThickness} {t("st.unit.mm")}
-              </h3>
-              <p className="mb-3 text-sm text-slate-500">{t("st.roof.hint")}</p>
-              <Table
-                head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.span"), t("st.col.bottom"), t("st.col.top"), t("st.col.stirrups")]}
-                rows={beamSchedule({ ...design, beams: design.roof.beams }).map((b) => [
-                  b.ok ? b.type : `${b.type} ⚠`,
-                  `${b.b}×${b.h}`,
-                  b.count,
-                  (b.maxLength / 1000).toFixed(2),
-                  lab(b.bottom.label),
-                  lab(b.top.label),
-                  lab(b.stirrups),
-                ])}
-              />
-              <div className="mt-3">
-                <Table
-                  head={[t("st.col.panel"), t("st.col.dims"), t("st.col.short"), t("st.col.long"), t("st.col.top")]}
-                  rows={design.roof.slabs.map((s) => [
-                    s.id,
-                    `${(s.la / 1000).toFixed(2)} × ${(s.lb / 1000).toFixed(2)}`,
-                    lab(s.bottomShort.label),
-                    lab(s.bottomLong.label),
-                    lab(s.top.label),
-                  ])}
-                />
-              </div>
-            </Card>
-          )}
-
           {design.stairs && design.stairs.length > 0 && (
             <Card className="overflow-x-auto p-5">
               <h3 className="mb-1 font-semibold">{t("st.stair.title")}</h3>
@@ -2537,25 +2461,6 @@ export function StructuralAssistantPage() {
                   s.main.label,
                   s.distribution.label,
                   lab(s.top.label),
-                ])}
-              />
-            </Card>
-          )}
-
-          {design.cantilevers && design.cantilevers.length > 0 && (
-            <Card className="overflow-x-auto p-5">
-              <h3 className="mb-1 font-semibold">{t("st.cant.title")}</h3>
-              <p className="mb-3 text-sm text-slate-500">{t("st.cant.hint")}</p>
-              <Table
-                head={[t("st.cant.id"), t("st.cant.beam"), t("st.cant.size"), t("st.cant.t"), t("st.cant.top"), t("st.cant.bottom"), t("st.cant.back")]}
-                rows={design.cantilevers.map((c) => [
-                  c.ok ? c.id : `${c.id} ⚠`,
-                  c.beamId,
-                  `${(c.projection / 1000).toFixed(2)} × ${(c.length / 1000).toFixed(2)}`,
-                  c.t,
-                  lab(c.top.label),
-                  lab(c.bottom.label),
-                  (c.anchorBack / 1000).toFixed(2),
                 ])}
               />
             </Card>
