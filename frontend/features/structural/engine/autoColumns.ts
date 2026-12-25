@@ -85,6 +85,31 @@ export function completeArchitectColumns(arch: ArchColumn[], walls: Wall[], o: A
   return [...arch, ...extra];
 }
 
+const SERVED = 7500; // mm: a wall this near a drawn column is in the part of the building the columns were drawn for
+
+/**
+ * Are the drawn columns those of a part only? A real villa: four columns drawn in the annex, none in the
+ * house — taken for the whole building's, they gave four 10.8 m beams and 94 % of the floor under no slab.
+ * So: most of the walls are far from every drawn column, AND the walls call for at least twice as many
+ * columns as were drawn. One of the two alone is not enough: beside a full column grid, a fence or a sheet's
+ * frame read as walls leaves most of the walls far too, but calls for few columns.
+ */
+export function columnsOfPartOnly(arch: ArchColumn[], walls: Wall[], o: AutoColumnOptions = {}): boolean {
+  if (!arch.length) return false;
+  const cubicle = cubicleWalls(walls);
+  let total = 0, served = 0;
+  for (const w of walls) {
+    if (cubicle.has(w)) continue;
+    const length = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), n = Math.max(1, Math.round(length / 500));
+    for (let k = 0; k < n; k++) {
+      const s = (k + 0.5) / n, x = w.a.x + (w.b.x - w.a.x) * s, y = w.a.y + (w.b.y - w.a.y) * s;
+      total += length / n;
+      if (arch.some((c) => Math.hypot(c.at.x - x, c.at.y - y) <= SERVED)) served += length / n;
+    }
+  }
+  if (total === 0 || served >= 0.5 * total) return false;
+  return completeArchitectColumns(arch, walls, o).length >= 3 * arch.length;
+}
 /**
  * The columns: corners and junctions first (more walls meeting, thicker
  * walls, the outline), then the ends of walls, each at least `minGap` from

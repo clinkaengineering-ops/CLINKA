@@ -78,7 +78,8 @@ import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine
 import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
 import { isSpecialFloor } from "../engine/typicalFloor";
-import { autoColumns, axisColumns, completeArchitectColumns } from "../engine/autoColumns";
+import { autoColumns, axisColumns, columnsOfPartOnly, completeArchitectColumns } from "../engine/autoColumns";
+import { lessFence } from "../engine/fence";
 
 type Stage = "upload" | "sheet" | "inputs" | "result";
 
@@ -93,6 +94,12 @@ interface Loaded {
   edges: ParsedDrawing["segments"];
   /** sloped and curved walls: no axis for them, their weight goes on the slab */
   offAxis: OffAxisWall[];
+  /** the plot's fence, told from the building's walls and left out of `walls`, `edges` and `offAxis` (fence.ts) */
+  fence?: Wall[];
+  /** the walls and lines as read, fence and all: what the engineer goes back to when it is no fence */
+  asRead?: Pick<Loaded, "walls" | "edges" | "offAxis">;
+  /** the drawn columns are those of a part of the building only (an annex): not taken for the whole's unasked */
+  partColumns?: boolean;
   /** elevator shafts / light wells drawn on the column layer */
   openings: { at: { x: number; y: number }; w: number; h: number }[];
   /** stairs found from their tread lines */
@@ -129,18 +136,22 @@ const editsKey = (name: string, walls: number) => `clinka.st.edits:${name}:${wal
 
 const UNIT_NAMES: Record<number, string> = { 1: "mm", 10: "cm", 1000: "m", 25.4: "in", 304.8: "ft" };
 
+const onlyPart = (cols: ArchColumn[], walls: Wall[]) => cols.length >= 4 && columnsOfPartOnly(cols, walls);
 /** Everything read on one plan. */
 function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawing): Loaded {
   // every stair the plan shows: those between floors, round ones, steps up to an entrance — and what stands on
   // the architect's stairs layer that is none of them
   const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
+  const archColumns = findArchColumns(drawing);
+  const read = { walls: detectWalls(drawing), edges: outlineEdges(drawing), offAxis: offAxisWalls(drawing) };
+  const plot = lessFence(read, archColumns.map((c) => c.at));
   return {
     name, sheetTitle, drawing,
-    walls: detectWalls(drawing),
+    ...read,
+    ...(plot ? { ...plot, asRead: read } : {}),
     doors: detectDoors(drawing),
-    archColumns: findArchColumns(drawing),
-    edges: outlineEdges(drawing),
-    offAxis: offAxisWalls(drawing),
+    archColumns,
+    partColumns: onlyPart(archColumns, plot?.walls ?? read.walls),
     openings: findShafts(drawing),
     stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),
     rooms: roomNames(drawing),
@@ -359,7 +370,7 @@ export function StructuralAssistantPage() {
     setAnswers(said);
     setPlain({ key, drawing });
     setReviewTab(key);
-    setUseArch(plan.archColumns.length >= 4);
+    setUseArch(plan.archColumns.length >= 4 && !plan.partColumns);
     setLoaded(plan);
     setEditsRaw(NO_EDITS);
     setHistory([]);
@@ -1888,7 +1899,30 @@ export function StructuralAssistantPage() {
               <input type="checkbox" className="mt-1" checked={useArch} onChange={(e) => setUseArch(e.target.checked)} />
               <span>
                 <span className="block text-sm font-semibold">{t("st.in.archCols", { n: loaded.archColumns.length })}</span>
-                <span className="block text-xs text-slate-500">{t("st.in.archColsHint")}</span>
+                <span className="block text-xs text-slate-500">{t(loaded.partColumns ? "st.in.archColsPart" : "st.in.archColsHint")}</span>
+              </span>
+            </label>
+          )}
+
+          {loaded.asRead && (
+            <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={!!loaded.fence}
+                onChange={() => {
+                  // the engineer says it is no fence, or that it is one after all
+                  const read = loaded.asRead!;
+                  const plot = loaded.fence ? null : lessFence(read, loaded.archColumns.map((c) => c.at));
+                  setLoaded({ ...loaded, fence: undefined, ...read, ...(plot ?? {}) });
+                  setEditsRaw(NO_EDITS);
+                  setHistory([]);
+                  setFuture([]);
+                }}
+              />
+              <span>
+                <span className="block text-sm font-semibold">{t("st.in.fence")}</span>
+                <span className="block text-xs text-slate-500">{t("st.in.fenceHint")}</span>
               </span>
             </label>
           )}

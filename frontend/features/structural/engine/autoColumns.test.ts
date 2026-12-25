@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoColumns, completeArchitectColumns, wallNodes } from "./autoColumns";
+import { autoColumns, columnsOfPartOnly, completeArchitectColumns, wallNodes } from "./autoColumns";
 import { proposeLayout } from "./layout";
 import { designStructure } from "./design";
 import { detectDoors, detectWalls } from "./walls";
@@ -79,5 +79,25 @@ describe("columns on axes picked from the walls", () => {
     const walls = [H(0, 0, 9000), H(9000, 0, 9000), V(0, 0, 9000), V(9000, 0, 9000), H(4500, 0, 2500), V(4500, 6500, 9000)];
     const cols = axisColumns(walls, { maxSpan: 5000 });
     expect(cols.some((c) => Math.hypot(c.at.x - 4500, c.at.y - 4500) < 300)).toBe(false);
+  });
+});
+
+describe("columns drawn for a part of the building only", () => {
+  const H = (x0: number, x1: number, y: number): Wall => ({ a: { x: x0, y }, b: { x: x1, y }, thickness: 200, orientation: "H" });
+  const V = (x: number, y0: number, y1: number): Wall => ({ a: { x, y: y0 }, b: { x, y: y1 }, thickness: 200, orientation: "V" });
+  const rooms = (x: number, n: number) => [H(x, x + n * 5000, 0), H(x, x + n * 5000, 5000), H(x, x + n * 5000, 10000), ...Array.from({ length: n + 1 }, (_, k) => V(x + k * 5000, 0, 10000))];
+  const col = (x: number, y: number) => ({ at: { x, y }, w: 300, h: 600 });
+
+  it("four in the annex, none in the house, are not the building's (V35)", () => {
+    const walls = [...rooms(0, 5), ...rooms(35000, 1)];
+    expect(columnsOfPartOnly([col(35000, 0), col(40000, 0), col(35000, 5000), col(40000, 5000)], walls)).toBe(true);
+  });
+
+  it("a full grid is, even beside a fence read as walls; so are a few main columns spread over the plan", () => {
+    const grid = [0, 5000, 10000, 15000, 20000, 25000].flatMap((x) => [0, 5000, 10000].map((y) => col(x, y)));
+    expect(columnsOfPartOnly(grid, rooms(0, 5))).toBe(false);
+    expect(columnsOfPartOnly(grid, [...rooms(0, 5), H(-9000, 34000, -9000), H(-9000, 34000, 19000), V(-9000, -9000, 19000), V(34000, -9000, 19000)])).toBe(false);
+    expect(columnsOfPartOnly([col(0, 0), col(25000, 0), col(10000, 5000), col(0, 10000), col(25000, 10000)], rooms(0, 5))).toBe(false);
+    expect(columnsOfPartOnly([], rooms(0, 5))).toBe(false);
   });
 });
