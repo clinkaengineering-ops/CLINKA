@@ -30,7 +30,7 @@ describe("what a sheet's title alone says", () => {
   });
 
   it("does not take a level line's name for a floor", () => {
-    for (const t of ["ROOFDECK LN.", "FINISH GROUND FLOOR LINE", "منسوب سطح الخرسانة"]) {
+    for (const t of ["ROOFDECK LN.", "FINISH GROUND FLOOR LINE", "FIRST FLOOR LEVEL", "منسوب سطح الخرسانة"]) {
       expect(LEVEL_LINE_TITLE.test(t)).toBe(true);
       expect(roleFromTitle(t)).toBe("other");
     }

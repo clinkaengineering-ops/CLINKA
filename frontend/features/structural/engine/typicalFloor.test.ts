@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { pickTypicalFloor } from "./typicalFloor";
+import { sheetReading, type SheetVerdict } from "./sheetReading";
 import type { Sheet } from "./sheets";
 import type { ParsedDrawing, Segment } from "./types";
 
@@ -58,5 +59,39 @@ describe("picking the typical floor from a file with many sheets", () => {
   it("the only plan among elevations and tables is picked with confidence", () => {
     const { d, sheets } = file(["الواجهة الرئيسية", "المسقط الأفقي", "جدول الأعمدة"], [25, 25, 25]);
     expect(pickTypicalFloor(d, sheets)).toMatchObject({ reason: "only-plan", confident: true });
+  });
+});
+
+describe("a sheet that only sounds like a floor", () => {
+  const judge = sheetReading.judge;
+  afterEach(() => { sheetReading.judge = judge; });
+
+  it("an elevation titled by its level line, or a detail on the first floor, is not the first floor", () => {
+    for (const t of ["FIRST FLOOR LEVEL", "FIRST FLOOR BATHTUB", "PLAN FOR TOP HUNG WINDOW"]) {
+      const { d, sheets } = file([t, "GROUND FLOOR PLAN"], [35, 20]);
+      expect(pickTypicalFloor(d, sheets)!.sheet.title).toBe("GROUND FLOOR PLAN");
+    }
+  });
+
+  it("but real floor titles keep their place", () => {
+    for (const t of ["FIRST FLOOR PLAN", "FIRST FLOOR", "FIRST FLOOR LEVEL PLAN", "PLAN OF FIRST FLOOR", "FIRST FLOOR AND SECOND FLOOR", "الدور الأول"]) {
+      const { d, sheets } = file(["GROUND FLOOR PLAN", t], [35, 20]);
+      expect(pickTypicalFloor(d, sheets)!.sheet.title).toBe(t);
+    }
+  });
+
+  it("asks the engineer when nothing is left but untitled sheets the model does not take for plans", () => {
+    sheetReading.judge = (): SheetVerdict => ({ role: "other", sure: 0.68 });
+    const { d, sheets } = file(["", "جدول الأعمدة"], [25, 25]);
+    expect(pickTypicalFloor(d, sheets)).toBeNull();
+    // a slab's framing sheet, known by its bar marks, has the floor's shape: kept, but not called sure
+    d.texts = Array.from({ length: 10 }, (_, k) => ({ at: { x: 1000 + k * 900, y: 7000 }, text: "5%%c12/m", height: 200 }));
+    expect(pickTypicalFloor(d, sheets)).toMatchObject({ reason: "only-plan", confident: false });
+  });
+
+  it("a titled ground floor comes before an untitled sheet the model does not take for a plan", () => {
+    sheetReading.judge = (): SheetVerdict => ({ role: "other", sure: 0.56 });
+    const { d, sheets } = file(["", "GROUND FLOOR PLAN"], [35, 20]);
+    expect(pickTypicalFloor(d, sheets)!.sheet.title).toBe("GROUND FLOOR PLAN");
   });
 });

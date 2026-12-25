@@ -188,15 +188,25 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
   // 3 m, wider than the empty bands a stair core leaves inside one building.
   // Only groups wider than any one building (100 m) are re-cut: on 414 drawings a
   // re-cut of every group split single buildings (a mosque into its toilets).
+  // A part counts as a sheet by its share of the FILE's lines, or — a plain plan of 800 lines beside elevations full of
+  // trees (V28, V25, M04: two to six plans designed as one) — by its share of its group, when it is as large as a
+  // floor and carries a plan title of its own: a detached block without one stays with its building.
+  const least = (g: Box[]) => Math.min(minSegs, Math.max(150, 0.02 * g.length));
+  const isSheet = (p: Box[], g: Box[]) => {
+    if (p.length >= minSegs) return true;
+    if (p.length < least(g)) return false;
+    const b = bbox(p), w = b.hi.x - b.lo.x, h = b.hi.y - b.lo.y;
+    return Math.min(w, h) >= 6000 && texts.some((t) => t.text.length <= 60 && ONE_PLAN.test(t.text) && t.at.x >= b.lo.x && t.at.x <= b.hi.x && t.at.y >= b.lo.y - 0.25 * h && t.at.y <= b.hi.y);
+  };
   const refine = (g: Box[], depth: number): Box[][] => {
-    if (depth > 3 || g.length < 2 * minSegs) return [g];
+    if (depth > 6 || g.length < 2 * least(g)) return [g];
     const b = bbox(g);
     const gs = Math.max(b.hi.x - b.lo.x, b.hi.y - b.lo.y);
     if (gs < 100_000) return [g];
     // framed sheets in a row closer than any safe gap (V13: five A1 frames 2 m
     // apart, 271 m in all): split by the frames themselves
-    const framed = splitByFrames(g, gs).filter((p) => p.length >= minSegs);
-    if (framed.length >= 2) return framed;
+    const framed = splitByFrames(g, gs).filter((p) => isSheet(p, g));
+    if (framed.length >= 2) return framed.flatMap((p) => refine(p, depth + 1)); // a frame round several sheets is cut again
     const parts: Box[][] = [];
     // a stray line longer than half the group ties drawings that are apart
     // (B03: one 162 m line on the DOOR layer down the edge of the file)
@@ -204,7 +214,13 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
     // villas: ground, first and roof in one 267 m row) without being part of any
     const short = g.filter((q) => Math.max(q.hi.x - q.lo.x, q.hi.y - q.lo.y) < 0.5 * gs && !CONNECTOR_LAYER.test(q.layer ?? ""));
     cut(short, Math.max(gs * 0.02, 3000), 0, parts);
-    const big = parts.filter((p) => p.length >= minSegs);
+    const big = parts.filter((p) => isSheet(p, g));
+    // one part with nearly all the lines and small ones far from it (V15, V25: the far ones made the gap 20 m wide, and
+    // the plans inside stayed together): cut inside it, and keep the far ones large enough to be a sheet
+    if (big.length === 1 && big[0].length < g.length) {
+      const inner = refine(big[0], depth + 1);
+      if (inner.length >= 2) return [...inner, ...parts.filter((p) => p !== big[0] && p.length >= least(g))];
+    }
     if (big.length < 2) return [g];
     return big.flatMap((p) => refine(p, depth + 1));
   };

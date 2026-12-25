@@ -148,10 +148,10 @@ const SECTION_TITLE = /قطاع|section|sec\.?\s*[a-z0-9]-/i;
 const PLAN_TITLE = /مسقط|مسق_ط|plan\b|floor/i;
 const DETAIL_TITLE = /جدول|جول|نماذج|نموذج|تسليح|تفاصيل|تفصيل|schedule|detail|reinforc/i;
 /**
- * The name of a level line — "FINISH GROUND FLOOR LINE", "ROOFDECK LN.", "منسوب سطح الخرسانة" — taken for the
+ * The name of a level line — "FINISH GROUND FLOOR LINE", "ROOFDECK LN.", "FIRST FLOOR LEVEL", "منسوب سطح الخرسانة" — taken for the
  * sheet's title: such a label stands on an elevation or a section, though it names a floor.
  */
-export const LEVEL_LINE_TITLE = /\bln\b\.?|\bline\b|منسوب/i;
+export const LEVEL_LINE_TITLE = /\bln\b\.?|\bline\b|\bfloor\s+level\b(?!.*plan)|منسوب/i;
 /** a level mark as elevations and sections carry them: +3.50, ±0.00, -1.20 (m) */
 const LEVEL_MARK = /^([+±-])\s?(\d{1,2}[.,]\d{1,2})\s*(م|m)?$/i;
 

@@ -112,3 +112,25 @@ describe("architect's axes", () => {
     expect(findAxes(drawing(plan(0, 9000, 12000), []))).toBeNull();
   });
 });
+
+describe("plain plans in a file full of heavy drawings", () => {
+  const move = (s: Segment[], dx: number, dy: number) => s.map((q) => seg(q.a.x + dx, q.a.y + dy, q.b.x + dx, q.b.y + dy, q.layer));
+  /** a drawing of n short lines, as an elevation with its trees */
+  const heavy = (x0: number, y0: number, n: number) => Array.from({ length: n }, (_, k) => seg(x0 + (k % 200) * 150, y0 + Math.floor(k / 200) * 150, x0 + (k % 200) * 150 + 140, y0 + Math.floor(k / 200) * 150 + 60, "TREE"));
+  const rows = (x0: number) => [0, 9000, 18000].flatMap((dy) => move(plan(x0, 30000, 8000), 0, dy));
+  const two = [...rows(0), ...rows(80000)]; // two plans of some 200 lines each, 50 m apart; the heavy drawings stand 20 km off, so the gap looked for is 80 m
+  const title = (x: number, text: string) => ({ at: { x: x + 9000, y: -2500 }, text, height: 700 });
+
+  it("are cut apart when each has its own title, though each is under 1% of the file's lines (V28)", () => {
+    const d = drawing([...two, ...heavy(0, 20_000_000, 30000)], [title(0, "GROUND FLOOR PLAN"), title(80000, "FIRST FLOOR PLAN")]);
+    const plans = findSheets(d).filter((s) => /FLOOR PLAN/.test(s.title));
+    expect(plans.map((s) => s.title).sort()).toEqual(["FIRST FLOOR PLAN", "GROUND FLOOR PLAN"]);
+    for (const s of plans) expect(s.max.x - s.min.x).toBeLessThan(35000);
+  });
+
+  it("a detached block without a title of its own stays with its building", () => {
+    const d = drawing([...two, ...heavy(0, 20_000_000, 30000)], [title(0, "GROUND FLOOR PLAN")]);
+    const s = findSheets(d).find((q) => q.title === "GROUND FLOOR PLAN");
+    expect(s!.max.x - s!.min.x).toBeGreaterThan(100000);
+  });
+});
