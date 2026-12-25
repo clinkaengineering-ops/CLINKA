@@ -96,6 +96,20 @@ export function columnsStoppedBelow(design: Pick<Layout, "columns">, tops: Recor
   return out;
 }
 
+/** columnTops: up to the roof, however many storeys the building has */
+export const TO_ROOF = 999;
+/** The crossings whose column the engineer takes up to slab `level` or beyond, on a floor its own plan does not take it to. */
+export function columnsRaisedTo(design: Pick<Layout, "columns">, tops: Record<string, number> | undefined, level: number, naturalTop: (id: string) => number): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const [k, top] of Object.entries(tops ?? {})) {
+    if (top < level) continue;
+    const [x, y] = k.split(",").map(Number);
+    const c = design.columns.find((q) => Math.hypot(q.at.x - x, q.at.y - y) < SAME_AXIS);
+    if (c && naturalTop(c.id) < level) out[`${c.xi},${c.yi}`] = true;
+  }
+  return out;
+}
+
 /** what a floor with a plan of its own is, before its edits */
 export interface FloorSource {
   title: string;
@@ -144,13 +158,23 @@ export function applyFloorEdits(n: number, design: Layout, sources: FloorSource[
   const star = of(ALL_OTHER);
   const own = new Map<number, LayoutEdits | undefined>();
   for (let k = 1; k <= n; k++) own.set(k, of(String(k)));
+  const seq = floorSequence(n, sources);
+  // the roof: on the plan of the floor under it unless that floor is a gallery (then the building's own)
+  const onOther = designPlanOn(n, sources, n) ? null : seq[n - 2];
+  /** the highest slab the plans themselves take a column to */
+  const naturalTop = (id: string): number => {
+    const on = (lay: { ids: Record<string, string> }) => Object.values(lay.ids).includes(id);
+    if (onOther === null || on(sources[onOther].lay.top ?? sources[onOther].lay)) return n;
+    for (let k = n - 1; k >= 1; k--) { const src = seq[k - 1] ?? null; if (src === null || on(sources[src].lay)) return k; }
+    return 0;
+  };
   /** what is edited on slab k, on top of the plan it has (null: the design floor's) */
   const editsOn = (k: number, src: number | null): LayoutEdits | null => {
     const stop = columnsStoppedBelow(design, edits.columnTops, k);
-    const parts = [src === null ? undefined : star, own.get(k), Object.keys(stop).length ? { columns: stop } : undefined].filter((e): e is LayoutEdits => !!e);
+    const up = src === null ? {} : columnsRaisedTo(design, edits.columnTops, k, naturalTop);
+    const parts = [src === null ? undefined : star, own.get(k), Object.keys(stop).length || Object.keys(up).length ? { columns: { ...stop, ...up } } : undefined].filter((e): e is LayoutEdits => !!e);
     return parts.length ? parts.reduce((a, b) => mergeEdits(a, b)) : null;
   };
-  const seq = floorSequence(n, sources);
   const others: OtherFloorLayout[] = [];
   const made = new Map<string, number>();
   for (let k = 1; k < n; k++) {
@@ -167,8 +191,7 @@ export function applyFloorEdits(n: number, design: Layout, sources: FloorSource[
     // (the roof is given apart below: it is not this slab's edits that make it)
     others.push({ title: src === null ? "" : sources[src].title, count: 1, below: src === null ? undefined : sources[src].below, levels: [k], ...lay });
   }
-  // the roof: on the plan of the floor under it unless that floor is a gallery (then the building's own), with the roof's own edits
-  const onOther = designPlanOn(n, sources, n) ? null : seq[n - 2];
+  // the roof, with its own edits
   const re = editsOn(n, onOther);
   let roof: EditedFloors["roof"];
   if (onOther !== null) { const l = re ? sources[onOther].make(re) : sources[onOther].lay; roof = l.top ?? { layout: l.layout, ids: l.ids, ended: l.ended }; }

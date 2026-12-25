@@ -147,14 +147,14 @@ export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: Design
   for (const p of full.layout.slabs) if (also[p.xi]?.[p.yi]) terrace += p.area ?? ((xs[p.xi2] - xs[p.xi]) * (ys[p.yi2] - ys[p.yi])) / 1e6;
   // the roof is over this floor's own rooms; a hall open to the floor below has its roof there too
   const top = own.layout.openings?.some((o) => o.w > MAX_WELL && o.h > MAX_WELL) ? layoutOfFloor(design, check, inputs, { noHalls: true, edits: more.edits }) : own;
-  return { ...full, top: withoutTerraceColumns(top, full.layout.slabs.filter((p) => also[p.xi]?.[p.yi])), terrace: Math.round(terrace * 10) / 10 };
+  return { ...full, top: withoutTerraceColumns(top, full.layout.slabs.filter((p) => also[p.xi]?.[p.yi]), more.edits?.columns), terrace: Math.round(terrace * 10) / 10 };
 }
 
 /**
  * The columns that only carry the terrace stop at it. The floor's plan often shows them (the parapet over the wall
  * they stand in), so they are known by what is over them: at a corner of the terrace, no slab of this floor and no beam.
  */
-function withoutTerraceColumns(f: Pick<OtherFloorLayout, "layout" | "ids" | "ended">, terrace: Layout["slabs"]): typeof f {
+function withoutTerraceColumns(f: Pick<OtherFloorLayout, "layout" | "ids" | "ended">, terrace: Layout["slabs"], raised: Record<string, boolean> = {}): typeof f {
   const at = (ps: Layout["slabs"], i: number, j: number) => ps.some((p) => i >= p.xi && i <= p.xi2 && j >= p.yi && j <= p.yi2);
   const under = (i: number, j: number) => at(terrace, i, j);
   const over = (i: number, j: number) => at(f.layout.slabs, i, j);
@@ -162,7 +162,7 @@ function withoutTerraceColumns(f: Pick<OtherFloorLayout, "layout" | "ids" | "end
     const dx = b.b.x - b.a.x, dy = b.b.y - b.a.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - b.a.x) * dx + (p.y - b.a.y) * dy) / l2));
     return Math.hypot(p.x - b.a.x - t * dx, p.y - b.a.y - t * dy) <= 150;
   });
-  const stop = new Set(f.layout.columns.filter((c) => under(c.xi, c.yi) && !over(c.xi, c.yi) && !onBeam(c.at)).map((c) => c.id));
+  const stop = new Set(f.layout.columns.filter((c) => raised[`${c.xi},${c.yi}`] !== true && under(c.xi, c.yi) && !over(c.xi, c.yi) && !onBeam(c.at)).map((c) => c.id));
   if (!stop.size) return f;
   return {
     layout: { ...f.layout, columns: f.layout.columns.filter((c) => !stop.has(c.id)) },
@@ -183,7 +183,7 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
       const c = at.get(`${i},${j}`);
       // (a column at a corner of the slab over the floor below carries that slab, and ends there)
       const corner = [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]].some(([a, b]) => more.also?.[a]?.[b]);
-      const here = !!c && more.edits?.columns[`${i},${j}`] !== false && (corner || status.get(c.id) !== "outside");
+      const here = !!c && more.edits?.columns[`${i},${j}`] !== false && (more.edits?.columns[`${i},${j}`] === true || corner || status.get(c.id) !== "outside");
       columnOverrides[`${i},${j}`] = here;
       if (c && !here) ended.push(c.id);
     }

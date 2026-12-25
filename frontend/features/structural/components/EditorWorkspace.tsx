@@ -12,7 +12,8 @@ import { resolveSelection, stampSelection } from "../engine/editIdentity";
 import { dragGrip, gripsOf, removeCorner, type GripTarget } from "../engine/grips";
 import type { DeleteOp } from "../engine/editOps";
 import { compareFloors } from "../engine/floorCompare";
-import { SAME_AXIS } from "../engine/floorEdits";
+import { SAME_AXIS, TO_ROOF } from "../engine/floorEdits";
+import { heldAt } from "../engine/floorDesign";
 import { ALL_LAYERS, PlanCanvas, type CanvasLayers, type CanvasMode, type EditTool, type Picked } from "./PlanCanvas";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { ModelViewer3D } from "./ModelViewer3D";
@@ -852,14 +853,21 @@ export function EditorWorkspace(input: Props) {
             const c = p.layout.columns.find((x) => x.id === live.id);
             if (!c) return null;
             const key = Object.keys(input.columnTops ?? {}).find((k) => { const [x, y] = k.split(",").map(Number); return Math.hypot(x - c.at.x, y - c.at.y) < SAME_AXIS; });
-            const last = input.floors[input.floors.length - 1].id;
+            // what the engineer chose; else the last slab the column is really on (a floor above can have a plan that does not reach it)
+            const on = input.floors.filter((f) => f.layout.columns.some((q) => Math.hypot(q.at.x - c.at.x, q.at.y - c.at.y) < SAME_AXIS));
+            const last = input.floors[input.floors.length - 1];
+            const chosen = key ? Math.min(input.columnTops![key], Number(last.id)) : undefined;
+            const top = chosen !== undefined ? String(chosen) : (on[on.length - 1] ?? last).id;
+            // it goes up to a slab with nothing there for it to carry
+            const bare = input.floors.find((f) => f.id === top && !heldAt(f.layout, c.at));
             return (
               <label className="mt-3 block rounded-lg border border-slate-200 p-2 text-xs dark:border-slate-700">
                 <b>{t("st.fl.top")}</b>
-                <select value={key ? String(input.columnTops![key]) : last} onChange={(e) => input.onColumnTop(c.at, e.target.value === last ? undefined : Number(e.target.value))} className="mt-1 w-full rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
+                <select value={top} onChange={(e) => input.onColumnTop(c.at, e.target.value === last.id ? TO_ROOF : Number(e.target.value))} className="mt-1 w-full rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
                   {input.floors.map((f) => <option key={f.id} value={f.id}>{f.title[L]}</option>)}
                 </select>
                 <span className="mt-1 block text-[11px] text-slate-500">{t("st.fl.top.note")}</span>
+                {bare && <span className="mt-1 block text-[11px] font-semibold text-amber-700 dark:text-amber-300">{t("st.fl.top.bare", { floor: bare.title[L] })}</span>}
               </label>
             );
           })()}

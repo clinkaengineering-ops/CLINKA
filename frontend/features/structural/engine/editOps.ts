@@ -7,7 +7,7 @@
 // Columns and axes belong to the building, not to one floor: a column drawn on any floor stands from the foundation up
 // to the roof, and one taken out on a floor above the first STOPS under that floor (it is not left hanging above it).
 import { addAxis, deleteAxis, type LayoutEdits } from "./edits";
-import { ALL_OTHER, freeOn, gridOfLayout, onGrid, placeKey, SAME_AXIS } from "./floorEdits";
+import { ALL_OTHER, freeOn, gridOfLayout, onGrid, placeKey, SAME_AXIS, TO_ROOF } from "./floorEdits";
 import { openingKey, type FreeBeam, type FreeColumn, type FreeElements, type FreeOpening } from "./freeElements";
 import { bakedOn } from "./planLayout";
 import type { FreeSlab } from "./freeSlabs";
@@ -73,7 +73,7 @@ export function patchElement<K extends Kind>(e: LayoutEdits, c: EditContext, kin
   }));
 }
 
-/** The highest slab the column at this place carries is `top` (undefined: it goes up to the roof). */
+/** The highest slab the column at this place carries is `top` (TO_ROOF: up to the roof; undefined: as the floors' plans have it). */
 export function setColumnTop(e: LayoutEdits, at: Pt, top: number | undefined): LayoutEdits {
   const tops = Object.fromEntries(Object.entries(e.columnTops ?? {}).filter(([k]) => { const [x, y] = k.split(",").map(Number); return Math.hypot(x - at.x, y - at.y) >= SAME_AXIS; }));
   if (top !== undefined) tops[placeKey(at)] = top;
@@ -141,7 +141,7 @@ export function toggleColumnAt(e: LayoutEdits, c: EditContext, xi: number, yi: n
   if (there) return deleteElements(e, c, [there.freeUid ? { t: "free", uid: there.freeUid } : { t: "col", xi, yi }]);
   const at = { x: c.layout.grid.x[xi].pos, y: c.layout.grid.y[yi].pos };
   // the building has a column here that stops below: it goes on up
-  if (c.layout.columns.some((q) => q.xi === xi && q.yi === yi)) return setColumnTop(e, at, undefined);
+  if (c.layout.columns.some((q) => q.xi === xi && q.yi === yi)) return setColumnTop(e, at, TO_ROOF);
   const b = bakedOn(e, c.auto);
   return { ...b, columns: { ...b.columns, [`${xi},${yi}`]: true } };
 }

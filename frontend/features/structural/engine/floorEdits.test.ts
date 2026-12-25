@@ -4,7 +4,7 @@ import { sampleVillaDxf } from "./sampleVilla";
 import { DEFAULT_INPUTS, PRESETS, designStructure } from "./design";
 import { proposeWithSystems } from "./systemChoice";
 import { finishLayout, layoutWithEdits, readPlan } from "./planLayout";
-import { applyFloorEdits, freeOn, hasFloorEdits, type FloorSource } from "./floorEdits";
+import { applyFloorEdits, freeOn, hasFloorEdits, TO_ROOF, type FloorSource } from "./floorEdits";
 import { addAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchElement, setColumnTop, toggleColumnAt, type EditContext } from "./editOps";
 import { NO_EDITS, isEdited, type LayoutEdits } from "./edits";
 import { columnsThroughFloors } from "./buildingFloors";
@@ -133,6 +133,30 @@ describe("the engineer's edits, floor by floor", () => {
     const up = toggleColumnAt(e, { ...b.ctx("3") }, c.xi, c.yi, undefined);
     expect(slab(build(up), 4).layout.columns.some((q) => near(q.at, c.at))).toBe(true);
     expect(setColumnTop(e, c.at, undefined).columnTops).toBeUndefined();
+  });
+
+  it("a column the plan above does not reach goes up to the roof when the engineer says so, and only then", () => {
+    // the upper floor is a set-back: its plan is the part of the villa left of the axis at 10 m
+    const c = plain.layout.columns.reduce((a, q) => (q.at.x + q.at.y > a.at.x + a.at.y ? q : a));
+    const small = { ...loaded.drawing, segments: loaded.drawing.segments.filter((s) => Math.max(s.a.x, s.b.x) <= 10500).concat([{ a: { x: 9875, y: 0 }, b: { x: 9875, y: 12000 }, layer: "A-WALL" }, { a: { x: 10125, y: 0 }, b: { x: 10125, y: 12000 }, layer: "A-WALL" }, { a: { x: 0, y: -125 }, b: { x: 10125, y: -125 }, layer: "A-WALL" }, { a: { x: 0, y: 125 }, b: { x: 10125, y: 125 }, layer: "A-WALL" }, { a: { x: 0, y: 11875 }, b: { x: 10125, y: 11875 }, layer: "A-WALL" }, { a: { x: 0, y: 12125 }, b: { x: 10125, y: 12125 }, layer: "A-WALL" }]) };
+    const run = (edits: LayoutEdits) => {
+      const two = { ...inputs, floors: 3 } as DesignInputs, base = build(edits, { inputs: two });
+      const check = columnsThroughFloors(base.layout, loaded.walls, [{ title: "u", same: false, drawing: small }]).floors[0].check!;
+      const make = (e?: LayoutEdits) => layoutOnFloor(base.layout, check, two, { edits: e });
+      const floors = applyFloorEdits(3, base.layout, [{ title: "علوي", count: 1, lay: make(), make }], edits, (e) => layoutWithEdits(loaded, base.auto, edits, two, { edges: loaded.edges, offAxisWalls: loaded.offAxis, archAxes: loaded.axes ?? undefined }, e));
+      const design = designStructure(base.layout, two, { otherFloors: floors.others, ...(floors.roof ? { roof: floors.roof } : {}) });
+      const real = realFloors(base.layout, design, two);
+      return { ctx: base.ctx, design, standing: columnsStanding(base.layout, design, two).map((s) => s.has(c.id)), on: [1, 2, 3].map((k) => real.find((f) => f.slabs.includes(k))!.layout.columns.some((q) => near(q.at, c.at))) };
+    };
+    const before = run(NO_EDITS);
+    expect(before.on).toEqual([true, false, false]);
+    const up = run(setColumnTop(NO_EDITS, c.at, TO_ROOF));
+    expect(up.on).toEqual([true, true, true]);
+    expect(up.standing).toEqual([true, true, true]);
+    expect(run(setColumnTop(NO_EDITS, c.at, 2)).on).toEqual([true, true, false]);
+    // clicked on the roof, where the plan has none: the same
+    expect(run(toggleColumnAt(NO_EDITS, before.ctx("3"), c.xi, c.yi, undefined)).on).toEqual([true, true, true]);
+    expect(run(setColumnTop(NO_EDITS, c.at, undefined)).on).toEqual(before.on);
   });
 
   it("an opening and a cut on the roof are on the roof only", () => {

@@ -3340,6 +3340,7 @@
   "st.fl.cmp.note": "The other floor is drawn in pink. A column with none under it needs a transfer beam or a column continued down: the engineer decides.",
   "st.fl.top": "The column goes up to",
   "st.fl.top.note": "It stands from the foundation up to this slab and is on no slab above it.",
+  "st.fl.top.bare": "No slab and no beam over this column on the {floor}: it would stand free and carry nothing. Draw a beam or a slab over it on that floor, or stop it at the slab below.",
   "st.fl.del.colAll": "Column {id} is taken out of the whole building, from the foundation to the roof.",
   "st.fl.del.colStops": "Column {id} will stop at: {floor}. It stays in the floors below.",
   "st.recent.title": "Your projects on this device",
