@@ -36,6 +36,7 @@
 // Nothing is repaired here and no shape is invented: what is wrong is named,
 // with the elements and where they are.
 import { storeyHeights, storeyHeightsGiven } from "./storeys";
+import { beamsWithoutSlab } from "./beamsWithoutSlab";
 import type { DesignInputs, Layout, Pt, Segment, SlabPanel } from "./types";
 import { outsideMap } from "./outside";
 import { clipRect, overlapArea, pointInPolygon, polygonArea, polygonIssues, type Region } from "./polygon";
@@ -69,6 +70,8 @@ export interface GeometryContext {
   inputs?: DesignInputs;
   /** the other floors of the building, on this floor's coordinates */
   floors?: { title: string; layout: Layout }[];
+  /** the plans of the building's other slabs as they are built (the roof's own too), with their beams off the grid */
+  built?: { layout: Layout; sloped: { id: string; a: Pt; b: Pt }[] }[];
   /** the beams off the grid (under sloped walls, drawn by the engineer) and what each of their supports is */
   sloped?: { id: string; supports: { at: Pt; kind: string }[] }[];
 }
@@ -292,6 +295,19 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
       `${beams.length} beams; no length ${zero.length}${zero.length ? ` [${few(zero)}]` : ""}; repeated ${twice.length}${twice.length ? ` [${few(twice)}]` : ""}; in a frame standing on no column ${floating.length}${floating.length ? ` [${few(floating)}]` : ""}; neither end on a column or a through beam ${bothEnds.length}${bothEnds.length ? ` [${few(bothEnds)}]` : ""}; one end unsupported ${oneEnd.length}${oneEnd.length ? ` [${few(oneEnd)}]` : ""}; beside no slab ${noSlab.length}${noSlab.length ? ` [${few(noSlab)}]` : ""}`,
       [...zero, ...twice, ...floating, ...bothEnds, ...oneEnd, ...noSlab], at,
       { en: "Put a column under the free end, or run a beam through it, or remove the beam. Beams in a frame standing on no column are left out of the 3-D analysis", ar: "ضع عموداً تحت الطرف الحر، أو مدّ كمرة تمر به، أو احذف الكمرة. والكمرات التي في إطار لا يقف على أي عمود تُستبعد من التحليل ثلاثي الأبعاد" },
+    );
+  }
+
+  // ---- 5b. the same on every other slab of the building: only the design floor was looked at, and a mosque's mezzanine
+  // went out with beams over the rooms beside it and no slab on them
+  if (ctx.built?.length) {
+    const bare = ctx.built.flatMap((f, k) => beamsWithoutSlab(f.layout, f.sloped).map((id) => `F${k + 1}-${id}`));
+    add(
+      "floors-beam-slab", "Every beam of the other floors and their roof is beside a slab", "كل كمرة في الأدوار الأخرى وسطحها بجوار بلاطة",
+      bare.length ? "review" : "pass",
+      `${ctx.built.length} other floors; beside no slab ${bare.length}${bare.length ? ` [${few(bare)}]` : ""}`,
+      bare, [],
+      { en: "A slab is missing beside these beams, or the beams are not needed: compare the floor's plan with the one below it", ar: "بلاطة ناقصة بجوار هذه الكمرات، أو كمرات لا حاجة إليها: قارن مسقط الدور بالدور الذي تحته" },
     );
   }
 

@@ -49,6 +49,13 @@ describe("picking the typical floor from a file with many sheets", () => {
     expect(p.confident).toBe(false);
   });
 
+  it("a mezzanine is not the building's footprint: never first when another floor is named, even with more walls", () => {
+    const { d, sheets } = file(["معماري الدور الميزان", "معماري الدور الأرضي"], [35, 25]);
+    expect(pickTypicalFloor(d, sheets)!.sheet.title).toBe("معماري الدور الأرضي");
+    const alone = file(["معماري الدور الميزان", "الواجهة الرئيسية"], [35, 25]);
+    expect(pickTypicalFloor(alone.d, alone.sheets)!.sheet.title).toBe("معماري الدور الميزان");
+  });
+
   it("with untitled sheets, takes the plan with the most walls and asks to check", () => {
     const { d, sheets } = file(["", "", ""], [20, 35, 25]);
     const p = pickTypicalFloor(d, sheets)!;

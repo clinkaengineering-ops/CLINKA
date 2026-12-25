@@ -845,8 +845,8 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
   const typicalLoad = new Map(typical.columns.map((c) => [c.id, c.perFloor ?? 0]));
   const change: Record<string, number> = {};
   const floors: OtherFloorDesign[] = [];
-  list.forEach((o, k) => {
-    if (counts[k] <= 0) return;
+  const tops: (OtherFloorLayout["top"])[] = [];
+  const add = (o: OtherFloorLayout, count: number) => {
     const g = designGravity(o.layout, { ...inputs, floors: 1 });
     const columnLoads: Record<string, number> = {};
     for (const c of g.columns) {
@@ -855,10 +855,10 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
     }
     // this floor's own sloped walls have their own beams
     const sloped = o.layout.slopedWalls?.length ? designSlopedBeams(o.layout, g.slabThickness, inputs, o.layout.slopedWalls, []) : [];
-    for (const c of layout.columns) change[c.id] = (change[c.id] ?? 0) + counts[k] * ((columnLoads[c.id] ?? 0) - (typicalLoad.get(c.id) ?? 0));
+    for (const c of layout.columns) change[c.id] = (change[c.id] ?? 0) + count * ((columnLoads[c.id] ?? 0) - (typicalLoad.get(c.id) ?? 0));
     floors.push({
       title: o.title,
-      count: counts[k],
+      count,
       below: !!o.below,
       slabThickness: g.slabThickness,
       thinSlabThickness: g.thinSlabThickness,
@@ -869,6 +869,7 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       floorLoad: Math.round(g.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
       columnLoads,
       ended: o.ended,
+      ...(o.terrace ? { terrace: o.terrace } : {}),
       layout: o.layout,
       ids: o.ids,
       ...(sloped.length ? { slopedBeams: sloped } : {}),
@@ -876,8 +877,16 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       beamWalls: o.layout.beams.filter((b) => b.carriesWall).map((b) => ({ t: b.wallThickness, len: b.length })),
       warnings: g.warnings,
     });
-  });
-  return floors.length ? { floors, change } : null;
+    tops.push(o.top);
+  };
+  list.forEach((o, k) => { if (counts[k] > 0) add(o, counts[k]); });
+  if (!floors.length) return null;
+  // the roof over a floor whose slab also covers rooms of the floor below: a plan of its own (no floor slab has it)
+  const topPlan = floorSequence(n, floors)[n - 2] ?? null;
+  const top = topPlan !== null ? tops[topPlan] : undefined;
+  let roofOn: number | undefined;
+  if (topPlan !== null && top) { const f = floors[topPlan]; add({ title: f.title, count: 0, below: f.below, ...top }, 0); roofOn = floors.length - 1; }
+  return { floors, change, roofOn };
 }
 
 function designStructureImpl(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}): DesignResult {
@@ -895,7 +904,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const other = designOtherFloors(layout, inputs, n, building);
   // The roof is built on the floor under it. Over a set-back floor it has that floor's plan, and the columns that
   // ended below carry none of it; over a gallery round an open hall it is the building's own (the hall's roof).
-  const topPlan = other ? floorSequence(n, other.floors)[n - 2] ?? null : null;
+  const topPlan = other ? other.roofOn ?? floorSequence(n, other.floors)[n - 2] ?? null : null;
   const under = topPlan !== null && other && !galleryFloor(other.floors[topPlan].layout) ? other.floors[topPlan] : null;
   const overLay = under ? roofLayoutOf(under.layout) : roofLay;
   const roofDesign = n > 1 && layout.slabs.length ? designGravity(overLay, { ...roofIn, floors: 1 }, parapet) : null;
@@ -957,7 +966,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   if (other) {
     const bad = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => !b.ok).map((b) => `F${k + 1}-${b.id}`));
     const open = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => b.supports.some((s) => s.kind === "new")).map((b) => `F${k + 1}-${b.id}`));
-    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, `other-floors:${other.floors.length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
+    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, `other-floors:${other.floors.filter((f) => f.count > 0).length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
   }
   // a different floor was given (a mezzanine's plan) but the number of floors leaves it no slab: it is NOT designed — said,
   // so that it is not taken as part of the design (a mosque: ground plan + mezzanine plan, floors = 1)
@@ -1091,7 +1100,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // The geometry is checked before the model goes to the analysis (geometryCheck.ts): slabs' outlines,
   // overlaps, gaps, beams' supports, columns up the building, levels, units. A failure there means the
   // model is not what was drawn: it is not analysed in 3-D, and the design says why.
-  const geometry = checkGeometry(layout, { inputs, sloped: slopedBeams.map((b) => ({ id: b.id, supports: b.supports.map((s) => ({ at: s.at, kind: s.kind })) })), floors: (building.otherFloors ?? []).filter((o) => o.layout.columns.length > 0).map((o) => ({ title: o.title, layout: o.layout })) });
+  const geometry = checkGeometry(layout, { inputs, sloped: slopedBeams.map((b) => ({ id: b.id, supports: b.supports.map((s) => ({ at: s.at, kind: s.kind })) })), floors: (building.otherFloors ?? []).filter((o) => o.layout.columns.length > 0).map((o) => ({ title: o.title, layout: o.layout })), built: (r.otherFloors ?? []).map((f) => ({ layout: f.layout, sloped: f.slopedBeams ?? [] })) });
   if (!geometry.ok) warnings.push(`geometry-failed:${geometry.items.filter((i) => i.status === "fail").map((i) => i.id).join(",")}`);
   const c3 = tooLarge || !geometry.ok ? null : check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel, standardizeBeams });
   if (tooLarge) {

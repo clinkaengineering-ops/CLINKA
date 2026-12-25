@@ -224,7 +224,34 @@ export function slopedLoadsOnGrid(layout: Layout, slabT: number, inputs: DesignI
  */
 export function beamRuns(layout: Layout, walls: OffAxisWall[]): SlopedRun[] {
   const onEdge = edgeTest(layout);
-  return wallRunsOf(layout, walls).map((r) => toColumns(layout, r, onEdge));
+  return wallRunsOf(layout, walls).map((r) => toColumns(layout, onFloorOnly(layout, r), onEdge));
+}
+
+/** a tail of a wall beyond the floor shorter than this stays with its beam, mm */
+const MIN_TAIL = 1500;
+/**
+ * The part of a sloped wall that runs along this floor. A wall that goes on beyond it — the parapet of a terrace one
+ * storey lower, on the roof's plan — would take its beam out over nothing: 10 m of beam with no slab beside it, on a
+ * mosque. The floor is its grid cells, those a well or a hall was taken out of included (the wall there still needs its
+ * beam), and the pieces of slab outside the grid.
+ */
+function onFloorOnly(layout: Layout, r: SlopedRun): SlopedRun {
+  if (r.length < MIN_TAIL || !layout.slabs.length) return r;
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const cells: [number, number][] = (layout.edgeCells ?? []).filter((c) => !c.inside).map((c) => [c.xi, c.yi]);
+  layout.inside.forEach((col, i) => col.forEach((v, j) => { if (v) cells.push([i, j]); }));
+  const on = (p: Pt, reach: number) => cells.some(([i, j]) => p.x >= xs[i] - reach && p.x <= xs[i + 1] + reach && p.y >= ys[j] - reach && p.y <= ys[j + 1] + reach);
+  const at = (t: number): Pt => ({ x: r.a.x + ((r.b.x - r.a.x) * t) / r.length, y: r.a.y + ((r.b.y - r.a.y) * t) / r.length });
+  const n = Math.ceil(r.length / 50), step = r.length / n;
+  const span = (reach: number): [number, number] | null => {
+    let lo = -1, hi = -1;
+    for (let k = 0; k <= n; k++) if (on(at(k * step), reach)) { if (lo < 0) lo = k * step; hi = k * step; }
+    return lo < 0 ? null : [lo, hi];
+  };
+  const near = span(FLOOR_REACH), exact = span(1);
+  if (!near || !exact) return r; // not this floor's: touchesFloor says so
+  const lo = near[0] > MIN_TAIL ? exact[0] : 0, hi = r.length - near[1] > MIN_TAIL ? exact[1] : r.length;
+  return lo === 0 && hi === r.length ? r : { ...r, a: at(lo), b: at(hi), length: hi - lo };
 }
 
 /** how far beyond the wall's end a column may stand and still be where the beam ends, mm */

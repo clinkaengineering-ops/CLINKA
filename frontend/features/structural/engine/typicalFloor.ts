@@ -100,10 +100,15 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
   // A floor that is a gallery round a hall open to the floor below (a mosque's mezzanine: its plan crosses the hall
   // with an X) is not the building's footprint: the roof and the foundations follow the whole plan. Designed on
   // first only when the file has no other plan — it was picked for its few more walls, and the hall got no roof.
+  const plansRead = cands.length;
   const whole = cands.filter((c) => !findOpenings(cropToSheet(d, c.s)).some((o) => o.w > MAX_WELL && o.h > MAX_WELL));
   if (whole.length) cands = whole;
+  // The same when the drawing leaves the X out: a sheet named a mezzanine is part of a storey, not the building's
+  // footprint, as long as another floor of the building is named (the rooms beside it would get no columns at all).
+  const full = cands.filter((c) => floorOfTitle(c.s.title).kind !== "mezzanine");
+  if (full.some((c) => floorOfTitle(c.s.title).kind !== "unknown")) cands = full;
   if (cands.length === 0) return null;
-  if (cands.length === 1) return { sheet: cands[0].s, reason: "only-plan", confident: !cands[0].doubted };
+  if (cands.length === 1 && plansRead === 1) return { sheet: cands[0].s, reason: "only-plan", confident: !cands[0].doubted };
   // a title with "plan" in it first, then the sheet with most walls
   // …and, of two copies of the same plan, the one the architect's columns are drawn
   // on (a Saudi villa file holds each floor twice: the platform took the copy

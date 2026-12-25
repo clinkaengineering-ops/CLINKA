@@ -3309,5 +3309,13 @@
   "st.fl.sog": "The ground floor's own slab, where it rests on the soil, is not designed here: the engineer specifies it by the soil report.",
   "st.fl.canvas": "This plan is that of: {f}. The other floors are shown below, floor by floor.",
   "st.fl.canvasOnly": "This is the plan the columns and axes are set on. No floor slab of the building has it as its own; it serves: {f}. Each floor's slab and beams are shown below.",
-  "st.c3d.stairs": "stairs shown in their place only (their design is on the stair sheet)"
+  "st.c3d.stairs": "stairs shown in their place only (their design is on the stair sheet)",
+  "st.fl.pick": "Show:",
+  "st.fl.pick.edit": "Axes and columns (to edit)",
+  "st.fl.pick.tables": "This floor's beam, slab and column tables",
+  "st.hall.open": "⚠️ The hall in “{f}” ({w} × {h} m) was taken as open to the floor below: no slab and no beams inside it. The drawing has no X on it, so check it.",
+  "st.hall.slab": "The hall in “{f}” ({w} × {h} m) has a full slab, as you chose.",
+  "st.hall.setSlab": "Not open: it has a slab",
+  "st.hall.setOpen": "It is open",
+  "st.fl.canvasNone": "This is the plan the axes and columns are set out on, for editing; no slab of the building has it. Choose a slab from the buttons above to see its panels and beams."
 }

@@ -436,7 +436,7 @@ export interface ColumnDesign {
 /** One floor that differs from the design floor, designed from its own plan. */
 export interface OtherFloorDesign {
   title: string;
-  /** how many floor slabs of the building have this plan */
+  /** how many floor slabs of the building have this plan; 0: no floor slab — the plan the roof is built on, over a floor smaller than its own slab */
   count: number;
   /** this floor sits below the design floor in the building (else above it) */
   below?: boolean;
@@ -452,6 +452,8 @@ export interface OtherFloorDesign {
   columnLoads: Record<string, number>;
   /** columns of the building this floor does not reach (a set-back) */
   ended: string[];
+  /** the part of its slab that roofs rooms of the floor below this floor does not cover, m² */
+  terrace?: number;
   /** this floor's own layout (on the building's axes and columns): for its sheets, bar schedule and model */
   layout: Layout;
   /** this floor's column id → the building's column id */

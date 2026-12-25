@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
@@ -17,23 +17,26 @@ interface Props {
   inputs: DesignInputs;
   levels: ColumnTypeLevels[];
   walls: Wall[];
+  /** the floor shown (floorId), shared with the plan at the top of the page */
+  selected: string;
+  onSelect: (id: string) => void;
 }
+
+/** a floor can be met twice (the same plan below and above another): told apart by its slabs */
+export const floorId = (f: RealFloor) => `${f.key}-${f.slabs[0]}`;
 
 /**
  * The structure floor by floor: every slab the building really has (the slab over a basement, the floors, the ones
  * with a plan of their own, the roof), with its own beams and slab steel — and the columns storey by storey.
  */
-export function FloorsDesignCard({ layout, design, inputs, levels, walls }: Props) {
+export function FloorsDesignCard({ layout, design, inputs, levels, walls, selected, onSelect }: Props) {
   const { t, lang } = useI18n();
   const ar = lang === "ar";
   const lab = (s: string) => (ar ? arLabel(s) : s);
   const name = (x: { en: string; ar: string }) => (ar ? x.ar : x.en);
   const floors = useMemo(() => realFloors(layout, design, inputs, levels), [layout, design, inputs, levels]);
   const plans = useMemo(() => columnPlans(layout, design, inputs, levels), [layout, design, inputs, levels]);
-  const [key, setKey] = useState("");
-  // a floor can be met twice (the same plan below and above another): told apart by its slabs
-  const idOf = (f: RealFloor) => `${f.key}-${f.slabs[0]}`;
-  const floor = floors.find((f) => idOf(f) === key) ?? floors[0];
+  const floor = floors.find((f) => floorId(f) === selected) ?? floors[0];
   if (!floor) return null;
   const d = floor.design;
   const thick = [...new Set(d.slabs.map((s) => s.thickness))].sort((a, b) => a - b);
@@ -45,16 +48,16 @@ export function FloorsDesignCard({ layout, design, inputs, levels, walls }: Prop
 
   return (
     <Card className="p-5">
-      <h3 className="font-semibold">{t("st.fl.title")}</h3>
+      <h3 id="floors-design" className="scroll-mt-24 font-semibold">{t("st.fl.title")}</h3>
       <p className="mb-3 text-sm text-slate-500">{t("st.fl.hint")}</p>
       <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label={t("st.fl.title")}>
         {floors.map((f) => (
           <button
-            key={idOf(f)}
+            key={floorId(f)}
             type="button"
             role="tab"
             aria-selected={f === floor}
-            onClick={() => setKey(idOf(f))}
+            onClick={() => onSelect(floorId(f))}
             className={cn(
               "rounded-full border px-3 py-1 text-sm",
               f === floor
@@ -136,7 +139,7 @@ export function FloorsDesignCard({ layout, design, inputs, levels, walls }: Prop
 }
 
 /** The floor's own plan: its panels with their steel, its beams, the columns that stand under it. */
-function FloorPlan({ floor, walls, label }: { floor: RealFloor; walls: Wall[]; label: string }) {
+export function FloorPlan({ floor, walls, label }: { floor: RealFloor; walls: Wall[]; label: string }) {
   const { layout, design } = floor;
   const pts = [...layout.slabs.flatMap((s) => [s.min, s.max]), ...layout.columns.map((c) => c.at), ...layout.beams.flatMap((b) => [b.a, b.b])];
   if (!pts.length) return null;

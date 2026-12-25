@@ -61,8 +61,9 @@ import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
 import { layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
+import { openHall } from "../engine/openHalls";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
-import { FloorsDesignCard } from "./FloorsDesignCard";
+import { FloorPlan, FloorsDesignCard, floorId } from "./FloorsDesignCard";
 import { realFloors } from "../engine/floorSet";
 import { buildPackage } from "./deliverable";
 import { buildingSchedulesCsv } from "../engine/schedules";
@@ -395,6 +396,9 @@ export function StructuralAssistantPage() {
     rawOrigRef.current = drawing;
     setRaw({ name, drawing: applyLayerRoles(drawing, rolesRef.current), sheets });
     setRoleOverride({});
+    setFloorCounts({});
+    setHallSlab({});
+    setPlanFloor("");
     setRefPick(null);
     setPendingPick(pickTypicalFloor(drawing, sheets));
     setLoaded(null);
@@ -701,13 +705,18 @@ export function StructuralAssistantPage() {
   const roleKey = sheetInfos.map((s) => roleOverride[s.sheet] ?? s.role).join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const planSheets = useMemo(() => sheetInfos.filter((s) => roleOf(s.sheet) === "plan").map((s) => s.sheet), [roleKey]);
+  /** the platform's pick; made again among the plans in use when its first one is out (another project of the file was chosen) */
+  const planPick = useMemo(() => {
+    if (!raw || !pendingPick || planSheets.includes(raw.sheets.indexOf(pendingPick.sheet)) || !planSheets.length) return pendingPick;
+    return pickTypicalFloor(raw.drawing, planSheets.map((i) => raw.sheets[i]));
+  }, [raw, pendingPick, planSheets]);
   /** the plan the columns start from: the engineer's choice, else the platform's pick, else the first plan */
   const refSheet = useMemo(() => {
     if (!raw) return null;
     if (refPick !== null && planSheets.includes(refPick)) return refPick;
-    const auto = pendingPick ? raw.sheets.indexOf(pendingPick.sheet) : -1;
+    const auto = planPick ? raw.sheets.indexOf(planPick.sheet) : -1;
     return planSheets.includes(auto) ? auto : planSheets[0] ?? null;
-  }, [raw, refPick, pendingPick, planSheets]);
+  }, [raw, refPick, planPick, planSheets]);
   /** storey heights read from the level marks of the elevations and sections (a suggestion only) */
   const levelHint = useMemo(
     () => (raw ? storeyLevels(raw.drawing, raw.sheets, sheetInfos.filter((s) => ["elevation", "section"].includes(roleOf(s.sheet))).map((s) => s.sheet)) : null),
@@ -755,7 +764,7 @@ export function StructuralAssistantPage() {
   const confirmSheets = () => {
     if (!raw || refSheet === null) return;
     const s = raw.sheets[refSheet];
-    pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title, pendingPick && pendingPick.sheet === s && refPick === null ? pendingPick : null, String(refSheet));
+    pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title, planPick && planPick.sheet === s && refPick === null ? planPick : null, String(refSheet));
   };
 
   // Every floor of the building: which are the same, and each column on each floor.
@@ -785,20 +794,35 @@ export function StructuralAssistantPage() {
    * a basement, whose walls stand on the ground), and could be laid over it.
    */
   const [floorCounts, setFloorCounts] = useState<Record<number, number>>({});
+  /** the mezzanine halls the engineer said have a slab (by sheet): the platform had taken them as open to the floor below */
+  const [hallSlab, setHallSlab] = useState<Record<number, boolean>>({});
+  /** the floor whose plan is shown at the top of the result; "" = the axes and columns, to edit */
+  const [planFloor, setPlanFloor] = useState("");
   const otherFloors = useMemo(() => {
     if (!through || !layout || designFloor < 0) return [];
     const kind = floors[designFloor].sameAs;
-    const out: { sheet: number; title: string; count: number; below: boolean; lay: ReturnType<typeof layoutOnFloor> }[] = [];
+    const out: { sheet: number; title: string; count: number; below: boolean; lay: ReturnType<typeof layoutOnFloor>; hall: { w: number; h: number } | null }[] = [];
+    let above = false; // a different floor above the design floor was met: the next ones stand on it, not on the design floor
     checkedFloors.forEach((f, k) => {
       const index = floors.indexOf(f);
       const check = through.floors[k]?.check;
       if (f.sameAs !== index || f.sameAs === kind || f.kind === "ground" || f.kind === "basement" || !check) return;
       const members = floors.filter((o) => o.sameAs === index).length;
       // the floors are listed bottom to top: before the design floor means below it
-      out.push({ sheet: f.sheet, title: f.title, count: floorCounts[f.sheet] ?? members, below: index < designFloor, lay: layoutOnFloor(layout, check, inputs) });
+      const count = floorCounts[f.sheet] ?? members, below = index < designFloor;
+      // a mezzanine's hall that its drawing does not cross with an X: taken open, said, and corrected with one click
+      const hall = f.kind === "mezzanine" ? openHall(layoutOnFloor(layout, check, inputs).layout, outlineEdges(check.drawing)) : null;
+      const voids = hall && !hallSlab[f.sheet] ? [hall] : [];
+      const one = { sheet: f.sheet, title: f.title, below, hall };
+      // the first floor above the design floor is the ceiling of its rooms too, those beside it included
+      const under = !below && !above && loaded ? { walls: loaded.walls, edges: loaded.edges, offAxis: loaded.offAxis } : undefined;
+      if (!below) above = true;
+      const lay = layoutOnFloor(layout, check, inputs, { voids, under });
+      if (lay.terrace && count > 1) out.push({ ...one, count: 1, lay }, { ...one, count: count - 1, lay: layoutOnFloor(layout, check, inputs, { voids }) });
+      else out.push({ ...one, count, lay });
     });
     return out;
-  }, [through, layout, floors, checkedFloors, designFloor, floorCounts, inputs]);
+  }, [through, layout, loaded, floors, checkedFloors, designFloor, floorCounts, hallSlab, inputs]);
   const floorShare = useMemo(() => shareFloorSlabs(inputs.floors, otherFloors.map((o) => o.count)), [inputs.floors, otherFloors]);
   const design = useMemo(() => {
     if (!layout || !layout.slabs.length) return null;
@@ -836,6 +860,7 @@ export function StructuralAssistantPage() {
   const levels = useMemo(() => drawingSet?.levels ?? (layout && design ? columnLevels(layout, design, inputs) : []), [drawingSet, layout, design, inputs]);
   // the slabs the building really has, each with its own plan (floorSet.ts)
   const builtFloors = useMemo(() => (layout && design ? realFloors(layout, design, inputs, levels) : []), [layout, design, inputs, levels]);
+  const shownFloor = builtFloors.find((f) => floorId(f) === planFloor);
   // bar bending schedule of the whole building (columns per group of floors, the foundations once)
   const bbs = useMemo(() => {
     if (!layout || !design) return null;
@@ -2031,14 +2056,41 @@ export function StructuralAssistantPage() {
                 </Button>
               </div>
             </div>
-            <p className="border-b border-slate-200 px-4 py-2 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-300">
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-3 text-sm dark:border-slate-800">
+              <span className="font-semibold">{t("st.fl.pick")}</span>
+              {[{ id: "", label: t("st.fl.pick.edit") }, ...builtFloors.map((f) => ({ id: floorId(f), label: lang === "ar" ? f.title.ar : f.title.en }))].map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  aria-pressed={o.id === (shownFloor ? planFloor : "")}
+                  onClick={() => setPlanFloor(o.id)}
+                  className={cn(
+                    "rounded-full border px-3 py-1",
+                    o.id === (shownFloor ? planFloor : "")
+                      ? "border-teal-600 bg-teal-50 font-semibold text-teal-800 dark:bg-teal-950 dark:text-teal-200"
+                      : "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300",
+                  )}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            {otherFloors.filter((o, k) => o.hall && otherFloors.findIndex((q) => q.sheet === o.sheet) === k).map((o) => (
+              <div key={o.sheet} role="status" className="flex flex-wrap items-center gap-3 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-sm">
+                <span>{t(hallSlab[o.sheet] ? "st.hall.slab" : "st.hall.open", { f: o.title, w: (o.hall!.w / 1000).toFixed(1), h: (o.hall!.h / 1000).toFixed(1) })}</span>
+                <button type="button" onClick={() => setHallSlab((s) => ({ ...s, [o.sheet]: !s[o.sheet] }))} className="rounded-full border border-teal-600 px-3 py-1 text-teal-800 dark:text-teal-200">
+                  {t(hallSlab[o.sheet] ? "st.hall.setOpen" : "st.hall.setSlab")}
+                </button>
+              </div>
+            ))}
+            <p className={cn("border-b border-slate-200 px-4 py-2 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-300", shownFloor && "hidden")}>
               {(() => {
                 const own = builtFloors.filter((f) => f.kind === "typical" || f.layout === layout || (f.kind === "roof" && f.other === undefined && !design.roof?.layout));
                 const names = own.map((f) => (lang === "ar" ? f.title.ar : f.title.en)).join(lang === "ar" ? "، " : ", ");
-                return own.some((f) => f.kind !== "roof") || builtFloors.length === 1 ? t("st.fl.canvas", { f: names }) : t("st.fl.canvasOnly", { f: names || "—" });
+                return own.some((f) => f.kind !== "roof") || builtFloors.length === 1 ? t("st.fl.canvas", { f: names }) : names ? t("st.fl.canvasOnly", { f: names }) : t("st.fl.canvasNone");
               })()}
             </p>
-            {mode === "layout" && architectCols && holesToFill >= 4 && (
+            {!shownFloor && mode === "layout" && architectCols && holesToFill >= 4 && (
               <div className="flex flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-sm">
                 <span>{t(fillHoles ? "st.fill.on" : "st.fill.offer", { a: loaded.archColumns.length, n: holesToFill })}</span>
                 <button
@@ -2055,7 +2107,7 @@ export function StructuralAssistantPage() {
                 </button>
               </div>
             )}
-            {mode === "layout" && !architectCols && (
+            {!shownFloor && mode === "layout" && !architectCols && (
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 text-sm dark:border-slate-800">
                 <span className="text-slate-500">{t("st.colmode.label")}</span>
                 {(["axes", "walls", "engineer"] as const).map((k) => (
@@ -2084,7 +2136,7 @@ export function StructuralAssistantPage() {
                 <span className="text-xs text-slate-500">{t(`st.colmode.${colMode}.hint`)}</span>
               </div>
             )}
-            {mode === "layout" && (
+            {!shownFloor && mode === "layout" && (
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 text-sm dark:border-slate-800">
                 <span className="text-slate-500">{t("st.tool.label")}</span>
                 {(inputs.system === "flat" ? (["select", "addX", "addY", "delAxis"] as const) : (["select", "addX", "addY", "delAxis", "system"] as const)).map((k) => (
@@ -2149,7 +2201,17 @@ export function StructuralAssistantPage() {
               <span className="text-xs text-slate-600 dark:text-slate-300">{t("st.ed.open.hint")}</span>
               <Button size="sm" onClick={() => { setTool("pick"); setEditorOpen(true); }}>{t("st.ed.open")}</Button>
             </div>
-            <div className="h-[62vh] min-h-[420px]">
+            {shownFloor && (
+              <div className="p-4">
+                <FloorPlan floor={shownFloor} walls={loaded.walls} label={lang === "ar" ? shownFloor.title.ar : shownFloor.title.en} />
+                <p className="mt-3 text-sm">
+                  <button type="button" className="underline underline-offset-2" onClick={() => document.getElementById("floors-design")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                    {t("st.fl.pick.tables")}
+                  </button>
+                </p>
+              </div>
+            )}
+            <div className={cn("h-[62vh] min-h-[420px]", shownFloor && "hidden")}>
               <PlanCanvas
                 drawing={loaded.drawing}
                 walls={loaded.walls}
@@ -2175,7 +2237,7 @@ export function StructuralAssistantPage() {
                 }}
               />
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 text-xs text-slate-500 dark:border-slate-800">
+            <div className={cn("flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 text-xs text-slate-500 dark:border-slate-800", shownFloor && "hidden")}>
               <span>{mode === "layout" ? t("st.edit.hint") : ""}</span>
               <span className="flex flex-wrap gap-3">
                 {mode === "layout" ? (
@@ -2351,7 +2413,7 @@ export function StructuralAssistantPage() {
             </Card>
           )}
 
-          <FloorsDesignCard layout={layout} design={design} inputs={inputs} levels={levels} walls={loaded.walls} />
+          <FloorsDesignCard layout={layout} design={design} inputs={inputs} levels={levels} walls={loaded.walls} selected={planFloor} onSelect={setPlanFloor} />
 
           <BuildingFloorsCard
             floors={floors}
@@ -2359,10 +2421,10 @@ export function StructuralAssistantPage() {
             through={through}
             plantedAck={plantedAck}
             onPlantedAck={setPlantedAck}
-            designed={otherFloors.map((o, k) => ({ sheet: o.sheet, count: floorShare.others[k] }))}
+            designed={[...new Set(otherFloors.map((o) => o.sheet))].map((sheet) => ({ sheet, count: otherFloors.reduce((s, o, k) => s + (o.sheet === sheet ? floorShare.others[k] : 0), 0) }))}
             designCount={otherFloors.length ? floorShare.design : undefined}
             onCount={(sheet, count) => setFloorCounts((c) => ({ ...c, [sheet]: count }))}
-            results={design?.otherFloors}
+            results={design?.otherFloors?.filter((f) => f.count > 0)}
             storeys={inputs.floors}
             onView={(sheet) => {
               setGroundFile(null);

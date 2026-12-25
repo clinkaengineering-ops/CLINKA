@@ -138,7 +138,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     // round a hall open to the floor below (a mosque's mezzanine): the hall has no floor at that level, and its roof
     // is the building's own (the design floor's footprint)
     const top = seq[n - 2] ?? null;
-    const of = roof ? (top !== null && isGallery(others[top].layout) ? null : top) : seq[k - 1] ?? null;
+    const of = roof ? design.roof?.floor ?? (top !== null && isGallery(others[top].layout) ? null : top) : seq[k - 1] ?? null;
     storeys.push({
       name: roof ? "ROOF" : `F${k}`,
       kind: roof ? "roof" : of === null ? "typical" : "other",
