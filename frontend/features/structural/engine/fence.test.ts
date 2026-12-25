@@ -39,6 +39,20 @@ describe("the plot's fence", () => {
     expect(findFence([...plot(24000, 18000), ...house(3000, 3000)], cols)).toBeNull();
   });
 
+  it("is not told where columns stand in the outer wall, though none was read: gaps of a column's width", () => {
+    const cut = (l: number, at: (a: number, b: number) => Wall) => [0, 1, 2, 3].map((k) => at((k * l) / 4 + (k ? 250 : 0), ((k + 1) * l) / 4 - (k < 3 ? 250 : 0)));
+    const gallery = [...cut(24000, (a, b) => H(a, b, 0)), ...cut(24000, (a, b) => H(a, b, 18000)), ...cut(18000, (a, b) => V(0, a, b)), ...cut(18000, (a, b) => V(24000, a, b))];
+    expect(findFence([...gallery, ...house(3000, 3000)])).toBeNull();
+  });
+
+  it("leaves the piers of an entrance alone on the side the plot is open", () => {
+    // the plot open below, the house's entrance piers standing on the same line as the fence's ends
+    const piers = [H(7000, 8000, 0), V(8000, 0, 2000), H(12000, 13000, 0), V(12000, 0, 2000)];
+    const f = findFence([H(0, 24000, 18000), V(0, 0, 18000), V(24000, 0, 18000), ...house(3000, 3000), ...piers])!;
+    expect(f.walls).toEqual(expect.arrayContaining([...house(3000, 3000), ...piers]));
+    expect(f.fence).toHaveLength(3);
+  });
+
   it("takes its own lines out of the outline, and cuts one that goes on past it", () => {
     const line = (x0: number, x1: number, y: number) => ({ a: { x: x0, y }, b: { x: x1, y }, layer: "WALL" });
     const fence = [H(0, 20000, 0), H(23000, 30000, 0)];

@@ -94,6 +94,8 @@ export const wallReading: {
   frameRule: boolean;
   /** the sheet's frame and the axes left out by their geometry where the layers tell nothing (paperLines.ts) */
   paperRule: boolean;
+  /** a wall whose inner face is broken by the walls that meet it is read along all its pieces (pairUp) */
+  brokenFaces: boolean;
   completeNamed: boolean;
   /**
    * The platform's own layer model (readingModel.ts sets it): what it takes every
@@ -129,7 +131,7 @@ export const wallReading: {
   pairs: ((d: ParsedDrawing) => { line: Map<Segment, number>; pair: Map<Segment, Map<Segment, number>> }) | null;
   /** from: a pair is kept as a wall from this share of the votes */
   pair: { from: number };
-} = { byContent: true, frameRule: true, paperRule: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 }, pairs: null, pair: { from: 0.6 } };
+} = { byContent: true, frameRule: true, paperRule: true, brokenFaces: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 }, pairs: null, pair: { from: 0.6 } };
 // (measured on 154 real plans with every layer merged into one, each read by a model that never saw it: 36 % of
 // the floors within 15 % of the walls read from the named layer, median 1.16 times; without the model 3 %, 2.5 times.
 // Sifting the layers picked by content as well cut the plans with many unnamed layers from 84 % to 61 %: left off.
@@ -370,6 +372,7 @@ export function outlineEdges(d0: ParsedDrawing): Segment[] {
 function pairUp(segs: AxSeg[], ok?: (a: AxSeg, b: AxSeg) => boolean): { c: number; lo: number; hi: number; t: number }[] {
   const sorted = [...segs].sort((p, q) => p.c - q.c);
   const out: { c: number; lo: number; hi: number; t: number }[] = [];
+  const taken = new Set<number>();
   for (let i = 0; i < sorted.length; i++) {
     const a = sorted[i];
     // nearest partner above with enough overlap
@@ -392,8 +395,22 @@ function pairUp(segs: AxSeg[], ok?: (a: AxSeg, b: AxSeg) => boolean): { c: numbe
         hi: Math.min(a.hi, b.hi),
         t: best.gap,
       });
+      taken.add(i).add(best.j);
     }
   }
+  // A wall's outer face is one line, its inner face broken where other walls meet it: looking upwards, the outer
+  // face below them takes one of the pieces, and the others are left with no partner. Each looks below itself.
+  if (wallReading.brokenFaces)
+    for (let j = 0; j < sorted.length; j++) {
+      if (taken.has(j)) continue;
+      const b = sorted[j];
+      for (let i = j - 1; i >= 0 && b.c - sorted[i].c <= MAX_WALL; i--) {
+        const a = sorted[i], gap = b.c - a.c;
+        if (gap < MIN_WALL || Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < MIN_OVERLAP || (ok && !ok(a, b))) continue;
+        out.push({ c: (a.c + b.c) / 2, lo: Math.max(a.lo, b.lo), hi: Math.min(a.hi, b.hi), t: gap });
+        break;
+      }
+    }
   return out;
 }
 

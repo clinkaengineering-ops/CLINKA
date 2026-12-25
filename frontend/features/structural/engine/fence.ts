@@ -20,6 +20,7 @@ const LONG = 8000; // the least clear stretch of a side
 const ROOM = 2500; // a gate's post is shorter than this, a room's wall longer
 const GATE = 6000; // the widest gate
 const SETBACK = 6000; // the building's façade faces the fence from no farther than this
+const PIER: [number, number] = [300, 1000]; // a gap this long in the outer wall is a column's, not a gate's
 const FACED = 1 / 3; // …along this share of the clear stretch at least (its windows are not walls)
 
 interface Side { axis: "H" | "V"; at: number; /** towards the inside */ dir: 1 | -1; from: number; to: number }
@@ -55,11 +56,11 @@ export function findFence(walls: Wall[], columns: Pt[] = []): Fence | null {
     return out;
   };
   const clear = sides.map(clearOf);
+  /** how much of a stretch the outermost wall really runs along */
+  const cover = (s: Side, u: number, v: number) => walls.filter((w) => on(w, s)).reduce((n, w) => { const p = along(w.a, s.axis), q = along(w.b, s.axis); return n + Math.max(0, Math.min(v, Math.max(p, q)) - Math.max(u, Math.min(p, q))); }, 0);
   const isFence = sides.map((s, k) => {
     const long = clear[k].filter(([u, v]) => v - u >= Math.max(LONG, 0.4 * (s.to - s.from)));
     if (!long.length) return false;
-    // the outermost wall really runs along the clear stretch
-    const cover = (u: number, v: number) => walls.filter((w) => on(w, s)).reduce((n, w) => { const p = along(w.a, s.axis), q = along(w.b, s.axis); return n + Math.max(0, Math.min(v, Math.max(p, q)) - Math.max(u, Math.min(p, q))); }, 0);
     // …the building's façade faces it…
     const faced = (u: number, v: number) => {
       const spans = inner
@@ -73,7 +74,14 @@ export function findFence(walls: Wall[], columns: Pt[] = []): Fence | null {
     };
     // …and no column stands on it: a fence carries no floor
     const carries = (u: number, v: number) => columns.filter((c) => Math.abs(across(c, s.axis) - s.at) <= ON_LINE && along(c, s.axis) > u + ON_LINE && along(c, s.axis) < v - ON_LINE).length >= 2;
-    return long.some(([u, v]) => cover(u, v) >= 0.6 * (v - u) && faced(u, v) >= FACED * (v - u) && !carries(u, v));
+    // …drawn or not: a wall broken again and again by a column's width has columns in it
+    const piers = (u: number, v: number) => {
+      const spans = walls.filter((w) => on(w, s)).map((w): [number, number] => { const p = along(w.a, s.axis), q = along(w.b, s.axis); return [Math.min(p, q), Math.max(p, q)]; }).filter(([p, q]) => q > u && p < v).sort((p, q) => p[0] - q[0]);
+      let n = 0, at = spans.length ? spans[0][1] : u;
+      for (const [p, q] of spans) { if (p - at >= PIER[0] && p - at <= PIER[1]) n++; at = Math.max(at, q); }
+      return n >= 2;
+    };
+    return long.some(([u, v]) => !piers(u, v) && cover(s, u, v) >= 0.6 * (v - u) && faced(u, v) >= FACED * (v - u) && !carries(u, v));
   });
   if (isFence.filter(Boolean).length < 3) return null;
 
@@ -83,7 +91,7 @@ export function findFence(walls: Wall[], columns: Pt[] = []): Fence | null {
   const place = (k: number, v: number): [number, number] => (sides[k].axis === "H" ? [v, sides[k].at] : [sides[k].at, v]);
   const long = sides.map((s, k) => clear[k].filter(([u, v]) => isFence[k] && v - u >= Math.max(LONG, 0.4 * (s.to - s.from))));
   const ends = long.flatMap((list, k) => list.flatMap(([u, v]) => [{ k, p: place(k, u) }, { k, p: place(k, v) }]));
-  const out = sides.map((_, k) => clear[k].filter((c) => long[k].includes(c) || c.some((v) => ends.some((e) => e.k !== k && corner(place(k, v), e.p)))));
+  const out = sides.map((s, k) => clear[k].filter((c) => long[k].includes(c) || (cover(s, c[0], c[1]) >= 0.6 * (c[1] - c[0]) && c.some((v) => ends.some((e) => e.k !== k && corner(place(k, v), e.p))))));
   const kept: Wall[] = [], fence: Wall[] = [], edge = new Set<Wall>();
   const keep = (w: Wall, onSide: boolean) => { kept.push(w); if (onSide) edge.add(w); };
   for (const w of walls) {
@@ -100,7 +108,7 @@ export function findFence(walls: Wall[], columns: Pt[] = []): Fence | null {
       at = Math.max(at, q);
       cut = true;
     }
-    if (!cut) keep(w, true);
+    if (!cut) keep(w, isFence[k] || b - a >= ROOM); // elsewhere a short piece is as likely a pier of the facade
     else if (b - at >= 300) keep(piece(at, b), true);
   }
   // What is left of the fence standing alone — a length between two gates with its posts — is fence too: a group
