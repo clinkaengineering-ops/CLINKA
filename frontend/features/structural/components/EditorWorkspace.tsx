@@ -10,18 +10,15 @@ import type { SlopedBeamDesign } from "../engine/slopedBeams";
 import { beamUid, columnUid, openingKey, slabUid, slopedKey, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
 import { resolveSelection, stampSelection } from "../engine/editIdentity";
 import { dragGrip, gripsOf, removeCorner, type GripTarget } from "../engine/grips";
-
-/** one thing to take out of the model; a list of them is deleted in one edit (one step of undo) */
-export type DeleteOp =
-  | { t: "col"; xi: number; yi: number }
-  | { t: "beam"; axis: "X" | "Y"; line: number; from: number; to: number }
-  | { t: "free"; uid: string }
-  | { t: "opening"; key: string }
-  | { t: "sloped"; key: string };
+import type { DeleteOp } from "../engine/editOps";
+import { compareFloors } from "../engine/floorCompare";
+import { SAME_AXIS } from "../engine/floorEdits";
 import { ALL_LAYERS, PlanCanvas, type CanvasLayers, type CanvasMode, type EditTool, type Picked } from "./PlanCanvas";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { ModelViewer3D } from "./ModelViewer3D";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
+import { IssuesPanel } from "./IssuesPanel";
+import type { Issue } from "../engine/issues";
 
 /**
  * The structural editor: the plan, the concrete building and the analysis
@@ -34,6 +31,22 @@ import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 
 type ViewKind = "2d" | "c3d" | "a3d";
 
+/** one slab of the building, as the editor opens it: its own plan, as laid out and designed */
+export interface EditorFloor {
+  /** the slab's number: "1" the ceiling of the ground floor … the roof last */
+  id: string;
+  title: { en: string; ar: string };
+  /** m above the ground floor */
+  level: number;
+  layout: Layout;
+  design: DesignResult;
+  /** the drawing under it (a floor with a plan of its own has its own) */
+  drawing: ParsedDrawing;
+  walls: Wall[];
+  /** it has edits of its own */
+  own: boolean;
+}
+
 interface Props {
   drawing: ParsedDrawing;
   walls: Wall[];
@@ -42,6 +55,16 @@ interface Props {
   inputs: DesignInputs;
   title: string;
   floorTitle: string;
+  /** every slab of the building, bottom to top; the one open ("" the repeated plan, for the whole building) */
+  floors: EditorFloor[];
+  floor: string;
+  onFloor: (id: string) => void;
+  /** an edit holds on every slab, or on the open one only */
+  allFloors: boolean;
+  onAllFloors: (v: boolean) => void;
+  /** columns that stop at a slab, by place ("x,y"): the highest slab they carry */
+  columnTops?: Record<string, number>;
+  onColumnTop: (at: Pt, top: number | undefined) => void;
   tool: EditTool;
   onTool: (t: EditTool) => void;
   onToggleColumn: (xi: number, yi: number) => void;
@@ -74,6 +97,8 @@ interface Props {
   onApproved: (v: boolean) => void;
   /** what the engineer has drawn so far */
   free: FreeElements;
+  /** the columns he drew: the building's, whatever floor is open */
+  columns: FreeColumn[];
   onDrawBeam: (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall" | "src">) => void;
   onDrawColumn: (at: Pt, o: Pick<FreeColumn, "w" | "h" | "angle" | "round">) => void;
   onDrawOpening: (min: Pt, max: Pt, src?: { layer: string }) => void;
@@ -84,9 +109,6 @@ interface Props {
   onUpdateCut: (uid: string, poly: Pt[]) => void;
   onDrawSlab: (poly: Pt[]) => void;
   onUpdateSlab: (uid: string, poly: Pt[]) => void;
-  onRemoveFree: (uid: string) => void;
-  onRemoveOpening: (key: string) => void;
-  onRemoveBeam: (bm: { axis: "X" | "Y"; line: number; from: number; to: number }) => void;
   /** everything in the list is taken out in one edit */
   onDelete: (ops: DeleteOp[]) => void;
   onClose: () => void;
@@ -121,8 +143,19 @@ export function EditorWorkspace(input: Props) {
   // is made on it); nothing designed is read from it: the sections, the steel and the beams off the grid belong to the
   // design before the edits, and are not shown as this plan's.
   const waiting = input.pending && !!input.preview;
-  const p: Props = waiting ? { ...input, layout: input.preview!, slopedBeams: [] } : input;
-  const { t } = useI18n();
+  /** the slab open in the editor, as designed (undefined: the repeated plan) */
+  const cur = input.floors.find((f) => f.id === input.floor);
+  const designed = { layout: cur?.layout ?? input.layout, sloped: cur ? cur.design.slopedBeams ?? [] : input.slopedBeams };
+  const p: Props = {
+    ...input,
+    free: { ...input.free, columns: input.columns },
+    ...(cur ? { layout: cur.layout, design: cur.design, slopedBeams: designed.sloped, drawing: cur.drawing, walls: cur.walls } : {}),
+    ...(waiting ? { layout: input.preview!, slopedBeams: [] } : {}),
+  };
+  const { t, lang } = useI18n();
+  const L = lang === "ar" ? "ar" : "en";
+  /** another floor laid over the open one */
+  const [compareId, setCompareId] = useState("");
   const [view, setView] = useState<ViewKind>("2d");
   const [mode, setMode] = useState<CanvasMode>("layout");
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -130,7 +163,9 @@ export function EditorWorkspace(input: Props) {
   const [archOpacity, setArchOpacity] = useState(0.6);
   /** the pointer catches the original drawing's lines while drawing */
   const [cadSnapOn, setCadSnapOn] = useState(true);
-  const [panel, setPanel] = useState<"layers" | "help" | "legend" | null>(null);
+  const [panel, setPanel] = useState<"layers" | "help" | "legend" | "issues" | null>(null);
+  /** the fault being looked at: its place is marked on the plan */
+  const [issue, setIssue] = useState<Issue | null>(null);
   /** what is typed in the tool guide's search */
   const [helpQ, setHelpQ] = useState("");
   // what the drawing tools draw with: typed in the bar under the top bar
@@ -155,6 +190,7 @@ export function EditorWorkspace(input: Props) {
   const askRef = useRef<() => void>(() => undefined);
   const yesRef = useRef<() => void>(() => undefined);
   const confirmRef = useRef(false), menuRef = useRef(false);
+  const stepRef = useRef<(d: 1 | -1) => void>(() => undefined);
   const carryRef = useRef<(mode: "copy" | "move") => void>(() => undefined);
   const cursorRef = useRef<HTMLSpanElement>(null);
   const flat = p.inputs.system === "flat";
@@ -190,6 +226,7 @@ export function EditorWorkspace(input: Props) {
         setCarry(null);
         return;
       }
+      if (ev.key === "PageUp" || ev.key === "PageDown") { ev.preventDefault(); stepRef.current(ev.key === "PageUp" ? 1 : -1); return; }
       if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); askRef.current(); return; }
       if (ev.key === "Enter" && confirmRef.current) { ev.preventDefault(); yesRef.current(); return; }
       const hit = TOOLS.find((x) => x.key.toLowerCase() === ev.key.toLowerCase());
@@ -208,16 +245,70 @@ export function EditorWorkspace(input: Props) {
   // so the label picked (C7) can be another column's after an edit. An element that is no longer there is no longer selected.
   const live = useMemo(() => (picked ? resolveSelection(picked, p.layout, p.slopedBeams) : null), [picked, p.layout, p.slopedBeams]);
   /** a pick, with where its element is: on the plan shown (2-D), or on the designed model the 3-D views draw */
-  const stamp = (q: Picked, from3d = false): Picked => stampSelection(q, from3d ? input.layout : p.layout, from3d ? input.slopedBeams : p.slopedBeams);
+  const stamp = (q: Picked): Picked => stampSelection(q, p.layout, p.slopedBeams);
 
-  /** the selection under the label it has on the DESIGNED model, which is what the 3-D views draw (while edits wait it is not the plan shown) */
-  const live3d = useMemo(() => (picked ? resolveSelection(picked, input.layout, input.slopedBeams) : null), [picked, input.layout, input.slopedBeams]);
+  /**
+   * The selection on the building the 3-D views draw: for each slab, the label its element has THERE. The floors number
+   * their elements apart (B12 of the mezzanine is not B12 of the floor above), so by label alone another beam lit up.
+   * A column is one element from the foundation up, and is named by the building's own numbering in every storey.
+   */
+  const hot3d = useMemo(() => {
+    const on = new Map<number, string>();
+    if (!picked) return on;
+    const col = picked.kind === "column" ? resolveSelection(picked, input.layout, input.slopedBeams) : null;
+    for (const f of input.floors) {
+      if (col) { on.set(Number(f.id), col.id); continue; }
+      if (input.floor && f.id !== input.floor) continue;
+      const q = resolveSelection(picked, f.layout, f.design.slopedBeams ?? []);
+      if (q) on.set(Number(f.id), q.id);
+    }
+    return on;
+  }, [picked, input.layout, input.slopedBeams, input.floors, input.floor]);
+  /** a click in a 3-D view: the element, on the floor it was clicked on — that floor is opened with it */
+  const pick3d = (q: Picked | null, slab: number) => {
+    setMulti([]);
+    setConfirm(null);
+    if (!q) { setPicked(null); return; }
+    const f = input.floors.find((x) => x.id === String(slab));
+    const from = q.kind === "column" || !f ? { layout: input.layout, sloped: input.slopedBeams } : { layout: f.layout, sloped: f.design.slopedBeams ?? [] };
+    setPicked(stampSelection(q, from.layout, from.sloped));
+    if (f && f.id !== input.floor) input.onFloor(f.id);
+  };
+  const compared = compareId !== "" && compareId !== input.floor ? input.floors.find((f) => f.id === compareId) : undefined;
+  const compare = useMemo(
+    () => (compared ? compareFloors(p.layout, compared.layout, p.slopedBeams, compared.design.slopedBeams ?? []) : null),
+    [compared, p.layout, p.slopedBeams],
+  );
+  const openFloor = (id: string) => { if (id === input.floor) return; setConfirm(null); setMenu(null); setMulti([]); input.onFloor(id); };
+  /** a fault of the list: its floor is opened, its place marked, its element selected */
+  const goTo = (i: Issue) => {
+    setIssue(i);
+    setView("2d");
+    setMulti([]);
+    setConfirm(null);
+    const f = input.floors.find((x) => x.id === String(i.floor));
+    if (!f) return;
+    if (f.id !== input.floor) input.onFloor(f.id);
+    const id = i.elements[0], sl = f.design.slopedBeams ?? [];
+    const q: Picked | null = i.kind.startsWith("col") && i.at
+      ? (() => { const c = f.layout.columns.find((x) => Math.hypot(x.at.x - i.at!.x, x.at.y - i.at!.y) < SAME_AXIS); return c ? { kind: "column" as const, id: c.id } : null; })()
+      : sl.some((x) => x.id === id) ? { kind: "sloped", id } : f.layout.beams.some((x) => x.id === id) ? { kind: "beam", id } : f.layout.slabs.some((x) => x.id === id) ? { kind: "slab", id } : null;
+    setPicked(q ? stampSelection(q, f.layout, sl) : null);
+  };
+  useEffect(() => {
+    // PageUp / PageDown: the slab above or below
+    stepRef.current = (d) => {
+      const k = input.floors.findIndex((f) => f.id === input.floor);
+      const next = input.floors[k < 0 ? (d > 0 ? 0 : input.floors.length - 1) : k + d];
+      if (next) openFloor(next.id);
+    };
+  });
 
   const checks = useMemo(() => {
     const sum = { pass: 0, review: 0, fail: 0 };
-    for (const c of [p.design.validation?.counts, p.design.geometry?.counts]) if (c) { sum.pass += c.pass; sum.review += c.review; sum.fail += c.fail; }
+    for (const c of [input.design.validation?.counts, input.design.geometry?.counts]) if (c) { sum.pass += c.pass; sum.review += c.review; sum.fail += c.fail; }
     return sum;
-  }, [p.design]);
+  }, [input.design]);
 
   const chip = "rounded-md border px-2.5 py-1 text-sm transition";
   const on = "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950";
@@ -290,6 +381,8 @@ export function EditorWorkspace(input: Props) {
     if (q.kind === "column") {
       const c = p.layout.columns.find((x) => x.id === q.id);
       if (!c) return out;
+      const level = input.allFloors ? 0 : Number(input.floor) || 0;
+      out.push(level > 1 ? t("st.fl.del.colStops", { id: c.id, floor: input.floors.find((f) => f.id === String(level - 1))?.title[L] ?? String(level - 1) }) : t("st.fl.del.colAll", { id: c.id }));
       const beams = p.layout.beams.filter((b) => near(b.a, c.at) || near(b.b, c.at)).map((b) => b.id);
       const sloped = p.slopedBeams.filter((b) => b.supports.some((s) => s.kind === "column" && s.ref === c.id)).map((b) => b.id);
       if (beams.length || sloped.length) out.push(t("st.ed.dep.column", { id: c.id, list: [...beams, ...sloped].join("، ") }));
@@ -316,7 +409,7 @@ export function EditorWorkspace(input: Props) {
     const ops = list.map(opOf).filter((o): o is DeleteOp => !!o);
     if (!ops.length) return;
     p.onDelete(ops);
-    setToast(t("st.ed.deleted", { list: list.map(nameOf).join("، ") }));
+    setToast(`${t("st.ed.deleted", { list: list.map(nameOf).join("، ") })} — ${input.allFloors ? t("st.fl.scope.all") : cur?.title[L] ?? t("st.fl.base")}`);
     setPicked(null);
     setMulti([]);
     setConfirm(null);
@@ -333,8 +426,8 @@ export function EditorWorkspace(input: Props) {
   }
   const canDelete = selection.some(deletable);
   useEffect(() => {
-    // deleting is done on the plan: in a 3-D view the key does nothing, as its button there (a member of another storey carries that storey's own numbering)
-    askRef.current = () => { if (view === "2d") requestDelete(selection); };
+    // in a 3-D view too: a member clicked there opens its own floor, so what is deleted is that floor's element
+    askRef.current = () => requestDelete(selection);
     yesRef.current = () => { if (confirm) doDelete(confirm.list); };
     confirmRef.current = !!confirm;
     menuRef.current = !!menu;
@@ -420,7 +513,7 @@ export function EditorWorkspace(input: Props) {
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
         <div className="me-2 min-w-0">
           <p className="truncate text-sm font-bold" dir="auto">{p.title}</p>
-          <p className="truncate text-[11px] text-slate-500" dir="auto">{t("st.ed.floor")}: {p.floorTitle}</p>
+          <p className="truncate text-[11px] text-slate-500" dir="auto">{p.floorTitle}</p>
         </div>
         <span className="mx-1 h-6 w-px bg-slate-200 dark:bg-slate-700" />
         <button type="button" className={cn(chip, off, "disabled:opacity-40")} onClick={p.onUndo} disabled={!p.canUndo} title="Ctrl+Z">↶ {t("st.tool.undo")}</button>
@@ -446,17 +539,46 @@ export function EditorWorkspace(input: Props) {
           {view === "2d" && (
             <button type="button" className={cn(chip, panel === "layers" ? on : off)} onClick={() => setPanel(panel === "layers" ? null : "layers")}>{t("st.ed.layers")}</button>
           )}
-          <button type="button" className={cn(chip, "border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-35 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-500/10")} disabled={view !== "2d" || !canDelete} title="Delete" onClick={() => requestDelete(selection)}>
+          <button type="button" className={cn(chip, "border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-35 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-500/10")} disabled={!canDelete} title="Delete" onClick={() => requestDelete(selection)}>
             🗑 {t("st.ed.delBtn")}{selection.length > 1 ? ` (${selection.filter(deletable).length})` : ""}
           </button>
           <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300" title={t("st.pending.auto.tip", { s: (input.lastDesignMs / 1000).toFixed(1) })}>
             <input type="checkbox" checked={input.autoOn} onChange={(e) => input.onAuto(e.target.checked)} />
             {t("st.pending.auto")}
           </label>
+          <button type="button" className={cn(chip, "font-semibold", panel === "issues" ? on : off)} onClick={() => setPanel(panel === "issues" ? null : "issues")}>⚑ {t("st.is.title")}</button>
           <button type="button" className={cn(chip, panel === "legend" ? on : off)} onClick={() => setPanel(panel === "legend" ? null : "legend")}>{t("st.lg.title")}</button>
           <button type="button" className={cn(chip, panel === "help" ? on : off)} onClick={() => setPanel(panel === "help" ? null : "help")}>? {t("st.ed.help")}</button>
           <button type="button" className={cn(chip, "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900")} onClick={p.onClose}>✕ {t("st.ed.close")}</button>
         </div>
+      </div>
+
+      {/* ───── the floors: which one is open, where an edit holds, and another floor over it ───── */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-200 bg-teal-50/70 px-3 py-1.5 text-sm dark:border-slate-800 dark:bg-teal-500/5">
+        <label className="flex items-center gap-2">
+          <b>{t("st.ed.floor")}</b>
+          <select value={input.floor} onChange={(e) => openFloor(e.target.value)} title="PageUp / PageDown" className="max-w-[320px] rounded-md border border-slate-300 bg-white px-2 py-1 font-semibold dark:border-slate-700 dark:bg-slate-900">
+            <option value="">{t("st.fl.base")}</option>
+            {[...input.floors].reverse().map((f) => <option key={f.id} value={f.id}>{f.title[L]} ({f.level >= 0 ? "+" : ""}{f.level.toFixed(2)}){f.own ? " ✎" : ""}</option>)}
+          </select>
+        </label>
+        <div className="inline-flex rounded-lg border border-slate-300 p-0.5 dark:border-slate-700" role="group" aria-label={t("st.fl.scope")}>
+          {([false, true] as const).map((v) => (
+            <button key={String(v)} type="button" aria-pressed={input.allFloors === v} onClick={() => input.onAllFloors(v)} className={cn("rounded-md px-2.5 py-0.5 text-xs font-semibold", input.allFloors === v ? on : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800")}>
+              {t(v ? "st.fl.scope.all" : input.floor ? "st.fl.scope.one" : "st.fl.scope.base")}
+            </button>
+          ))}
+        </div>
+        {view === "2d" && input.floors.length > 1 && (
+          <label className="flex items-center gap-2 text-xs">
+            {t("st.fl.compare")}
+            <select value={compared ? compareId : ""} onChange={(e) => setCompareId(e.target.value)} className="max-w-[240px] rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
+              <option value="">{t("st.fl.compare.none")}</option>
+              {[...input.floors].reverse().filter((f) => f.id !== input.floor).map((f) => <option key={f.id} value={f.id}>{f.title[L]}</option>)}
+            </select>
+          </label>
+        )}
+        <span className="text-xs text-slate-500">{t(input.allFloors ? "st.fl.hint.all" : input.floor ? "st.fl.hint.one" : "st.fl.hint.base")}</span>
       </div>
 
       {input.pending && (
@@ -593,6 +715,8 @@ export function EditorWorkspace(input: Props) {
               exact={exact}
               layers={layers}
               archOpacity={archOpacity}
+              overlay={compare}
+              focus={panel === "issues" && issue?.at && (!input.floor || String(issue.floor) === input.floor) ? { at: issue.at, key: issue.key } : null}
               onCursor={onCursor}
             />
           ) : (
@@ -600,14 +724,29 @@ export function EditorWorkspace(input: Props) {
               {input.pending && <p className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.view3d")}</p>}
               <p className="mb-2 rounded-md bg-slate-100 px-3 py-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{t(`st.ed.note.${view}`)}</p>
               {view === "c3d" ? (
-                <ConcreteView3D embedded layout={input.layout} design={p.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} picked={live3d} onPick={(q) => { setPicked(q && stamp(q, true)); setMulti([]); setConfirm(null); }} />
+                <ConcreteView3D embedded layout={input.layout} design={input.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} hot={hot3d} onPick={pick3d} />
               ) : (
-                <ModelViewer3D embedded layout={input.layout} design={p.design} inputs={p.inputs} picked={live3d} onPick={(q) => { setPicked(q && stamp(q, true)); setMulti([]); setConfirm(null); }} />
+                <ModelViewer3D embedded layout={input.layout} design={input.design} inputs={p.inputs} hot={hot3d} onPick={pick3d} />
               )}
             </div>
           )}
           {view === "2d" && <p className="pointer-events-none absolute start-3 top-3 max-w-[70%] rounded-md bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm dark:bg-slate-900/90 dark:text-slate-200">{carried ? t(`st.ed.carry.${carried.mode}.${carried.kind}`) : t(`st.ed.tool.${p.tool}.how`)}</p>}
           {p.redesigning && <p className="absolute end-3 top-3 rounded-md bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-sm dark:bg-amber-500/20 dark:text-amber-100" role="status">{t("st.ed.redesigning")}</p>}
+
+          {/* what the other floor has and this one has not, by name */}
+          {view === "2d" && compare && compared && (
+            <div className="absolute bottom-3 start-3 z-10 w-[min(330px,90%)] rounded-xl border border-pink-300 bg-white/95 p-3 text-xs shadow-xl dark:border-pink-500/40 dark:bg-slate-900/95">
+              <p className="font-bold" dir="auto">{t("st.fl.cmp.title", { floor: compared.title[L] })}</p>
+              <ul className="mt-1 space-y-0.5">
+                <li className="text-emerald-700 dark:text-emerald-300">● {t("st.fl.cmp.through", { n: compare.through.length })}</li>
+                <li className="text-sky-700 dark:text-sky-300">● {t("st.fl.cmp.here", { n: compare.here.length })}{compare.here.length > 0 && <span dir="ltr"> ({compare.here.slice(0, 12).map((c) => c.id).join(", ")}{compare.here.length > 12 ? "…" : ""})</span>}</li>
+                <li className="text-pink-700 dark:text-pink-300">□ {t("st.fl.cmp.there", { n: compare.there.length })}</li>
+                <li className="text-amber-700 dark:text-amber-300">↔ {t("st.fl.cmp.offset", { n: compare.offset.length })}{compare.offset.length > 0 && <span dir="ltr"> ({compare.offset.slice(0, 8).map((c) => `${c.id}: ${c.d} mm`).join(", ")})</span>}</li>
+                <li>━ {t("st.fl.cmp.beams", { a: compare.beamsHere.length, b: compare.beamsThere.length })}</li>
+              </ul>
+              <p className="mt-1 text-[11px] text-slate-500">{t("st.fl.cmp.note")}</p>
+            </div>
+          )}
 
           {/* a delete that changes the rest of the structure: asked once, with what it changes */}
           {confirm && (
@@ -701,11 +840,29 @@ export function EditorWorkspace(input: Props) {
           )}
         </div>
 
+        {/* ───── the faults: beside the plan, so the place marked on it is seen ───── */}
+        {panel === "issues" && <IssuesPanel floors={input.floors} layout={input.layout} design={input.design} inputs={input.inputs} footings={input.footings} raft={input.raft ?? null} at={issue?.key ?? null} onGo={goTo} onClose={() => setPanel(null)} waiting={input.pending} />}
+
         {/* ───── properties ───── */}
-        <aside className="hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm md:block xl:w-[290px] dark:border-slate-800 dark:bg-slate-900" aria-label={t("st.ed.props")}>
+        <aside className={cn("hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm xl:w-[290px] dark:border-slate-800 dark:bg-slate-900", panel === "issues" ? "xl:block" : "md:block")} aria-label={t("st.ed.props")}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.props")}</p>
           {waiting && <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.props")}</p>}
           {!waiting && <Properties picked={live} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} onColumnAt={view === "2d" ? (at) => p.onDrawColumn(at, { w: 300, h: 300 }) : undefined} />}
+          {!waiting && live?.kind === "column" && input.floors.length > 1 && (() => {
+            const c = p.layout.columns.find((x) => x.id === live.id);
+            if (!c) return null;
+            const key = Object.keys(input.columnTops ?? {}).find((k) => { const [x, y] = k.split(",").map(Number); return Math.hypot(x - c.at.x, y - c.at.y) < SAME_AXIS; });
+            const last = input.floors[input.floors.length - 1].id;
+            return (
+              <label className="mt-3 block rounded-lg border border-slate-200 p-2 text-xs dark:border-slate-700">
+                <b>{t("st.fl.top")}</b>
+                <select value={key ? String(input.columnTops![key]) : last} onChange={(e) => input.onColumnTop(c.at, e.target.value === last ? undefined : Number(e.target.value))} className="mt-1 w-full rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
+                  {input.floors.map((f) => <option key={f.id} value={f.id}>{f.title[L]}</option>)}
+                </select>
+                <span className="mt-1 block text-[11px] text-slate-500">{t("st.fl.top.note")}</span>
+              </label>
+            );
+          })()}
           {view === "2d" && live && (canCopy || canExtend) && (
             <div className="mt-3 flex flex-wrap gap-2">
               {canCopy && <button type="button" className={cn(chip, off, "flex-1")} title="Ctrl+C" onClick={() => startCarry("copy")}>{t("st.ed.copy")}</button>}
@@ -715,7 +872,7 @@ export function EditorWorkspace(input: Props) {
           )}
           {note && <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">{note}</p>}
           {others.length > 0 && <p className="mt-3 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">{t("st.ed.multi", { n: selection.length, list: selection.map(nameOf).join("، ") })}</p>}
-          {view === "2d" && live && canDelete && (
+          {live && canDelete && (
             <div className="mt-3">
               <button type="button" onClick={() => requestDelete(selection)} className="w-full rounded-md border border-rose-300 px-3 py-1.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-500/10">
                 🗑 {t("st.ed.del")}{selection.filter(deletable).length > 1 ? ` (${selection.filter(deletable).length})` : ""}
@@ -728,10 +885,10 @@ export function EditorWorkspace(input: Props) {
             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">⚠ {checks.review}</span>
             <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800 dark:bg-rose-500/15 dark:text-rose-200">✕ {checks.fail}</span>
           </div>
-          {(p.design.geometry?.notChecked.length ?? 0) > 0 && (
+          {(input.design.geometry?.notChecked.length ?? 0) > 0 && (
             <div className="mt-2 rounded-md bg-slate-100 p-2 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              <p className="font-semibold">{t("st.ed.notTested", { n: p.design.geometry!.notChecked.length })}</p>
-              <ul className="mt-1 list-disc ps-4" dir="auto">{p.design.geometry!.notChecked.map((x, k) => <li key={k}>{x}</li>)}</ul>
+              <p className="font-semibold">{t("st.ed.notTested", { n: input.design.geometry!.notChecked.length })}</p>
+              <ul className="mt-1 list-disc ps-4" dir="auto">{input.design.geometry!.notChecked.map((x, k) => <li key={k}>{x}</li>)}</ul>
             </div>
           )}
           <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.notTested.always")}</p>
@@ -745,7 +902,7 @@ export function EditorWorkspace(input: Props) {
         <span>{t("st.ed.status.units")}</span>
         <span>{t("st.ed.status.tool")}: <b>{view === "2d" ? (carried ? t(`st.ed.${carried.mode}`) : t(`st.ed.tool.${p.tool}.name`)) : t(`st.ed.view.${view}`)}</b></span>
         <span>{t("st.ed.status.selected")}: <b dir="ltr">{selection.length > 1 ? `${selection.length}` : live ? nameOf(live) : "—"}</b></span>
-        <span>{t("st.ed.floor")}: <b dir="auto">{p.floorTitle}</b></span>
+        <span>{t("st.ed.floor")}: <b dir="auto">{cur?.title[L] ?? t("st.fl.base")}</b></span>
         <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste", "cut", "slab"].includes(p.tool) && view === "2d" ? (cadSnapOn && layers.arch ? t("st.ed.onCad") : t("st.ed.on")) : t("st.ed.off")}</b></span>
         <span>{t("st.rv.title")}: <b>{t(p.review.approved ? "st.rv.s7" : p.review.done ? "st.rv.s5" : "st.rv.s4")}</b></span>
         <span className={cn("ms-auto font-semibold", p.redesigning || input.pending ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
@@ -981,7 +1138,7 @@ function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBea
     if (!b) return null;
     return (
       <div>
-        <p className="mb-1 font-bold">{t("st.ed.kind.sloped")} <span dir="ltr">{b.id}</span></p>
+        <p className="mb-1 font-bold">{t(b.freeUid ? "st.ed.kind.drawnBeam" : "st.ed.kind.sloped")} <span dir="ltr">{b.id}</span></p>
         <Row k={t("st.ed.p.from")} v={pt(b.a)} ltr />
         <Row k={t("st.ed.p.to")} v={pt(b.b)} ltr />
         <Row k={t("st.ed.p.length")} v={`${m(b.length)} m`} ltr />

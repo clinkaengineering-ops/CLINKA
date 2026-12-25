@@ -19,6 +19,7 @@
 //    area beyond the wall is reported;
 //  · both are kept on the layout so the beam under the sloped wall takes its
 //    share of the slab (slopedBeams.ts) and the plan shows the real edge.
+import { onHostGrid } from "./guestAxes";
 import type { Beam, DesignInputs, Layout, Pt, Segment, Wall } from "./types";
 import type { OffAxisWall } from "./unread";
 import { clippedLength, rayHits } from "./layout";
@@ -38,6 +39,8 @@ export interface EdgeCell {
   cut: number;
   /** the wall's line through the cell: a point on it and the normal pointing to the real slab */
   line: { a: Pt; nx: number; ny: number };
+  /** the whole cell this one is a part of, when a guest axis cuts it (guestAxes.ts): its corners and its real slab, m² */
+  host?: { min: Pt; max: Pt; area: number };
   /** a piece outside the grid: the panel that carries it */
   panel?: string;
 }
@@ -97,6 +100,25 @@ function enclosedByWalls(p: Pt, walls: { a: Pt; b: Pt }[]): boolean {
 }
 
 export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], walls?: Wall[]): EdgeCell[] {
+  const h = onHostGrid(layout);
+  return h ? splitCells(layout, h, hostEdgeCells(h.layout, offAxis, edges, walls)) : hostEdgeCells(layout, offAxis, edges, walls);
+}
+/** the edge as found on the building's own axes, given to each of the cells a guest axis cuts the host cell into */
+function splitCells(layout: Layout, h: NonNullable<ReturnType<typeof onHostGrid>>, cells: EdgeCell[]): EdgeCell[] {
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos), out: EdgeCell[] = [];
+  const m2 = (p: Pt[]) => (p.length < 3 ? 0 : Math.round(polyArea(p) / 100) / 1e4);
+  for (const c of cells)
+    h.x.of.forEach((hi, i) => h.y.of.forEach((hj, j) => {
+      if (hi !== c.xi || hj !== c.yi) return;
+      const rect: Pt[] = [{ x: xs[i], y: ys[j] }, { x: xs[i + 1], y: ys[j] }, { x: xs[i + 1], y: ys[j + 1] }, { x: xs[i], y: ys[j + 1] }];
+      const poly = halfPlane(rect, c.line.a, c.line.nx, c.line.ny, 1), cutPoly = halfPlane(rect, c.line.a, c.line.nx, c.line.ny, -1);
+      const area = m2(poly), cut = m2(cutPoly);
+      if (c.inside ? cut < 0.001 : area < 0.001) return;
+      out.push({ ...c, xi: i, yi: j, host: { min: { x: h.x.pos[hi], y: h.y.pos[hj] }, max: { x: h.x.pos[hi + 1], y: h.y.pos[hj + 1] }, area: c.area }, poly: area ? poly : [], area, cutPoly: cut ? cutPoly : [], cut });
+    }));
+  return out;
+}
+function hostEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], walls?: Wall[]): EdgeCell[] {
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
   const out: EdgeCell[] = [];
   if (!offAxis.length || !edges.length || xs.length < 2 || ys.length < 2) return out;
@@ -164,7 +186,13 @@ export function findEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Seg
  * columns' loads go by the slab's area, so nothing these beams carried is lost. A beam the engineer switched on
  * himself (`keep`: his beam overrides) stays.
  */
-export function beamsBeyondEdges(layout: Layout, cells: EdgeCell[], keep?: Record<string, boolean>): Beam[] {
+export function beamsBeyondEdges(layout: Layout, cells: EdgeCell[], keep?: Record<string, boolean>, hostCells?: () => EdgeCell[]): Beam[] {
+  const h = hostCells && onHostGrid(layout);
+  if (h) {
+    const kept = (bm: Beam) => { for (let k = bm.from; k < bm.to; k++) if (keep?.[`${bm.axis}:${bm.line},${k}`] === true) return true; return false; };
+    const out = new Set(beamsBeyondEdges(h.layout, hostCells()).map((b) => b.id));
+    return layout.beams.filter((b) => out.has(b.id) && !kept(b));
+  }
   if (!cells.some((c) => c.inside)) return [];
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
   const cellAt = new Map(cells.map((c) => [`${c.xi},${c.yi}`, c]));
@@ -240,6 +268,17 @@ export function fitBeamsToEdges(layout: Layout, runs: { a: Pt; b: Pt }[], keep?:
   const endsAt = (p: Pt, r: { a: Pt; b: Pt }) => [r.a, r.b].some((e) => Math.hypot(e.x - p.x, e.y - p.y) <= END_NEAR && !layout.columns.some((c) => Math.hypot(c.at.x - e.x, c.at.y - e.y) <= 800));
   let beams = [...layout.beams];
   const fitted: string[] = [], out: string[] = [];
+  // A short beam lying all along the sloped one is the same beam twice also when its ends look held: two of them meeting
+  // at a corner with no column under it hold each other, and nothing holds them. All go together, unless a beam that
+  // stays rests on one of them.
+  let twins = beams.filter((bm) => !bm.skew && !bm.grid && !kept(bm) && runs.some((r) => toSeg(bm.a, r.a, r.b) < 500 && toSeg(bm.b, r.a, r.b) < 500));
+  const onCol = (p: Pt) => layout.columns.some((c) => Math.hypot(c.at.x - p.x, c.at.y - p.y) < 150);
+  for (let n = -1; n !== twins.length; ) {
+    n = twins.length;
+    twins = twins.filter((bm) => !beams.some((o) => !twins.includes(o) && [o.a, o.b].some((p) => toSeg(p, bm.a, bm.b) < 150 && !onCol(p) && !runs.some((r) => toSeg(p, r.a, r.b) < 500))));
+  }
+  beams = beams.filter((b) => !twins.includes(b));
+  out.push(...twins.map((b) => b.id));
   for (const bm of [...beams]) {
     if (bm.skew || bm.grid || kept(bm)) continue;
     const freeA = !held(bm.a, bm, beams), freeB = !held(bm.b, bm, beams);
@@ -322,7 +361,7 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
   if (pieces.length) warnings.push(`edge-pieces:${sum(pieces, (c) => c.area)}`);
   if (cuts.length) warnings.push(`edge-cut:${sum(cuts, (c) => c.cut)}`);
   // the grid's beams left standing beyond the edge: out, and said
-  const beyond = beamsBeyondEdges(layout, cells, keepBeams);
+  const beyond = beamsBeyondEdges(layout, cells, keepBeams, () => hostEdgeCells(onHostGrid(layout)!.layout, offAxis, edges, walls));
   if (beyond.length) warnings.push(`edge-beams-out:${beyond.map((b) => b.id).join("، ")}`);
   const left = beyond.length ? layout.beams.filter((b) => !beyond.includes(b)) : layout.beams;
   // …and those that hang in the air at it: ended on the beam under the sloped wall

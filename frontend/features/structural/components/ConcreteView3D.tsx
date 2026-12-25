@@ -25,9 +25,9 @@ interface Props {
   raft?: RaftDesign | null;
   /** inside the editor: the view itself, already open, without its card */
   embedded?: boolean;
-  /** the element selected in the editor — the same one as on the plan — and a click on the building selecting one */
-  picked?: Picked | null;
-  onPick?: (p: Picked | null) => void;
+  /** the element selected in the editor, on each slab it is on (slab number → its label there), and a click selecting one with its slab */
+  hot?: Map<number, string>;
+  onPick?: (p: Picked | null, slab: number) => void;
 }
 
 /** concrete greys, a little different per element so the eye tells them apart */
@@ -59,7 +59,7 @@ export function ConcreteView3D(props: Props) {
   );
 }
 
-function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Props) {
+function Viewer({ layout, design, inputs, footings, raft, hot, onPick }: Props) {
   const { t, lang } = useI18n();
   const model = useMemo<BuildingModel | null>(() => {
     try {
@@ -83,12 +83,16 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
   const [failed, setFailed] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   // what the scene needs to redraw without being rebuilt
-  const api = useRef<{ show: (upTo: number, slabs: boolean, only: boolean) => void; view: (v: "iso" | "top" | "front") => void; look: (ghost: boolean, axis: "none" | "X" | "Y", at: number) => void; select: (ref: string | null) => void } | null>(null);
+  const api = useRef<{ show: (upTo: number, slabs: boolean, only: boolean) => void; view: (v: "iso" | "top" | "front") => void; look: (ghost: boolean, axis: "none" | "X" | "Y", at: number) => void; select: (hot: Map<number, string> | undefined) => void } | null>(null);
   // the selection and the click handler of the moment, for the scene (built once per model)
-  const pickedRef = useRef<Picked | null>(picked ?? null), onPickRef = useRef(onPick);
+  const hotRef = useRef(hot), onPickRef = useRef(onPick);
+  /** the number of the slab over storey 0 of the model: the ground slab over a basement is slab 0 */
+  const slab0 = model?.storeys[0]?.kind === "ground" ? 0 : 1;
   /** how the building is shown now, for a scene built again after an edit */
   const shownRef = useRef({ upTo, slabs, only, ghost, cut });
-  useEffect(() => { pickedRef.current = picked ?? null; onPickRef.current = onPick; shownRef.current = { upTo, slabs, only, ghost, cut }; });
+  /** where the building is looked at from: kept when the scene is built again after an edit */
+  const lookFrom = useRef<{ span: number; pos: [number, number, number]; target: [number, number, number] } | null>(null);
+  useEffect(() => { hotRef.current = hot; onPickRef.current = onPick; shownRef.current = { upTo, slabs, only, ghost, cut }; });
 
   useEffect(() => {
     const el = host.current;
@@ -214,16 +218,17 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
             m.needsUpdate = true;
           }
         };
-        // the selected element: every piece of it, on every floor, in the selection's colour
-        const plain = new THREE.Color(1, 1, 1), hot = new THREE.Color(2.2, 1.25, 0.25);
-        const select = (ref: string | null) => {
+        // the selected element, on the floors it is selected on, in the selection's colour
+        const plain = new THREE.Color(1, 1, 1), lit = new THREE.Color(2.2, 1.25, 0.25);
+        const select = (hot: Map<number, string> | undefined) => {
+          const isHot = (s: Solid) => s.kind !== "footing" && s.kind !== "stair" && hot?.get(s.storey + slab0) === refOf(s);
           for (const { mesh, items } of meshes.values()) {
-            items.forEach((s, i) => mesh.setColorAt(i, ref !== null && s.kind !== "footing" && s.kind !== "stair" && refOf(s) === ref ? hot : plain));
+            items.forEach((s, i) => mesh.setColorAt(i, isHot(s) ? lit : plain));
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
           }
-          for (const q of shaped) q.mesh.material = ref !== null && refOf(q.s) === ref ? hotMat : slabMat;
+          for (const q of shaped) q.mesh.material = isHot(q.s) ? hotMat : slabMat;
         };
-        select(pickedRef.current?.id ?? null);
+        select(hotRef.current);
 
         const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, span * 40);
         const controls = new OrbitControls(camera, renderer.domElement);
@@ -239,6 +244,8 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
           controls.update();
         };
         view("iso");
+        const was = lookFrom.current;
+        if (was && Math.abs(was.span - span) < 0.02 * span) { camera.position.set(...was.pos); controls.target.set(...was.target); controls.update(); }
 
         // a click (not a drag) on the building selects the element under the pointer
         const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -258,9 +265,9 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
             const inst = [...meshes.values()].find((q) => q.mesh === hit.object);
             const s = inst ? (hit.instanceId !== undefined ? inst.items[hit.instanceId] : undefined) : shaped.find((q) => q.mesh === hit.object)?.s;
             const as = s ? pickedOf(s) : null;
-            if (as) { onPickRef.current(as); return; }
+            if (s && as) { onPickRef.current(as, s.storey + slab0); return; }
           }
-          onPickRef.current(null);
+          onPickRef.current(null, 0);
         };
         renderer.domElement.addEventListener("pointerdown", onDown);
         renderer.domElement.addEventListener("pointerup", onUp);
@@ -284,6 +291,7 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
         look(shownRef.current.ghost, shownRef.current.cut.axis, shownRef.current.cut.at);
         api.current = { show: place, view, look, select };
         dispose = () => {
+          lookFrom.current = { span, pos: camera.position.toArray(), target: controls.target.toArray() };
           renderer.domElement.removeEventListener("pointerdown", onDown);
           renderer.domElement.removeEventListener("pointerup", onUp);
           hotMat.dispose();
@@ -308,7 +316,7 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
       cancelled = true;
       dispose();
     };
-  }, [solids]);
+  }, [solids, slab0]);
 
   useEffect(() => {
     api.current?.show(upTo, slabs, only);
@@ -317,8 +325,8 @@ function Viewer({ layout, design, inputs, footings, raft, picked, onPick }: Prop
     api.current?.look(ghost, cut.axis, cut.at);
   }, [ghost, cut]);
   useEffect(() => {
-    api.current?.select(picked?.id ?? null);
-  }, [picked]);
+    api.current?.select(hot);
+  }, [hot]);
 
   if (!model || !solids.length) return <p className="mt-3 text-sm text-amber-700 dark:text-amber-300">{t("st.m3d.none")}</p>;
   if (failed) return <p className="mt-3 text-sm text-amber-700 dark:text-amber-300">{t("st.c3d.noWebgl")}</p>;

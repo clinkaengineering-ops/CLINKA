@@ -243,6 +243,13 @@ export interface FloorOptions {
   unbraced?: Map<string, number>;
 }
 
+/**
+ * The longest span of a beam kept inside the slab, over its depth. Past it an engineer drops the beam, however wide
+ * the calculation would let it grow: a 9.5 m span came out 1750 x 350, its long-term sag only just inside L/250 on
+ * paper. An engineering rule of this platform (the usual limit of a continuous ribbed floor), not a code clause.
+ */
+export const HIDDEN_SPAN_DEPTH = 26;
+
 export interface BeamOptions {
   /** factored slab load (kN/m²) when the slab is not a plain solid slab of thickness t */
   wuSlab?: number;
@@ -342,13 +349,17 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     const sizes: { b: number; h: number }[] = [];
     // a hidden beam that cannot carry its load in the slab depth (a girder with
     // beams resting on it) is dropped, as engineers do
-    if (hidden) for (let bw = 400; bw <= 2000; bw += 50) sizes.push({ b: bw, h: t });
+    if (hidden && bm.length <= HIDDEN_SPAN_DEPTH * t) for (let bw = 400; bw <= 2000; bw += 50) sizes.push({ b: bw, h: t });
     if (bm.grid) {
       // a hall grid beam widens as well as deepens (30, 40, 50 cm), the smaller section first
       const g: { b: number; h: number }[] = [];
       for (let hh = h0; hh <= 1500; hh += 50) for (const bw of [300, 400, 500]) g.push({ b: bw, h: hh });
       sizes.push(...g.sort((p, q) => p.b * p.h - q.b * q.h));
-    } else for (let hh = h0; hh <= 1200; hh += 50) sizes.push({ b: b0, h: hh });
+    } else {
+      for (let hh = h0; hh <= 1200; hh += 50) sizes.push({ b: b0, h: hh });
+      // a long beam that no depth to 1.2 m makes strong enough at this width is made wider, as an engineer would (over a hall)
+      if (bm.length > 7000) for (const bw of [400, 500]) for (let hh = Math.max(h0, 900); hh <= 1200; hh += 50) sizes.push({ b: bw, h: hh });
+    }
 
     for (const { b, h } of sizes) {
       const self = DEAD_FACTOR * (b / 1000) * (Math.max(0, h - t) / 1000) * CONCRETE_UNIT;
@@ -653,11 +664,11 @@ export function designByFrames(layout: Layout, t: number, inputs: DesignInputs, 
     // beams the engineer drew (none on a floor that has neither)
     const onGrid = slopedLoadsOnGrid(layout, t, inputs);
     for (let pass = 0; pass < 2; pass++) {
-      analysis = analyzeGravityFrames(layout, beams, columns, t, inputs);
+      analysis = analyzeGravityFrames(layout, beams, columns, t, inputs, { unbraced: floors.unbraced });
       // With the concentrated reactions, AND without them: each force is the worse of the two. A load added on one
       // span relieves the next span and can relieve a column of its unbalanced moment — and the reaction is a load
       // that is partly counted twice (the wall is also on the slab), so no relief is taken from it.
-      if (onGrid.size) analysis = worseOf(analysis, analyzeGravityFrames(layout, beams, columns, t, inputs, { extraPoints: onGrid }));
+      if (onGrid.size) analysis = worseOf(analysis, analyzeGravityFrames(layout, beams, columns, t, inputs, { extraPoints: onGrid, unbraced: floors.unbraced }));
       beams = designBeams(layout, t, inputs, { ...beamOpts, forces: analysis.beams });
       columns = designColumns(layout, beams, t, inputs, wuSlab, analysis.columns, floors);
     }
@@ -827,6 +838,8 @@ export const MAX_3D_COLUMN_STOREYS = 2600;
 /** The floors of the building that differ from the design floor (floorDesign.ts). */
 export interface BuildingFloors {
   otherFloors?: OtherFloorLayout[];
+  /** the roof's own plan, when the engineer edited the floors one by one (floorEdits.ts); left out: the plan of the floor under it */
+  roof?: Pick<OtherFloorLayout, "layout" | "ids" | "ended">;
   /** columns that start in mid-air (a floor below does not reach them), with the share of the building's floors standing on each */
   planted?: import("./transferBeams").PlantedColumn[];
 }
@@ -838,8 +851,10 @@ export interface BuildingFloors {
  */
 function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, building: BuildingFloors) {
   const list = (building.otherFloors ?? []).filter((o) => o.layout.slabs.length > 0);
-  if (n < 2 || !list.length) return null;
+  if (n < 2 || (!list.length && !building.roof)) return null;
   const { others: counts } = shareFloorSlabs(n, list.map((o) => o.count));
+  // (slabs named one by one: the building may have fewer storeys now than when they were edited)
+  list.forEach((o, k) => { if (o.levels) counts[k] = o.levels.filter((l) => l < n).length; });
   // the design floor's own load on each column (one floor)
   const typical = designGravity(layout, { ...inputs, floors: 1 });
   const typicalLoad = new Map(typical.columns.map((c) => [c.id, c.perFloor ?? 0]));
@@ -854,12 +869,15 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       if (id) columnLoads[id] = (columnLoads[id] ?? 0) + (c.perFloor ?? 0);
     }
     // this floor's own sloped walls have their own beams
-    const sloped = o.layout.slopedWalls?.length ? designSlopedBeams(o.layout, g.slabThickness, inputs, o.layout.slopedWalls, []) : [];
+    // (…and the beams the engineer drew on it, less those he took out)
+    const out = new Set(o.layout.skipSloped ?? []);
+    const sloped = o.layout.slopedWalls?.length || o.layout.freeBeams?.length ? designSlopedBeams(o.layout, g.slabThickness, inputs, o.layout.slopedWalls ?? [], o.layout.freeBeams ?? []).filter((b) => b.freeUid || !out.has(slopedKey(b))) : [];
     for (const c of layout.columns) change[c.id] = (change[c.id] ?? 0) + count * ((columnLoads[c.id] ?? 0) - (typicalLoad.get(c.id) ?? 0));
     floors.push({
       title: o.title,
       count,
       below: !!o.below,
+      ...(o.levels && count > 0 ? { levels: o.levels } : {}),
       slabThickness: g.slabThickness,
       thinSlabThickness: g.thinSlabThickness,
       system: g.system,
@@ -880,12 +898,13 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
     tops.push(o.top);
   };
   list.forEach((o, k) => { if (counts[k] > 0) add(o, counts[k]); });
-  if (!floors.length) return null;
+  if (!floors.length && !building.roof) return null;
   // the roof over a floor whose slab also covers rooms of the floor below: a plan of its own (no floor slab has it)
   const topPlan = floorSequence(n, floors)[n - 2] ?? null;
   const top = topPlan !== null ? tops[topPlan] : undefined;
   let roofOn: number | undefined;
-  if (topPlan !== null && top) { const f = floors[topPlan]; add({ title: f.title, count: 0, below: f.below, ...top }, 0); roofOn = floors.length - 1; }
+  if (building.roof) { add({ title: topPlan !== null ? floors[topPlan].title : "", count: 0, below: topPlan !== null ? floors[topPlan].below : false, ...building.roof }, 0); roofOn = floors.length - 1; }
+  else if (topPlan !== null && top) { const f = floors[topPlan]; add({ title: f.title, count: 0, below: f.below, ...top }, 0); roofOn = floors.length - 1; }
   return { floors, change, roofOn };
 }
 
@@ -905,7 +924,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // The roof is built on the floor under it. Over a set-back floor it has that floor's plan, and the columns that
   // ended below carry none of it; over a gallery round an open hall it is the building's own (the hall's roof).
   const topPlan = other ? other.roofOn ?? floorSequence(n, other.floors)[n - 2] ?? null : null;
-  const under = topPlan !== null && other && !galleryFloor(other.floors[topPlan].layout) ? other.floors[topPlan] : null;
+  const under = topPlan !== null && other && (building.roof || !galleryFloor(other.floors[topPlan].layout)) ? other.floors[topPlan] : null;
   const overLay = under ? roofLayoutOf(under.layout) : roofLay;
   const roofDesign = n > 1 && layout.slabs.length ? designGravity(overLay, { ...roofIn, floors: 1 }, parapet) : null;
   const roofLoad = roofDesign ? new Map(under ? layout.columns.map((c) => [c.id, 0] as [string, number]) : []) : undefined;

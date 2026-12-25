@@ -124,7 +124,8 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
     const ps = model.panels.filter((q) => q.panel.id === p.id && own.includes(q.storey));
     const ss = solids.filter((s) => s.kind === "slab" && label(s) === p.id && own.includes(s.storey));
     if (!ps.length) { add(p.id, "slab", "missing", "not in the analysis model"); continue; }
-    if (ss.length !== ps.length) { add(p.id, "slab", "missing", `analysis ${ps.length} floors, 3-D ${ss.length}`); continue; }
+    // floor by floor: the piece of floor beyond the grid that a panel carries is a second solid with its name
+    if (new Set(ss.map((s) => s.storey)).size !== new Set(ps.map((q) => q.storey)).size) { add(p.id, "slab", "missing", `analysis ${ps.length} floors, 3-D ${ss.length}`); continue; }
     const box = ((p.max.x - p.min.x) * (p.max.y - p.min.y)) / 1e6;
     // the outline the design worked on, and what the view draws: its outline (or its box, when it has none)
     const outlineArea = p.poly ? Math.abs(p.poly.reduce((a, c, i) => a + c.x * p.poly![(i + 1) % p.poly!.length].y - p.poly![(i + 1) % p.poly!.length].x * c.y, 0)) / 2e6 : box;

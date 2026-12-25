@@ -62,6 +62,23 @@ describe("sub-frame gravity analysis of a floor", () => {
     expect(c0.mXTop).toBeGreaterThan(c0.mX);
   });
 
+  it("a column that passes a floor unheld is as stiff as its real height, not one storey's", () => {
+    const lay = line(1);
+    const cs = lay.columns.map((c) => ({ id: c.id, b: 500, t: 500 }));
+    const run = (unbraced?: Map<string, number>) => analyzeGravityFrames(lay, [bd("B0", w, 0)], cs, 150, inputs, { unbraced });
+    // by hand, one symmetric bay: M = wL²/12 · kc / (kc + kb), kc = 4 Ic / H, kb = 2 Ib / L
+    const Ic = 0.5 ** 4 / 12, Ib = (0.25 * 0.6 ** 3) / 12;
+    const hand = (H: number) => (((w * L * L) / 12) * ((4 * Ic) / H)) / ((4 * Ic) / H + (2 * Ib) / L);
+    const one = run(), two = run(new Map([["C0", 6000], ["C1", 6000]]));
+    expect(one.columns.get("C0")!.mXTop / hand(3)).toBeCloseTo(1, 1);
+    expect(two.columns.get("C0")!.mXTop / hand(6)).toBeCloseTo(1, 1);
+    expect(two.columns.get("C0")!.mXTop).toBeLessThan(one.columns.get("C0")!.mXTop);
+    // what the column no longer takes goes to the beam's span
+    expect(two.beams.get("B0")!.mPos).toBeGreaterThan(one.beams.get("B0")!.mPos);
+    // no such column: nothing changes
+    expect(run(new Map()).columns).toEqual(one.columns);
+  });
+
   it("a beam resting on two girders: its reactions go onto the girders as point loads", () => {
     // columns only at the four corners of 10 × 6 m; the middle beam (x = 5) sits on the two long girders
     const x = [0, 5000, 10000].map((pos, i) => ({ id: `${i}`, axis: "X" as const, pos }));

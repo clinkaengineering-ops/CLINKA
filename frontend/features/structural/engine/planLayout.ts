@@ -1,0 +1,149 @@
+// One plan, read and laid out — with the engineer's edits. The page and the tests run this same path.
+import { detectDoors, detectWalls, outlineEdges, type Door } from "./walls";
+import { markWetPanels } from "./systems";
+import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
+import { findArchColumns, findShafts, type ArchColumn } from "./archColumns";
+import { removeVoidPanels } from "./openings";
+import { findAxes } from "./axes";
+import { findStairs, findSteps, findUnreadStairs, splitOutsideStairs, type Stair, type Steps, type UnreadStair } from "./stairs";
+import { findDomes, findMinarets, findRoundStairs, roundStairOpenings, type RoundStair } from "./specialElements";
+import { findCantilevers } from "./cantilevers";
+import { applySlabEdges } from "./slabEdges";
+import { offAxisWalls, type OffAxisWall } from "./unread";
+import { staleEdits } from "./editIdentity";
+import { beamRuns } from "./slopedBeams";
+import { applyFreeOpenings, bakeFreeAxes, openingKey, resolveFreeColumns, slopedKey, type FreeElements } from "./freeElements";
+import { applySlabCuts } from "./slabCuts";
+import { isEdited, type LayoutEdits } from "./edits";
+import { applySystemChoices, proposeWithSystems } from "./systemChoice";
+import { columnsOfPartOnly } from "./autoColumns";
+import { lessFence } from "./fence";
+import { gridOfLayout, mergeEdits, onGrid } from "./floorEdits";
+import type { LayoutOptions } from "./layout";
+import type { DesignInputs, Layout, ParsedDrawing, Wall } from "./types";
+
+export interface Loaded {
+  name: string;
+  sheetTitle: string;
+  drawing: ParsedDrawing;
+  walls: Wall[];
+  doors: Door[];
+  archColumns: ArchColumn[];
+  /** wall lines incl. slanted ones, to tell inside from outside */
+  edges: ParsedDrawing["segments"];
+  /** sloped and curved walls: no axis for them, their weight goes on the slab */
+  offAxis: OffAxisWall[];
+  /** the plot's fence, told from the building's walls and left out of `walls`, `edges` and `offAxis` (fence.ts) */
+  fence?: Wall[];
+  /** the walls and lines as read, fence and all: what the engineer goes back to when it is no fence */
+  asRead?: Pick<Loaded, "walls" | "edges" | "offAxis">;
+  /** the drawn columns are those of a part of the building only (an annex): not taken for the whole's unasked */
+  partColumns?: boolean;
+  /** elevator shafts / light wells drawn on the column layer */
+  openings: { at: { x: number; y: number }; w: number; h: number }[];
+  /** stairs found from their tread lines */
+  stairs: Stair[];
+  /** round stairs: treads fanning out of one centre */
+  roundStairs: RoundStair[];
+  steps?: Steps[];
+  unreadStairs?: UnreadStair[];
+  /** room names (decoded) — bathrooms and kitchens get solid lowered slabs */
+  rooms: { at: { x: number; y: number }; text: string }[];
+  /** the architect's axes, when the plan has an axis layer */
+  axes: { x: number[]; y: number[] } | null;
+}
+
+const onlyPart = (cols: ArchColumn[], walls: Wall[]) => cols.length >= 4 && columnsOfPartOnly(cols, walls);
+/** Everything read on one plan. */
+export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawing): Loaded {
+  // every stair the plan shows: those between floors, round ones, steps up to an entrance — and what stands on
+  // the architect's stairs layer that is none of them
+  const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
+  const archColumns = findArchColumns(drawing);
+  const read = { walls: detectWalls(drawing), edges: outlineEdges(drawing), offAxis: offAxisWalls(drawing) };
+  const plot = lessFence(read, archColumns.map((c) => c.at));
+  return {
+    name, sheetTitle, drawing,
+    ...read,
+    ...(plot ? { ...plot, asRead: read } : {}),
+    doors: detectDoors(drawing),
+    archColumns,
+    partColumns: onlyPart(archColumns, plot?.walls ?? read.walls),
+    openings: findShafts(drawing),
+    stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),
+    rooms: roomNames(drawing),
+    axes: findAxes(drawing),
+  };
+}
+/** Room names from the plan, decoded from old Arabic CAD fonts. */
+function roomNames(drawing: ParsedDrawing) {
+  const kc = fileUsesKeyCodedArabic(drawing.texts);
+  return drawing.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) }));
+}
+
+/** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
+export function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeElements, keepBeams?: Record<string, boolean>): Layout {
+  // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
+  const st = splitOutsideStairs(ld.stairs, l);
+  // a round stair inside the building leaves a hole in the floor; a tight one in a mosque or a hall is a minaret's
+  const round = splitOutsideStairs(ld.roundStairs ?? [], l).inside;
+  const minarets = findMinarets(ld.drawing, ld.roundStairs ?? [], inputs.buildingType === "assembly");
+  const domes = findDomes(ld.drawing, inputs.buildingType === "assembly");
+  const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.steps?.length ? [`steps-found:${ld.steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
+  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round)], free), roundStairs: round, minarets, ...(domes.length ? { domes } : {}), stairs: st.inside, steps: ld.steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
+  // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
+  // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
+  return { ...applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
+}
+
+
+/** The axes the edits' keys are read on: the proposal's, with those of the columns drawn off the axes. */
+export function bakedOn(e: LayoutEdits, auto: Layout): LayoutEdits {
+  const g = gridOfLayout(auto);
+  return bakeFreeAxes(onGrid(e, g).edits, g.x, g.y);
+}
+
+/** The plan with the engineer's edits on the automatic proposal `auto`; `floor`: one floor's own edits on top, keyed on the edited plan's axes. */
+export function layoutWithEdits(loaded: Loaded, auto: Layout, given: LayoutEdits, inputs: DesignInputs, baseOpts: LayoutOptions, floor?: LayoutEdits): Layout {
+  if (!isEdited({ ...given, floors: undefined, columnTops: undefined }) && !floor) return auto;
+  const grid = gridOfLayout(auto);
+  const moved = onGrid(given, grid);
+  let edits = moved.edits;
+  if (floor) {
+    edits = bakeFreeAxes(edits, grid.x, grid.y);
+    edits = mergeEdits(edits, onGrid(floor, { x: edits.gridX ?? grid.x, y: edits.gridY ?? grid.y }).edits);
+  }
+  // columns the engineer drew off the grid get their axes first (freeElements.ts); with none drawn this changes nothing
+  const drawn = resolveFreeColumns(edits, grid.x, grid.y);
+  // …a column that stops under this floor stays off it, drawn or not
+  if (floor) for (const [k, v] of Object.entries(floor.columns)) if (!v) { drawn.edits.columns = { ...drawn.edits.columns, [k]: false }; delete drawn.sizes[k]; }
+  const editedLayout = finishLayout(
+    proposeWithSystems(
+      loaded.walls,
+      loaded.doors,
+      inputs,
+      {
+        ...baseOpts,
+        gridX: drawn.edits.gridX ?? grid.x,
+        gridY: drawn.edits.gridY ?? grid.y,
+        ...(drawn.edits.guests ? { guests: drawn.edits.guests } : {}),
+        columnOverrides: drawn.edits.columns,
+        beamOverrides: drawn.edits.beams,
+        ...(Object.keys(drawn.sizes).length ? { columnSizes: drawn.sizes } : {}),
+        ...(edits.free?.beams?.length ? { freeBeams: edits.free.beams } : {}),
+        ...(edits.free?.removedSloped?.length ? { skipSloped: edits.free.removedSloped } : {}),
+        ...(edits.free?.slabs?.length ? { freeSlabs: edits.free.slabs } : {}),
+      },
+      auto,
+    ),
+    loaded,
+    inputs,
+    edits.free,
+    drawn.edits.beams,
+  );
+  // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
+  const out = inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
+  // saved edits that point at nothing on the drawing as it is read now: said, not passed over
+  const stale = staleEdits(drawn.edits, out.grid.x.length, out.grid.y.length, new Set(beamRuns(out, loaded.offAxis).map((r) => slopedKey(r))), new Set(loaded.openings.map((o) => openingKey(o)))).total + moved.lost;
+  return stale ? { ...out, warnings: [...out.warnings, `edits-stale:${stale}`] } : out;
+}

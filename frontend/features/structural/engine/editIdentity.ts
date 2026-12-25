@@ -59,6 +59,12 @@ export function staleEdits(edits: LayoutEdits, gridX: number, gridY: number, slo
   return { columns, beams, sloped, openings, total: columns + beams + sloped + openings };
 }
 
+const nearest = (grid: number[], pos: number, tol: number): number => {
+  let best = -1, d = tol;
+  grid.forEach((v, k) => { const q = Math.abs(v - pos); if (q < d) { d = q; best = k; } });
+  return best;
+};
+
 /**
  * A hall's overrides ("no column here", "its grid beam here") are keyed by the grid they were made on. On a grid with
  * axes added or taken away they are moved to where the same places are now: a column key to the crossing at the same
@@ -68,10 +74,12 @@ export function remapGridKeys(
   keys: { columns: Record<string, boolean>; beams: Record<string, boolean> },
   from: { x: number[]; y: number[] },
   to: { x: number[]; y: number[] },
+  /** how far an axis may be from its old place and still be that axis, mm */
+  tol = 1,
 ): { columns: Record<string, boolean>; beams: Record<string, boolean> } {
   const same = (a: number[], b: number[]) => a.length === b.length && a.every((v, k) => Math.abs(v - b[k]) < 1);
   if (same(from.x, to.x) && same(from.y, to.y)) return keys;
-  const at = (grid: number[], pos: number | undefined) => (pos === undefined ? -1 : grid.findIndex((v) => Math.abs(v - pos) < 1));
+  const at = (grid: number[], pos: number | undefined) => (pos === undefined ? -1 : nearest(grid, pos, tol));
   const columns: Record<string, boolean> = {}, beams: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(keys.columns)) {
     const [i, j] = k.split(",").map(Number);

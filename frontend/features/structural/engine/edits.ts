@@ -16,12 +16,20 @@ export interface LayoutEdits {
   systems?: Record<string, PanelSystem>;
   /** columns and beams the engineer drew anywhere on the plan (freeElements.ts) */
   free?: FreeElements;
+  /** the axes among gridX / gridY that are there only for a drawn column (guestAxes.ts) */
+  guests?: { x: number[]; y: number[] };
+  /** the axes the keys above were made on: the axes are proposed again when the design data changes (floorEdits.ts) */
+  on?: { x: number[]; y: number[] };
+  /** edits of one slab only: "1" = the ceiling of the ground floor … n = the roof; "*" = every slab with a plan of its own */
+  floors?: Record<string, LayoutEdits>;
+  /** the highest slab a column carries, by the column's place "x,y": it stops there */
+  columnTops?: Record<string, number>;
 }
 
 export const NO_EDITS: LayoutEdits = { columns: {} };
 
 export function isEdited(e: LayoutEdits): boolean {
-  return !!(e.gridX || e.gridY || Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length || Object.keys(e.systems ?? {}).length || e.free?.columns?.length || e.free?.beams?.length || e.free?.openings?.length || e.free?.removedOpenings?.length || e.free?.removedSloped?.length || e.free?.cuts?.length || e.free?.slabs?.length);
+  return !!(e.gridX || e.gridY || Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length || Object.keys(e.systems ?? {}).length || e.free?.columns?.length || e.free?.beams?.length || e.free?.openings?.length || e.free?.removedOpenings?.length || e.free?.removedSloped?.length || e.free?.cuts?.length || e.free?.slabs?.length || Object.values(e.floors ?? {}).some(isEdited) || Object.keys(e.columnTops ?? {}).length);
 }
 
 /** Closest axes may be to each other, mm. */

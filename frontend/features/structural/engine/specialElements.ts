@@ -27,7 +27,7 @@ export interface RoundStair {
   max: Pt;
 }
 
-const sweepOf = (a: Arc) => { let sw = (a.end - a.start) % 360; if (sw <= 0) sw += 360; return sw; };
+const sweepOf = (a: Arc) => { let sw = (a.end - a.start) % 360; if (sw < 1e-6) sw += 360; return sw; }; // (a circle turned with its plan ends a rounding off where it starts)
 const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); return s[s.length >> 1]; };
 
 /**
@@ -142,6 +142,25 @@ export function findMinarets(d: ParsedDrawing, stairs: RoundStair[] = findRoundS
     if (!c) { c = t.at; r = 1500; }
     if (out.some((m) => Math.hypot(m.c.x - c!.x, m.c.y - c!.y) < m.r + r)) continue;
     out.push({ c, r, by: "label", stair: !!stair });
+  }
+  return out;
+}
+
+/** a dome drawn on the plan: its circle (the opening under it) */
+export interface DomeMark { c: Pt; r: number }
+
+/**
+ * Domes of a mosque or a hall: a full circle of 4 to 20 m across with a second one a little inside it (the shell's
+ * two faces), which is how an architect shows on the plan the dome over it. A single circle is not taken (a ceiling,
+ * a pattern in the floor). Only found and said: its load comes from the dome the engineer enters (special/dome.ts).
+ */
+export function findDomes(d: ParsedDrawing, mosque: boolean): DomeMark[] {
+  if (!mosque) return [];
+  const full = d.arcs.filter((a) => a.r >= 2000 && a.r <= 10_000 && sweepOf(a) >= 350).sort((a, b) => b.r - a.r);
+  const out: DomeMark[] = [];
+  for (const a of full) {
+    if (out.some((o) => Math.hypot(o.c.x - a.c.x, o.c.y - a.c.y) < o.r)) continue;
+    if (full.some((b) => b.r < a.r * 0.99 && b.r > a.r * 0.7 && Math.hypot(b.c.x - a.c.x, b.c.y - a.c.y) < 100)) out.push({ c: a.c, r: a.r });
   }
   return out;
 }

@@ -10,25 +10,19 @@ import { translate, useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import { parseDxf, DxfError, decodeDxfBytes, isXrefOnly } from "../engine/dxfParser";
 import { resolveApiBaseUrl } from "@/lib/apiBaseUrl";
-import { detectDoors, detectWalls, outlineEdges, type Door } from "../engine/walls";
-import { markWetPanels } from "../engine/systems";
-import { decodeArabic, fileUsesKeyCodedArabic } from "../engine/arabicText";
+import { detectWalls, outlineEdges } from "../engine/walls";
 import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
 import { cropToSheet, findSheets, type Sheet, sheetOfArea } from "../engine/sheets";
 import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { GroundCheckPanel } from "./GroundCheckPanel";
 import { AreaPicker } from "./AreaPicker";
-import { findArchColumns, findShafts, type ArchColumn } from "../engine/archColumns";
-import { removeVoidPanels } from "../engine/openings";
-import { findAxes } from "../engine/axes";
-import { findStairs, findSteps, findUnreadStairs, splitOutsideStairs, type Stair, type Steps, type UnreadStair } from "../engine/stairs";
-import { findMinarets, findRoundStairs, roundStairOpenings, type RoundStair } from "../engine/specialElements";
-import { findCantilevers } from "../engine/cantilevers";
+import { findArchColumns, findShafts } from "../engine/archColumns";
+import { findStairs, findSteps } from "../engine/stairs";
 import { proposeLayout } from "../engine/layout";
-import { DEFAULT_INPUTS, PRESETS, designStructure } from "../engine/design";
+import { DEFAULT_INPUTS, PRESETS, designStructure, roofLayoutOf } from "../engine/design";
 import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine/codes/basis";
 import { buildCalcReport } from "../engine/codes/report";
-import { buildDrawingSet, otherFloorAsDesign } from "../engine/drawings";
+import { buildDrawingSet} from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
 import { ConcreteView3D } from "./ConcreteView3D";
@@ -38,33 +32,31 @@ import { UnreadNotice } from "./UnreadNotice";
 import { ReadingReview, groupAsks, type ReviewFloor } from "./ReadingReview";
 import { applyAnswers, reviewReading, type Answers } from "../engine/readingReview";
 import { SlopedBeamsCard } from "./SlopedBeamsCard";
-import { applySlabEdges } from "../engine/slabEdges";
 import { levelDrawing } from "../engine/level";
 import { applyLayerRoles, guessLayerRoles, type LayerRole } from "../engine/layerRoles";
 import { AI_MAX_LAYERS, AI_MAX_SHEETS, aiReadingAvailable, askAiReading, type AiSheetKind } from "../aiReading.api";
 import { AiReadingPanel, aiErrorReason, type AiState } from "./AiReadingPanel";
 import { drawingPng } from "./sheetImage";
 import { LayersCard } from "./LayersCard";
-import { offAxisWalls, unreadGeometry, type OffAxisWall } from "../engine/unread";
+import { offAxisWalls, unreadGeometry } from "../engine/unread";
 import { unitsText, validationDetail } from "../engine/validationText";
 import { arLabel } from "../engine/drawings";
 import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
-import { staleEdits } from "../engine/editIdentity";
-import { beamRuns } from "../engine/slopedBeams";
-import { applyFreeOpenings, bakeFreeAxes, newUid, openingKey, resolveFreeColumns, slopedKey, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
-import { EditorWorkspace, type DeleteOp } from "./EditorWorkspace";
-import { applySlabCuts } from "../engine/slabCuts";
+import { newUid, type FreeBeam, type FreeColumn } from "../engine/freeElements";
+import { EditorWorkspace, type EditorFloor } from "./EditorWorkspace";
+import { RecentProjects } from "./RecentProjects";
+import { loadProject, projectId, projectToRestore, saveDrawing, saveState, setOpenProject, setRestoring } from "./projectStore";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
-import { layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
+import { floorSequence, layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
 import { openHall } from "../engine/openHalls";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
 import { FloorPlan, FloorsDesignCard, floorId } from "./FloorsDesignCard";
-import { realFloors } from "../engine/floorSet";
+import { realFloors, storeyName } from "../engine/floorSet";
 import { buildPackage } from "./deliverable";
 import { buildingSchedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
@@ -73,49 +65,21 @@ import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, PanelSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { SpecialElements } from "./SpecialElements";
-import { NO_EDITS, addAxis, deleteAxis, isEdited, type LayoutEdits } from "../engine/edits";
+import { NO_EDITS, isEdited, type LayoutEdits } from "../engine/edits";
 import { buildLearningRecord, learningRecordProblem } from "../engine/learning";
 import { ANOMALY, columnSizeOf, findAnomalies } from "../engine/anomalies";
-import { applySystemChoices, proposeWithSystems } from "../engine/systemChoice";
+import { proposeWithSystems } from "../engine/systemChoice";
 import { detectPdfScale, pdfToDxf, type PdfPage, type PdfScale } from "../engine/pdfReader";
 import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
 import { isSpecialFloor } from "../engine/typicalFloor";
-import { autoColumns, axisColumns, columnsOfPartOnly, completeArchitectColumns } from "../engine/autoColumns";
+import { autoColumns, axisColumns, completeArchitectColumns } from "../engine/autoColumns";
 import { lessFence } from "../engine/fence";
+import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, type FloorSource } from "../engine/floorEdits";
+import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
+import { finishLayout, layoutWithEdits, readPlan, type Loaded } from "../engine/planLayout";
 
 type Stage = "upload" | "sheet" | "inputs" | "result";
-
-interface Loaded {
-  name: string;
-  sheetTitle: string;
-  drawing: ParsedDrawing;
-  walls: Wall[];
-  doors: Door[];
-  archColumns: ArchColumn[];
-  /** wall lines incl. slanted ones, to tell inside from outside */
-  edges: ParsedDrawing["segments"];
-  /** sloped and curved walls: no axis for them, their weight goes on the slab */
-  offAxis: OffAxisWall[];
-  /** the plot's fence, told from the building's walls and left out of `walls`, `edges` and `offAxis` (fence.ts) */
-  fence?: Wall[];
-  /** the walls and lines as read, fence and all: what the engineer goes back to when it is no fence */
-  asRead?: Pick<Loaded, "walls" | "edges" | "offAxis">;
-  /** the drawn columns are those of a part of the building only (an annex): not taken for the whole's unasked */
-  partColumns?: boolean;
-  /** elevator shafts / light wells drawn on the column layer */
-  openings: { at: { x: number; y: number }; w: number; h: number }[];
-  /** stairs found from their tread lines */
-  stairs: Stair[];
-  /** round stairs: treads fanning out of one centre */
-  roundStairs: RoundStair[];
-  steps?: Steps[];
-  unreadStairs?: UnreadStair[];
-  /** room names (decoded) — bathrooms and kitchens get solid lowered slabs */
-  rooms: { at: { x: number; y: number }; text: string }[];
-  /** the architect's axes, when the plan has an axis layer */
-  axes: { x: number[]; y: number[] } | null;
-}
 
 interface RawFile {
   name: string;
@@ -134,55 +98,23 @@ function timedDesign(...args: Parameters<typeof designStructure>) {
   designTime.set(made, performance.now() - t0);
   return made;
 }
-/** where the engineer's edits of one drawing are kept in this browser */
-const editsKey = (name: string, walls: number) => `clinka.st.edits:${name}:${walls}`;
+/** where the engineer's edits of one plan are kept in this browser: by the file and the sheet, not by how it was read */
+const editsKey = (project: string, sheet: string) => `clinka.st.edits2:${project}:${sheet}`;
+/** …where they used to be: under the number of walls read, so another reading of the same plan lost them (still read once) */
+const oldEditsKey = (name: string, walls: number) => `clinka.st.edits:${name}:${walls}`;
+const savedEdits = (key: string, old?: string): Edits | null => {
+  try {
+    const s = localStorage.getItem(key) ?? (old ? localStorage.getItem(old) : null);
+    return s ? { ...NO_EDITS, ...(JSON.parse(s) as Edits) } : null;
+  } catch {
+    return null; // storage blocked or bad data
+  }
+};
 
 const UNIT_NAMES: Record<number, string> = { 1: "mm", 10: "cm", 1000: "m", 25.4: "in", 304.8: "ft" };
 
-const onlyPart = (cols: ArchColumn[], walls: Wall[]) => cols.length >= 4 && columnsOfPartOnly(cols, walls);
-/** Everything read on one plan. */
-function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawing): Loaded {
-  // every stair the plan shows: those between floors, round ones, steps up to an entrance — and what stands on
-  // the architect's stairs layer that is none of them
-  const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
-  const archColumns = findArchColumns(drawing);
-  const read = { walls: detectWalls(drawing), edges: outlineEdges(drawing), offAxis: offAxisWalls(drawing) };
-  const plot = lessFence(read, archColumns.map((c) => c.at));
-  return {
-    name, sheetTitle, drawing,
-    ...read,
-    ...(plot ? { ...plot, asRead: read } : {}),
-    doors: detectDoors(drawing),
-    archColumns,
-    partColumns: onlyPart(archColumns, plot?.walls ?? read.walls),
-    openings: findShafts(drawing),
-    stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),
-    rooms: roomNames(drawing),
-    axes: findAxes(drawing),
-  };
-}
 /** where the engineer's answers about the reading of one file are kept in this browser */
 const answersKey = (name: string, lines: number) => `clinka.st.reading:${name}:${lines}`;
-
-/** Room names from the plan, decoded from old Arabic CAD fonts. */
-function roomNames(drawing: ParsedDrawing) {
-  const kc = fileUsesKeyCodedArabic(drawing.texts);
-  return drawing.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) }));
-}
-
-/** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
-function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeElements, keepBeams?: Record<string, boolean>): Layout {
-  // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
-  const st = splitOutsideStairs(ld.stairs, l);
-  // a round stair inside the building leaves a hole in the floor; a tight one in a mosque or a hall is a minaret's
-  const round = splitOutsideStairs(ld.roundStairs ?? [], l).inside;
-  const minarets = findMinarets(ld.drawing, ld.roundStairs ?? [], inputs.buildingType === "assembly");
-  const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.steps?.length ? [`steps-found:${ld.steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
-  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round)], free), roundStairs: round, minarets, stairs: st.inside, steps: ld.steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
-  // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
-  // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
-  return { ...applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
-}
 
 function download(name: string, content: string, mime: string) {
   const url = URL.createObjectURL(new Blob([content], { type: mime }));
@@ -193,6 +125,44 @@ function download(name: string, content: string, mime: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** what is kept of a project: the drawing as read… */
+interface DrawingRecord {
+  raw: RawFile | null;
+  base: { name: string; whole: ParsedDrawing; title: string; auto: TypicalPick | null } | null;
+  loaded: Loaded | null;
+  plain: { key: string; drawing: ParsedDrawing } | null;
+  rawOrig: ParsedDrawing | null;
+  groundFile: { drawing: ParsedDrawing; title: string } | null;
+  files: SourceFile[] | null;
+  pdf: SourcePdf | null;
+  pendingPick: TypicalPick | null;
+}
+interface SourcePdf { name: string; pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user"; sure: boolean; title: number | null }
+interface SourceFile { name: string; pdf?: { pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user" | "siblings"; sure: boolean }; drawing: ParsedDrawing }
+/** …and what the engineer said and did */
+interface StateRecord {
+  stage: Stage;
+  edits: Edits;
+  inputs: DesignInputs;
+  roleOverride: Record<number, SheetRole>;
+  refPick: number | null;
+  answers: Record<string, Answers>;
+  answersKey: string;
+  layerRoles: Record<string, LayerRole>;
+  hallSlab: Record<number, boolean>;
+  floorCounts: Record<number, number>;
+  planFloor: string;
+  useArch: boolean;
+  colMode: "axes" | "walls" | "engineer";
+  fillHoles: boolean;
+  project: string;
+  engineer: string;
+  planAck: boolean;
+  autoPick: Pick<TypicalPick, "reason" | "confident"> | null;
+  groundSheet: number | null;
+  reviewTab: string;
 }
 
 export function StructuralAssistantPage() {
@@ -230,6 +200,8 @@ export function StructuralAssistantPage() {
   const stillMissing = missing.length ? checkDesignInputs(inputs).missing : missing;
   const assumptions = useMemo(() => checkDesignInputs(inputs).assumptions, [inputs]);
   const [edits, setEditsRaw] = useState<Edits>(NO_EDITS);
+  /** the automatic proposal of the moment, for the edits made on it */
+  const autoRef = useRef<Layout | null>(null);
   // "help the platform learn": off unless the engineer ticks it (remembered on this device)
   const [learn, setLearnRaw] = useState(false);
   useEffect(() => {
@@ -253,7 +225,9 @@ export function StructuralAssistantPage() {
   const [future, setFuture] = useState<Edits[]>([]);
   // every edit is one click, so the current state is the one on screen: no updater side effects
   const setEdits = (next: Edits | ((e: Edits) => Edits)) => {
-    const n = typeof next === "function" ? next(edits) : next;
+    let n = typeof next === "function" ? next(edits) : next;
+    // the keys are read on these axes; the axes are proposed again when the design data changes (floorEdits.ts)
+    if (n !== edits && autoRef.current && isEdited(n)) n = onGrid(n, gridOfLayout(autoRef.current)).edits;
     if (n === edits) return;
     setHistory((h) => [...h.slice(-49), edits]);
     setFuture([]);
@@ -279,6 +253,12 @@ export function StructuralAssistantPage() {
   const [tool, setTool] = useState<EditTool>("select");
   /** the structural editor: the plan, the concrete building and the analysis model in one full-screen window */
   const [editorOpen, setEditorOpen] = useState(false);
+  /** the floor open in the editor ("" the design floor's plan, else the slab's number), and whether an edit holds on every floor */
+  const [editFloor, setEditFloor] = useState("");
+  // on the repeated plan an edit holds on the whole building (a beam deleted there is gone from every floor and from the
+  // 3-D); on a floor opened by itself, on that floor — and either can be changed beside the floor's name
+  const [allFloors, setAllFloors] = useState(true);
+  const openEditorFloor = (id: string) => { setEditFloor(id); setAllFloors(!id); };
   const [mode, setMode] = useState<CanvasMode>("layout");
   const [showArch, setShowArch] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -429,7 +409,7 @@ export function StructuralAssistantPage() {
   };
 
   /** A PDF read in the browser: its pages, the scale in use and where it came from (the engineer's choice: source "user"). */
-  const [pdf, setPdf] = useState<{ name: string; pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user"; sure: boolean; title: number | null } | null>(null);
+  const [pdf, setPdf] = useState<SourcePdf | null>(null);
   const [pdfScaleOpen, setPdfScaleOpen] = useState(false);
   const readPdf = async (file: File) => {
     let pages: PdfPage[];
@@ -448,6 +428,8 @@ export function StructuralAssistantPage() {
     return { pages, scale: s.scale, how: s.source, sure: s.sure, title: s.title };
   };
   /** The engineer corrects the PDF's scale: read it again at that scale. */
+  /** the file, as a project of this browser */
+  const fileId = () => projectId(raw?.name ?? base?.name ?? "", (raw ? rawOrigRef.current ?? raw.drawing : base?.whole)?.segments.length ?? 0);
   const setPdfScale = (scale: number) => {
     if (!pdf) return;
     setPdf({ ...pdf, scale, how: "user", sure: true });
@@ -511,7 +493,7 @@ export function StructuralAssistantPage() {
    * one sheet titled by its name; the typical floor and the ground floor are
    * then found by those titles. A PDF keeps its own scale.
    */
-  const [files, setFiles] = useState<{ name: string; pdf?: { pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user" | "siblings"; sure: boolean }; drawing: ParsedDrawing }[] | null>(null);
+  const [files, setFiles] = useState<SourceFile[] | null>(null);
   const loadFiles = (list: NonNullable<typeof files>) => {
     setFiles(list);
     setPdf(null);
@@ -626,7 +608,7 @@ export function StructuralAssistantPage() {
                 ? wallColumns
                 : undefined,
             edges: loaded.edges,
-            offAxisWalls: loaded.offAxis,
+            offAxisWalls: loaded.offAxis, steps: loaded.steps,
             archAxes: loaded.axes ?? undefined,
           }
         : {},
@@ -636,6 +618,7 @@ export function StructuralAssistantPage() {
     () => (loaded && stage === "result" ? finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, baseOpts), loaded, inputs) : null),
     [loaded, inputs, stage, baseOpts],
   );
+  useEffect(() => { autoRef.current = auto; });
   // An edit (a column, a beam, a panel's system) re-designs the whole building. The click itself shows at
   // once; the design follows, with a note that it is being re-done.
   //
@@ -658,40 +641,7 @@ export function StructuralAssistantPage() {
   /** edits made that the design has not been done for */
   const pending = !autoOn && edits !== applied;
   const applyEdits = () => setAppliedState({ of: loaded, edits });
-  const layoutOf = (edits: Edits): Layout | null => {
-    if (!loaded || !auto) return null;
-    if (!isEdited(edits)) return auto;
-    // columns the engineer drew off the grid get their axes first (freeElements.ts); with none drawn this changes nothing
-    const drawn = resolveFreeColumns(edits, auto.grid.x.map((g) => g.pos), auto.grid.y.map((g) => g.pos));
-    const editedLayout = finishLayout(
-      proposeWithSystems(
-        loaded.walls,
-        loaded.doors,
-        inputs,
-        {
-          ...baseOpts,
-          gridX: drawn.edits.gridX ?? auto.grid.x.map((g) => g.pos),
-          gridY: drawn.edits.gridY ?? auto.grid.y.map((g) => g.pos),
-          columnOverrides: drawn.edits.columns,
-          beamOverrides: drawn.edits.beams,
-          ...(Object.keys(drawn.sizes).length ? { columnSizes: drawn.sizes } : {}),
-          ...(edits.free?.beams?.length ? { freeBeams: edits.free.beams } : {}),
-          ...(edits.free?.removedSloped?.length ? { skipSloped: edits.free.removedSloped } : {}),
-          ...(edits.free?.slabs?.length ? { freeSlabs: edits.free.slabs } : {}),
-        },
-        auto,
-      ),
-      loaded,
-      inputs,
-      edits.free,
-      drawn.edits.beams,
-    );
-    // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
-    const out = inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
-    // saved edits that point at nothing on the drawing as it is read now: said, not passed over
-    const stale = staleEdits(drawn.edits, out.grid.x.length, out.grid.y.length, new Set(beamRuns(out, loaded.offAxis).map((r) => slopedKey(r))), new Set(loaded.openings.map((o) => openingKey(o))));
-    return stale.total ? { ...out, warnings: [...out.warnings, `edits-stale:${stale.total}`] } : out;
-  };
+  const layoutOf = (e: Edits): Layout | null => (loaded && auto ? layoutWithEdits(loaded, auto, e, inputs, baseOpts) : null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout = useMemo<Layout | null>(() => layoutOf(deferredEdits), [loaded, auto, deferredEdits, inputs, baseOpts]);
   /** the plan with the edits that are not applied yet: its geometry only (quick), for the canvas */
@@ -801,7 +751,7 @@ export function StructuralAssistantPage() {
   const otherFloors = useMemo(() => {
     if (!through || !layout || designFloor < 0) return [];
     const kind = floors[designFloor].sameAs;
-    const out: { sheet: number; title: string; count: number; below: boolean; lay: ReturnType<typeof layoutOnFloor>; hall: { w: number; h: number } | null }[] = [];
+    const out: { sheet: number; title: string; count: number; below: boolean; lay: ReturnType<typeof layoutOnFloor>; make: FloorSource["make"]; under: { drawing: ParsedDrawing; walls: Wall[] }; hall: { w: number; h: number } | null }[] = [];
     let above = false; // a different floor above the design floor was met: the next ones stand on it, not on the design floor
     checkedFloors.forEach((f, k) => {
       const index = floors.indexOf(f);
@@ -813,16 +763,30 @@ export function StructuralAssistantPage() {
       // a mezzanine's hall that its drawing does not cross with an X: taken open, said, and corrected with one click
       const hall = f.kind === "mezzanine" ? openHall(layoutOnFloor(layout, check, inputs).layout, outlineEdges(check.drawing)) : null;
       const voids = hall && !hallSlab[f.sheet] ? [hall] : [];
-      const one = { sheet: f.sheet, title: f.title, below, hall };
+      const one = { sheet: f.sheet, title: f.title, below, hall, under: { drawing: check.drawing, walls: check.walls } };
       // the first floor above the design floor is the ceiling of its rooms too, those beside it included
       const under = !below && !above && loaded ? { walls: loaded.walls, edges: loaded.edges, offAxis: loaded.offAxis } : undefined;
       if (!below) above = true;
-      const lay = layoutOnFloor(layout, check, inputs, { voids, under });
-      if (lay.terrace && count > 1) out.push({ ...one, count: 1, lay }, { ...one, count: count - 1, lay: layoutOnFloor(layout, check, inputs, { voids }) });
-      else out.push({ ...one, count, lay });
+      const makeWith = (u: typeof under) => (edits?: Edits) => layoutOnFloor(layout, check, inputs, { voids, under: u, edits });
+      const make = makeWith(under), lay = make();
+      if (lay.terrace && count > 1) out.push({ ...one, count: 1, lay, make }, { ...one, count: count - 1, lay: makeWith(undefined)(), make: makeWith(undefined) });
+      else out.push({ ...one, count, lay, make });
     });
     return out;
   }, [through, layout, loaded, floors, checkedFloors, designFloor, floorCounts, hallSlab, inputs]);
+  /** the floors as built: each with the engineer's edits of that floor (floorEdits.ts) */
+  const editedFloors = useMemo(
+    () => (layout && loaded && auto ? applyFloorEdits(inputs.floors, layout, otherFloors, deferredEdits, (e) => layoutWithEdits(loaded, auto, deferredEdits, inputs, baseOpts, e)) : null),
+    [layout, loaded, auto, otherFloors, deferredEdits, inputs, baseOpts],
+  );
+  /** while edits wait: the floor open in the editor with them (its geometry only) */
+  const previewFloor = useMemo(() => {
+    const from = previewLayout ?? layout;
+    if (!pending || !editFloor || !loaded || !auto || !from) return null;
+    const f = applyFloorEdits(inputs.floors, from, otherFloors, edits, (e) => layoutWithEdits(loaded, auto, edits, inputs, baseOpts, e));
+    const k = Number(editFloor);
+    return k === inputs.floors ? f.roof?.layout ?? roofLayoutOf(from) : f.others.find((o, i) => floorSequence(inputs.floors, f.others)[k - 1] === i)?.layout ?? from;
+  }, [pending, editFloor, loaded, auto, previewLayout, layout, otherFloors, edits, inputs, baseOpts]);
   const floorShare = useMemo(() => shareFloorSlabs(inputs.floors, otherFloors.map((o) => o.count)), [inputs.floors, otherFloors]);
   const design = useMemo(() => {
     if (!layout || !layout.slabs.length) return null;
@@ -835,12 +799,12 @@ export function StructuralAssistantPage() {
         return { id, share: Math.min(1, Math.max(1 / Math.max(1, inputs.floors), 1 - (top + 1) / total)) };
       });
       // (the beams under sloped walls are designed by the engine itself, from the layout's own sloped walls: design.ts)
-      return timedDesign(layout, inputs, { otherFloors: otherFloors.map((o) => ({ title: o.title, count: o.count, below: o.below, ...o.lay })), planted });
+      return timedDesign(layout, inputs, { otherFloors: editedFloors?.others ?? [], ...(editedFloors?.roof ? { roof: editedFloors.roof } : {}), planted });
     } catch (e) {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;
     }
-  }, [layout, inputs, otherFloors, through]);
+  }, [layout, inputs, editedFloors, through]);
   const edited = isEdited(edits);
   // how long this design took decides whether the next edit is designed at once
   useEffect(() => {
@@ -860,6 +824,28 @@ export function StructuralAssistantPage() {
   const levels = useMemo(() => drawingSet?.levels ?? (layout && design ? columnLevels(layout, design, inputs) : []), [drawingSet, layout, design, inputs]);
   // the slabs the building really has, each with its own plan (floorSet.ts)
   const builtFloors = useMemo(() => (layout && design ? realFloors(layout, design, inputs, levels) : []), [layout, design, inputs, levels]);
+  /** the slab open in the editor, as designed */
+  const editedFloor = editFloor ? builtFloors.find((f) => f.slabs.includes(Number(editFloor))) : undefined;
+  /** the plan the engineer is editing: the design floor's, or that slab's own */
+  const shownLayout = editFloor ? previewFloor ?? editedFloor?.layout ?? layout : previewLayout ?? layout;
+  // a building with fewer storeys now: the slab that was open is not there
+  useEffect(() => { if (editFloor && Number(editFloor) > inputs.floors) { setEditFloor(""); setAllFloors(true); } }, [editFloor, inputs.floors]);
+  const editorFloors = useMemo<EditorFloor[]>(() => {
+    if (!layout || !design || !loaded) return [];
+    const seq = floorSequence(inputs.floors, otherFloors);
+    return Array.from({ length: inputs.floors }, (_, i) => {
+      const k = i + 1, f = builtFloors.find((x) => x.slabs.includes(k));
+      const src = k < inputs.floors ? otherFloors[seq[k - 1] ?? -1] : undefined;
+      return f ? [{
+        id: String(k),
+        title: k === inputs.floors ? { en: `Roof slab (over the ${storeyName(k).en})`, ar: `بلاطة السطح (سقف ${storeyName(k).ar})` } : { en: `Slab over the ${storeyName(k).en}`, ar: `سقف ${storeyName(k).ar}` },
+        level: f.levels[f.slabs.indexOf(k)],
+        layout: f.layout, design: f.design,
+        drawing: src?.under?.drawing ?? loaded.drawing, walls: src?.under?.walls ?? loaded.walls,
+        own: !!edits.floors?.[k],
+      }] : [];
+    }).flat();
+  }, [layout, design, loaded, inputs.floors, otherFloors, builtFloors, edits.floors]);
   const shownFloor = builtFloors.find((f) => floorId(f) === planFloor);
   // bar bending schedule of the whole building (columns per group of floors, the foundations once)
   const bbs = useMemo(() => {
@@ -984,13 +970,7 @@ export function StructuralAssistantPage() {
     }
     setError(null);
     // the engineer's earlier edits of this drawing come back
-    let saved: Edits = NO_EDITS;
-    try {
-      const s = localStorage.getItem(editsKey(loaded.name, loaded.walls.length));
-      if (s) saved = { ...NO_EDITS, ...(JSON.parse(s) as Edits) };
-    } catch {
-      /* storage blocked or bad data: start clean */
-    }
+    const saved = savedEdits(editsKey(fileId(), plain?.key ?? "0"), oldEditsKey(loaded.name, loaded.walls.length)) ?? NO_EDITS;
     setDesigning(true);
     // let the overlay paint and start moving before the calculation holds the page
     window.setTimeout(() => {
@@ -1002,112 +982,121 @@ export function StructuralAssistantPage() {
     }, 350);
   };
 
-  /**
-   * The edits an index-keyed edit is written on. What is on the plan carries its index on the grid WITH the axes of
-   * the columns drawn off the axes; the stored edits do not have those axes yet. Written as they are, the key lands
-   * one crossing off: the element stays and its neighbour goes (freeElements.ts: bakeFreeAxes).
-   */
-  const baked = (e: Edits): Edits => (auto ? bakeFreeAxes(e, auto.grid.x.map((g) => g.pos), auto.grid.y.map((g) => g.pos)) : e);
-  const toggleColumn = (xi: number, yi: number) => {
+  /** where an edit holds: the axes it is keyed on, the floor being edited, that floor only or every floor (editOps.ts) */
+  const ctx = (): EditContext | null => {
     const shown = previewLayout ?? layout;
+    return autoRef.current && shown ? { auto: autoRef.current, layout: shown, floor: editFloor, all: allFloors, ofDesign: !editFloor || designPlanOn(inputs.floors, otherFloors, Number(editFloor)) } : null;
+  };
+  const edit = (fn: (e: Edits, c: EditContext) => Edits | null) => { const c = ctx(); if (c) setEdits((e) => fn(e, c) ?? e); };
+  const round = (poly: Pt[]) => poly.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) }));
+  const toggleColumn = (xi: number, yi: number) => {
+    const shown = shownLayout;
     if (!shown) return;
-    const there = shown.columns.find((c) => c.xi === xi && c.yi === yi);
-    // a column the engineer drew is his own element: taken out as one (switched off by its crossing it was switched on again by being drawn)
-    if (there?.freeUid) { removeFree(there.freeUid); return; }
-    const present = !!there;
-    setEdits((e0) => { const e = baked(e0); return { ...e, columns: { ...e.columns, [`${xi},${yi}`]: !present } }; });
+    edit((e, c) => toggleColumnAt(e, c, xi, yi, shown.columns.find((q) => q.xi === xi && q.yi === yi)));
   };
-  const moveGrid = (axis: "X" | "Y", index: number, pos: number) => {
-    if (!layout) return;
-    setEdits((e0) => {
-      const e = baked(e0);
-      const base = (axis === "X" ? e.gridX : e.gridY) ?? (axis === "X" ? layout.grid.x : layout.grid.y).map((g) => g.pos);
-      const next = [...base];
-      next[index] = pos;
-      return axis === "X" ? { ...e, gridX: next } : { ...e, gridY: next };
-    });
-  };
-  /** a beam along one grid edge: on if it is not there, off if it is */
+  const moveGrid = (axis: "X" | "Y", index: number, pos: number) => edit((e, c) => moveAxisTo(e, c, axis, index, pos));
   // ── what the engineer draws in the editor (freeElements.ts): each is one edit, so one step of undo ──
-  const withFree = (e: Edits, f: (x: FreeElements) => FreeElements): Edits => ({ ...e, free: f(e.free ?? {}) });
-  const drawBeam = (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall" | "src">) => setEdits((e) => withFree(e, (f) => ({ ...f, beams: [...(f.beams ?? []), { uid: newUid("fb"), a, b, ...o }] })));
-  const drawColumn = (at: Pt, o: Pick<FreeColumn, "w" | "h" | "angle" | "round">) => setEdits((e) => withFree(e, (f) => ({ ...f, columns: [...(f.columns ?? []), { uid: newUid("fc"), at, ...o }] })));
+  const drawBeam = (a: Pt, b: Pt, o: Pick<FreeBeam, "width" | "depth" | "wall" | "src">) => edit((e, c) => drawElement(e, c, "beams", { uid: newUid("fb"), a, b, ...o }));
+  const drawColumn = (at: Pt, o: Pick<FreeColumn, "w" | "h" | "angle" | "round">) => edit((e) => drawColumnOn(e, { uid: newUid("fc"), at, ...o }));
   const drawOpening = (min: Pt, max: Pt, src?: { layer: string }) =>
-    setEdits((e) => withFree(e, (f) => ({ ...f, openings: [...(f.openings ?? []), { uid: newUid("fo"), at: { x: Math.round((min.x + max.x) / 2), y: Math.round((min.y + max.y) / 2) }, w: Math.round(max.x - min.x), h: Math.round(max.y - min.y), ...(src ? { src } : {}) }] })));
-  const drawCut = (poly: Pt[]) => setEdits((e) => withFree(e, (f) => ({ ...f, cuts: [...(f.cuts ?? []), { uid: newUid("sc"), poly: poly.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) })) }] })));
-  const updateFreeOpening = (uid: string, patch: { at: Pt; w: number; h: number }) => setEdits((e) => withFree(e, (f) => ({ ...f, openings: (f.openings ?? []).map((o) => (o.uid === uid ? { ...o, ...patch } : o)) })));
-  const drawSlab = (poly: Pt[]) => setEdits((e) => withFree(e, (f) => ({ ...f, slabs: [...(f.slabs ?? []), { uid: newUid("fs"), poly: poly.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) })) }] })));
-  const updateSlab = (uid: string, poly: Pt[]) => setEdits((e) => withFree(e, (f) => ({ ...f, slabs: (f.slabs ?? []).map((c) => (c.uid === uid ? { ...c, poly } : c)) })));
-  const updateCut = (uid: string, poly: Pt[]) => setEdits((e) => withFree(e, (f) => ({ ...f, cuts: (f.cuts ?? []).map((c) => (c.uid === uid ? { ...c, poly } : c)) })));
-  const updateFreeBeam = (uid: string, patch: Partial<FreeBeam>) => setEdits((e) => withFree(e, (f) => ({ ...f, beams: (f.beams ?? []).map((b) => (b.uid === uid ? { ...b, ...patch } : b)) })));
-  const updateFreeColumn = (uid: string, patch: Partial<FreeColumn>) => setEdits((e) => withFree(e, (f) => ({ ...f, columns: (f.columns ?? []).map((c) => (c.uid === uid ? { ...c, ...patch } : c)) })));
-  const removeFree = (uid: string) =>
-    setEdits((e) => withFree(e, (f) => ({ ...f, beams: (f.beams ?? []).filter((b) => b.uid !== uid), columns: (f.columns ?? []).filter((c) => c.uid !== uid), openings: (f.openings ?? []).filter((o) => o.uid !== uid) })));
-  /** an opening taken out: the engineer's own is deleted, one read from the drawing is listed as removed */
-  const removeOpening = (key: string) =>
-    setEdits((e) => withFree(e, (f) => ((f.openings ?? []).some((o) => openingKey(o) === key) ? { ...f, openings: (f.openings ?? []).filter((o) => openingKey(o) !== key) } : { ...f, removedOpenings: [...(f.removedOpenings ?? []), key] })));
-  /**
-   * Everything deleted together is ONE edit (one step of undo): grid columns and grid beams are switched off, the
-   * engineer's own elements are dropped, an opening read from the drawing is listed as removed, and a beam under a
-   * sloped wall is listed as not wanted (its wall stays on the slab).
-   */
-  const deleteElements = (ops: DeleteOp[]) =>
-    setEdits((e0) => {
-      const e = ops.some((o) => o.t === "col" || o.t === "beam") ? baked(e0) : e0;
-      const columns = { ...e.columns }, beams = { ...e.beams };
-      const f = e.free ?? {};
-      const uids = new Set(ops.filter((o) => o.t === "free").map((o) => (o as { uid: string }).uid));
-      const openKeys = new Set(ops.filter((o) => o.t === "opening").map((o) => (o as { key: string }).key));
-      const ownOpen = new Set((f.openings ?? []).filter((o) => openKeys.has(openingKey(o))).map((o) => o.uid));
-      const readOpen = [...openKeys].filter((k) => !(f.openings ?? []).some((o) => openingKey(o) === k));
-      const sloped = ops.filter((o) => o.t === "sloped").map((o) => (o as { key: string }).key);
-      for (const o of ops) {
-        if (o.t === "col") columns[`${o.xi},${o.yi}`] = false;
-        if (o.t === "beam") for (let k = o.from; k < Math.max(o.to, o.from + 1); k++) beams[`${o.axis}:${o.line},${k}`] = false;
-      }
-      return {
-        ...e, columns, beams,
-        free: {
-          ...f,
-          beams: (f.beams ?? []).filter((b) => !uids.has(b.uid)),
-          columns: (f.columns ?? []).filter((c) => !uids.has(c.uid)),
-          openings: (f.openings ?? []).filter((o) => !uids.has(o.uid) && !ownOpen.has(o.uid)),
-          cuts: (f.cuts ?? []).filter((c) => !uids.has(c.uid)),
-          slabs: (f.slabs ?? []).filter((c) => !uids.has(c.uid)),
-          removedOpenings: [...new Set([...(f.removedOpenings ?? []), ...readOpen])],
-          removedSloped: [...new Set([...(f.removedSloped ?? []), ...sloped])],
-        },
-      };
-    });
-  /** a beam of the grid taken out: every grid edge it runs over, in one edit */
-  const removeGridBeam = (bm: { axis: "X" | "Y"; line: number; from: number; to: number }) =>
-    setEdits((e0) => { const e = baked(e0); return { ...e, beams: { ...e.beams, ...Object.fromEntries(Array.from({ length: Math.max(1, bm.to - bm.from) }, (_, k) => [`${bm.axis}:${bm.line},${bm.from + k}`, false])) } }; });
-  const toggleBeam = (key: string, present: boolean) => setEdits((e0) => { const e = baked(e0); return { ...e, beams: { ...e.beams, [key]: !present } }; });
+    edit((e, c) => drawElement(e, c, "openings", { uid: newUid("fo"), at: { x: Math.round((min.x + max.x) / 2), y: Math.round((min.y + max.y) / 2) }, w: Math.round(max.x - min.x), h: Math.round(max.y - min.y), ...(src ? { src } : {}) }));
+  const drawCut = (poly: Pt[]) => edit((e, c) => drawElement(e, c, "cuts", { uid: newUid("sc"), poly: round(poly) }));
+  const drawSlab = (poly: Pt[]) => edit((e, c) => drawElement(e, c, "slabs", { uid: newUid("fs"), poly: round(poly) }));
+  const updateFreeOpening = (uid: string, patch: { at: Pt; w: number; h: number }) => edit((e, c) => patchElement(e, c, "openings", uid, patch));
+  const updateSlab = (uid: string, poly: Pt[]) => edit((e, c) => patchElement(e, c, "slabs", uid, { poly }));
+  const updateCut = (uid: string, poly: Pt[]) => edit((e, c) => patchElement(e, c, "cuts", uid, { poly }));
+  const updateFreeBeam = (uid: string, patch: Partial<FreeBeam>) => edit((e, c) => patchElement(e, c, "beams", uid, patch));
+  const updateFreeColumn = (uid: string, patch: Partial<FreeColumn>) => edit((e) => patchColumn(e, uid, patch));
+  /** everything deleted together is ONE edit (one step of undo) */
+  const deleteOps = (ops: DeleteOp[]) => edit((e, c) => deleteElements(e, c, ops));
+  const toggleBeam = (key: string, present: boolean) => edit((e, c) => toggleGridBeam(e, c, key, present));
   // a slab's system, clicked through: solid → hourdi → solid with hidden beams → solid
-  const cycleSystem = (key: string, current: PanelSystem | undefined) => {
-    const next: PanelSystem = current === "solid" || !current ? "hourdi" : current === "hourdi" ? "hidden" : "solid";
-    setEdits((e) => ({ ...e, systems: { ...e.systems, [key]: next } }));
-  };
-  const gridOf = (e: Edits, axis: "X" | "Y") => (axis === "X" ? e.gridX : e.gridY) ?? (axis === "X" ? layout!.grid.x : layout!.grid.y).map((g) => g.pos);
-  const placeAxis = (axis: "X" | "Y", pos: number) => {
-    if (!layout) return;
-    setEdits((e0) => { const e = baked(e0); return addAxis(e, axis, gridOf(e, axis), pos) ?? e0; });
-  };
-  const removeAxis = (axis: "X" | "Y", index: number) => {
-    if (!layout) return;
-    setEdits((e0) => { const e = baked(e0); return deleteAxis(e, axis, gridOf(e, axis), index) ?? e0; });
-  };
+  const cycleSystem = (key: string, current: PanelSystem | undefined) =>
+    edit((e, c) => setPanelSystem(e, c, key, current === "solid" || !current ? "hourdi" : current === "hourdi" ? "hidden" : "solid"));
+  const placeAxis = (axis: "X" | "Y", pos: number) => edit((e, c) => addAxisAt(e, c, axis, pos));
+  const removeAxis = (axis: "X" | "Y", index: number) => edit((e, c) => deleteAxisAt(e, c, axis, index));
   // keep the edits of this drawing in the browser, so closing the page loses nothing
   useEffect(() => {
     if (stage !== "result" || !loaded) return;
     try {
-      const key = editsKey(loaded.name, loaded.walls.length);
+      const key = editsKey(fileId(), plain?.key ?? "0");
       if (isEdited(edits)) localStorage.setItem(key, JSON.stringify(edits));
-      else localStorage.removeItem(key);
+      else { localStorage.removeItem(key); localStorage.removeItem(oldEditsKey(loaded.name, loaded.walls.length)); }
     } catch {
       /* storage full or blocked: editing still works */
     }
-  }, [edits, stage, loaded]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edits, stage, loaded, plain]);
+
+  // ── the whole project in the browser (projectStore.ts): a refresh comes back to where the engineer was ──
+  const [savedAt, setSavedAt] = useState<number | "failed" | null>(null);
+  const [restoring, setRestoringState] = useState(false);
+  // the drawing: written when it is read again (it is large)
+  useEffect(() => {
+    if (stage === "upload" || sampleLoaded || (!raw && !base)) return;
+    const id = window.setTimeout(() => {
+      saveDrawing(fileId(), { raw, base, loaded, plain, rawOrig: raw ? rawOrigRef.current : null, groundFile, files, pdf, pendingPick } satisfies DrawingRecord).catch(() => setSavedAt("failed"));
+    }, 1200);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raw, base, loaded, plain, groundFile, files, pdf, pendingPick, stage === "upload", sampleLoaded]);
+  // everything else: written after every change (it is small)
+  useEffect(() => {
+    if (stage === "upload" || sampleLoaded || (!raw && !base)) return;
+    const timer = window.setTimeout(() => {
+      const id = fileId(), now = Date.now();
+      saveState(
+        { id, name: raw?.name ?? base!.name, sheet: loaded?.sheetTitle ?? "", project: project.trim(), savedAt: now },
+        { stage, edits, inputs, roleOverride, refPick, answers, answersKey: answersOf.current, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, autoPick, groundSheet, reviewTab } satisfies StateRecord,
+      ).then(() => { setOpenProject(id); setSavedAt(now); }, () => setSavedAt("failed"));
+    }, 400);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raw, base, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, autoPick, groundSheet, reviewTab, sampleLoaded]);
+  const openSaved = async (id: string) => {
+    setRestoringState(true);
+    setRestoring(true);
+    setError(null);
+    const p = await loadProject<DrawingRecord, StateRecord>(id).catch(() => null);
+    if (!p) {
+      setRestoring(false);
+      setRestoringState(false);
+      setOpenProject(null);
+      setError(t("st.recent.gone"));
+      return;
+    }
+    const d = p.drawing, v = p.state;
+    rawOrigRef.current = d.rawOrig;
+    rolesRef.current = v.layerRoles;
+    answersOf.current = v.answersKey;
+    sampleRef.current = false;
+    setSampleLoaded(false);
+    setRaw(d.raw); setBase(d.base); setLoaded(d.loaded); setPlain(d.plain); setGroundFile(d.groundFile); setFiles(d.files); setPdf(d.pdf); setPendingPick(d.pendingPick);
+    // the edits are also written at once, on every edit: the later of the two
+    const again = d.loaded ? savedEdits(editsKey(id, d.plain?.key ?? "0")) ?? v.edits : NO_EDITS;
+    setEditsRaw(again); setHistory([]); setFuture([]);
+    setInputs(v.inputs); setRoleOverride(v.roleOverride); setRefPick(v.refPick); setAnswers(v.answers); setLayerRoles(v.layerRoles); setHallSlab(v.hallSlab); setFloorCounts(v.floorCounts); setPlanFloor(v.planFloor);
+    setUseArch(v.useArch); setColMode(v.colMode); setFillHoles(v.fillHoles); setProject(v.project); setEngineer(v.engineer); setPlanAck(v.planAck); setAutoPick(v.autoPick); setGroundSheet(v.groundSheet); setReviewTab(v.reviewTab);
+    if (v.stage === "result") setDesigning(true);
+    // let the overlay paint before the calculation holds the page
+    window.setTimeout(() => {
+      setTool("select");
+      setStage(v.stage);
+      setRestoringState(false);
+      window.setTimeout(() => setRestoring(false), 0); // after the design is done and drawn: it opened
+    }, 350);
+  };
+  const openSavedRef = useRef(openSaved);
+  useEffect(() => { openSavedRef.current = openSaved; });
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return; // (React runs an effect twice in development)
+    restoredRef.current = true;
+    const id = projectToRestore();
+    if (id) void openSavedRef.current(id);
+  }, []);
+  /** back to the upload step: the project stays in the list there, and a refresh does not come back to it */
+  const leaveProject = () => { setOpenProject(null); setSavedAt(null); setStage("upload"); setLoaded(null); setRaw(null); setBase(null); };
   // Ctrl+Z undoes the last edit
   useEffect(() => {
     if (stage !== "result") return;
@@ -1402,6 +1391,13 @@ export function StructuralAssistantPage() {
           inputs={inputs}
           title={project.trim() || baseName}
           floorTitle={loaded.sheetTitle || t("st.sheet.untitled", { n: 1 })}
+          floors={editorFloors}
+          floor={editFloor}
+          onFloor={openEditorFloor}
+          allFloors={allFloors}
+          onAllFloors={setAllFloors}
+          columnTops={edits.columnTops}
+          onColumnTop={(at, top) => edit((e) => setColumnTop(e, at, top))}
           tool={tool}
           onTool={setTool}
           onToggleColumn={toggleColumn}
@@ -1419,7 +1415,7 @@ export function StructuralAssistantPage() {
           onRedo={redo}
           redesigning={redesigning}
           pending={pending}
-          preview={previewLayout}
+          preview={editFloor ? previewFloor : previewLayout}
           onApply={() => { applyEdits(); setPendingNote(false); }}
           autoOn={autoOn}
           onAuto={(v) => setAutoApply(v)}
@@ -1427,7 +1423,8 @@ export function StructuralAssistantPage() {
           review={review}
           onReviewed={setReviewed}
           onApproved={setApproved}
-          free={edits.free ?? {}}
+          free={freeOn(edits, editFloor, !editFloor || designPlanOn(inputs.floors, otherFloors, Number(editFloor)))}
+          columns={edits.free?.columns ?? []}
           onDrawBeam={drawBeam}
           onDrawColumn={drawColumn}
           onDrawOpening={drawOpening}
@@ -1438,11 +1435,8 @@ export function StructuralAssistantPage() {
           onUpdateCut={updateCut}
           onDrawSlab={drawSlab}
           onUpdateSlab={updateSlab}
-          onRemoveFree={removeFree}
-          onRemoveOpening={removeOpening}
-          onRemoveBeam={removeGridBeam}
-          onDelete={deleteElements}
-          onClose={() => { if (pending) applyEdits(); setEditorOpen(false); setTool("select"); }}
+          onDelete={deleteOps}
+          onClose={() => { if (pending) applyEdits(); setEditorOpen(false); openEditorFloor(""); setTool("select"); }}
         />
       )}
 
@@ -1452,9 +1446,17 @@ export function StructuralAssistantPage() {
         </div>
       )}
 
+      {restoring && <div role="status" className="rounded-xl border border-teal-300 bg-teal-50 px-4 py-3 text-sm font-semibold text-teal-900 dark:border-teal-500/40 dark:bg-teal-500/10 dark:text-teal-100">{t("st.recent.opening")}</div>}
+      {stage !== "upload" && savedAt !== null && (
+        <p role="status" className={cn("text-xs", savedAt === "failed" ? "font-semibold text-rose-700 dark:text-rose-300" : "text-slate-500")}>
+          {savedAt === "failed" ? t("st.recent.failed") : t("st.recent.saved", { at: new Date(savedAt).toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB") })}
+        </p>
+      )}
+
       {/* 1. upload */}
       {stage === "upload" && (
         <div className="grid gap-5 lg:grid-cols-3">
+          <RecentProjects onOpen={(id) => void openSaved(id)} busy={busy || restoring} />
           <Card
             className={cn(
               "flex flex-col items-center justify-center gap-4 border-2 border-dashed p-10 text-center lg:col-span-2",
@@ -1709,7 +1711,7 @@ export function StructuralAssistantPage() {
           <p className="mt-4 text-xs text-slate-500">{t("st.sheet.how")}</p>
           {planSheets.length === 0 && <p className="mt-3 text-sm font-semibold text-rose-600">{t("st.sheet.noPlan")}</p>}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-            <Button variant="ghost" onClick={() => { setStage("upload"); setRaw(null); }}>
+            <Button variant="ghost" onClick={leaveProject}>
               {t("st.back")}
             </Button>
             <Button size="lg" onClick={confirmSheets} disabled={refSheet === null}>
@@ -1944,9 +1946,6 @@ export function StructuralAssistantPage() {
                   const read = loaded.asRead!;
                   const plot = loaded.fence ? null : lessFence(read, loaded.archColumns.map((c) => c.at));
                   setLoaded({ ...loaded, fence: undefined, ...read, ...(plot ?? {}) });
-                  setEditsRaw(NO_EDITS);
-                  setHistory([]);
-                  setFuture([]);
                 }}
               />
               <span>
@@ -2097,9 +2096,6 @@ export function StructuralAssistantPage() {
                   type="button"
                   onClick={() => {
                     setFillHoles(!fillHoles);
-                    setEditsRaw(NO_EDITS);
-                    setHistory([]);
-    setFuture([]);
                   }}
                   className="rounded-full border border-teal-600 px-3 py-1 text-teal-800 dark:text-teal-200"
                 >
@@ -2117,11 +2113,8 @@ export function StructuralAssistantPage() {
                     title={t(`st.colmode.${k}.hint`)}
                     onClick={() => {
                       if (k === colMode) return;
-                      // the edits belong to the other layout's grid: start this one clean
+                      // the edits stay: they are kept by place, and one whose axis is gone is said (edits-stale)
                       setColMode(k);
-                      setEditsRaw(NO_EDITS);
-                      setHistory([]);
-    setFuture([]);
                     }}
                     className={cn(
                       "rounded-full border px-3 py-1",
@@ -2555,7 +2548,7 @@ export function StructuralAssistantPage() {
           )}
 
           <div className="flex justify-between">
-            <Button variant="ghost" onClick={() => { setStage("upload"); setLoaded(null); setRaw(null); }}>
+            <Button variant="ghost" onClick={leaveProject}>
               {t("st.newFile")}
             </Button>
           </div>

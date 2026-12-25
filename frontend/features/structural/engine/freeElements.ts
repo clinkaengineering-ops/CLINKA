@@ -71,6 +71,8 @@ export interface FreeElements {
   cuts?: import("./slabCuts").SlabCut[];
   /** slabs drawn where the platform read none (freeSlabs.ts) */
   slabs?: import("./freeSlabs").FreeSlab[];
+  /** on one floor only: drawn elements of the building that this floor does not have, by uid (floorEdits.ts) */
+  hidden?: string[];
 }
 
 export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length || f?.openings?.length || f?.removedOpenings?.length || f?.removedSloped?.length || f?.cuts?.length || f?.slabs?.length);
@@ -108,6 +110,9 @@ export interface PlacedColumn {
   moved: number;
 }
 
+/** the axis at `pos` is there for a drawn column only */
+const withGuest = (e: LayoutEdits, d: "x" | "y", pos: number): LayoutEdits => ({ ...e, guests: { x: e.guests?.x ?? [], y: e.guests?.y ?? [], [d]: [...(e.guests?.[d] ?? []), pos] } });
+
 /**
  * The edits with the axes of the free columns made axes of their own (keys moved with them, as addAxis does) — and
  * nothing else: no column is switched on. An element on the plan carries its index on the grid WITH those axes, so an
@@ -123,8 +128,8 @@ export function bakeFreeAxes(edits: LayoutEdits, baseX: number[], baseY: number[
   let added = false;
   for (const c of free) {
     const px = Math.round(c.at.x), py = Math.round(c.at.y);
-    if (!near(e.gridX!, px)) { const n = addAxis(e, "X", e.gridX!, px); if (n) { e = n; added = true; } }
-    if (!near(e.gridY!, py)) { const n = addAxis(e, "Y", e.gridY!, py); if (n) { e = n; added = true; } }
+    if (!near(e.gridX!, px)) { const n = addAxis(e, "X", e.gridX!, px); if (n) { e = withGuest(n, "x", px); added = true; } }
+    if (!near(e.gridY!, py)) { const n = addAxis(e, "Y", e.gridY!, py); if (n) { e = withGuest(n, "y", py); added = true; } }
   }
   return added ? e : edits;
 }
@@ -148,8 +153,8 @@ export function resolveFreeColumns(
   for (const c of free) {
     const px = Math.round(c.at.x), py = Math.round(c.at.y);
     let x = near(e.gridX!, px), y = near(e.gridY!, py);
-    if (x === null) { e = addAxis(e, "X", e.gridX!, px) ?? e; x = px; }
-    if (y === null) { e = addAxis(e, "Y", e.gridY!, py) ?? e; y = py; }
+    if (x === null) { e = withGuest(addAxis(e, "X", e.gridX!, px) ?? e, "x", px); x = px; }
+    if (y === null) { e = withGuest(addAxis(e, "Y", e.gridY!, py) ?? e, "y", py); y = py; }
     where.push({ c, x, y });
   }
   const sizes: Record<string, { w: number; h: number; round?: boolean; angle?: number; uid: string }> = {};

@@ -387,11 +387,14 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     // cell the edge runs through, half of the real slab there (no more than a strip
     // half the cell's short side deep)
     let trib = 0; // m²
+    const counted = new Set<string>();
     for (const c of layout.edgeCells ?? []) {
-      const cx0 = gx[c.xi], cx1 = gx[c.xi + 1], cy0 = gy[c.yi], cy1 = gy[c.yi + 1];
+      const cx0 = c.host?.min.x ?? gx[c.xi], cx1 = c.host?.max.x ?? gx[c.xi + 1], cy0 = c.host?.min.y ?? gy[c.yi], cy1 = c.host?.max.y ?? gy[c.yi + 1];
+      if (counted.has(`${cx0},${cy0}`)) continue; // a cell cut by a drawn column's axis is one cell
+      counted.add(`${cx0},${cy0}`);
       const len = clippedLength(r.a, r.b, cx0, cy0, cx1, cy1);
       if (len < 150) continue;
-      trib += Math.min(c.area, (len / 1000) * (Math.min(cx1 - cx0, cy1 - cy0) / 1000)) / 2;
+      trib += Math.min(c.host?.area ?? c.area, (len / 1000) * (Math.min(cx1 - cx0, cy1 - cy0) / 1000)) / 2;
     }
     // a beam the engineer drew inside the floor takes the slab nearer to it than to the panel's other supports
     if (r.free) trib += slabShareOfDrawnBeam(layout, r.a, r.b, drawn.filter((o) => o !== r));

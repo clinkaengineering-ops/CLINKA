@@ -36,15 +36,15 @@ type Pick3 = { kind: "column" | "beam" | "sloped" | "slab" | "opening" | "cut" |
 interface EditorLink {
   /** inside the editor: the view itself, already open, without its card */
   embedded?: boolean;
-  /** the element selected in the editor — the same one as on the plan — and a click on a member selecting its element */
-  picked?: Pick3 | null;
-  onPick?: (p: Pick3 | null) => void;
+  /** the element selected in the editor, on each slab it is on (slab number → its label there), and a click on a member selecting its element with its slab */
+  hot?: Map<number, string>;
+  onPick?: (p: Pick3 | null, slab: number) => void;
 }
 
-export function ModelViewer3D({ layout, design, inputs, embedded, picked, onPick }: Props & EditorLink) {
+export function ModelViewer3D({ layout, design, inputs, embedded, hot, onPick }: Props & EditorLink) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  if (embedded) return <Viewer layout={layout} design={design} inputs={inputs} picked={picked} onPick={onPick} />;
+  if (embedded) return <Viewer layout={layout} design={design} inputs={inputs} hot={hot} onPick={onPick} />;
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -61,7 +61,7 @@ export function ModelViewer3D({ layout, design, inputs, embedded, picked, onPick
   );
 }
 
-function Viewer({ layout, design, inputs, picked, onPick }: Props & EditorLink) {
+function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
   const { t } = useI18n();
   /** the analysis nodes as dots, and every member's name beside it */
   const [nodesOn, setNodesOn] = useState(false);
@@ -130,6 +130,8 @@ function Viewer({ layout, design, inputs, picked, onPick }: Props & EditorLink) 
   }, [model, results, show, load]);
 
   const storeys = model?.storeys.length ?? 0;
+  /** the number of the slab over storey 0 of the model: the ground slab over a basement is slab 0 */
+  const slab0 = model?.storeys[0]?.kind === "ground" ? 0 : 1;
   const top = Math.min(upTo, storeys - 1);
 
   useEffect(() => {
@@ -216,8 +218,8 @@ function Viewer({ layout, design, inputs, picked, onPick }: Props & EditorLink) 
     for (const { k, m, a, b } of order) {
       projected.current[k] = { a: [a[0], a[1]], b: [b[0], b[1]] };
       const strip = m.kind === "beam" && m.b >= STRIP_WIDTH;
-      // the element selected in the editor: every member of it, on every floor
-      const chosen = !!picked && m.ref === picked.id;
+      // the element selected in the editor, on the floors it is selected on
+      const chosen = hot?.get(m.storey + slab0) === m.ref;
       g.strokeStyle = hover?.k === k || chosen ? "#f59e0b" : deformed ? C.moved : m.kind === "column" ? C.column : strip ? C.strip : C.beam;
       g.lineWidth = hover?.k === k ? 4 : chosen ? 5 : m.kind === "column" ? 3 : strip ? 3.5 : 2;
       g.setLineDash(strip && !deformed ? [6, 4] : []);
@@ -278,7 +280,7 @@ function Viewer({ layout, design, inputs, picked, onPick }: Props & EditorLink) 
     ax(1, 0, 0, "X", "#dc2626");
     ax(0, 1, 0, "Y", "#16a34a");
     ax(0, 0, 1, "Z", "#2563eb");
-  }, [model, layout, design, size, cam, deformed, top, hover, dark, picked, nodesOn, namesOn]);
+  }, [model, layout, design, size, cam, deformed, top, hover, dark, hot, slab0, nodesOn, namesOn]);
 
   // mouse: drag rotates, Shift + drag pans, wheel zooms; hover finds the nearest member
   const drag = useRef<{ x: number; y: number; pan: boolean } | null>(null);
@@ -325,7 +327,7 @@ function Viewer({ layout, design, inputs, picked, onPick }: Props & EditorLink) 
     if (!onPick || !model || !p0 || Math.hypot(e.clientX - p0.x, e.clientY - p0.y) > 4) return;
     // a click: the member under the pointer, as the element of the plan it is a piece of
     const m = hover ? model.members[hover.k] : null;
-    onPick(m ? { kind: m.kind === "column" ? "column" : m.sloped ? "sloped" : "beam", id: m.ref } : null);
+    onPick(m ? { kind: m.kind === "column" ? "column" : m.sloped ? "sloped" : "beam", id: m.ref } : null, (m?.storey ?? 0) + slab0);
   };
   useEffect(() => {
     const c = canvas.current;

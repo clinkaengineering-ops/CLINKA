@@ -149,9 +149,10 @@ export function proposeWithSystems(walls: Wall[], doors: Door[], inputs: DesignI
   const arch = opts.archColumns ?? [];
   const halls = findHalls(first, walls).filter((h) => {
     if (Math.min(h.max.x - h.min.x, h.max.y - h.min.y) > 20000) return false; // beyond a concrete grid
+    // columns the architect stood inside it are his: the grid would take them away (a mosque's four, holding its dome)
+    if (arch.length >= 4 && arch.some((a) => a.at.x > h.min.x + 500 && a.at.x < h.max.x - 500 && a.at.y > h.min.y + 500 && a.at.y < h.max.y - 500)) return false;
     if (inputs.buildingType === "assembly") return true;
-    if (arch.length < 4) return false;
-    return !arch.some((a) => a.at.x > h.min.x + 500 && a.at.x < h.max.x - 500 && a.at.y > h.min.y + 500 && a.at.y < h.max.y - 500);
+    return arch.length >= 4;
   });
   if (!halls.length) return assignPanelSystems(first, inputs);
 

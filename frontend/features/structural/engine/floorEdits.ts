@@ -1,0 +1,189 @@
+// The engineer's edits floor by floor, in the ONE model of the building.
+//
+// The edits used to belong to the design floor alone. Every other floor (a mezzanine, a set-back) is laid out again
+// from its own plan on the design floor's columns, and that layout never heard of them: a beam deleted on the plan was
+// still on the other floors, so it was still in the 3-D view. And there was no way at all to edit one floor by itself.
+//
+// Now a slab of the building can have edits of its own:
+//   edits.floors["1"] … — the slab with that number (1 = the ceiling of the ground floor, n = the roof)
+//   edits.floors["*"]   — every slab whose plan is not the design floor's (what "on all floors" adds to the design floor's edits)
+//   edits.columnTops    — a column that stops at a slab: it is on no slab above it
+// A slab with edits becomes a floor of its own for the design (its slabs, beams, loads, sheets, 3-D). With no such
+// edits nothing here changes anything: the floors come back exactly as they were.
+import type { LayoutEdits } from "./edits";
+import { remapGridKeys } from "./editIdentity";
+import type { FreeElements } from "./freeElements";
+import { floorSequence, galleryFloor, type OtherFloorLayout } from "./floorDesign";
+import type { Layout, Pt } from "./types";
+
+export const ALL_OTHER = "*";
+/** how far an axis may have moved between two readings of the same drawing and still be the same axis, mm */
+export const SAME_AXIS = 150;
+
+type Grid = { x: number[]; y: number[] };
+export const gridOfLayout = (l: Pick<Layout, "grid">): Grid => ({ x: l.grid.x.map((g) => g.pos), y: l.grid.y.map((g) => g.pos) });
+/** a column's place, as a key */
+export const placeKey = (p: Pt): string => `${Math.round(p.x)},${Math.round(p.y)}`;
+
+/**
+ * Edits keyed by the axes they were made on, moved to the axes there are now. The axes are proposed again whenever the
+ * design data changes (a longer span, another way of placing the columns): kept by number, a deleted beam came back and
+ * another one went. `lost`: the keys whose axis is no longer there.
+ */
+export function onGrid(e: LayoutEdits, base: Grid): { edits: LayoutEdits; lost: number } {
+  if (!e.on) return { edits: { ...e, on: base }, lost: 0 };
+  const from = { x: e.gridX ?? e.on.x, y: e.gridY ?? e.on.y }, to = { x: e.gridX ?? base.x, y: e.gridY ?? base.y };
+  const same = (a: number[], b: number[]) => a.length === b.length && a.every((v, k) => Math.abs(v - b[k]) < 1);
+  if (same(from.x, to.x) && same(from.y, to.y)) return { edits: same(e.on.x, base.x) && same(e.on.y, base.y) ? e : { ...e, on: base }, lost: 0 };
+  let lost = 0;
+  const kept = { columns: {} as Record<string, boolean>, beams: {} as Record<string, boolean> };
+  for (const [k, v] of Object.entries(e.columns)) {
+    const r = remapGridKeys({ columns: { [k]: v }, beams: {} }, from, to, SAME_AXIS).columns;
+    if (Object.keys(r).length) Object.assign(kept.columns, r); else lost++;
+  }
+  for (const [k, v] of Object.entries(e.beams ?? {})) {
+    const r = remapGridKeys({ columns: {}, beams: { [k]: v } }, from, to, SAME_AXIS).beams;
+    if (Object.keys(r).length) Object.assign(kept.beams, r); else lost++;
+  }
+  return { edits: { ...e, columns: kept.columns, ...(e.beams ? { beams: kept.beams } : {}), on: base }, lost };
+}
+
+const byUid = <T extends { uid: string }>(a: T[] | undefined, b: T[] | undefined, gone: Set<string>): T[] => {
+  const own = new Set((b ?? []).map((x) => x.uid));
+  return [...(a ?? []).filter((x) => !own.has(x.uid) && !gone.has(x.uid)), ...(b ?? [])];
+};
+/** Drawn elements of a floor on top of those it has from elsewhere: its own win, and those it took out are out. */
+export function mergeFree(a: FreeElements | undefined, b: FreeElements | undefined): FreeElements | undefined {
+  if (!a || !b) return b ? { ...b, hidden: undefined } : a;
+  const gone = new Set(b.hidden ?? []);
+  return {
+    columns: byUid(a.columns, b.columns, gone),
+    beams: byUid(a.beams, b.beams, gone),
+    openings: byUid(a.openings, b.openings, gone),
+    cuts: byUid(a.cuts, b.cuts, gone),
+    slabs: byUid(a.slabs, b.slabs, gone),
+    removedOpenings: [...new Set([...(a.removedOpenings ?? []), ...(b.removedOpenings ?? [])])],
+    removedSloped: [...new Set([...(a.removedSloped ?? []), ...(b.removedSloped ?? [])])],
+  };
+}
+/** The edits `b` of one floor on top of `a`. Both keyed on the same axes. */
+export function mergeEdits(a: LayoutEdits | undefined, b: LayoutEdits | undefined): LayoutEdits {
+  if (!a || !b) return a ?? b ?? { columns: {} };
+  return {
+    ...a,
+    columns: { ...a.columns, ...b.columns },
+    beams: { ...a.beams, ...b.beams },
+    systems: { ...a.systems, ...b.systems },
+    free: mergeFree(a.free, b.free),
+  };
+}
+
+/** has any single floor edits of its own? */
+export const hasFloorEdits = (e: LayoutEdits): boolean =>
+  Object.values(e.floors ?? {}).some(touched) || Object.keys(e.columnTops ?? {}).length > 0;
+const touched = (e: LayoutEdits): boolean =>
+  !!(Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length || Object.keys(e.systems ?? {}).length || Object.values(e.free ?? {}).some((v) => Array.isArray(v) && v.length));
+
+/** The crossings whose column stops below slab `level`, switched off. */
+export function columnsStoppedBelow(design: Pick<Layout, "columns">, tops: Record<string, number> | undefined, level: number): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const [k, top] of Object.entries(tops ?? {})) {
+    if (top >= level) continue;
+    const [x, y] = k.split(",").map(Number);
+    const c = design.columns.find((q) => Math.hypot(q.at.x - x, q.at.y - y) < SAME_AXIS);
+    if (c) out[`${c.xi},${c.yi}`] = false;
+  }
+  return out;
+}
+
+/** what a floor with a plan of its own is, before its edits */
+export interface FloorSource {
+  title: string;
+  count: number;
+  below?: boolean;
+  lay: Omit<OtherFloorLayout, "title" | "count" | "below" | "levels">;
+  /** the same floor laid out with these edits (keyed on the design layout's axes) */
+  make: (e: LayoutEdits) => Omit<OtherFloorLayout, "title" | "count" | "below" | "levels">;
+}
+
+export interface EditedFloors {
+  others: OtherFloorLayout[];
+  /** the roof, when it is not simply built on the floor under it */
+  roof?: Pick<OtherFloorLayout, "layout" | "ids" | "ended">;
+  /** edits whose axis is no longer there */
+  lost: number;
+}
+
+/** a floor with the design floor's plan and edits of its own, as a floor of the building */
+export function asOtherFloor(layout: Layout, design: Layout): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> {
+  const ids: Record<string, string> = {};
+  for (const c of layout.columns) {
+    const b = design.columns.find((q) => Math.hypot(q.at.x - c.at.x, q.at.y - c.at.y) < 5);
+    if (b) ids[c.id] = b.id;
+  }
+  const on = new Set(Object.values(ids));
+  return { layout, ids, ended: design.columns.filter((c) => !on.has(c.id)).map((c) => c.id) };
+}
+
+/**
+ * The floors of the building with their edits. `makeDesign(e)`: the design floor's plan laid out with its own edits and
+ * `e` on top.
+ */
+export function applyFloorEdits(n: number, design: Layout, sources: FloorSource[], edits: LayoutEdits, makeDesign: (e: LayoutEdits) => Layout | null): EditedFloors {
+  const plain = sources.map(({ title, count, below, lay }) => ({ title, count, below, ...lay }));
+  if (n < 2 || !hasFloorEdits(edits)) return { others: plain, lost: 0 };
+  const grid = gridOfLayout(design);
+  let lost = 0;
+  const of = (key: string): LayoutEdits | undefined => {
+    const e = edits.floors?.[key];
+    if (!e || !touched(e)) return undefined;
+    const r = onGrid(e, grid);
+    lost += r.lost;
+    return r.edits;
+  };
+  const star = of(ALL_OTHER);
+  const own = new Map<number, LayoutEdits | undefined>();
+  for (let k = 1; k <= n; k++) own.set(k, of(String(k)));
+  /** what is edited on slab k, on top of the plan it has (null: the design floor's) */
+  const editsOn = (k: number, src: number | null): LayoutEdits | null => {
+    const stop = columnsStoppedBelow(design, edits.columnTops, k);
+    const parts = [src === null ? undefined : star, own.get(k), Object.keys(stop).length ? { columns: stop } : undefined].filter((e): e is LayoutEdits => !!e);
+    return parts.length ? parts.reduce((a, b) => mergeEdits(a, b)) : null;
+  };
+  const seq = floorSequence(n, sources);
+  const others: OtherFloorLayout[] = [];
+  const made = new Map<string, number>();
+  for (let k = 1; k < n; k++) {
+    const src = seq[k - 1] ?? null, e = editsOn(k, src);
+    if (src === null && !e) continue; // the design floor's own plan, as it is
+    const key = `${src}|${e ? JSON.stringify([e.columns, e.beams, e.systems, e.free]) : ""}`;
+    const same = made.get(key);
+    if (same !== undefined) { others[same].levels!.push(k); others[same].count++; continue; }
+    let lay: FloorSource["lay"] | null;
+    if (src === null) { const l = makeDesign(e!); lay = l && l.slabs.length ? asOtherFloor(l, design) : null; }
+    else lay = e ? sources[src].make(e) : sources[src].lay;
+    if (!lay) continue;
+    made.set(key, others.length);
+    // (the roof is given apart below: it is not this slab's edits that make it)
+    others.push({ title: src === null ? "" : sources[src].title, count: 1, below: src === null ? undefined : sources[src].below, levels: [k], ...lay });
+  }
+  // the roof: on the plan of the floor under it unless that floor is a gallery (then the building's own), with the roof's own edits
+  const onOther = designPlanOn(n, sources, n) ? null : seq[n - 2];
+  const re = editsOn(n, onOther);
+  let roof: EditedFloors["roof"];
+  if (onOther !== null) { const l = re ? sources[onOther].make(re) : sources[onOther].lay; roof = l.top ?? { layout: l.layout, ids: l.ids, ended: l.ended }; }
+  else if (re) { const l = makeDesign(re); if (l && l.slabs.length) roof = asOtherFloor(l, design); }
+  return { others, ...(roof ? { roof } : {}), lost };
+}
+
+/** Does slab k have the design floor's plan? (n: the roof) */
+export function designPlanOn(n: number, sources: FloorSource[], k: number): boolean {
+  const seq = floorSequence(n, sources), src = seq[Math.min(k, n - 1) - 1] ?? null;
+  return src === null || (k >= n && galleryFloor((sources[src].lay.top ?? sources[src].lay).layout));
+}
+
+/** the drawn elements a floor shows: those of the plan it has, with its own on top */
+export function freeOn(edits: LayoutEdits, floor: string, ofDesign: boolean): FreeElements {
+  if (!floor) return edits.free ?? {};
+  return mergeFree(ofDesign ? edits.free : edits.floors?.[ALL_OTHER]?.free, edits.floors?.[floor]?.free) ?? {};
+}

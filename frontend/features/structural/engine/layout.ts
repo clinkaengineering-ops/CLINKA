@@ -1,4 +1,5 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
+import { hostLines, type HostLines } from "./guestAxes";
 import { outsideMap } from "./outside";
 import { coversCell, drawnReach, onAxes, validFreeSlab, type DrawnReach } from "./freeSlabs";
 import { slopedRuns } from "./slopedBeams";
@@ -157,6 +158,10 @@ export interface LayoutOptions {
   archAxes?: { x: number[]; y: number[] };
   /** sloped and curved walls (centre lines, mm): they get no axis, their weight goes on the slab under them */
   offAxisWalls?: { a: Pt; b: Pt; thickness: number }[];
+  /** steps up to an entrance (stairs.ts): the landing in front of a door is no floor of the building */
+  steps?: { min: Pt; max: Pt }[];
+  /** the axes among gridX / gridY that are there only for a column the engineer drew (guestAxes.ts) */
+  guests?: import("./guestAxes").Guests;
   /** the size of a column the engineer drew himself, by its crossing "xi,yi" (freeElements.ts) */
   columnSizes?: Record<string, { w: number; h: number; round?: boolean; angle?: number; uid: string }>;
   /** beams the engineer drew anywhere on the plan (freeElements.ts) */
@@ -221,6 +226,15 @@ function distToSeg(p: Pt, a: Pt, b: Pt): number {
 }
 
 /**
+ * mm: up to this length a beam over an open room is made deeper instead of standing a column in the room. The architect
+ * drew his columns and left that place free: on a mosque the platform had stood five more in the prayer hall, one of them
+ * under the middle of the dome. Beyond it the beams and the columns under them come out too heavy (measured on an office building: 11.8 m, two columns failing), and the column is proposed (and marked) as before.
+ */
+const OPEN_ROOM_BEAM = 10_000;
+/** mm: a strip of floor narrower than this at the building's edge is the wall's thickness and the axis beside it, not a bay */
+const EDGE_STRIP = 700;
+
+/**
  * The structural layout. When the architect drew the columns they are kept as
  * they are — but where they leave a beam much longer than the allowed span
  * (seen on the dataset: 12–44 m façade beams), an engineer adds a column. The
@@ -230,50 +244,74 @@ function distToSeg(p: Pt, a: Pt, b: Pt): number {
 export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions = {}): Layout {
   const added = new Set<string>();
   const restOn = new Set<string>(); // "X:i,j" — beams along X split at (i, j), resting on the Y beam through it
-  let L = layoutOnce(walls, doors, inputs, opts, added, restOn);
+  const girders = new Set<string>(); // "X:j,i" — grid edges given a beam so that it carries the ones crossing it
+  let L = layoutOnce(walls, doors, inputs, opts, added, restOn, girders);
   const arch = opts.archColumns && opts.archColumns.length >= 4;
   if (!arch) return L;
   const maxBeam = inputs.maxSpan * 1.35;
   const xs = L.grid.x.map((g) => g.pos), ys = L.grid.y.map((g) => g.pos);
   const thin = cubicleWalls(walls);
   const onWall = (p: Pt) => walls.some((w) => !thin.has(w) && distToWall(p, w) <= Math.max(300, w.thickness));
+  const beamAt = (b: Beam) => `${b.axis}:${b.line}:${b.from}:${b.to}`;
+  /** the grid edges of a beam from column to column across a beam along `axis`, on the crossing line k — if short enough, and over floor */
+  const between = (axis: "X" | "Y", k: number, line: number): string[] | undefined => {
+    const own = L.columns.filter((c) => (axis === "X" ? c.xi : c.yi) === k).map((c) => (axis === "X" ? c.yi : c.xi));
+    const lo = Math.max(...own.filter((v) => v < line)), hi = Math.min(...own.filter((v) => v > line)), pos = axis === "X" ? ys : xs;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || pos[hi] - pos[lo] > OPEN_ROOM_BEAM) return undefined;
+    const out: string[] = [];
+    for (let m = lo; m < hi; m++) {
+      const floor = axis === "X" ? L.inside[k - 1]?.[m] || L.inside[k]?.[m] : L.inside[m]?.[k - 1] || L.inside[m]?.[k];
+      if (!floor) return undefined;
+      out.push(`${axis === "X" ? "Y" : "X"}:${k},${m}`);
+    }
+    return out;
+  };
+  const deep = new Set<string>(); // the long beams left over an open room
   for (let guard = 0; guard < 60; guard++) {
+    deep.clear();
     const long = L.beams
       .filter((b) => b.length > maxBeam && b.to - b.from > 1)
       .sort((a, b) => b.length - a.length);
-    let pick: { kind: "column" | "beam"; key: string } | null = null;
+    let pick: { kind: "column" | "beam"; key: string; edges?: string[] } | null = null;
     for (const b of long) {
       const pos = b.axis === "X" ? xs : ys;
       const mid = (pos[b.from] + pos[b.to]) / 2;
-      let bestCol: { key: string; score: number } | null = null;
-      let bestBeam: { key: string; score: number } | null = null;
+      let bestCol: { key: string; score: number; free: boolean } | null = null;
+      let bestBeam: { key: string; score: number; edges?: string[] } | null = null;
+      const host = hostLines(pos, b.axis === "X" ? opts.guests?.x : opts.guests?.y);
       for (let k = b.from + 1; k < b.to; k++) {
         const [i, j] = b.axis === "X" ? [k, b.line] : [b.line, k];
         const key = `${i},${j}`;
-        if (added.has(key) || opts.columnOverrides?.[key] !== undefined) continue;
-        const score = Math.abs(pos[k] - mid) + (onWall({ x: xs[i], y: ys[j] }) ? 0 : inputs.maxSpan / 4);
+        if (added.has(key) || opts.columnOverrides?.[key]) continue;
+        const walled = onWall({ x: xs[i], y: ys[j] });
+        const score = Math.abs(pos[k] - mid) + (walled ? 0 : inputs.maxSpan / 4);
         // Beam on beam, as engineers do: a beam crossing here, itself framed by
         // columns within the span, carries the long one — no extra column.
         const girder = L.beams.find(
-          (g) => g.axis !== b.axis && g.line === k && Math.min(g.from, g.to) < b.line && Math.max(g.from, g.to) > b.line && g.length <= maxBeam,
+          (g) => g.axis !== b.axis && g.line === k && Math.min(g.from, g.to) < b.line && Math.max(g.from, g.to) > b.line && g.length <= (walled ? maxBeam : OPEN_ROOM_BEAM),
         );
         const restKey = `${b.axis}:${key}`;
-        if (girder && !restOn.has(restKey) && (!bestBeam || score < bestBeam.score)) bestBeam = { key: restKey, score };
-        if (!bestCol || score < bestCol.score) bestCol = { key, score };
+        // no beam there, but the architect stood a column either side: one is run between the two
+        const edges = girder || walled || host.guest(k) ? undefined : between(b.axis, k, b.line);
+        if ((girder || edges) && !restOn.has(restKey) && (!bestBeam || score < bestBeam.score)) bestBeam = { key: restKey, score, edges };
+        if (opts.columnOverrides?.[key] === undefined && !host.guest(k) && (!bestCol || score < bestCol.score)) bestCol = { key, score, free: !walled };
       }
-      // the beam is preferred when it is about as well placed as the column
-      if (bestBeam && (!bestCol || bestBeam.score <= bestCol.score + inputs.maxSpan / 4)) { pick = { kind: "beam", key: bestBeam.key }; break; }
+      // the beam is preferred when it is about as well placed as the column — and always to a column out in a room
+      if (bestBeam && (!bestCol || bestCol.free || bestBeam.score <= bestCol.score + inputs.maxSpan / 4)) { pick = { kind: "beam", key: bestBeam.key, edges: bestBeam.edges }; break; }
+      if (bestCol?.free && b.length <= OPEN_ROOM_BEAM) { deep.add(beamAt(b)); continue; }
       if (bestCol) { pick = { kind: "column", key: bestCol.key }; break; }
     }
     if (!pick) break;
-    if (pick.kind === "beam") restOn.add(pick.key);
+    if (pick.kind === "beam") { restOn.add(pick.key); pick.edges?.forEach((e) => girders.add(e)); }
     else added.add(pick.key);
-    L = layoutOnce(walls, doors, inputs, opts, added, restOn);
+    L = layoutOnce(walls, doors, inputs, opts, added, restOn, girders);
   }
+  const kept = L.beams.filter((b) => deep.has(beamAt(b)));
+  if (kept.length) L.warnings.push(`hall-long-beams:${kept.map((b) => b.id).join("، ")}`);
   return L;
 }
 
-function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>, restOn: Set<string> = new Set()): Layout {
+function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>, restOn: Set<string> = new Set(), girders: Set<string> = new Set()): Layout {
   const warnings: string[] = [];
   // toilet cubicles' partitions load the slab (below) and nothing else: no axis, no beam, no column by them
   const cubicle = cubicleWalls(walls);
@@ -323,11 +361,16 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     reach(xs, hWalls, (w) => [w.a.x, w.b.x]);
   }
 
+  // the building's own axes, and those that are there only for a column the engineer drew
+  const gx = hostLines(xs, opts.guests?.x), gy = hostLines(ys, opts.guests?.y);
   // Each architect's column sits on exactly one (its nearest) intersection.
   const archByNode = new Map<string, ArchColumn>();
-  const nearest = (arr: number[], v: number) => arr.reduce((b, p, k) => (Math.abs(p - v) < Math.abs(arr[b] - v) ? k : b), 0);
+  const nearest = (h: HostLines, arr: number[], v: number) => {
+    const own = arr.findIndex((p, k) => h.guest(k) && Math.abs(p - v) < 1);
+    return own >= 0 ? own : h.at.reduce((b, k) => (Math.abs(arr[k] - v) < Math.abs(arr[b] - v) ? k : b), h.at[0] ?? 0);
+  };
   for (const c of arch ?? []) {
-    const i = nearest(xs, c.at.x), j = nearest(ys, c.at.y);
+    const i = nearest(gx, xs, c.at.x), j = nearest(gy, ys, c.at.y);
     if (Math.abs(xs[i] - c.at.x) <= ARCH_SNAP && Math.abs(ys[j] - c.at.y) <= ARCH_SNAP) archByNode.set(`${i},${j}`, c);
   }
   const archAt = (x: number, y: number) => archByNode.get(`${xs.indexOf(x)},${ys.indexOf(y)}`);
@@ -342,7 +385,20 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     return { grid, inside: [], columns: [], beams: [], slabs: [], warnings: ["no-grid"] };
   }
 
-  // Which grid cells are inside the building?
+  // Which grid cells are inside the building? Read on the building's own axes; a cell a guest axis cuts is what the
+  // whole of it was read to be.
+  const strips: { min: Pt; max: Pt }[] = [];
+  const floorLines = opts.edges?.length ? wallLines(walls, opts.offAxisWalls, opts.edges) : null;
+  const om = floorLines ? outsideMap(floorLines) : null;
+  let heard = false; // the outside was told from the inside
+  const onHosts = new Map([...archByNode].flatMap(([key, c]): [string, ArchColumn][] => {
+    const [i, j] = key.split(",").map(Number);
+    return gx.guest(i) || gy.guest(j) ? [] : [[`${gx.at.indexOf(i)},${gy.at.indexOf(j)}`, c]];
+  }));
+  const hosts = readFloor(gx.pos, gy.pos, onHosts, (i, j) => `${grid.x[gx.at[i]].id}${grid.y[gy.at[j]].id}`);
+  const inside = gx.of.map((i) => gy.of.map((j) => hosts[i][j]));
+  function readFloor(xs: number[], ys: number[], archByNode: Map<string, ArchColumn>, name: (i: number, j: number) => string): boolean[][] {
+  const nx = xs.length, ny = ys.length;
   const inside: boolean[][] = [];
   for (let i = 0; i < nx - 1; i++) {
     inside[i] = [];
@@ -357,9 +413,6 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   // drawn line: the plot's boundary and the paving are lines too, and would hold the outside off the whole site.
   // Walls left open somewhere let the outside in everywhere: then it finds under half of the inside
   // cells' area, and is not heard.
-  const floorLines = opts.edges?.length ? wallLines(walls, opts.offAxisWalls, opts.edges) : null;
-  const om = floorLines ? outsideMap(floorLines) : null;
-  let heard = false; // the outside was told from the inside
   if (om) {
     const share: number[][] = [];
     let area = 0, dry = 0;
@@ -388,6 +441,39 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       heard = !leaked;
       if (!leaked) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (inside[i][j] && share[i][j] < OUTSIDE_SHARE) inside[i][j] = false;
     }
+  }
+  // The landing of an entrance's steps, and the strip left between the last wall and an axis just beyond it: drawn lines
+  // close them, so they look like rooms, but two sides stand on nothing — no wall, and no column where they meet. A slab
+  // and beams were being made there, ending in the air (on a mosque: the west entrance, and 50 cm by the women's door).
+  if (arch && heard) {
+    const covered = (axis: "X" | "Y", pos: number, lo: number, hi: number) =>
+      (axis === "X" ? hWalls : vWalls).reduce((s, w) => {
+        const [p, a, b] = axis === "X" ? [w.a.y, w.a.x, w.b.x] : [w.a.x, w.a.y, w.b.y];
+        return Math.abs(p - pos) > 200 ? s : s + Math.max(0, Math.min(Math.max(a, b), hi) - Math.max(Math.min(a, b), lo));
+      }, 0) >= 0.3 * (hi - lo);
+    const isIn = (i: number, j: number) => i >= 0 && j >= 0 && i < nx - 1 && j < ny - 1 && inside[i][j];
+    const out: string[] = [];
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) {
+        if (!inside[i][j]) continue;
+        const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
+        const landing = (opts.steps ?? []).some((s) => (Math.min(s.max.x, x1) - Math.max(s.min.x, x0)) > 0 && (Math.min(s.max.y, y1) - Math.max(s.min.y, y0)) > 0 && (Math.min(s.max.x, x1) - Math.max(s.min.x, x0)) * (Math.min(s.max.y, y1) - Math.max(s.min.y, y0)) >= 0.1 * (x1 - x0) * (y1 - y0));
+        if (!landing && Math.min(x1 - x0, y1 - y0) >= EDGE_STRIP) continue;
+        if ((opts.offAxisWalls ?? []).some((w) => clippedLength(w.a, w.b, x0, y0, x1, y1) >= 300)) continue;
+        const bare = [0, 1].some((di) => [0, 1].some((dj) =>
+          !isIn(di ? i + 1 : i - 1, j) && !isIn(i, dj ? j + 1 : j - 1) && !archByNode.has(`${i + di},${j + dj}`) &&
+          !covered("Y", xs[i + di], y0, y1) && !covered("X", ys[j + dj], x0, x1)));
+        if (!bare) continue;
+        inside[i][j] = false;
+        strips.push({ min: { x: x0, y: y0 }, max: { x: x1, y: y1 } });
+        changed = true;
+        out.push(name(i, j));
+      }
+    }
+    if (out.length) warnings.push(`outside-strips:${out.join("، ")}`);
+  }
+  return inside;
   }
   if (opts.alsoInside) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (opts.alsoInside[i]?.[j]) inside[i][j] = true;
   // A slab the engineer drew is floor: every cell it covers, that the walls did not make one, becomes one
@@ -421,7 +507,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       const perimeter = touches && !around.every(Boolean);
       const p = { x: xs[i], y: ys[j] };
       const nearWall = walls.some((w) => !cubicle.has(w) && distToWall(p, w) <= Math.max(300, w.thickness));
-      present[i][j] = touches && !bare([[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]], (r) => r.node(p));
+      present[i][j] = touches && !gx.guest(i) && !gy.guest(j) && !bare([[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]], (r) => r.node(p));
       inRoom[i][j] = present[i][j] && !perimeter && !nearWall;
     }
   }
@@ -645,7 +731,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       const lo = cellIn(i, j - 1), hi = cellIn(i, j);
       beamX[j][i] =
         (lo || hi) &&
-        (!arch || lo !== hi || wallOn("X", ys[j], xs[i], xs[i + 1]).carries || frames((k) => !!colAt[k]?.[j], xs, i, i + 1));
+        ((gy.guest(j) ? wallOn("X", ys[j], xs[i], xs[i + 1]).carries : !arch || lo !== hi || wallOn("X", ys[j], gx.pos[gx.of[i]], gx.pos[gx.of[i] + 1]).carries) || frames((k) => !!colAt[k]?.[j], xs, i, i + 1));
     }
   }
   const beamY: boolean[][] = []; // [i][j]: edge on X line i between Y lines j and j+1
@@ -655,9 +741,25 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       const lo = cellIn(i - 1, j), hi = cellIn(i, j);
       beamY[i][j] =
         (lo || hi) &&
-        (!arch || lo !== hi || wallOn("Y", xs[i], ys[j], ys[j + 1]).carries || frames((k) => !!colAt[i]?.[k], ys, j, j + 1));
+        ((gx.guest(i) ? wallOn("Y", xs[i], ys[j], ys[j + 1]).carries : !arch || lo !== hi || wallOn("Y", xs[i], gy.pos[gy.of[j]], gy.pos[gy.of[j] + 1]).carries) || frames((k) => !!colAt[i]?.[k], ys, j, j + 1));
     }
   }
+  // On a guest axis a beam is there for its column only: a run of it with no column on it goes, and one that ends on
+  // nothing is drawn back to the last beam it crosses or the last column.
+  const trim = (edges: boolean[], n: number, column: (k: number) => boolean, crossed: (k: number) => boolean) => {
+    for (let a = 0; a < n - 1; a++) {
+      if (!edges[a]) continue;
+      let b = a;
+      while (b < n - 1 && edges[b]) b++;
+      let lo = a, hi = b;
+      while (lo < hi && !column(lo) && !crossed(lo)) edges[lo++] = false;
+      while (hi > lo && !column(hi) && !crossed(hi)) edges[--hi] = false;
+      if (!Array.from({ length: hi - lo + 1 }, (_, k) => lo + k).some(column)) for (let k = lo; k < hi; k++) edges[k] = false;
+      a = b;
+    }
+  };
+  for (let j = 0; j < ny; j++) if (gy.guest(j)) trim(beamX[j], nx, (k) => !!colAt[k]?.[j], (k) => !gx.guest(k) && !!beamY[k]?.[j - 1] && !!beamY[k]?.[j]);
+  for (let i = 0; i < nx; i++) if (gx.guest(i)) trim(beamY[i], ny, (k) => !!colAt[i]?.[k], (k) => !gy.guest(k) && !!beamX[k]?.[i - 1] && !!beamX[k]?.[i]);
 
   // Slab panels = inside cells joined wherever no beam separates them.
   type Comp = { x0: number; x1: number; y0: number; y1: number; cells: number; list: [number, number][] };
@@ -696,23 +798,26 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
 
   // A panel spanning more than the allowed span in both directions gets an
   // extra beam across its short direction, on the grid line nearest its middle.
+  const between = (h: HostLines, lo: number, hi: number) => h.at.filter((k) => k > lo && k < hi);
   for (let guard = 0; guard < 40; guard++) {
     const big = panels()
       .map((c) => ({ c, w: xs[c.x1] - xs[c.x0], h: ys[c.y1] - ys[c.y0] }))
-      .filter((p) => Math.min(p.w, p.h) > inputs.maxSpan && (p.c.x1 - p.c.x0 > 1 || p.c.y1 - p.c.y0 > 1))
+      .filter((p) => Math.min(p.w, p.h) > inputs.maxSpan && (between(gx, p.c.x0, p.c.x1).length || between(gy, p.c.y0, p.c.y1).length))
       .sort((a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h))[0];
     if (!big) break;
     const { c } = big;
-    const splitX = big.w >= big.h ? c.x1 - c.x0 > 1 : c.y1 - c.y0 <= 1;
+    const splitX = big.w >= big.h ? between(gx, c.x0, c.x1).length > 0 : !between(gy, c.y0, c.y1).length;
     if (splitX) {
       const mid = (xs[c.x0] + xs[c.x1]) / 2;
-      let i = c.x0 + 1;
-      for (let k = c.x0 + 1; k < c.x1; k++) if (Math.abs(xs[k] - mid) < Math.abs(xs[i] - mid)) i = k;
+      const at = between(gx, c.x0, c.x1);
+      let i = at[0];
+      for (const k of at) if (Math.abs(xs[k] - mid) < Math.abs(xs[i] - mid)) i = k;
       for (let j = c.y0; j < c.y1; j++) if (cellIn(i - 1, j) || cellIn(i, j)) beamY[i][j] = true;
     } else {
       const mid = (ys[c.y0] + ys[c.y1]) / 2;
-      let j = c.y0 + 1;
-      for (let k = c.y0 + 1; k < c.y1; k++) if (Math.abs(ys[k] - mid) < Math.abs(ys[j] - mid)) j = k;
+      const at = between(gy, c.y0, c.y1);
+      let j = at[0];
+      for (const k of at) if (Math.abs(ys[k] - mid) < Math.abs(ys[j] - mid)) j = k;
       for (let i = c.x0; i < c.x1; i++) if (cellIn(i, j - 1) || cellIn(i, j)) beamX[j][i] = true;
     }
   }
@@ -723,6 +828,13 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       if (beamX[j][i] && bare([[i, j - 1], [i, j]], (r) => r.edge({ x: xs[i], y: ys[j] }, { x: xs[i + 1], y: ys[j] }))) beamX[j][i] = false;
     for (let i = 0; i < nx; i++) for (let j = 0; j < ny - 1; j++)
       if (beamY[i][j] && bare([[i - 1, j], [i, j]], (r) => r.edge({ x: xs[i], y: ys[j] }, { x: xs[i], y: ys[j + 1] }))) beamY[i][j] = false;
+  }
+
+  // beams run between two columns to carry the long ones that cross them
+  for (const key of girders) {
+    const [a, b] = key.slice(2).split(",").map(Number);
+    if (key[0] === "X") beamX[a][b] = cellIn(b, a - 1) || cellIn(b, a);
+    else beamY[a][b] = cellIn(a - 1, b) || cellIn(a, b);
   }
 
   // The engineer's word is final: beams added or taken away edge by edge
@@ -916,5 +1028,5 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
 
   // the floor area inside the walls within the grid's extent, by the raster: what the panels' areas are checked against
   const insideArea = om && heard ? Math.round(om.insideShare({ x: xs[0], y: ys[0] }, { x: xs[nx - 1], y: ys[ny - 1] }) * (xs[nx - 1] - xs[0]) * (ys[ny - 1] - ys[0]) / 1e4) / 100 : undefined;
-  return { grid, inside, columns, beams, slabs, warnings, ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(opts.freeSlabs?.length ? { freeSlabs: opts.freeSlabs, forcedCells } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
+  return { grid, inside, columns, beams, slabs, warnings, ...(opts.guests?.x.length || opts.guests?.y.length ? { guests: opts.guests } : {}), ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(opts.freeSlabs?.length ? { freeSlabs: opts.freeSlabs, forcedCells } : {}), ...(strips.length ? { outsideStrips: strips } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
 }

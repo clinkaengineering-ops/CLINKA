@@ -278,6 +278,8 @@ export interface Layout {
   /** round stairs inside the building (a hole is left for each) and minarets found on the plan (specialElements.ts) */
   roundStairs?: import("./specialElements").RoundStair[];
   minarets?: import("./specialElements").Minaret[];
+  /** domes drawn on the plan: found and said, never designed unasked */
+  domes?: import("./specialElements").DomeMark[];
   /** cantilever slabs (balconies) beyond the outer beams */
   cantilevers?: Cantilever[];
   /** the lines the outside was poured round to tell the floor from the outside (outside.ts) — kept for the geometry check; absent when the walls were open */
@@ -290,6 +292,9 @@ export interface Layout {
   edgeCells?: import("./slabEdges").EdgeCell[];
   /** steps up to an entrance or between two levels (stairs.ts): on the ground, not designed — shown and told */
   steps?: import("./stairs").Steps[];
+  /** cells the drawn lines close that are no floor: an entrance's landing, a strip beyond the last wall (layout.ts) */
+  guests?: import("./guestAxes").Guests;
+  outsideStrips?: { min: Pt; max: Pt }[];
   /** stair drawings the platform could not read as stairs (stairs.ts): for the engineer to look at */
   unreadStairs?: import("./stairs").UnreadStair[];
   /**
@@ -440,6 +445,8 @@ export interface OtherFloorDesign {
   count: number;
   /** this floor sits below the design floor in the building (else above it) */
   below?: boolean;
+  /** the slabs of the building it is, when they are said one by one (floorEdits.ts) */
+  levels?: number[];
   slabThickness: number;
   thinSlabThickness?: number;
   system?: SlabSystem;

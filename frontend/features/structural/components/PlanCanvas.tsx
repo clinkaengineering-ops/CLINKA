@@ -86,6 +86,10 @@ interface Props {
   stale?: boolean;
   /** beams drawn by the engineer that are not designed yet (shown as lines only) */
   ghostBeams?: { a: Pt; b: Pt }[];
+  /** another floor over this one (floorCompare.ts): its beams and columns, and what differs */
+  overlay?: import("../engine/floorCompare").FloorCompare | null;
+  /** a place to look at: the view goes there when its key changes, and it is ringed */
+  focus?: { at: Pt; key: string } | null;
   /** the column the column tool places: shown under the pointer */
   ghost?: { w: number; h: number; angle?: number; round?: boolean };
   /** typed values the second point of a beam must keep: its length (mm) and its angle from X (degrees) */
@@ -108,7 +112,7 @@ type Drag =
   | { kind: "grip"; id: string; to: Pt; caught: SnapKind; moved: boolean; cx: number; cy: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut, grips = [], gripShape, onGrip, onGripRemove, onDrawSlab }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut, grips = [], gripShape, onGrip, onGripRemove, onDrawSlab, overlay, focus = null }: Props) {
   const { t } = useI18n();
   const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
   /** the tools in which a click on an element is about that element */
@@ -148,7 +152,17 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
   }, [drawing]);
 
   const [view, setView] = useState<View>(extent);
-  useEffect(() => setView(extent), [extent]);
+  // the view starts again for another drawing — not for another floor of the same building, which keeps the place looked at
+  const extentKey = [extent.x, extent.y, extent.w, extent.h].map(Math.round).join();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => setView(extent), [extentKey]);
+  const focusKey = focus?.key;
+  useEffect(() => {
+    if (!focus) return;
+    // half the plan across, with the place in the middle; the panel of faults lies over one side
+    setView((v) => { const w = extent.w / 2.4, h = (v.h * w) / v.w; return { x: focus.at.x - w / 2, y: -focus.at.y - h / 2, w, h }; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusKey]);
   const [drag, setDrag] = useState<Drag | null>(null);
 
   // Sizes in drawing units (mm), scaled to the building.
@@ -639,7 +653,8 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         })}
 
         {/* grid */}
-        <g stroke={COPPER} strokeWidth={u * 0.1} strokeDasharray={`${u * 1.5} ${u * 0.6} ${u * 0.3} ${u * 0.6}`} display={L.grid ? undefined : "none"}>
+        {/* (a click goes through them: an axis lies exactly on the beam or the column it is under, and took its clicks) */}
+        <g pointerEvents="none" stroke={COPPER} strokeWidth={u * 0.1} strokeDasharray={`${u * 1.5} ${u * 0.6} ${u * 0.3} ${u * 0.6}`} display={L.grid ? undefined : "none"}>
           {gx.map((x, i) => (
             <line key={`gx${i}`} x1={x} y1={-(Y1 + gridExt)} x2={x} y2={-(Y0 - gridExt)} />
           ))}
@@ -900,6 +915,29 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             </g>
           );
         })}
+
+        {/* another floor over this one: its beams and columns, by whether this floor has them */}
+        {focus && (
+          <g pointerEvents="none">
+            <circle cx={focus.at.x} cy={-focus.at.y} r={u * 2} fill="rgba(225,29,72,0.10)" stroke="#e11d48" strokeWidth={u * 0.22} />
+            <circle cx={focus.at.x} cy={-focus.at.y} r={u * 0.18} fill="#e11d48" />
+          </g>
+        )}
+        {overlay && (
+          <g pointerEvents="none">
+            {overlay.beams.map((b, k) => <line key={`ob${k}`} x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke="#db2777" strokeWidth={u * 0.12} strokeDasharray={`${u * 0.5} ${u * 0.35}`} opacity={0.55} />)}
+            {overlay.beamsThere.map((b, k) => <line key={`ot${k}`} x1={b.a.x} y1={-b.a.y} x2={b.b.x} y2={-b.b.y} stroke="#db2777" strokeWidth={u * 0.35} strokeDasharray={`${u * 0.7} ${u * 0.4}`} opacity={0.85} />)}
+            {overlay.through.map((c, k) => <circle key={`oc${k}`} cx={c.at.x} cy={-c.at.y} r={u * 0.9} fill="none" stroke="#059669" strokeWidth={u * 0.16} />)}
+            {overlay.here.map((c, k) => <circle key={`oh${k}`} cx={c.at.x} cy={-c.at.y} r={u * 1.1} fill="rgba(2,132,199,0.18)" stroke="#0284c7" strokeWidth={u * 0.2} />)}
+            {overlay.there.map((c, k) => <rect key={`oq${k}`} x={c.at.x - u * 0.7} y={-c.at.y - u * 0.7} width={u * 1.4} height={u * 1.4} fill="rgba(219,39,119,0.12)" stroke="#db2777" strokeWidth={u * 0.2} />)}
+            {overlay.offset.map((c, k) => (
+              <g key={`oo${k}`} stroke="#d97706" strokeWidth={u * 0.2} fill="none">
+                <rect x={c.from.x - u * 0.6} y={-c.from.y - u * 0.6} width={u * 1.2} height={u * 1.2} />
+                <line x1={c.from.x} y1={-c.from.y} x2={c.at.x} y2={-c.at.y} />
+              </g>
+            ))}
+          </g>
+        )}
 
         {/* grid bubbles (draggable) */}
         {L.grid && gx.map((x, i) => {

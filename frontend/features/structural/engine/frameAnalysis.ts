@@ -61,6 +61,11 @@ export interface FrameOptions {
    * loads, each at its place along the beam's axis (m, the plan coordinate) with its ultimate value (kN).
    */
   extraPoints?: Map<string, { at: number; P: number; from: string }[]>;
+  /**
+   * Columns that pass a floor unheld (a hall open to the floor below): column id → the real height below this floor,
+   * mm. Taken as one storey high they would be twice as stiff as they are and draw a moment they never get.
+   */
+  unbraced?: Map<string, number>;
 }
 
 export function analyzeGravityFrames(
@@ -199,6 +204,7 @@ export function analyzeGravityFrames(
         cols.forEach((c, k) => {
           if (!c) return;
           const { d, w } = along(c, v);
+          const Hb = Math.max(H, (opts.unbraced?.get(c.id) ?? 0) / 1000); // the column below: down to where it is held
           let EI = (E * w * d ** 3) / 12;
           const EA = E * w * d;
           if (opts.equivalentColumns) {
@@ -209,10 +215,10 @@ export function analyzeGravityFrames(
             const [xs_, ys_] = x <= y ? [x, y] : [y, x];
             const C = (1 - (0.63 * xs_) / ys_) * (xs_ ** 3 * ys_) / 3;
             const Kt = 2 * ((9 * E * C) / (l2 * (1 - w / l2) ** 3));
-            const sumKc = (top ? 1 : 2) * ((4 * EI) / H);
+            const sumKc = (4 * EI) / Hb + (top ? 0 : (4 * EI) / H);
             EI *= 1 / (1 + sumKc / Kt); // Kec / ΣKc
           }
-          nodes.push({ x: run[k], y: -H, fix: FIXED });
+          nodes.push({ x: run[k], y: -Hb, fix: FIXED });
           colMembers.push({ k, member: members.length, id: c.id });
           members.push({ i: nodes.length - 1, j: k, EI, EA }); // below: base → joint
           if (!top) {

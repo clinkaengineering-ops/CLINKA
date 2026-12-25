@@ -11,11 +11,14 @@ import type { GroundCheck } from "./groundCheck";
 import { detectDoors, outlineEdges } from "./walls";
 import { offAxisWalls, type OffAxisWall } from "./unread";
 import { applySlabEdges } from "./slabEdges";
-import { proposeWithSystems } from "./systemChoice";
+import { applySystemChoices, proposeWithSystems } from "./systemChoice";
+import type { LayoutEdits } from "./edits";
+import { applyFreeOpenings } from "./freeElements";
+import { applySlabCuts } from "./slabCuts";
 import { markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
 import { findShafts } from "./archColumns";
-import { findStairs } from "./stairs";
+import { findStairs, findSteps } from "./stairs";
 import { findRoundStairs, roundStairOpenings } from "./specialElements";
 import { findCantilevers } from "./cantilevers";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
@@ -26,7 +29,13 @@ import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
  * for the design floor's own plan. The different floors that sit below the design floor, the design floor's own
  * slabs, then the ones above.
  */
-export function floorSequence(n: number, others: { count: number; below?: boolean }[]): (number | null)[] {
+export function floorSequence(n: number, others: { count: number; below?: boolean; levels?: number[] }[]): (number | null)[] {
+  // floors the engineer edited one by one say which slabs they are (floorEdits.ts)
+  if (others.some((f) => f.levels)) {
+    const at: (number | null)[] = Array.from({ length: Math.max(0, n - 1) }, () => null);
+    others.forEach((f, k) => { for (const l of f.levels ?? []) if (l >= 1 && l < n) at[l - 1] = k; });
+    return at;
+  }
   const seq: (number | null)[] = [];
   const total = others.reduce((a, f) => a + f.count, 0);
   others.forEach((f, k) => { if (f.below) for (let q = 0; q < f.count; q++) seq.push(k); });
@@ -53,7 +62,7 @@ export function heldAt(lay: Layout, at: { x: number; y: number }): boolean {
  * floors that do hold it). Only columns whose unbraced height is more than one storey are listed.
  * `others`: the different floors with their layouts and the map of their column ids to the building's.
  */
-export function unbracedHeights(columns: { id: string }[], heights: number[], others: { count: number; below?: boolean; layout: Layout; ids: Record<string, string> }[]): Map<string, number> {
+export function unbracedHeights(columns: { id: string }[], heights: number[], others: { count: number; below?: boolean; levels?: number[]; layout: Layout; ids: Record<string, string> }[]): Map<string, number> {
   const n = heights.length;
   const seq = floorSequence(n, others);
   const out = new Map<string, number>();
@@ -87,6 +96,8 @@ export interface OtherFloorLayout {
   count: number;
   /** this floor sits below the design floor in the building (else above it) */
   below?: boolean;
+  /** the slabs of the building it is, when they are said one by one (1 = the ceiling of the ground floor) */
+  levels?: number[];
   layout: Layout;
   /** this floor's column id → the building's (design floor's) column id */
   ids: Record<string, string>;
@@ -123,19 +134,19 @@ function roomNames(d: ParsedDrawing) {
  * (a mosque's side rooms beside its mezzanine: a terrace). Without it they were left with beams and no slab.
  * `voids`: halls of this floor open to the floor below that its drawing does not cross (openHalls.ts).
  */
-export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { under?: FloorUnder; voids?: Opening[] } = {}): Omit<OtherFloorLayout, "title" | "count" | "below"> {
-  const own = layoutOfFloor(design, check, inputs, { voids: more.voids });
+export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { under?: FloorUnder; voids?: Opening[]; edits?: LayoutEdits } = {}): Omit<OtherFloorLayout, "title" | "count" | "below" | "levels"> {
+  const own = layoutOfFloor(design, check, inputs, { voids: more.voids, edits: more.edits });
   if (!more.under) return own;
   // the cells with a slab on the design floor, enclosed there and not here
   const slabCell = (i: number, j: number) => design.slabs.some((p) => i >= p.xi && i < p.xi2 && j >= p.yi && j < p.yi2);
   const also = design.inside.map((r, i) => r.map((v, j) => v && !own.layout.inside[i]?.[j] && slabCell(i, j)));
   if (!also.some((r) => r.some(Boolean))) return own;
-  const full = layoutOfFloor(design, check, inputs, { voids: more.voids, also, under: more.under });
+  const full = layoutOfFloor(design, check, inputs, { voids: more.voids, also, under: more.under, edits: more.edits });
   const xs = design.grid.x.map((g) => g.pos), ys = design.grid.y.map((g) => g.pos);
   let terrace = 0;
   for (const p of full.layout.slabs) if (also[p.xi]?.[p.yi]) terrace += p.area ?? ((xs[p.xi2] - xs[p.xi]) * (ys[p.yi2] - ys[p.yi])) / 1e6;
   // the roof is over this floor's own rooms; a hall open to the floor below has its roof there too
-  const top = own.layout.openings?.some((o) => o.w > MAX_WELL && o.h > MAX_WELL) ? layoutOfFloor(design, check, inputs, { noHalls: true }) : own;
+  const top = own.layout.openings?.some((o) => o.w > MAX_WELL && o.h > MAX_WELL) ? layoutOfFloor(design, check, inputs, { noHalls: true, edits: more.edits }) : own;
   return { ...full, top: withoutTerraceColumns(top, full.layout.slabs.filter((p) => also[p.xi]?.[p.yi])), terrace: Math.round(terrace * 10) / 10 };
 }
 
@@ -160,7 +171,7 @@ function withoutTerraceColumns(f: Pick<OtherFloorLayout, "layout" | "ids" | "end
   };
 }
 
-function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { voids?: Opening[]; also?: boolean[][]; under?: FloorUnder; noHalls?: boolean }): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> {
+function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { voids?: Opening[]; also?: boolean[][]; under?: FloorUnder; noHalls?: boolean; edits?: LayoutEdits }): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> {
   const gridX = design.grid.x.map((g) => g.pos), gridY = design.grid.y.map((g) => g.pos);
   const status = new Map(check.columns.map((c) => [c.id, c.status]));
   const at = new Map(design.columns.map((c) => [`${c.xi},${c.yi}`, c]));
@@ -172,7 +183,7 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
       const c = at.get(`${i},${j}`);
       // (a column at a corner of the slab over the floor below carries that slab, and ends there)
       const corner = [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]].some(([a, b]) => more.also?.[a]?.[b]);
-      const here = !!c && (corner || status.get(c.id) !== "outside");
+      const here = !!c && more.edits?.columns[`${i},${j}`] !== false && (corner || status.get(c.id) !== "outside");
       columnOverrides[`${i},${j}`] = here;
       if (c && !here) ended.push(c.id);
     }
@@ -200,12 +211,21 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
     edges = [...edges, ...more.under.edges.filter((s) => at(mid(s)))];
     walls = [...walls, ...more.under.walls.filter((w) => at(mid(w)) && !walls.some((v) => v.orientation === w.orientation && Math.hypot(mid(v).x - mid(w).x, mid(v).y - mid(w).y) < 300))];
   }
-  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, columnOverrides, edges, archColumns, offAxisWalls: offAxis, alsoInside: more.also });
-  const openings = [...findShafts(d), ...roundStairOpenings(findRoundStairs(d)), ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL));
-  const layout = applySlabEdges(
+  const free = more.edits?.free;
+  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also,
+    // the engineer's edits of this floor (floorEdits.ts)
+    ...(more.edits?.beams && Object.keys(more.edits.beams).length ? { beamOverrides: more.edits.beams } : {}),
+    ...(free?.beams?.length ? { freeBeams: free.beams } : {}),
+    ...(free?.removedSloped?.length ? { skipSloped: free.removedSloped } : {}),
+    ...(free?.slabs?.length ? { freeSlabs: free.slabs } : {}),
+  });
+  const openings = applyFreeOpenings([...findShafts(d), ...roundStairOpenings(findRoundStairs(d)), ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
+  const edged = applySlabEdges(
     removeVoidPanels(markWetPanels({ ...base, openings, stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d))),
-    offAxis, edges, inputs, walls,
+    offAxis, edges, inputs, walls, more.edits?.beams,
   );
+  const cutOut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged;
+  const layout = more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut;
   const ids: Record<string, string> = {};
   for (const c of layout.columns) {
     const b = at.get(`${c.xi},${c.yi}`);
