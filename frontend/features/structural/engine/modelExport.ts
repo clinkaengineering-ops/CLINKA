@@ -6,10 +6,17 @@
 //    (plan points + lines), as ETABS keeps it;
 //  • CSV tables of the same model, for Excel or any other program.
 // Self weight is given as explicit loads (self-weight multiplier 0), so the
-// program analyses exactly the loads this platform used — the results must
-// agree with ours to rounding.
+// program analyses exactly the loads this platform used. Two settings of those
+// programs are not this platform's and move the results a little: they add the
+// members' shear deformation (2–3 % more sway, measured with OpenSees), and
+// ETABS can shorten the members by rigid joints (about a fifth less sway).
+// The slabs, the footings and the soil are not in these files: their loads are
+// on the beams, and the feet are fixed. Neither file was ever opened in the
+// programs themselves: they are written to the documented tables and read back.
 import type { BuildingModel, Pattern } from "./buildingModel";
-import { PATTERNS } from "./buildingModel";
+import { PATTERNS, lateralCombos } from "./buildingModel";
+import { withCode } from "./codes/active";
+import type { DesignInputs, DesignResult } from "./types";
 import type { Strip } from "./frame3d";
 
 const f = (v: number, d = 4) => (Math.abs(v) < 1e-12 ? "0" : Number(v.toFixed(d)).toString());
@@ -24,6 +31,12 @@ const KIND: Record<Pattern, { sap: string; etabs: string }> = {
   WX: { sap: "Wind", etabs: "Wind" },
   WY: { sap: "Wind", etabs: "Wind" },
 };
+
+/** the model with the earthquake's and the wind's combinations beside the gravity ones — those the beams are designed for (none for a building held by core walls: they are not in this model) */
+export function withLateralCombos(model: BuildingModel, design: DesignResult, inputs: DesignInputs): BuildingModel {
+  const more = withCode(inputs.profile, () => lateralCombos(design));
+  return { ...model, combos: [...model.combos, ...more.map((factors, k) => ({ name: `LAT${k + 1}`, factors }))] };
+}
 
 /** nodes and members that are part of the model (a node fixed everywhere with no member is left out) */
 function liveParts(model: BuildingModel) {
@@ -73,6 +86,8 @@ export function toS2k(model: BuildingModel, title: string, checks = ""): string 
   );
   table("CONNECTIVITY - FRAME", model.members.map((m) => `Frame=${m.id}   JointI=${model.nodes[m.i].id}   JointJ=${model.nodes[m.j].id}   IsCurved=No`));
   table("FRAME SECTION ASSIGNMENTS", model.members.map((m) => `Frame=${m.id}   SectionType=Rectangular   AutoSelect=N.A.   AnalSect=${m.section}   MatProp=Default`));
+  // a column drawn turned: its section's axes turned about its own axis (local 1, upwards), degrees
+  table("FRAME LOCAL AXES ASSIGNMENTS 1 - TYPICAL", model.members.filter((m) => m.angle).map((m) => `Frame=${m.id}   Angle=${f(m.angle!)}   MirrorAbt2=No   MirrorAbt3=No   AdvanceAxes=No`));
   const yn = (b?: boolean) => (b ? "Yes" : "No");
   table(
     "JOINT RESTRAINT ASSIGNMENTS",

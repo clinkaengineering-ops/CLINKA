@@ -121,6 +121,8 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
       // axial load, gravity moments, and the earthquake / wind moments of the frames (they shrink going up)
       const steelFor = (tv: number): number => {
         let as = Math.max(0, columnAxialSteel(pu, inputs.fcu, inputs.fy, b * tv), gravitySteel(tv) ?? 0.04 * b * tv);
+        // a transfer beam's end bends the columns that hold it
+        for (const m of members) if (m.transferM && start <= m.transferM.upTo) as = Math.max(as, columnSteelWithMoments(b, tv, Math.max(m.transferM.n, m.pu), m.transferM.strong, m.transferM.weak, inputs.fcu, inputs.fy) ?? 0.04 * b * tv);
         const L = design.lateral;
         if (L) {
           const ratio = L.shearRatio[start - 1] ?? 1;

@@ -72,6 +72,13 @@ export interface RaftDesign {
 type Rect = { x0: number; y0: number; x1: number; y1: number };
 type Seg = { a: { x: number; y: number }; b: { x: number; y: number } };
 
+/** the building as its foundations see it: a column on a transfer beam stands on no footing (its load is on the columns beside it) */
+export function onGround(layout: Layout, design: DesignResult): { layout: Layout; design: DesignResult } {
+  const up = new Set((design.transfers ?? []).filter((t) => t.ok && t.below > 0).map((t) => t.column));
+  if (!up.size) return { layout, design };
+  return { layout: { ...layout, columns: layout.columns.filter((c) => !up.has(c.id)) }, design: { ...design, columns: design.columns.filter((c) => !up.has(c.id)) } };
+}
+
 /** Area and edges of a union of rectangles (coordinate compression). */
 export function rectUnion(rects: Rect[]): { area: number; edges: Seg[]; box: Rect } {
   if (!rects.length) return { area: 0, edges: [], box: { x0: 0, y0: 0, x1: 0, y1: 0 } };
@@ -128,7 +135,8 @@ export function rectUnion(rects: Rect[]): { area: number; edges: Seg[]; box: Rec
  * for a 635 m² floor). Depth: punching at every column and one-way (wide
  * beam) shear between columns, concrete only.
  */
-export function designRaft(layout: Layout, design: DesignResult, inputs: DesignInputs): RaftDesign {
+export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: DesignInputs): RaftDesign {
+  const { layout, design } = onGround(whole, wholeDesign);
   const cols = layout.columns;
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
   const cells: Rect[] = [];
@@ -239,13 +247,14 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
 }
 
 export function designFootings(
-  layout: Layout,
-  design: DesignResult,
+  whole: Layout,
+  wholeDesign: DesignResult,
   inputs: DesignInputs,
   orient: (c: Column) => "X" | "Y",
   /** the engineer asked for isolated footings: never answer "a raft suits better" (it is said as a note) */
   opts: { keepIsolated?: boolean } = {},
 ): { footings: FootingDesign[]; warnings: string[] } {
+  const { layout, design } = onGround(whole, wholeDesign);
   const q = Math.max(50, inputs.soilBearing); // kN/m²
   const byId = new Map(layout.columns.map((c) => [c.id, c]));
   const out: FootingDesign[] = [];

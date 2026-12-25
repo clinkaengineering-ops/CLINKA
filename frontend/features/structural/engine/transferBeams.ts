@@ -23,9 +23,14 @@
 // It is a starting size and a check that such a beam is possible — not the
 // beam's final design. A transfer beam is the member a building's safety hangs
 // on: its deflection under the column, its shear at the supports (a short deep
-// one works as a strut and tie, which this does not check), the columns that
-// receive its reactions, and its behaviour in an earthquake (a discontinuous
-// column is a vertical irregularity in every code) are the engineer's to design.
+// one works as a strut and tie, which this does not check) and its behaviour in
+// an earthquake (a discontinuous column is a vertical irregularity in every
+// code) are the engineer's to design.
+//
+// The load goes all the way down: the 3-D model leaves the column out below the
+// beam and gives the beam its own section there (buildingModel.ts), so the
+// columns that receive its reactions, and their footings, are designed for them
+// (design.ts) — and the beam itself for no less than the 3-D analysis finds in it.
 import type { BarSet, DesignInputs, DesignResult, Layout, Pt } from "./types";
 import { stirrupGrade } from "./stirrups";
 import { BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, beamFloorSteel, beamMinSteel, shearQcuCracked, shearQmax, stirrupFyd, withCode } from "./codes/active";
@@ -68,16 +73,22 @@ export interface TransferBeamDesign {
   ok: boolean;
   /** why not, when not */
   why?: "no-support" | "too-heavy";
+  /** the storeys (from the lowest over the foundations, a basement's not counted) the planted column does not stand in: the beam is in the slab over the last of them */
+  below: number;
 }
+
+/** what the 3-D analysis finds in a transfer beam: the design takes no less */
+export interface TransferForces { pos: number; neg: number; v: number }
 
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
 const bar = (d: number) => (Math.PI * d * d) / 4;
 
-export function designTransferBeams(layout: Layout, design: DesignResult, inputs: DesignInputs, planted: PlantedColumn[]): TransferBeamDesign[] {
-  return withCode(inputs.profile, () => impl(layout, design, inputs, planted));
+export function designTransferBeams(layout: Layout, design: DesignResult, inputs: DesignInputs, planted: PlantedColumn[], found3d?: Map<string, TransferForces>): TransferBeamDesign[] {
+  return withCode(inputs.profile, () => impl(layout, design, inputs, planted, found3d));
 }
 
-function impl(layout: Layout, design: DesignResult, inputs: DesignInputs, planted: PlantedColumn[]): TransferBeamDesign[] {
+function impl(layout: Layout, design: DesignResult, inputs: DesignInputs, planted: PlantedColumn[], found3d?: Map<string, TransferForces>): TransferBeamDesign[] {
+  const n = Math.max(1, inputs.floors);
   const out: TransferBeamDesign[] = [];
   const isPlanted = new Set(planted.map((p) => p.id));
   const designOf = new Map(design.columns.map((c) => [c.id, c]));
@@ -86,6 +97,8 @@ function impl(layout: Layout, design: DesignResult, inputs: DesignInputs, plante
     const col = layout.columns.find((c) => c.id === pc.id), cd = designOf.get(pc.id);
     if (!col || !cd) continue;
     const P = Math.round(cd.pu * Math.max(0, Math.min(1, pc.share)));
+    const below = n < 2 ? 0 : Math.max(1, Math.min(n - 1, Math.round((1 - pc.share) * n)));
+    const f3 = found3d?.get(col.id);
     // the columns on each of its two axes that continue down, nearest first on each side
     const others = layout.columns.filter((c) => c.id !== col.id && !isPlanted.has(c.id));
     const options = (["X", "Y"] as const).map((axis) => {
@@ -110,7 +123,7 @@ function impl(layout: Layout, design: DesignResult, inputs: DesignInputs, plante
     const id = `TB${out.length + 1}`;
     const b0 = Math.min(800, Math.max(300, up(Math.min(cd.b, cd.t), 50)));
     if (!pick) {
-      out.push({ id, column: col.id, axis: "X", supports: [null, null], a: col.at, b: col.at, span: 0, at: 0, cantilever: false, P, wu: 0, b0, h: 0, mu: 0, vu: 0, bottom: beamBars(0, b0), top: beamBars(0, b0), stirrups: "-", deep: false, ok: false, why: "no-support" });
+      out.push({ id, column: col.id, axis: "X", supports: [null, null], a: col.at, b: col.at, span: 0, at: 0, cantilever: false, P, wu: 0, b0, h: 0, mu: 0, vu: 0, bottom: beamBars(0, b0), top: beamBars(0, b0), stirrups: "-", deep: false, ok: false, why: "no-support", below });
       continue;
     }
     const cantilever = !(pick.before && pick.after);
@@ -119,14 +132,16 @@ function impl(layout: Layout, design: DesignResult, inputs: DesignInputs, plante
     for (let h = Math.max(600, up(pick.span / (cantilever ? 5 : 10), 50)); h <= 2500; h += 50) {
       // the line load with this section's own weight in place of the floor beam's (taken on top: on the safe side)
       const wu = pick.wu + DEAD_FACTOR * (b0 / 1000) * (h / 1000) * CONCRETE_UNIT;
-      const mu = cantilever ? P * L + (wu * L * L) / 2 : (wu * L * L) / 8 + (P * a * bb) / L;
-      const vu = cantilever ? P + wu * L : (wu * L) / 2 + (P * Math.max(a, bb)) / L;
+      const mu = Math.max(cantilever ? P * L + (wu * L * L) / 2 : (wu * L * L) / 8 + (P * a * bb) / L, (cantilever ? f3?.neg : f3?.pos) ?? 0);
+      const vu = Math.max(cantilever ? P + wu * L : (wu * L) / 2 + (P * Math.max(a, bb)) / L, f3?.v ?? 0);
+      // the face away from the main tension: what the 3-D analysis finds there (the beam is held by its columns)
+      const asOther = flexureSteel((cantilever ? f3?.pos : f3?.neg) ?? 0, b0, h - BEAM_COVER - 10 - 12, inputs.fcu, inputs.fy);
       const d = h - BEAM_COVER - 10 - 12;
       const as = flexureSteel(mu, b0, d, inputs.fcu, inputs.fy);
       const qu = (vu * 1000) / (b0 * d);
-      if (as === null || qu > shearQmax(inputs.fcu)) continue;
+      if (as === null || asOther === null || qu > shearQmax(inputs.fcu)) continue;
       const main = beamBars(Math.max(as, beamMinSteel(inputs.fcu, inputs.fy, b0, d), beamFloorSteel(inputs.fcu, inputs.fy, b0, h)), b0);
-      const other = beamBars(Math.max(0.3 * main.area, bar(16) * 2), b0); // the face away from the tension
+      const other = beamBars(Math.max(0.3 * main.area, bar(16) * 2, asOther), b0); // the face away from the tension
       const legs = b0 >= 400 ? 4 : 2;
       const qsu = Math.max(0, qu - shearQcuCracked(inputs.fcu));
       let stirrups = `5Φ10/m' (${legs} legs)`;
@@ -142,7 +157,7 @@ function impl(layout: Layout, design: DesignResult, inputs: DesignInputs, plante
       break;
     }
     const ends: [Pt, Pt] = [pick.before?.at ?? col.at, pick.after?.at ?? col.at];
-    const base = { id, column: col.id, axis: pick.axis, supports: [pick.before?.id ?? null, pick.after?.id ?? null] as [string | null, string | null], a: ends[0], b: ends[1], span: Math.round(pick.span), at: Math.round(pick.at), cantilever, P, b0 };
+    const base = { id, column: col.id, axis: pick.axis, supports: [pick.before?.id ?? null, pick.after?.id ?? null] as [string | null, string | null], a: ends[0], b: ends[1], span: Math.round(pick.span), at: Math.round(pick.at), cantilever, P, b0, below };
     if (!found) out.push({ ...base, wu: Math.round(pick.wu * 10) / 10, h: 2500, mu: 0, vu: 0, bottom: beamBars(0, b0), top: beamBars(0, b0), stirrups: "-", deep: false, ok: false, why: "too-heavy" });
     else out.push({ ...base, ...found, deep: pick.span / found.h < 4, ok: true });
   }

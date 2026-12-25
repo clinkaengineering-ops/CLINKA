@@ -67,6 +67,9 @@ describe("the transfer beam under a planted column", () => {
     expect(d.transfers).toHaveLength(1);
     expect(d.warnings).toContain(`transfer-beams:${mid.id}`);
     expect(r.transfers).toBeUndefined();
-    expect(d.columns).toEqual(r.columns); // the column itself is designed as before: for the whole height, on the safe side
+    // the column itself is designed as before: for the whole height, on the safe side
+    const own = (q: typeof r) => q.columns.find((c) => c.id === mid.id)!;
+    expect([own(d).b, own(d).t]).toEqual([own(r).b, own(r).t]);
+    expect(own(d).pu).toBeGreaterThanOrEqual(own(r).pu);
   });
 });

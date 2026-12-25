@@ -8,7 +8,7 @@ import type { DesignInputs, DesignResult, Layout, Pt, SlabDesign, Wall } from ".
 import { columnOrientation, columnRect } from "./orientation";
 import { capsAsFootings, designPiles, type PileFoundation } from "./piles";
 import { columnLevels, floorRange, type ColumnTypeLevels } from "./levels";
-import { designFootings, designRaft, PC_PROJECTION, PC_THICKNESS, type FootingDesign, type RaftDesign } from "./footings";
+import { designFootings, designRaft, onGround, PC_PROJECTION, PC_THICKNESS, type FootingDesign, type RaftDesign } from "./footings";
 import { beamSchedule } from "./schedules";
 import { verificationSummary } from "./codes";
 import { checkDesignInputs } from "./codes/basis";
@@ -552,7 +552,7 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   // strip kept for them is as high as they need (they ran off the sheet's edge)
   const floors = realFloors(layout, design, inputs, levels);
   const notesAndLevels = (on: Pen, nx: number, ny: number, nw: number) => {
-    const yl = notesBlock(on, nx, ny, nw, { en: "COLUMN NOTES", ar: "ملاحظات الأعمدة" }, columnNotes(inputs));
+    const yl = notesBlock(on, nx, ny, nw, { en: "COLUMN NOTES", ar: "ملاحظات الأعمدة" }, [...columnNotes(inputs), ...(design.transfers ?? []).filter((q) => q.ok && q.below > 0).map((q) => ({ en: `Column ${q.column} is not on this plan: it starts at slab ${q.below} on a transfer beam (${q.b0 / 10}×${q.h / 10} cm, first size), whose final design and details are the engineer's.`, ar: `العمود ${q.column} غير موقّع هنا: يبدأ من ظهر بلاطة الدور ${q.below} على كمرة تحويل (${q.b0 / 10}×${q.h / 10} سم مقاس مبدئي)، ويستكمل المهندس تصميمها وتفاصيلها.` }))]);
     return yl - 4 - levelTable(on, nx, yl - 4, Math.min(nw, 150), inputs, design, floors);
   };
   const wide = AREA.x1 - AREA.x0, sideX = AREA.x0 + 4 + wide * 0.6 + 10, sideW = AREA.x1 - 4 - sideX;
@@ -560,7 +560,8 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   const title = { en: "SETTING-OUT OF AXES & COLUMNS", ar: "لوحة المحاور وتوقيع الأعمدة" };
   frame(pen, meta, "S-01", title, `1:${m.scale}`);
   drawGrid(pen, layout, m);
-  drawColumns(pen, layout, design, walls, m, true, true);
+  // (a column on a transfer beam does not stand on the ground: it is not set out here)
+  drawColumns(pen, onGround(layout, design).layout, design, walls, m, true, true);
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `${title.en}  1:${m.scale}`, `${title.ar}  1:${m.scale}`, "TEXT", { bold: true });
 
   // column schedule by floors
@@ -642,7 +643,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       bar({ x: cx - w * 0.3, y: cy + hh * 0.14 }, { x: cx + w * 0.3, y: cy + hh * 0.14 }, "SLAB-TOP", `TOP ${tl}`, `علوي ${arLabel(tl)}`, false, false);
       bar({ x: cx + w * 0.14, y: cy - hh * 0.3 }, { x: cx + w * 0.14, y: cy + hh * 0.3 }, "SLAB-TOP", `TOP ${tl}`, `علوي ${arLabel(tl)}`, true, false);
     }
-    drawColumns(pen, layout, design, walls, m, false);
+    drawColumns(pen, onGround(layout, design).layout, design, walls, m, false);
     y -= pen.table(
       x, y,
       [W * 0.4, W * 0.6],
@@ -733,7 +734,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       const mid = m.P({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
       pen.label(t.axis === "X" ? { x: mid.x, y: mid.y + 1.5 } : { x: mid.x - 1.5, y: mid.y }, 2.2, t.type, "BEAM", t.axis === "X" ? {} : { rot: 90 });
     }
-    drawColumns(pen, layout, design, walls, m, false);
+    drawColumns(pen, onGround(layout, design).layout, design, walls, m, false);
     const types = [...new Map(footings.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
     // the schedule the way Egyptian sheets give it: the plain concrete base and the
     // reinforced footing each with length, width and depth, then the bottom mesh
@@ -3171,7 +3172,8 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   if (want === "piles" || raftFails) {
     const pile = inputs.pile && inputs.pile.diameter > 0 && inputs.pile.capacity > 0 ? inputs.pile : null;
     if (pile) {
-      piles = designPiles(layout, design, inputs, pile, (c) => columnOrientation(c, walls));
+      const low = onGround(layout, design);
+      piles = designPiles(low.layout, low.design, inputs, pile, (c) => columnOrientation(c, walls));
       raft = null;
       // the building stands on piles: the note about a raft no longer applies
       warnings.splice(0, warnings.length, ...warnings.filter((w) => w !== "raft-recommended"));
@@ -3190,7 +3192,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     footings.find((f) => (f.parts ?? [{ dx: 0, dy: 0 }]).some((q) => Math.abs(f.at.x + q.dx - x) < 1 && Math.abs(f.at.y + q.dy - y) < 1));
   const ties = raft
     ? []
-    : designTieBeams(layout, design, inputs).filter((t) => {
+    : designTieBeams(onGround(layout, design).layout, design, inputs).filter((t) => {
         const a = t.axis === "X" ? footingAt(gxs[t.from], gys[t.line]) : footingAt(gxs[t.line], gys[t.from]);
         const b = t.axis === "X" ? footingAt(gxs[t.to], gys[t.line]) : footingAt(gxs[t.line], gys[t.to]);
         return !(a?.parts && a === b);

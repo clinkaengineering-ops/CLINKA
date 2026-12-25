@@ -100,7 +100,9 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     return s + f.count * (own - typicalFloor);
   }, 0);
   const expected = (n > 1 ? (n - 1) * typicalFloor + roofFloor + otherChange : roofFloor + balconies) / n + basementFloor / n + roomLoad / n;
-  const delivered = design.columns.reduce((s, c) => s + c.pu, 0) / (1.1 * n); // design adds 10 % and repeats the floor n times
+  // (what a transfer beam carries is in its own column's load and again in the columns that hold it: counted once)
+  const twice = (design.transfers ?? []).reduce((s, t) => s + (t.ok && t.below > 0 ? t.P : 0), 0);
+  const delivered = (design.columns.reduce((s, c) => s + c.pu, 0) - twice) / (1.1 * n); // design adds 10 % and repeats the floor n times
   const ratio = expected > 0 ? delivered / expected : 0;
   add(
     "load-balance",

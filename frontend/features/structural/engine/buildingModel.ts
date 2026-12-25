@@ -264,6 +264,8 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   const designCol = new Map(design.columns.map((c) => [c.id, c]));
   // the columns that start in mid-air on a transfer beam designed for them (transferBeams.ts)
   const onTransfer = new Set((design.transfers ?? []).map((q) => q.column));
+  /** the slab (storey index) each designed transfer beam is in: its column does not stand in the storeys up to there */
+  const transferAt = new Map((design.transfers ?? []).filter((q) => q.ok && q.below > 0).map((q) => [q.column, q.below - 1 + (bm ? 1 : 0)]));
   for (const c of layout.columns) {
     const d = designCol.get(c.id);
     if (!d) continue;
@@ -274,6 +276,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       // a set-back: the floor does not reach this column, so there is no column under its slab
       // — unless a storey above stands on it: then it passes this floor and goes down to the foundation. (A mosque's
       // side room, on the ground plan and under the roof but not on the gallery's plan: its columns hung from the roof.)
+      if (si <= (transferAt.get(c.id) ?? -1)) return;
       const has = (k: number) => { const reach = variant(storeys[k]).cols; return !reach || reach.has(c.id); };
       if (!has(si) && (onTransfer.has(c.id) || !storeys.some((_, k) => k > si && has(k)))) return;
       const floor = Math.max(1, bm ? si : si + 1);
@@ -322,6 +325,29 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       }
     }
   });
+
+  // The transfer beams, each in the slab its column stands on: the floor's own beams on its line take its section
+  // there (and keep the slab's load), and a stretch of it with no beam of the floor is a member of its own.
+  for (const tb of design.transfers ?? []) {
+    const si = transferAt.get(tb.column);
+    if (si === undefined) continue;
+    const L = Math.hypot(tb.b.x - tb.a.x, tb.b.y - tb.a.y) || 1, ux = (tb.b.x - tb.a.x) / L, uy = (tb.b.y - tb.a.y) / L;
+    const seq = pts
+      .map(([k, p]) => ({ k, s: (p.x - tb.a.x) * ux + (p.y - tb.a.y) * uy, off: Math.abs(-(p.x - tb.a.x) * uy + (p.y - tb.a.y) * ux) }))
+      .filter((q) => q.off < 5 && q.s > -5 && q.s < L + 5)
+      .sort((p, q) => p.s - q.s);
+    const s = cracked(rectSection(tb.b0 / 1000, tb.h / 1000), CRACK.beam), st = storeys[si];
+    for (let q = 0; q + 1 < seq.length; q++) {
+      const i = nodeAt.get(`${si}|${seq[q].k}`)!, j = nodeAt.get(`${si}|${seq[q + 1].k}`)!;
+      const own = {
+        id: `${tb.id}-${st.name}-${q + 1}`, kind: "beam" as const, ref: tb.id, storey: si, b: tb.b0, h: tb.h, section: `B${tb.b0}X${tb.h}`, iMod: CRACK.beam, E, G, ...s,
+        wz: CONCRETE_UNIT * (tb.b0 / 1000) * (webDepth({ h: tb.h }, st.slabThickness) / 1000),
+      };
+      const at = members.findIndex((m) => m.kind === "beam" && m.storey === si && ((m.i === i && m.j === j) || (m.i === j && m.j === i)));
+      if (at >= 0) members[at] = { ...members[at], ...own };
+      else members.push({ ...own, i, j });
+    }
+  }
 
   // The beams under sloped walls: the design floor's on every floor with its plan, a different floor's own on that
   // floor. They carry their own web's weight here; the wall on them reaches the frame through the slab panel it
@@ -806,6 +832,8 @@ export interface Model3dCheck {
   stability?: import("./stability").StabilityReport;
   /** member by member, the final design against the 3-D analysis */
   comparison: ModelComparison;
+  /** what the analysis finds in each transfer beam, by the column it carries */
+  transfers?: Map<string, import("./transferBeams").TransferForces>;
   notes: string[];
 }
 
@@ -1051,7 +1079,35 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
         quakeN.set(m.ref, Math.round(Math.max((so?.x ?? 1) * (N("EQX") + N("TQX")), (so?.y ?? 1) * (N("EQY") + N("TQY")))));
       });
     }
-    cur = { ...cur, columns: cur.columns.map((k) => ({ ...k, axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0), ...(quakeN.has(k.id) ? { quakeN: quakeN.get(k.id)! } : {}) })) };
+    // the transfer beams' own forces, and what their ends give the columns that hold them (under and over the beam)
+    const inBeam = new Map<string, import("./transferBeams").TransferForces>();
+    const held = new Map<string, NonNullable<DesignResult["columns"][number]["transferM"]>>();
+    const tbs = (cur.transfers ?? []).filter((q) => q.ok && q.below > 0);
+    if (tbs.length) {
+      const grav = model.combos.map((c) => finalRes.combine(c.factors)), all = [...grav, ...lateralCombos(cur).map((c) => finalRes.combine(c))];
+      const base = inputs.basement ? 1 : 0;
+      for (const tb of tbs) {
+        const f = { pos: 0, neg: 0, v: 0 }, si = tb.below - 1 + base;
+        model.members.forEach((m, k) => {
+          if (m.ref === tb.id) for (const e of all) {
+            const h = hoggingZ(e.ends[k]);
+            f.pos = Math.max(f.pos, maxSaggingZ(e.ends[k])); f.neg = Math.max(f.neg, h.i, h.j); f.v = Math.max(f.v, Math.abs(e.ends[k].i[1]), Math.abs(e.ends[k].j[1]));
+          }
+          if (m.kind !== "column" || !tb.supports.includes(m.ref) || (m.storey !== si && m.storey !== si + 1)) return;
+          const o = held.get(m.ref) ?? { n: 0, strong: 0, weak: 0, upTo: 0 };
+          for (const e of grav) {
+            // local y is the side b (dx), local z the side h (dy): Mz bends it along b, My along h
+            const alongB = Math.max(Math.abs(e.ends[k].i[5]), Math.abs(e.ends[k].j[5])), alongH = Math.max(Math.abs(e.ends[k].i[4]), Math.abs(e.ends[k].j[4]));
+            const [strong, weak] = m.b >= m.h ? [alongB, alongH] : [alongH, alongB];
+            o.n = Math.max(o.n, e.ends[k].i[0]); o.strong = Math.max(o.strong, strong); o.weak = Math.max(o.weak, weak);
+          }
+          o.upTo = Math.max(o.upTo, tb.below + 1);
+          held.set(m.ref, o);
+        });
+        inBeam.set(tb.column, { pos: Math.ceil(f.pos), neg: Math.ceil(f.neg), v: Math.ceil(f.v) });
+      }
+    }
+    cur = { ...cur, columns: cur.columns.map((k) => ({ ...k, ...(held.has(k.id) ? { transferM: held.get(k.id)! } : {}), axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0), ...(quakeN.has(k.id) ? { quakeN: quakeN.get(k.id)! } : {}) })) };
     return {
       design: cur,
       check: {
@@ -1066,6 +1122,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
         worst,
         stability,
         comparison: afterCmp,
+        ...(inBeam.size ? { transfers: inBeam } : {}),
         notes: afterCmp.notes,
       },
     };

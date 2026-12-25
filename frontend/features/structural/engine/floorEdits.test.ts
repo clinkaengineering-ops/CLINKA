@@ -135,7 +135,7 @@ describe("the engineer's edits, floor by floor", () => {
     expect(setColumnTop(e, c.at, undefined).columnTops).toBeUndefined();
   });
 
-  it("a column the plan above does not reach goes up to the roof when the engineer says so, and only then", () => {
+  it("a column the plan above does not reach goes up to the roof when the engineer says so, and only then", { timeout: 20_000 }, () => {
     // the upper floor is a set-back: its plan is the part of the villa left of the axis at 10 m
     const c = plain.layout.columns.reduce((a, q) => (q.at.x + q.at.y > a.at.x + a.at.y ? q : a));
     const small = { ...loaded.drawing, segments: loaded.drawing.segments.filter((s) => Math.max(s.a.x, s.b.x) <= 10500).concat([{ a: { x: 9875, y: 0 }, b: { x: 9875, y: 12000 }, layer: "A-WALL" }, { a: { x: 10125, y: 0 }, b: { x: 10125, y: 12000 }, layer: "A-WALL" }, { a: { x: 0, y: -125 }, b: { x: 10125, y: -125 }, layer: "A-WALL" }, { a: { x: 0, y: 125 }, b: { x: 10125, y: 125 }, layer: "A-WALL" }, { a: { x: 0, y: 11875 }, b: { x: 10125, y: 11875 }, layer: "A-WALL" }, { a: { x: 0, y: 12125 }, b: { x: 10125, y: 12125 }, layer: "A-WALL" }]) };

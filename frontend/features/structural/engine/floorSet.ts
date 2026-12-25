@@ -156,6 +156,8 @@ export function columnsStanding(layout: Layout, design: DesignResult, inputs: De
     const of = k === n ? design.roof?.floor ?? null : seq[k - 1] ?? null;
     const on = of === null ? all : new Set(Object.values(others[of].ids));
     above = new Set([...above, ...[...on].filter((id) => all.has(id))]);
+    // a column on a transfer beam does not go on under it
+    for (const t of design.transfers ?? []) if (t.ok && k <= t.below) above.delete(t.column);
     out.unshift(above);
   }
   void layout;

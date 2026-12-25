@@ -413,6 +413,8 @@ export interface ColumnDesign {
   axial?: number;
   /** what the earthquake's overturning adds to (or takes off) the axial load at its foot, kN — from the 3-D analysis, a building held by frames */
   quakeN?: number;
+  /** it carries a transfer beam: the axial load and the moments the beam's end gives it (ultimate gravity, kN and kN·m), in the storeys up to `upTo` */
+  transferM?: { n: number; strong: number; weak: number; upTo: number };
   tribArea: number; // m² per floor
   bars: BarSet;
   ties: string;

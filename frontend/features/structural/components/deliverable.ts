@@ -9,7 +9,7 @@ import { PAPER } from "../engine/drawings";
 import { drawingSetDxf, sheetSvg } from "../engine/sheetRender";
 import { canvasMeasure } from "../engine/cadArabic";
 import { buildModel, type ForceCheck } from "../engine/buildingModel";
-import { modelCsv, toE2k, toS2k } from "../engine/modelExport";
+import { modelCsv, toE2k, toS2k, withLateralCombos } from "../engine/modelExport";
 import { imagesPdf, makeZip, type ZipEntry } from "../engine/zip";
 import { dxfToDwg } from "./dwgExport";
 
@@ -141,8 +141,9 @@ export async function buildPackage(p: PackageInput): Promise<Blob> {
   tick();
   // the analysis model
   const model = buildModel(p.layout, p.design, p.inputs);
-  entries.push({ name: `${folder}3-analysis-model/${p.baseName}.e2k`, data: toE2k(model, p.baseName, statusLines(checkStatus(p.design)).en) });
-  entries.push({ name: `${folder}3-analysis-model/${p.baseName}.s2k`, data: toS2k(model, p.baseName, statusLines(checkStatus(p.design)).en) });
+  const full = withLateralCombos(model, p.design, p.inputs);
+  entries.push({ name: `${folder}3-analysis-model/${p.baseName}.e2k`, data: toE2k(full, p.baseName, statusLines(checkStatus(p.design)).en) });
+  entries.push({ name: `${folder}3-analysis-model/${p.baseName}.s2k`, data: toS2k(full, p.baseName, statusLines(checkStatus(p.design)).en) });
   for (const c of modelCsv(model)) entries.push({ name: `${folder}3-analysis-model/csv/${c.name}`, data: c.text });
   const cmp = p.design.model3d?.comparison;
   if (cmp) {

@@ -826,15 +826,29 @@ export function designStructure(layout: Layout, inputs: DesignInputs, building: 
   const r = withCode(inputs.profile, () => designStructureImpl(layout, inputs, building));
   // a column that starts in mid-air: the beam that must carry it to the columns that go down (transferBeams.ts)
   if (!building.planted?.length) return r;
-  const transfers = designTransferBeams(layout, r, inputs, building.planted);
+  let transfers = designTransferBeams(layout, r, inputs, building.planted);
   if (!transfers.length) return r;
+  // The building again with those beams in its 3-D model and the columns gone from under them: the columns that hold
+  // a beam, and their footings, take its reactions. (They were left to the engineer: a corner column of a hall was
+  // designed for 514 kN and given 309 kN more by the beam beside it.) The beam is then sized for no less than that
+  // analysis finds in it, until its section stands.
+  let whole = r;
+  for (let k = 0; k < 4 && transfers.some((t) => t.ok && t.below > 0); k++) {
+    whole = withCode(inputs.profile, () => designStructureImpl(layout, inputs, { ...building, transfers }));
+    const next = designTransferBeams(layout, r, inputs, building.planted, whole.model3d?.transfers);
+    const same = next.every((t, q) => t.ok === transfers[q].ok && t.h === transfers[q].h);
+    transfers = next;
+    if (same) break;
+  }
   const bad = transfers.filter((t) => !t.ok);
+  const weak = whole.columns.filter((c) => c.transferM && columnSteelWithMoments(c.b, c.t, Math.max(c.pu, c.transferM.n), c.transferM.strong, c.transferM.weak, inputs.fcu, inputs.fy) === null).map((c) => c.id);
   return {
-    ...r,
+    ...whole,
+    ...(weak.length ? { columns: whole.columns.map((c) => (weak.includes(c.id) ? { ...c, ok: false } : c)) } : {}),
     transfers,
     // the calculation records again, with the transfer beams in them
-    records: traceDesign({ ...r, transfers }, inputs),
-    warnings: [...r.warnings, `transfer-beams:${transfers.map((t) => t.column).join(",")}`, ...(bad.length ? [`transfer-failed:${bad.map((t) => t.column).join(",")}`] : [])],
+    records: traceDesign({ ...whole, transfers }, inputs),
+    warnings: [...whole.warnings, ...(weak.length ? [`transfer-column-failed:${weak.join("، ")}`] : []), `transfer-beams:${transfers.map((t) => t.column).join(",")}`, ...(bad.length ? [`transfer-failed:${bad.map((t) => t.column).join(",")}`] : [])],
   };
 }
 
@@ -848,6 +862,8 @@ export interface BuildingFloors {
   roof?: Pick<OtherFloorLayout, "layout" | "ids" | "ended">;
   /** columns that start in mid-air (a floor below does not reach them), with the share of the building's floors standing on each */
   planted?: import("./transferBeams").PlantedColumn[];
+  /** the beams already sized for them: in the 3-D model, their reactions on the columns that hold them */
+  transfers?: import("./transferBeams").TransferBeamDesign[];
 }
 
 /**
@@ -1122,7 +1138,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   }
   // columns the architect drew turned: kept at their angle in the analysis, the 3-D view and on the sheets
   { const turned = layout.columns.filter((c) => c.arch?.angle).map((c) => c.id); if (turned.length) warnings.push(`column-turned:${turned.join(",")}`); }
-  const pre = { ...r, columns, lateral, warnings, stairs, cantilevers, ...(slopedBeams.length ? { slopedBeams } : {}) };
+  const pre = { ...r, columns, lateral, warnings, stairs, cantilevers, ...(slopedBeams.length ? { slopedBeams } : {}), ...(building.transfers ? { transfers: building.transfers } : {}) };
   // the whole building in 3-D (as in ETABS): the design is raised wherever the analysis needs more
   // A plan read as hundreds of columns (a site plan, several buildings on one sheet, a wrong scale)
   // would keep the 3-D solver busy for many minutes and freeze the engineer's browser: such a
