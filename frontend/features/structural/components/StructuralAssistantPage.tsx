@@ -48,10 +48,11 @@ import { StructuralRating } from "./StructuralFeedback";
 import Link from "next/link";
 import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { newUid, type FreeBeam, type FreeColumn } from "../engine/freeElements";
-import { EditorWorkspace, type EditorFloor } from "./EditorWorkspace";
+import { EditorWorkspace, type EditorFloor, type EditorStart } from "./EditorWorkspace";
 import { RecentProjects } from "./RecentProjects";
 import { loadProject, projectId, projectToRestore, saveDrawing, saveState, setOpenProject, setRestoring } from "./projectStore";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
+import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
@@ -83,6 +84,8 @@ import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, mov
 import { finishLayout, layoutWithEdits, readPlan, type Loaded } from "../engine/planLayout";
 
 type Stage = "upload" | "scan" | "sheet" | "inputs" | "result";
+/** the parts of the result under the plan */
+const RESULT_TABS = ["review", "tables", "found", "floors", "view3d", "out"] as const;
 
 interface RawFile {
   name: string;
@@ -1190,14 +1193,33 @@ export function StructuralAssistantPage() {
 
   // results no engineer would believe (a misread plan): the drawings wait for a human look
   const anomalies = useMemo(() => (layout && design ? findAnomalies(layout, design, inputs) : []), [layout, design, inputs]);
-  const anomalyKey = anomalies.map((a) => `${a.kind}:${a.ids.join(",")}`).join("|");
-  const [anomalyAck, setAnomalyAck] = useState("");
+  /** the ones the engineer answered, each by itself: another element in one makes it a new question */
+  const [anomalyAck, setAnomalyAck] = useState<string[]>([]);
 
   // a planted column needs a transfer beam the platform does not design: the engineer must take it on
   const [plantedAck, setPlantedAck] = useState(false);
   const plantedKey = through?.planted.join(",") ?? "";
   useEffect(() => setPlantedAck(false), [plantedKey]);
-  const blocked = (anomalies.length > 0 && anomalyAck !== anomalyKey) || (!!through && through.planted.length > 0 && !plantedAck);
+  const notices: Notice[] = [
+    ...anomalies.map((a): Notice => {
+      const key = `${a.kind}:${a.ids.join(",")}`;
+      return {
+        key,
+        title: t(`st.nt.${a.kind}`, { v: a.kind === "column-huge" ? columnSizeOf(a.value) : String(a.value) }),
+        why: t(`st.nt.${a.kind}.why`),
+        fix: t(`st.nt.${a.kind}.fix`),
+        ids: a.ids,
+        ackText: t("st.nt.ack"),
+        acked: anomalyAck.includes(key),
+        onAck: (v) => setAnomalyAck((s) => (v ? [...s, key] : s.filter((k) => k !== key))),
+      };
+    }),
+    ...(through?.planted.length
+      ? [{ key: "planted", title: t("st.floors.planted.title", { n: through.planted.length }), why: t("st.nt.planted.why"), fix: t("st.nt.planted.fix"), ids: through.planted, ackText: t("st.floors.planted.ack"), acked: plantedAck, onAck: setPlantedAck }]
+      : []),
+  ];
+  const openNotices = notices.filter((n) => !n.acked).length;
+  const blocked = openNotices > 0;
   // The review states (ReviewStrip.tsx). "Reviewed" and "approved" are the engineer's word about the model AS IT IS:
   // this token changes with every edit, every change of the design data and every new drawing, and his word with it.
   const modelNow = useMemo(() => ({}), [loaded, edits, inputs]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1210,12 +1232,23 @@ export function StructuralAssistantPage() {
     validated: !!design && checkFails === 0,
     fails: checkFails,
     redesigning: redesigning || pending,
-    unanswered: blocked,
+    unanswered: openNotices,
     openEnds: slopedBeams.reduce((n, b) => n + b.supports.filter((s) => s.kind === "new").length, 0),
   };
   const setReviewed = (v: boolean) => { setReviewedModel(v ? modelNow : null); if (!v) setApprovedModel(null); };
   // approved only when reviewed, checked and with every notice answered — whatever calls this
-  const setApproved = (v: boolean) => setApprovedModel(v && review.done && review.validated && !review.unanswered && !review.redesigning && !pending && review.openEnds === 0 ? modelNow : null);
+  const setApproved = (v: boolean) => setApprovedModel(v && review.done && review.validated && openNotices === 0 && !review.redesigning && !pending && review.openEnds === 0 ? modelNow : null);
+
+  // the result's parts (RESULT_TABS), and the ways to a thing that is spoken of
+  const [resultTab, setResultTab] = useState<(typeof RESULT_TABS)[number]>("review");
+  const scrollTo = (id: string) => window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  const openTab = (k: (typeof RESULT_TABS)[number], id: string) => { setResultTab(k); scrollTo(id); };
+  const showNotices = () => scrollTo("st-notices");
+  const [editorAt, setEditorAt] = useState<EditorStart | null>(null);
+  const openEditor = (at: EditorStart | null) => { setEditorAt(at); setTool("pick"); setEditorOpen(true); };
+  /** the editor, on this element of the plan */
+  const showInEditor = (id: string) => { openEditorFloor(""); openEditor({ panel: "notices", id }); };
+  const checkOpen = checkFails + (design?.geometry?.counts.review ?? 0) + (design?.validation?.counts.review ?? 0);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
 
@@ -1361,10 +1394,11 @@ export function StructuralAssistantPage() {
         </div>
       )}
       {/* hero */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#062a2b] via-[#0b3b3c] to-[#12595a] px-6 py-7 text-white shadow-xl sm:px-8">
+      <section className={cn("relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#062a2b] via-[#0b3b3c] to-[#12595a] px-6 text-white shadow-xl sm:px-8", stage === "result" ? "py-4" : "py-7")}>
         <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.12] [background-image:linear-gradient(rgba(255,255,255,.5)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.5)_1px,transparent_1px)] [background-size:32px_32px]" />
         <div aria-hidden className="pointer-events-none absolute -end-24 -top-24 h-72 w-72 rounded-full bg-[#c97a51]/30 blur-3xl" />
-        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+        {/* at the result the engineer is at work: the welcome gives its place to it */}
+        <div className={cn("relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between", stage === "result" && "hidden")}>
           <div className="max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#f0b892]">
@@ -1396,7 +1430,7 @@ export function StructuralAssistantPage() {
             </Link>
           </div>
         </div>
-        <ol className="relative mt-6 flex flex-wrap items-center gap-2 border-t border-white/10 pt-5 text-sm">
+        <ol className={cn("relative flex flex-wrap items-center gap-2 text-sm", stage !== "result" && "mt-6 border-t border-white/10 pt-5")}>
           {steps.map((s, i) => (
             <li key={s.id} className="flex items-center gap-2">
               <span
@@ -1424,6 +1458,8 @@ export function StructuralAssistantPage() {
       {dialog && <GateDialog kind={dialog} ent={ent} onClose={closeDialog} onConfirm={confirmCount} />}
       {editorOpen && stage === "result" && loaded && layout && design && (
         <EditorWorkspace
+          start={editorAt}
+          notices={notices}
           drawing={loaded.drawing}
           backdrop={backdrop}
           walls={loaded.walls}
@@ -2074,14 +2110,14 @@ export function StructuralAssistantPage() {
       {/* 3. result */}
       {stage === "result" && loaded && layout && design && (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <Stat label={t("st.res.slabT")} value={[...new Set(builtFloors.flatMap((f) => f.design.slabs.map((s) => s.thickness)))].sort((a, b) => a - b).join(" / ") || String(design.slabThickness)} unit={t("st.unit.mm")} />
+          <Card className="flex flex-wrap items-baseline gap-x-6 gap-y-2 px-4 py-3">
             <Stat label={t("st.res.columns")} value={String(design.columns.length)} />
             <Stat label={t("st.res.beams")} value={String(builtFloors.reduce((s, f) => s + f.slabs.length * f.design.beams.length, 0))} />
             <Stat label={t("st.res.slabs")} value={String(builtFloors.reduce((s, f) => s + f.slabs.length * f.design.slabs.length, 0))} />
+            <Stat label={t("st.res.slabT")} value={[...new Set(builtFloors.flatMap((f) => f.design.slabs.map((s) => s.thickness)))].sort((a, b) => a - b).join(" / ") || String(design.slabThickness)} unit={t("st.unit.mm")} />
             <Stat label={t("st.res.concrete")} value={String(drawingSet?.quantities.rc ?? design.quantities.concrete)} unit={t("st.unit.m3")} />
             <Stat label={t("st.res.steel")} value={bbs ? (bbs.totalKg / 1000).toFixed(1) : String(design.quantities.steel)} unit={t("st.unit.t")} />
-          </div>
+          </Card>
 
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 p-3 dark:border-slate-800">
@@ -2112,13 +2148,6 @@ export function StructuralAssistantPage() {
                 )}
                 <Button size="sm" variant="secondary" onClick={() => setStage("inputs")}>
                   {t("st.editInputs")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => guard(() => download(`${baseName}-schedules.csv`, buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang), "text/csv;charset=utf-8"))}
-                >
-                  {t("st.dl.csv")}
                 </Button>
               </div>
             </div>
@@ -2255,17 +2284,23 @@ export function StructuralAssistantPage() {
               </div>
             )}
             <div className="border-b border-slate-200 dark:border-slate-800">
-              <ReviewStrip state={review} onDone={setReviewed} onApprove={setApproved} />
+              <ReviewStrip
+                state={review}
+                onDone={setReviewed}
+                onApprove={setApproved}
+                onGo={(why) => { if (why === "notices") showNotices(); else if (why === "ends") openEditor({ panel: "issues" }); else openTab("review", "st-results"); }}
+              />
+              {notices.length > 0 && <div id="st-notices" className="scroll-mt-24 px-3 pb-3"><NoticeList notices={notices} onGo={showInEditor} /></div>}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-brand-teal/5 px-4 py-2.5 dark:border-slate-800">
               <span className="text-xs text-slate-600 dark:text-slate-300">{t("st.ed.open.hint")}</span>
-              <Button size="sm" onClick={() => { setTool("pick"); setEditorOpen(true); }}>{t("st.ed.open")}</Button>
+              <Button size="sm" onClick={() => openEditor(null)}>{t("st.ed.open")}</Button>
             </div>
             {shownFloor && (
               <div className="p-4">
                 <FloorPlan floor={shownFloor} walls={loaded.walls} label={lang === "ar" ? shownFloor.title.ar : shownFloor.title.en} />
                 <p className="mt-3 text-sm">
-                  <button type="button" className="underline underline-offset-2" onClick={() => document.getElementById("floors-design")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                  <button type="button" className="underline underline-offset-2" onClick={() => openTab("tables", "floors-design")}>
                     {t("st.fl.pick.tables")}
                   </button>
                 </p>
@@ -2318,45 +2353,36 @@ export function StructuralAssistantPage() {
             </div>
           </Card>
 
-          {(() => {
-            const cs = checkStatus(design);
-            return (
-              <div className={cn("rounded-lg border-2 p-3 text-sm font-medium", cs.status === "fail" ? "border-red-500 bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200" : cs.status === "pass" ? "border-emerald-400 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" : "border-amber-400 bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200")}>
-                {lang === "ar" ? cs.line.ar : cs.line.en} — {lang === "ar" ? cs.note.ar : cs.note.en}. <span className="font-bold">{lang === "ar" ? cs.notApproval.ar : cs.notApproval.en}.</span>{" "}
-                <span className="font-normal">{t("st.cs.everywhere")}</span>
-              </div>
-            );
-          })()}
+          {/* the rest of the result, by what it is for; every part stays mounted, so what was opened in one stays open */}
+          <nav id="st-results" className="flex scroll-mt-24 flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1 text-sm dark:border-slate-800 dark:bg-slate-900" role="tablist" aria-label={t("st.tab.title")}>
+            {RESULT_TABS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={resultTab === k}
+                onClick={() => setResultTab(k)}
+                className={cn("rounded-lg px-3 py-1.5 font-medium", resultTab === k ? "bg-brand-teal text-white dark:bg-electric-400 dark:text-slate-950" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800")}
+              >
+                {t(`st.tab.${k}`)}
+                {k === "review" && checkOpen > 0 && <span className="ms-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-bold text-slate-950">{checkOpen}</span>}
+                {k === "out" && blocked && <span className="ms-1.5" title={t("st.anom.blocked")}>🔒</span>}
+              </button>
+            ))}
+          </nav>
 
-          {design.geometry && (
-            <Card className={cn("p-5", design.geometry.counts.fail ? "border-red-300 dark:border-red-900" : design.geometry.counts.review ? "border-amber-300 dark:border-amber-900" : "border-emerald-300 dark:border-emerald-900")}>
-              <h3 className="font-semibold">
-                {t("st.geo.title")}{" "}
-                <span className="text-sm font-normal text-slate-500">
-                  {t("st.val.counts", { pass: design.geometry.counts.pass, review: design.geometry.counts.review, fail: design.geometry.counts.fail })}
-                </span>
-              </h3>
-              <p className="mt-1 text-xs text-slate-500">{t("st.geo.hint")}</p>
-              {!design.geometry.ok && <p className="mt-2 rounded-md bg-red-50 p-2 text-sm font-medium text-red-700 dark:bg-red-950 dark:text-red-300">{t("st.geo.blocked")}</p>}
-              <ul className="mt-3 space-y-2 text-sm">
-                {design.geometry.items.map((v) => (
-                  <li key={v.id}>
-                    <div className="flex flex-wrap gap-x-2">
-                      <span className={v.status === "pass" ? "text-emerald-600" : v.status === "review" ? "text-amber-600" : "text-red-600"}>
-                        {v.status === "pass" ? "✔" : v.status === "review" ? "⚠" : "✘"}
-                      </span>
-                      <span>{lang === "ar" ? v.title.ar : v.title.en}</span>
-                      <span dir="auto" className="text-xs text-slate-500">{validationDetail(v.detail, lang)}</span>
-                    </div>
-                    {v.fix && <p className="ms-6 text-xs text-slate-600 dark:text-slate-400">↳ {lang === "ar" ? v.fix.ar : v.fix.en}</p>}
-                  </li>
-                ))}
-              </ul>
-              {design.geometry.notChecked.length > 0 && (
-                <p dir="auto" className="mt-3 text-xs text-slate-500">{t("st.geo.notChecked")} {design.geometry.notChecked.map((x) => validationDetail(x, lang)).join(" · ")}</p>
-              )}
+          <div className={cn("space-y-5", resultTab !== "review" && "hidden")}>
+            <Card className="p-5">
+              {(() => {
+                const cs = checkStatus(design);
+                return (
+                  <h3 className="font-semibold" title={t("st.cs.everywhere")}>
+                    {lang === "ar" ? cs.line.ar : cs.line.en} <span className="text-xs font-normal text-slate-500">— {lang === "ar" ? cs.notApproval.ar : cs.notApproval.en}</span>
+                  </h3>
+                );
+              })()}
+              <div className="mt-3"><ChecksList design={design} layout={layout} onGo={showInEditor} /></div>
             </Card>
-          )}
 
           {design.transfers && design.transfers.length > 0 && (
             <Card className="border-rose-300 p-5 dark:border-rose-900">
@@ -2377,136 +2403,69 @@ export function StructuralAssistantPage() {
             </Card>
           )}
 
-          {design.validation && (
-            <Card className={cn("p-5", design.validation.counts.fail ? "border-red-300 dark:border-red-900" : design.validation.counts.review ? "border-amber-300 dark:border-amber-900" : "border-emerald-300 dark:border-emerald-900")}>
-              <h3 className="font-semibold">
-                {t("st.val.title")}{" "}
-                <span className="text-sm font-normal text-slate-500">
-                  {t("st.val.counts", { pass: design.validation.counts.pass, review: design.validation.counts.review, fail: design.validation.counts.fail })}
-                </span>
-              </h3>
-              <p className="mt-1 text-xs text-slate-500">{t("st.val.hint")}</p>
-              <ul className="mt-3 space-y-1 text-sm">
-                {design.validation.items.map((v) => (
-                  <li key={v.id} className="flex flex-wrap gap-x-2">
-                    <span className={v.status === "pass" ? "text-emerald-600" : v.status === "review" ? "text-amber-600" : "text-red-600"}>
-                      {v.status === "pass" ? "✔" : v.status === "review" ? "⚠" : "✘"}
-                    </span>
-                    <span>{lang === "ar" ? v.title.ar : v.title.en}</span>
-                    <span dir="auto" className="text-xs text-slate-500">{validationDetail(v.detail, lang)}</span>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
-
-          <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
-            <div>
-              <h3 className="font-semibold">{t("st.report.title")}</h3>
-              <p className="text-sm text-slate-500">{t("st.report.hint", { n: design.records?.length ?? 0 })}</p>
-            </div>
-            <Button size="sm" variant="secondary" onClick={openReport} disabled={blocked} title={blocked ? t("st.anom.blocked") : undefined}>
-              {t("st.report.open")}
-            </Button>
-          </Card>
-
-          <SlopedBeamsCard beams={slopedBeams} />
-
-          {drawingSet && <FoundationCard set={drawingSet} layout={layout} inputs={inputs} setInputs={setInputs} />}
-
-          {layout && <ConcreteView3D layout={layout} design={design} inputs={inputs} footings={drawingSet?.footings} raft={drawingSet?.raft ?? null} />}
-          {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
-
-          <SpecialElements inputs={inputs} design={design} minaretDiameter={layout?.minarets?.[0] ? Math.round((2 * layout.minarets[0].r) / 100) / 10 : undefined} onChange={(sp) => setInputs((i) => ({ ...i, special: sp }))} />
-
-          {drawingSet && (
-          <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
-            <input type="checkbox" className="mt-1" checked={learn} onChange={(e) => setLearn(e.target.checked)} />
-            <span>
-              <span className="font-medium">{t("st.learn.label")}</span>
-              <span className="block text-xs text-slate-500">{t("st.learn.hint")}</span>
-            </span>
-          </label>
-        )}
-        {anomalies.length > 0 && (
-          <Card className="border-red-400 bg-red-50 p-5 dark:border-red-800 dark:bg-red-950/40" role="alert">
-            <h3 className="font-semibold text-red-800 dark:text-red-200">{t("st.anom.title")}</h3>
-            <p className="mt-1 text-sm text-red-900 dark:text-red-100">{t("st.anom.intro")}</p>
-            <ul className="mt-2 list-disc space-y-1 ps-5 text-sm text-red-900 dark:text-red-100">
-              {anomalies.map((a) => (
-                <li key={a.kind}>
-                  {t(`st.anom.${a.kind}`, { ids: a.ids.join("، "), v: a.kind === "column-huge" ? columnSizeOf(a.value) : String(a.value) })}
-                </li>
-              ))}
-            </ul>
-            <label className="mt-3 flex items-start gap-2 text-sm font-medium text-red-900 dark:text-red-100">
-              <input type="checkbox" className="mt-1" checked={!blocked} onChange={(e) => setAnomalyAck(e.target.checked ? anomalyKey : "")} />
-              <span>{t("st.anom.ack")}</span>
-            </label>
-          </Card>
-        )}
-        {drawingSet && !blocked && pending && <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.sheets")}</p>}
-        {drawingSet && !blocked && !pending && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
-        {drawingSet && blocked && <p className="text-sm text-red-700 dark:text-red-300">{t("st.anom.blocked")}</p>}
-
           <UnreadNotice unread={unread} />
-
-          {assumptions.length > 0 && (
-            <Card className="border-amber-300 p-5 dark:border-amber-900">
-              <h3 className="font-semibold">{t("st.assume.title")}</h3>
-              <p className="mt-1 text-xs text-slate-500">{t("st.assume.hint")}</p>
-              <ul className="mt-2 list-disc space-y-1 ps-5 text-sm">
-                {assumptions.map((a) => (
-                  <li key={a.key}>{t(`st.assume.${a.key}`, { v: unitsText(String(a.value), lang) })}</li>
-                ))}
-              </ul>
-            </Card>
-          )}
 
           {warnings.length > 0 && (
             <Card className="p-5">
-              <h3 className="font-semibold">{t("st.warn.title")}</h3>
-              <ul className="mt-2 list-disc space-y-1 ps-5 text-sm text-amber-700 dark:text-amber-300">
-                {warnings.map((w, i) => (
-                  <li key={i}>{w}</li>
+              <h3 className="font-semibold">{t("st.warn.title")} <span className="text-sm font-normal text-slate-500">({warnings.length})</span></h3>
+              <div className="mt-2"><Remarks items={warnings} /></div>
+            </Card>
+          )}
+
+          {assumptions.length > 0 && (
+            <Card className="p-5">
+              <h3 className="font-semibold">{t("st.assume.title")}</h3>
+              <p className="mt-1 text-xs text-slate-500">{t("st.assume.hint")}</p>
+              <ul className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+                {assumptions.map((a) => (
+                  <li key={a.key}>• {t(`st.assume.${a.key}`, { v: unitsText(String(a.value), lang) })}</li>
                 ))}
               </ul>
             </Card>
           )}
+          </div>
 
+          <div className={cn("space-y-5", resultTab !== "tables" && "hidden")}>
           <FloorsDesignCard layout={layout} design={design} inputs={inputs} levels={levels} walls={loaded.walls} selected={planFloor} onSelect={setPlanFloor} />
 
-          <BuildingFloorsCard
-            floors={floors}
-            designIndex={designFloor}
-            through={through}
-            plantedAck={plantedAck}
-            onPlantedAck={setPlantedAck}
-            designed={[...new Set(otherFloors.map((o) => o.sheet))].map((sheet) => ({ sheet, count: otherFloors.reduce((s, o, k) => s + (o.sheet === sheet ? floorShare.others[k] : 0), 0) }))}
-            designCount={otherFloors.length ? floorShare.design : undefined}
-            onCount={(sheet, count) => setFloorCounts((c) => ({ ...c, [sheet]: count }))}
-            results={design?.otherFloors?.filter((f) => f.count > 0)}
-            storeys={inputs.floors}
-            onView={(sheet) => {
-              setGroundFile(null);
-              setGroundSheet(sheet);
-              setTimeout(() => document.getElementById("floor-check")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-            }}
-          />
+          <SlopedBeamsCard beams={slopedBeams} />
 
-          <div id="floor-check" className="scroll-mt-24" />
-          {layout && loaded && (
-            <GroundCheckPanel
-              layout={layout}
-              typicalWalls={loaded.walls}
-              ground={ground?.drawing ?? null}
-              groundTitle={ground?.title ?? ""}
-              sheets={raw?.sheets ?? null}
-              sheetIndex={groundIdx}
-              onPickSheet={(i) => { setGroundFile(null); setGroundSheet(i); }}
-              onUpload={onGroundFile}
-              busy={groundBusy}
-            />
+          {design.stairs && design.stairs.length > 0 && (
+            <Card className="overflow-x-auto p-5">
+              <h3 className="mb-1 font-semibold">{t("st.stair.title")}</h3>
+              <p className="mb-3 text-sm text-slate-500">{t("st.stair.hint")}</p>
+              <Table
+                head={[t("st.stair.id"), t("st.stair.span"), t("st.stair.t"), t("st.stair.steps"), t("st.stair.main"), t("st.stair.dist"), t("st.stair.top")]}
+                rows={design.stairs.map((s) => [
+                  s.ok ? s.id : `${s.id} ⚠`,
+                  (s.span / 1000).toFixed(2),
+                  s.t,
+                  `${s.risers} × ${s.riser}/${s.going}`,
+                  s.main.label,
+                  s.distribution.label,
+                  lab(s.top.label),
+                ])}
+              />
+            </Card>
+          )}
+
+          {design.roofRoom && (
+            <Card className="overflow-x-auto p-5">
+              <h3 className="mb-1 font-semibold">{t("st.rr.title")}</h3>
+              <p className="mb-3 text-sm text-slate-500">{t("st.rr.hint")}</p>
+              <Table
+                head={[t("st.rr.room"), t("st.rr.tanks"), t("st.rr.cols"), t("st.rr.each")]}
+                rows={[
+                  [
+                    design.roofRoom.room,
+                    design.roofRoom.tanks,
+                    Object.keys(design.roofRoom.perColumn).join("، "),
+                    Object.values(design.roofRoom.perColumn)[0] ?? 0,
+                  ],
+                ]}
+              />
+              {design.roofRoom.source === "centre" && <p className="mt-2 text-sm text-amber-600">{t("st.rr.centre")}</p>}
+            </Card>
           )}
 
           {design.basement && (
@@ -2551,44 +2510,6 @@ export function StructuralAssistantPage() {
             </Card>
           )}
 
-          {design.roofRoom && (
-            <Card className="overflow-x-auto p-5">
-              <h3 className="mb-1 font-semibold">{t("st.rr.title")}</h3>
-              <p className="mb-3 text-sm text-slate-500">{t("st.rr.hint")}</p>
-              <Table
-                head={[t("st.rr.room"), t("st.rr.tanks"), t("st.rr.cols"), t("st.rr.each")]}
-                rows={[
-                  [
-                    design.roofRoom.room,
-                    design.roofRoom.tanks,
-                    Object.keys(design.roofRoom.perColumn).join("، "),
-                    Object.values(design.roofRoom.perColumn)[0] ?? 0,
-                  ],
-                ]}
-              />
-              {design.roofRoom.source === "centre" && <p className="mt-2 text-sm text-amber-600">{t("st.rr.centre")}</p>}
-            </Card>
-          )}
-
-          {design.stairs && design.stairs.length > 0 && (
-            <Card className="overflow-x-auto p-5">
-              <h3 className="mb-1 font-semibold">{t("st.stair.title")}</h3>
-              <p className="mb-3 text-sm text-slate-500">{t("st.stair.hint")}</p>
-              <Table
-                head={[t("st.stair.id"), t("st.stair.span"), t("st.stair.t"), t("st.stair.steps"), t("st.stair.main"), t("st.stair.dist"), t("st.stair.top")]}
-                rows={design.stairs.map((s) => [
-                  s.ok ? s.id : `${s.id} ⚠`,
-                  (s.span / 1000).toFixed(2),
-                  s.t,
-                  `${s.risers} × ${s.riser}/${s.going}`,
-                  s.main.label,
-                  s.distribution.label,
-                  lab(s.top.label),
-                ])}
-              />
-            </Card>
-          )}
-
           {bbs && (
             <Card className="overflow-x-auto p-5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -2614,6 +2535,91 @@ export function StructuralAssistantPage() {
               <p className="mt-2 text-xs text-slate-500">{t("st.bbs.note")}</p>
             </Card>
           )}
+          </div>
+
+          <div className={cn("space-y-5", resultTab !== "found" && "hidden")}>
+          {drawingSet && <FoundationCard set={drawingSet} layout={layout} inputs={inputs} setInputs={setInputs} />}
+
+          <SpecialElements inputs={inputs} design={design} minaretDiameter={layout?.minarets?.[0] ? Math.round((2 * layout.minarets[0].r) / 100) / 10 : undefined} onChange={(sp) => setInputs((i) => ({ ...i, special: sp }))} />
+          </div>
+
+          <div className={cn("space-y-5", resultTab !== "view3d" && "hidden")}>
+          {layout && <ConcreteView3D layout={layout} design={design} inputs={inputs} footings={drawingSet?.footings} raft={drawingSet?.raft ?? null} />}
+          {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
+          </div>
+
+          <div className={cn("space-y-5", resultTab !== "floors" && "hidden")}>
+          <BuildingFloorsCard
+            floors={floors}
+            designIndex={designFloor}
+            through={through}
+            plantedAck={plantedAck}
+            onPlantedAck={setPlantedAck}
+            designed={[...new Set(otherFloors.map((o) => o.sheet))].map((sheet) => ({ sheet, count: otherFloors.reduce((s, o, k) => s + (o.sheet === sheet ? floorShare.others[k] : 0), 0) }))}
+            designCount={otherFloors.length ? floorShare.design : undefined}
+            onCount={(sheet, count) => setFloorCounts((c) => ({ ...c, [sheet]: count }))}
+            results={design?.otherFloors?.filter((f) => f.count > 0)}
+            storeys={inputs.floors}
+            onView={(sheet) => {
+              setGroundFile(null);
+              setGroundSheet(sheet);
+              openTab("floors", "floor-check");
+            }}
+          />
+
+          <div id="floor-check" className="scroll-mt-24" />
+          {layout && loaded && (
+            <GroundCheckPanel
+              layout={layout}
+              typicalWalls={loaded.walls}
+              ground={ground?.drawing ?? null}
+              groundTitle={ground?.title ?? ""}
+              sheets={raw?.sheets ?? null}
+              sheetIndex={groundIdx}
+              onPickSheet={(i) => { setGroundFile(null); setGroundSheet(i); }}
+              onUpload={onGroundFile}
+              busy={groundBusy}
+            />
+          )}
+          </div>
+
+          <div className={cn("space-y-5", resultTab !== "out" && "hidden")}>
+            {drawingSet && blocked && (
+              <p className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+                <span>🔒 {t("st.anom.blocked")}</span>
+                <button type="button" className="font-semibold underline" onClick={showNotices}>{t("st.rv.go.notices", { n: openNotices })}</button>
+              </p>
+            )}
+            <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
+              <div>
+                <h3 className="font-semibold">{t("st.report.title")}</h3>
+                <p className="text-sm text-slate-500">{t("st.report.hint", { n: design.records?.length ?? 0 })}</p>
+              </div>
+              <span className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" onClick={openReport} disabled={blocked} title={blocked ? t("st.anom.blocked") : undefined}>
+                  {t("st.report.open")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => guard(() => download(`${baseName}-schedules.csv`, buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang), "text/csv;charset=utf-8"))}
+                >
+                  {t("st.dl.csv")}
+                </Button>
+              </span>
+            </Card>
+        {drawingSet && !blocked && pending && <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.sheets")}</p>}
+        {drawingSet && !blocked && !pending && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
+          {drawingSet && (
+          <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
+            <input type="checkbox" className="mt-1" checked={learn} onChange={(e) => setLearn(e.target.checked)} />
+            <span>
+              <span className="font-medium">{t("st.learn.label")}</span>
+              <span className="block text-xs text-slate-500">{t("st.learn.hint")}</span>
+            </span>
+          </label>
+        )}
+          </div>
 
           <div className="flex justify-between">
             <Button variant="ghost" onClick={leaveProject}>
@@ -2628,12 +2634,9 @@ export function StructuralAssistantPage() {
 
 function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
   return (
-    <Card className="p-4">
-      <p className="text-xs text-slate-500">{label}</p>
-      <p className="mt-1 text-2xl font-bold tabular-nums">
-        {value} {unit && <span className="text-sm font-medium text-slate-500">{unit}</span>}
-      </p>
-    </Card>
+    <p className="text-xs text-slate-500">
+      {label} <b className="text-base tabular-nums text-slate-900 dark:text-slate-100">{value}</b>{unit && <span> {unit}</span>}
+    </p>
   );
 }
 

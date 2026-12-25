@@ -20,6 +20,8 @@ import { ConcreteView3D } from "./ConcreteView3D";
 import { ModelViewer3D } from "./ModelViewer3D";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { IssuesPanel } from "./IssuesPanel";
+import { ChecksList, NoticeList, placeOf, type Notice } from "./ReviewNotices";
+import { validationDetail } from "../engine/validationText";
 import type { Issue } from "../engine/issues";
 
 /**
@@ -49,7 +51,13 @@ export interface EditorFloor {
   own: boolean;
 }
 
+/** what the editor opens on: a panel, and an element of the plan of the axes */
+export interface EditorStart { panel: "issues" | "notices"; id?: string }
+
 interface Props {
+  start?: EditorStart | null;
+  /** what waits for the engineer's word (ReviewNotices.tsx) */
+  notices: Notice[];
   drawing: ParsedDrawing;
   /** the scanned sheet the plan was drawn over */
   backdrop?: Backdrop | null;
@@ -162,12 +170,16 @@ export function EditorWorkspace(input: Props) {
   const [compareId, setCompareId] = useState("");
   const [view, setView] = useState<ViewKind>("2d");
   const [mode, setMode] = useState<CanvasMode>("layout");
-  const [picked, setPicked] = useState<Picked | null>(null);
+  /** where the element spoken of in a notice is: marked on the plan */
+  const [spot, setSpot] = useState(() => { const f = input.start?.id ? placeOf(input.start.id, input.layout) : null; return f ? { ...f, key: `${f.q.id}#0` } : null; });
+  const [picked, setPicked] = useState<Picked | null>(() => (spot ? stampSelection(spot.q, input.layout, input.slopedBeams) : null));
   const [layers, setLayers] = useState<CanvasLayers>(ALL_LAYERS);
   const [archOpacity, setArchOpacity] = useState(0.6);
   /** the pointer catches the original drawing's lines while drawing */
   const [cadSnapOn, setCadSnapOn] = useState(true);
-  const [panel, setPanel] = useState<"layers" | "help" | "legend" | "issues" | null>(null);
+  const [panel, setPanel] = useState<"layers" | "help" | "legend" | "issues" | "notices" | null>(input.start?.panel ?? null);
+  /** the open tool's steps, under its one line */
+  const [howOpen, setHowOpen] = useState(false);
   /** the fault being looked at: its place is marked on the plan */
   const [issue, setIssue] = useState<Issue | null>(null);
   /** what is typed in the tool guide's search */
@@ -298,6 +310,17 @@ export function EditorWorkspace(input: Props) {
       ? (() => { const c = f.layout.columns.find((x) => Math.hypot(x.at.x - i.at!.x, x.at.y - i.at!.y) < SAME_AXIS); return c ? { kind: "column" as const, id: c.id } : null; })()
       : sl.some((x) => x.id === id) ? { kind: "sloped", id } : f.layout.beams.some((x) => x.id === id) ? { kind: "beam", id } : f.layout.slabs.some((x) => x.id === id) ? { kind: "slab", id } : null;
     setPicked(q ? stampSelection(q, f.layout, sl) : null);
+  };
+  /** an element named in a notice or a check: they speak of the plan of the axes */
+  const goToElement = (id: string) => {
+    const f = placeOf(id, input.layout);
+    if (!f) return;
+    setView("2d");
+    setMulti([]);
+    setConfirm(null);
+    if (input.floor) input.onFloor("");
+    setSpot((s) => ({ ...f, key: `${id}#${Number(s?.key.split("#")[1] ?? 0) + 1}` }));
+    setPicked(stampSelection(f.q, input.layout, input.slopedBeams));
   };
   useEffect(() => {
     // PageUp / PageDown: the slab above or below
@@ -593,7 +616,7 @@ export function EditorWorkspace(input: Props) {
         </div>
       )}
       <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <ReviewStrip compact state={p.review} onDone={p.onReviewed} onApprove={p.onApproved} />
+        <ReviewStrip compact state={p.review} onDone={p.onReviewed} onApprove={p.onApproved} onGo={(why) => setPanel(why === "ends" ? "issues" : "notices")} />
       </div>
       {view === "2d" && (p.tool === "beam" || p.tool === "column" || p.tool === "opening" || p.tool === "fromLine" || p.tool === "openCad" || p.tool === "cut" || p.tool === "slab") && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-200 bg-rose-50/60 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-rose-500/5">
@@ -721,7 +744,7 @@ export function EditorWorkspace(input: Props) {
               layers={layers}
               archOpacity={archOpacity}
               overlay={compare}
-              focus={panel === "issues" && issue?.at && (!input.floor || String(issue.floor) === input.floor) ? { at: issue.at, key: issue.key } : null}
+              focus={panel === "issues" && issue?.at && (!input.floor || String(issue.floor) === input.floor) ? { at: issue.at, key: issue.key } : panel === "notices" && spot && !input.floor ? { at: spot.at, key: spot.key } : null}
               onCursor={onCursor}
             />
           ) : (
@@ -735,7 +758,17 @@ export function EditorWorkspace(input: Props) {
               )}
             </div>
           )}
-          {view === "2d" && <p className="pointer-events-none absolute start-3 top-3 max-w-[70%] rounded-md bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm dark:bg-slate-900/90 dark:text-slate-200">{carried ? t(`st.ed.carry.${carried.mode}.${carried.kind}`) : t(`st.ed.tool.${p.tool}.how`)}</p>}
+          {view === "2d" && (
+            <div className="pointer-events-none absolute start-3 top-3 max-w-[60%] rounded-md bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm dark:bg-slate-900/90 dark:text-slate-200">
+              {carried ? t(`st.ed.carry.${carried.mode}.${carried.kind}`) : (
+                <>
+                  {t(`st.ed.tool.${p.tool}.tip`)}{" "}
+                  <button type="button" aria-expanded={howOpen} onClick={() => setHowOpen(!howOpen)} className="pointer-events-auto font-semibold text-teal-700 underline dark:text-teal-300">{t(howOpen ? "st.ed.how.hide" : "st.ed.how")}</button>
+                  {howOpen && <span className="mt-1 block leading-relaxed">{t(`st.ed.tool.${p.tool}.how`)}</span>}
+                </>
+              )}
+            </div>
+          )}
           {p.redesigning && <p className="absolute end-3 top-3 rounded-md bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-sm dark:bg-amber-500/20 dark:text-amber-100" role="status">{t("st.ed.redesigning")}</p>}
 
           {/* what the other floor has and this one has not, by name */}
@@ -848,8 +881,22 @@ export function EditorWorkspace(input: Props) {
         {/* ───── the faults: beside the plan, so the place marked on it is seen ───── */}
         {panel === "issues" && <IssuesPanel floors={input.floors} layout={input.layout} design={input.design} inputs={input.inputs} footings={input.footings} raft={input.raft ?? null} at={issue?.key ?? null} onGo={goTo} onClose={() => setPanel(null)} waiting={input.pending} />}
 
+        {/* ───── what waits for the engineer's word, and the checks ───── */}
+        {panel === "notices" && (
+          <div className="w-[300px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm xl:w-[340px] dark:border-slate-800 dark:bg-slate-900" role="region" aria-label={t("st.nt.title")}>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="font-bold">{t("st.nt.title")}</p>
+              <button type="button" className="rounded px-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => setPanel(null)} aria-label={t("st.nt.close")}>✕</button>
+            </div>
+            {input.pending && <p className="mb-2 text-xs font-semibold text-amber-700 dark:text-amber-300">{t("st.is.waiting")}</p>}
+            {input.notices.length > 0 ? <NoticeList notices={input.notices} onGo={goToElement} /> : <p className="text-xs text-slate-500">{t("st.nt.none")}</p>}
+            <p className="mb-2 mt-4 font-bold">{t("st.ed.checks")}</p>
+            <ChecksList design={input.design} layout={input.layout} onGo={goToElement} />
+          </div>
+        )}
+
         {/* ───── properties ───── */}
-        <aside className={cn("hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm xl:w-[290px] dark:border-slate-800 dark:bg-slate-900", panel === "issues" ? "xl:block" : "md:block")} aria-label={t("st.ed.props")}>
+        <aside className={cn("hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm xl:w-[290px] dark:border-slate-800 dark:bg-slate-900", panel === "issues" || panel === "notices" ? "xl:block" : "md:block")} aria-label={t("st.ed.props")}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.props")}</p>
           {waiting && <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.props")}</p>}
           {!waiting && <Properties picked={live} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} onColumnAt={view === "2d" ? (at) => p.onDrawColumn(at, { w: 300, h: 300 }) : undefined} />}
@@ -892,15 +939,16 @@ export function EditorWorkspace(input: Props) {
             </div>
           )}
           <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.checks")}</p>
-          <div className="flex gap-2 text-xs">
+          <button type="button" title={t("st.nt.checks.tip")} onClick={() => setPanel("notices")} className="flex gap-2 text-xs">
             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200">✓ {checks.pass}</span>
             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">⚠ {checks.review}</span>
             <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800 dark:bg-rose-500/15 dark:text-rose-200">✕ {checks.fail}</span>
-          </div>
+            <span className="underline">{t("st.nt.details")}</span>
+          </button>
           {(input.design.geometry?.notChecked.length ?? 0) > 0 && (
             <div className="mt-2 rounded-md bg-slate-100 p-2 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               <p className="font-semibold">{t("st.ed.notTested", { n: input.design.geometry!.notChecked.length })}</p>
-              <ul className="mt-1 list-disc ps-4" dir="auto">{input.design.geometry!.notChecked.map((x, k) => <li key={k}>{x}</li>)}</ul>
+              <ul className="mt-1 list-disc ps-4" dir="auto">{input.design.geometry!.notChecked.map((x, k) => <li key={k}>{validationDetail(x, lang)}</li>)}</ul>
             </div>
           )}
           <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.notTested.always")}</p>
@@ -916,7 +964,7 @@ export function EditorWorkspace(input: Props) {
         <span>{t("st.ed.status.selected")}: <b dir="ltr">{selection.length > 1 ? `${selection.length}` : live ? nameOf(live) : "—"}</b></span>
         <span>{t("st.ed.floor")}: <b dir="auto">{cur?.title[L] ?? t("st.fl.base")}</b></span>
         <span>{t("st.ed.status.snap")}: <b>{["measure", "beam", "column", "opening", "paste", "cut", "slab"].includes(p.tool) && view === "2d" ? (cadSnapOn && layers.arch ? t("st.ed.onCad") : t("st.ed.on")) : t("st.ed.off")}</b></span>
-        <span>{t("st.rv.title")}: <b>{t(p.review.approved ? "st.rv.s7" : p.review.done ? "st.rv.s5" : "st.rv.s4")}</b></span>
+        <span>{t("st.rv.title")}: <b>{t(p.review.approved ? "st.rv.now.approved" : p.review.done ? "st.rv.now.done" : "st.rv.now.open")}</b></span>
         <span className={cn("ms-auto font-semibold", p.redesigning || input.pending ? "text-amber-700 dark:text-amber-300" : checks.fail ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
           {input.pending ? t("st.pending.state") : p.redesigning ? t("st.ed.state.redesigning") : checks.fail ? t("st.ed.state.fail", { n: checks.fail }) : t("st.ed.state.ok")}
         </span>

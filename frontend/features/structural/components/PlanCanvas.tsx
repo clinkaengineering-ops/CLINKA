@@ -170,8 +170,10 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
 
   // Sizes in drawing units (mm), scaled to the building.
   const u = Math.max(extent.span / 42, 150);
-  const bubbleR = u * 1.6;
-  const textH = u * 1.2;
+  // zoomed in, the axes' circles stay as they are on the screen and the lettering grows half as fast as the plan
+  const near = Math.min(1, view.w / extent.w);
+  const bubbleR = u * 1.35 * near;
+  const textH = u * 1.1 * Math.sqrt(near);
   const gridExt = u * 6;
   // Axis bubbles closer than a bubble apart go to alternating rows (0, 1, 2…).
   const stagger = (pos: number[]) => {
@@ -951,7 +953,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             <g key={`bx${i}`} className={tool === "delAxis" ? "cursor-pointer [&>circle]:hover:fill-red-100" : "cursor-ew-resize"} onPointerDown={(e) => startGridDrag(e, "X", i)}>
               {off > 0 && <line x1={x} y1={cy + bubbleR} x2={x} y2={cy + bubbleR + off} stroke={COPPER} strokeWidth={u * 0.1} />}
               <circle cx={x} cy={cy} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
-              <text x={x} y={cy} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
+              <text x={x} y={cy} fontSize={bubbleR * 0.8} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
                 {layout.grid.x[i]?.id}
               </text>
             </g>
@@ -964,7 +966,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             <g key={`by${j}`} className={tool === "delAxis" ? "cursor-pointer [&>circle]:hover:fill-red-100" : "cursor-ns-resize"} onPointerDown={(e) => startGridDrag(e, "Y", j)}>
               {off > 0 && <line x1={cx + bubbleR} y1={-y} x2={cx + bubbleR + off} y2={-y} stroke={COPPER} strokeWidth={u * 0.1} />}
               <circle cx={cx} cy={-y} r={bubbleR} fill="white" stroke={COPPER} strokeWidth={u * 0.15} className="dark:fill-slate-900" />
-              <text x={cx} y={-y} fontSize={textH} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
+              <text x={cx} y={-y} fontSize={bubbleR * 0.8} textAnchor="middle" dominantBaseline="central" fill={COPPER} fontWeight={700}>
                 {layout.grid.y[j]?.id}
               </text>
             </g>

@@ -2,6 +2,8 @@
 // validation.ts (numbers with a few words between them). An Arabic reader gets
 // the same line with the words in Arabic — the numbers are untouched.
 const WORDS: [RegExp, string][] = [
+  [/(\d+) beam\(s\), every support on a column or a beam/g, "$1 كمرة، كل ركائزها على عمود أو كمرة"],
+  [/column continuity: one floor only was given/g, "استمرار الأعمدة: أُعطي مسقط دور واحد فقط"],
   // equilibrium and second-order checks (stability.ts)
   [/\bDEAD\b/g, "ميت"],
   [/\bSDL\b/g, "تشطيبات"],
