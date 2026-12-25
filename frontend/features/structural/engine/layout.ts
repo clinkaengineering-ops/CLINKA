@@ -170,6 +170,8 @@ export interface LayoutOptions {
   skipSloped?: string[];
   /** grid cells that are floor whatever this plan's walls say: the rooms of the floor below need their ceiling (floorDesign.ts) */
   alsoInside?: boolean[][];
+  /** the floor's cells, said and not read: [i][j] of the grid (another floor whose own cells were read already) */
+  cells?: boolean[][];
   /** slabs the engineer drew (freeSlabs.ts): a grid cell one of them covers is floor, whatever the walls say */
   freeSlabs?: import("./freeSlabs").FreeSlab[];
 }
@@ -475,6 +477,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   }
   return inside;
   }
+  if (opts.cells) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) inside[i][j] = !!opts.cells[i]?.[j];
   if (opts.alsoInside) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (opts.alsoInside[i]?.[j]) inside[i][j] = true;
   // A slab the engineer drew is floor: every cell it covers, that the walls did not make one, becomes one
   // (freeSlabs.ts takes out again what of the cell the outline does not cover).

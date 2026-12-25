@@ -14,6 +14,7 @@
 //                    live load on the heavy side only)
 // The floor moment is shared by the column above and the one below (½ each);
 // the top storey takes all of it.
+import { webDepth } from "./beamSelf";
 import type { BeamDesign, Column, DesignInputs, Layout } from "./types";
 import {
   CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, EFFECTIVE_HEIGHT_BRACED, EFFECTIVE_HEIGHT_FLEXIBLE, GRAVITY_MOMENT, LIVE_FACTOR, SHORT_COLUMN_LIMIT,
@@ -114,7 +115,7 @@ export function gravityMoments(layout: Layout, beams: BeamDesign[], t: number, i
       const a = Math.min(bm.from, bm.to), b = Math.max(bm.from, bm.to);
       if (a < lo || b > hi) continue;
       const d = dById.get(bm.id);
-      const self = d && !d.hidden ? DEAD_FACTOR * (d.b / 1000) * (Math.max(0, d.h - t) / 1000) * CONCRETE_UNIT : 0;
+      const self = d && !d.hidden ? DEAD_FACTOR * (d.b / 1000) * (webDepth(d, t) / 1000) * CONCRETE_UNIT : 0;
       const hb = d?.h ?? t;
       const wall = bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * (Math.max(0, inputs.floorHeight - hb) / 1000) * inputs.wallUnitWeight : 0;
       total += (self + wall) * (bm.length / 1000);

@@ -17,6 +17,7 @@
 // reaches the columns and footings in the main design. The reactions listed
 // here are for checking the beams this one rests on: a point load the main
 // design took as a spread one.
+import { noSlabBeside, webDepth } from "./beamSelf";
 import type { BarSet, DesignInputs, Layout, Pt } from "./types";
 import type { OffAxisWall } from "./unread";
 import { beamStirrups } from "./stirrups";
@@ -407,6 +408,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     const slabDead = perM * ((slabT / 1000) * CONCRETE_UNIT + inputs.floorCover), slabLive = perM * inputs.liveLoad;
     const b0 = r.free?.width ?? (span > 7000 ? 300 : 250);
     const div = n > 1 ? 10 : 8;
+    const bare = noSlabBeside(layout, r.a, r.b);
     // a section the engineer fixed is checked as it is: one depth, and no other is tried
     const fixedH = r.free?.depth;
     const wallKn = (h: number) => (r.thickness / 1000) * (Math.max(0, inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight;
@@ -415,7 +417,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     let tried: { b0: number; h: number; wu: number; mPos: number; mNeg: number; vu: number } | null = null;
     // (a drawn beam so long that even its first depth is beyond 1.2 m is tried at 1.2 m, so that it is listed and not skipped)
     for (let h = fixedH ?? Math.min(r.free ? 1200 : Infinity, Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50))); h <= (fixedH ?? 1200); h += 50) {
-      const wd = wallKn(h) + (b0 / 1000) * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + slabDead + restDead; // service, kN/m
+      const wd = wallKn(h) + (b0 / 1000) * (webDepth({ h, bare }, slabT) / 1000) * CONCRETE_UNIT + slabDead + restDead; // service, kN/m
       const wu = DEAD_FACTOR * wd + LIVE_FACTOR * slabLive;
       const mPos = (wu * L * L) / div, mNeg = n > 1 ? (wu * L * L) / 10 : 0;
       const vu = ((wu * L) / 2) * (n > 1 ? 1.15 : 1);

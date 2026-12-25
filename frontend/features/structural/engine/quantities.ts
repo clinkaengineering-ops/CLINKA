@@ -72,7 +72,7 @@ function floor(slabs: SlabDesign[], beams: BeamDesign[]) {
       if (ribbed) beamC += w * L * Math.max(0, b.h / 1000 - slabConcretePerM2(ribbed));
       continue;
     }
-    const below = Math.max(0, b.h - avgT) / 1000;
+    const below = Math.max(0, b.h - (b.bare ? 0 : avgT)) / 1000;
     beamC += w * below * L;
     beamF += (2 * below + w) * L;
   }

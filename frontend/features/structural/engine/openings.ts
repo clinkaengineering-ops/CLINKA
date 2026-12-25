@@ -180,13 +180,15 @@ export function removeVoidPanels(l: Layout): Layout {
   const gone = l.slabs.filter((p) => !slabs.includes(p));
   const cellOf = (list: Layout["slabs"]) => { const s = new Set<string>(); for (const p of list) for (let i = p.xi; i < p.xi2; i++) for (let j = p.yi; j < p.yi2; j++) if (l.inside?.[i]?.[j]) s.add(`${i},${j}`); return s; };
   const voidCell = cellOf(gone), slabCell = cellOf(slabs);
+  // between two different voids (a hall, and the well of a tower beside it) it is the edge of both, and stays
+  const inOne = (p: Pt) => openings.some((o) => Math.abs(p.x - o.at.x) < o.w / 2 - 150 && Math.abs(p.y - o.at.y) < o.h / 2 - 150);
   const across = (l.beams ?? []).filter((b) => {
     if (b.skew || b.to <= b.from) return false;
     for (let k = b.from; k < b.to; k++) {
       const sides = b.axis === "X" ? [`${k},${b.line - 1}`, `${k},${b.line}`] : [`${b.line - 1},${k}`, `${b.line},${k}`];
       if (!sides.every((c) => voidCell.has(c) && !slabCell.has(c))) return false;
     }
-    return true;
+    return inOne({ x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 });
   });
   const warnings = [...l.warnings, `void-panels:${gone.length}`, ...(across.length ? [`void-beams-out:${across.map((b) => b.id).join("، ")}`] : [])];
   return { ...l, slabs, beams: across.length ? l.beams.filter((b) => !across.includes(b)) : l.beams, warnings };

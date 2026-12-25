@@ -22,6 +22,7 @@ import type {
 import { floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
+import { noSlabBeside, webDepth } from "./beamSelf";
 import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid } from "./slopedBeams";
 import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
@@ -336,6 +337,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     }
     const L = bm.length / 1000;
     const hidden = opts.hidden?.(bm) ?? false;
+    const bare = slabLoad === 0 && noSlabBeside(layout, bm.a, bm.b);
     const b0 = bm.length > 7000 ? 300 : 250;
     const div = bm.contStart && bm.contEnd ? 12 : bm.contStart || bm.contEnd ? 10 : 8;
     // the span/depth rule, but never shallower than offices build a dropped beam
@@ -362,7 +364,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     }
 
     for (const { b, h } of sizes) {
-      const self = DEAD_FACTOR * (b / 1000) * (Math.max(0, h - t) / 1000) * CONCRETE_UNIT;
+      const self = DEAD_FACTOR * (b / 1000) * (webDepth({ h, bare }, t) / 1000) * CONCRETE_UNIT;
       const wall = bm.carriesWall
         ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((opts.wallHeight ?? inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
         : 0;
@@ -420,6 +422,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
         ok: true,
         notes,
         hidden: hidden && h === t,
+        ...(bare ? { bare } : {}),
         deflection: { total: Math.round(defl.total * 10) / 10, allowed: Math.round(defl.allowed * 10) / 10, ok: defl.ok },
       };
       result = candidate;
@@ -497,7 +500,7 @@ export function designColumns(
     for (const bm of layout.beams) {
       const d = beamById.get(bm.id);
       if (!d) continue;
-      const self = DEAD_FACTOR * (d.b / 1000) * (Math.max(0, d.h - t) / 1000) * CONCRETE_UNIT;
+      const self = DEAD_FACTOR * (d.b / 1000) * (webDepth(d, t) / 1000) * CONCRETE_UNIT;
       const wallH = floors.wallHeight ?? inputs.floorHeight - d.h;
       const wall = (bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * (wallH / 1000) * inputs.wallUnitWeight : 0) + (kLoads.get(bm.id) ?? 0);
       const pieces = Math.max(1, Math.round(bm.length / STEP));

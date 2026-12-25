@@ -6,6 +6,7 @@
 //   pass    the result is consistent
 //   review  unusual — an engineer should look at it
 //   fail    inconsistent or unsafe as reported
+import { webDepth } from "./beamSelf";
 import { buildingHeight } from "./storeys";
 import type { DesignInputs, DesignResult, Layout } from "./types";
 import { shearCapacity } from "./stirrups";
@@ -48,7 +49,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
 
   // 1. Gravity load balance: what the slabs carry must arrive at the columns.
   const slabLoad = design.slabs.reduce((s, p) => s + (p.area ?? (p.la / 1000) * (p.lb / 1000)) * p.wu, 0);
-  const beamSelf = design.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - t) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0);
+  const beamSelf = design.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (webDepth(b, t) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0);
   // walls on beams the design actually has (in a flat slab the others are in the slab load)
   const built = new Set(design.beams.map((b) => b.id));
   const wallLoad = layout.beams
@@ -93,7 +94,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   const otherChange = (design.otherFloors ?? []).reduce((s, f) => {
     const own =
       f.slabs.reduce((a, p) => a + (p.area ?? (p.la / 1000) * (p.lb / 1000)) * p.wu, 0) +
-      f.beams.reduce((a, b) => a + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - f.slabThickness) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
+      f.beams.reduce((a, b) => a + DEAD_FACTOR * (b.b / 1000) * (webDepth(b, f.slabThickness) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
       f.beamWalls.reduce((a, w) => a + DEAD_FACTOR * (w.t / 1000) * Math.max(0, inputs.floorHeight / 1000 - 0.5) * (w.len / 1000) * inputs.wallUnitWeight, 0) +
       colSelf;
     return s + f.count * (own - typicalFloor);

@@ -370,6 +370,8 @@ export interface SlabDesign {
 }
 
 export interface BeamDesign {
+  /** no slab on either side of it: its whole depth is its own weight (beamSelf.ts) */
+  bare?: boolean;
   id: string;
   type: string; // B1, B2 … after grouping
   b: number;

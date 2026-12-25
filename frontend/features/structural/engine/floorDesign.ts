@@ -9,6 +9,7 @@ import { MAX_WELL, type Opening } from "./openings";
 import type { DesignInputs, Layout, ParsedDrawing, Pt, Segment, Wall } from "./types";
 import type { GroundCheck } from "./groundCheck";
 import { detectDoors, outlineEdges } from "./walls";
+import { noSlabBeside } from "./beamSelf";
 import { offAxisWalls, type OffAxisWall } from "./unread";
 import { applySlabEdges } from "./slabEdges";
 import { applySystemChoices, proposeWithSystems } from "./systemChoice";
@@ -141,7 +142,11 @@ export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: Design
   const slabCell = (i: number, j: number) => design.slabs.some((p) => i >= p.xi && i < p.xi2 && j >= p.yi && j < p.yi2);
   const also = design.inside.map((r, i) => r.map((v, j) => v && !own.layout.inside[i]?.[j] && slabCell(i, j)));
   if (!also.some((r) => r.some(Boolean))) return own;
-  const full = layoutOfFloor(design, check, inputs, { voids: more.voids, also, under: more.under, edits: more.edits });
+  // The floor is the cells this floor's own walls enclose, and those. They are not read a second time with the lines of
+  // both floors together: the walls below then stand open here and there, the reading of what is outside is not heard,
+  // and the open steps of the entrances became floor (on a mosque: 40 m² of slab, and a 9.5 m beam held by a bracket).
+  const cells = withRailedCells(design, own.layout.inside.map((r, i) => r.map((v, j) => v || also[i][j])), also, check.drawing);
+  const full = layoutOfFloor(design, check, inputs, { voids: more.voids, also, cells, under: more.under, edits: more.edits });
   const xs = design.grid.x.map((g) => g.pos), ys = design.grid.y.map((g) => g.pos);
   let terrace = 0;
   for (const p of full.layout.slabs) if (also[p.xi]?.[p.yi]) terrace += p.area ?? ((xs[p.xi2] - xs[p.xi]) * (ys[p.yi2] - ys[p.yi])) / 1e6;
@@ -150,6 +155,41 @@ export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: Design
   return { ...full, top: withoutTerraceColumns(top, full.layout.slabs.filter((p) => also[p.xi]?.[p.yi]), more.edits?.columns), terrace: Math.round(terrace * 10) / 10 };
 }
 
+/** a line this near a cell's side closes it, mm */
+const RAIL_REACH = 600;
+/**
+ * The terrace over the rooms below may run on past their wall to its own parapet or railing: a cell beside it that
+ * this floor's own lines close on every other side is floor too (on a mosque, 1.5 m to the building's front). Not the
+ * landing of an entrance's steps, whose handrails close it the same way.
+ */
+export function withRailedCells(design: Pick<Layout, "grid">, cells: boolean[][], terrace: boolean[][], d: ParsedDrawing): boolean[][] {
+  const xs = design.grid.x.map((g) => g.pos), ys = design.grid.y.map((g) => g.pos);
+  const steps = findSteps(d);
+  // a railing is drawn on whatever layer the office uses: every long line but the ones that are no thing standing there
+  const lines = d.segments.filter((s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) >= 900 && !/cen|center|centre|axis|axes|grid|dim|text|hatch|furn|stair|محور|ابعاد|أبعاد|سلم|فرش/i.test(s.layer));
+  const out = cells.map((r) => [...r]), more = terrace.map((r) => [...r]);
+  /** a line of this floor crosses the way from the cell's middle to just past its side */
+  const closed = (c: Pt, dx: number, dy: number, reach: number) => lines.some((s) => {
+    const [p, q, u, v] = dx ? [s.a.y - c.y, s.b.y - c.y, s.a.x - c.x, s.b.x - c.x] : [s.a.x - c.x, s.b.x - c.x, s.a.y - c.y, s.b.y - c.y];
+    if (p * q > 0 || p === q) return false;
+    const at = (u + ((v - u) * p) / (p - q)) * (dx || dy);
+    return at > 0 && at <= reach + RAIL_REACH;
+  });
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (let i = 0; i + 1 < xs.length; i++) for (let j = 0; j + 1 < ys.length; j++) {
+      if (out[i]?.[j] !== false) continue;
+      const w = xs[i + 1] - xs[i], h = ys[j + 1] - ys[j], c = { x: (xs[i] + xs[i + 1]) / 2, y: (ys[j] + ys[j + 1]) / 2 };
+      const sides = [[1, 0, w / 2], [-1, 0, w / 2], [0, 1, h / 2], [0, -1, h / 2]];
+      const open = sides.filter(([dx, dy, r]) => !out[i + dx]?.[j + dy] && !closed(c, dx, dy, r));
+      const beside = sides.some(([dx, dy, r]) => more[i + dx]?.[j + dy] && !closed(c, dx, dy, r));
+      const onSteps = steps.some((s) => s.max.x > xs[i] && s.min.x < xs[i + 1] && s.max.y > ys[j] && s.min.y < ys[j + 1]);
+      if (open.length || !beside || onSteps) continue;
+      out[i][j] = more[i][j] = changed = true;
+    }
+  }
+  return out;
+}
 /**
  * The columns that only carry the terrace stop at it. The floor's plan often shows them (the parapet over the wall
  * they stand in), so they are known by what is over them: at a corner of the terrace, no slab of this floor and no beam.
@@ -171,7 +211,26 @@ function withoutTerraceColumns(f: Pick<OtherFloorLayout, "layout" | "ids" | "end
   };
 }
 
-function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { voids?: Opening[]; also?: boolean[][]; under?: FloorUnder; noHalls?: boolean; edits?: LayoutEdits }): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> {
+/**
+ * The engineer drew a beam where the platform puts one of its own with no slab beside it (the ring round a hall):
+ * his is the one that stays, and it takes the wall the other carried. (Beside a slab the two are told as an issue:
+ * the slab's panels are made from the grid's beams.)
+ */
+export function yieldToDrawn(layout: Layout): Layout {
+  const free = layout.freeBeams ?? [];
+  if (!free.length) return layout;
+  const near = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) <= 300;
+  const wall = new Map<string, number>(), out = new Set<string>();
+  for (const b of layout.beams) {
+    const f = free.find((q) => (near(q.a, b.a) && near(q.b, b.b)) || (near(q.a, b.b) && near(q.b, b.a)));
+    if (!f || !noSlabBeside(layout, b.a, b.b)) continue;
+    out.add(b.id);
+    if (b.carriesWall && f.wall === undefined) wall.set(f.uid, b.wallThickness);
+  }
+  if (!out.size) return layout;
+  return { ...layout, beams: layout.beams.filter((b) => !out.has(b.id)), freeBeams: free.map((f) => (wall.has(f.uid) ? { ...f, wall: wall.get(f.uid) } : f)) };
+}
+function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { voids?: Opening[]; also?: boolean[][]; cells?: boolean[][]; under?: FloorUnder; noHalls?: boolean; edits?: LayoutEdits }): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> {
   const gridX = design.grid.x.map((g) => g.pos), gridY = design.grid.y.map((g) => g.pos);
   const status = new Map(check.columns.map((c) => [c.id, c.status]));
   const at = new Map(design.columns.map((c) => [`${c.xi},${c.yi}`, c]));
@@ -212,7 +271,7 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
     walls = [...walls, ...more.under.walls.filter((w) => at(mid(w)) && !walls.some((v) => v.orientation === w.orientation && Math.hypot(mid(v).x - mid(w).x, mid(v).y - mid(w).y) < 300))];
   }
   const free = more.edits?.free;
-  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also,
+  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also, ...(more.cells ? { cells: more.cells } : {}),
     // the engineer's edits of this floor (floorEdits.ts)
     ...(more.edits?.beams && Object.keys(more.edits.beams).length ? { beamOverrides: more.edits.beams } : {}),
     ...(free?.beams?.length ? { freeBeams: free.beams } : {}),
@@ -225,7 +284,7 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
     offAxis, edges, inputs, walls, more.edits?.beams,
   );
   const cutOut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged;
-  const layout = more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut;
+  const layout = yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut);
   const ids: Record<string, string> = {};
   for (const c of layout.columns) {
     const b = at.get(`${c.xi},${c.yi}`);

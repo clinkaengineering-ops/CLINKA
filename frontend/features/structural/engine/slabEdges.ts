@@ -20,6 +20,7 @@
 //  · both are kept on the layout so the beam under the sloped wall takes its
 //    share of the slab (slopedBeams.ts) and the plan shows the real edge.
 import { onHostGrid } from "./guestAxes";
+import { MAX_WELL } from "./openings";
 import type { Beam, DesignInputs, Layout, Pt, Segment, Wall } from "./types";
 import type { OffAxisWall } from "./unread";
 import { clippedLength, rayHits } from "./layout";
@@ -225,8 +226,24 @@ export function beamsBeyondEdges(layout: Layout, cells: EdgeCell[], keep?: Recor
       if (sides.some(([i, j]) => slabAt(i, j, a, b))) return false;
       if (sides.some(([i, j]) => cellAt.get(`${i},${j}`)?.inside)) byEdge = true;
     }
-    // …beside no slab and not by the edge: out too, unless a wall stands on it
-    return byEdge || !bm.carriesWall;
+    // …beside no slab and not by the edge: out too, unless a wall stands on it, or it ties two columns round a hall
+    return byEdge || !(bm.carriesWall || tiesHall(layout, bm));
+  });
+}
+
+/**
+ * The beam runs from column to column along the side of a hall open to the floor below. It stays though no wall stands
+ * on it there (the bay of the main entrance): the ring round the hall holds its two-storey columns at that level, and
+ * without that bay the ring is open and the columns beside it are held on one side only.
+ */
+function tiesHall(layout: Layout, bm: Beam): boolean {
+  const onColumn = (p: Pt) => layout.columns.some((c) => Math.hypot(c.at.x - p.x, c.at.y - p.y) < 150);
+  if (!onColumn(bm.a) || !onColumn(bm.b)) return false;
+  const m = { x: (bm.a.x + bm.b.x) / 2, y: (bm.a.y + bm.b.y) / 2 };
+  return (layout.openings ?? []).some((o) => {
+    if (!(o.w > MAX_WELL && o.h > MAX_WELL)) return false;
+    const dx = Math.abs(m.x - o.at.x) - o.w / 2, dy = Math.abs(m.y - o.at.y) - o.h / 2;
+    return bm.axis === "X" ? Math.abs(dy) <= 300 && dx < 0 : Math.abs(dx) <= 300 && dy < 0;
   });
 }
 

@@ -12,6 +12,7 @@
 //
 // The same model is analysed here (frame3d) and written to the ETABS / SAP2000
 // files, so the engineer can run it in his program and compare.
+import { noSlabBeside, webDepth } from "./beamSelf";
 import * as EC8 from "./codes/en1998";
 import { ECP201 } from "./codes/ecp201";
 import { checkStability } from "./stability";
@@ -161,7 +162,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   // meets (at the nearest point of that beam, which the beam is then split at), or on nothing yet ("new": a
   // column the engineer is to add — the end is left free). Their points join the plan's, so the grid beams they
   // land on get a node there.
-  type SlopedPts = { id: string; b: number; h: number; pts: string[] }[];
+  type SlopedPts = { id: string; b: number; h: number; bare?: boolean; pts: string[] }[];
   const placeSloped = (lay: Layout, list: NonNullable<DesignResult["slopedBeams"]>): SlopedPts => {
     const slopedPts: SlopedPts = [];
     const colAt = new Map(lay.columns.map((c) => [c.id, c.at]));
@@ -188,7 +189,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
         if (!plan.has(k)) plan.set(k, { x: p.x, y: p.y });
         if (keys[keys.length - 1] !== k) keys.push(k);
       }
-      if (keys.length >= 2) slopedPts.push({ id: sb.id, b: sb.b0, h: sb.h, pts: keys });
+      if (keys.length >= 2) slopedPts.push({ id: sb.id, b: sb.b0, h: sb.h, ...(noSlabBeside(lay, sb.a, sb.b) ? { bare: true } : {}), pts: keys });
     }
     return slopedPts;
   };
@@ -313,7 +314,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
           id: seq.length > 2 ? `${b.id}-${st.name}-${q + 1}` : `${b.id}-${st.name}`,
           kind: "beam", ref: b.id, storey: si, b: bw, h: bh, section: d ? `B${bw}X${bh}` : `S${bw}X${bh}`, iMod: mod, i, j, E, G, ...s,
           // only the web below the slab: the slab's own weight already covers the top (no double count)
-          wz: CONCRETE_UNIT * (bw / 1000) * (Math.max(0, bh - st.slabThickness) / 1000),
+          wz: CONCRETE_UNIT * (bw / 1000) * (webDepth({ h: bh, bare: d?.bare }, st.slabThickness) / 1000),
         }) - 1;
         beamMembers[si].push({ m, beam: b, from: seq[q].s, to: seq[q + 1].s });
       }
@@ -334,7 +335,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
           members.push({
             id: sb.pts.length > 2 ? `${sb.id}-${st.name}-${q + 1}` : `${sb.id}-${st.name}`,
             kind: "beam", ref: sb.id, storey: si, b: sb.b, h: sb.h, section: `B${sb.b}X${sb.h}`, iMod: CRACK.beam, sloped: true, i, j, E, G, ...s,
-            wz: CONCRETE_UNIT * (sb.b / 1000) * (Math.max(0, sb.h - st.slabThickness) / 1000),
+            wz: CONCRETE_UNIT * (sb.b / 1000) * (webDepth(sb, st.slabThickness) / 1000),
           });
         }
       }

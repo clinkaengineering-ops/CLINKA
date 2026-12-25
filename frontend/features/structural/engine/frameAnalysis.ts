@@ -123,6 +123,7 @@ export function analyzeGravityFrames(
   let pointLoads = new Map<string, { at: number; P: number; from: string }[]>(); // girder id → loads at a grid position (m)
   let reactions = pointLoads;
 
+  const TIP_REACH = 0.5, TIP_IN = 0.001; // m
   const PASSES = 3;
   for (let pass = 0; pass < PASSES; pass++) {
   const last = pass === PASSES - 1;
@@ -197,7 +198,14 @@ export function analyzeGravityFrames(
           const I = ((d.b / 1000) * (d.h / 1000) ** 3) / 12;
           // beams resting on this one: their reactions, at their positions along it
           const points = (pointLoads.get(b.id) ?? [])
-            .map((q) => ({ a: (q.at - pos[k]) * stretch[k], P: q.P }))
+            .map((q) => {
+              // What a bracket carries sits at its very tip, or a few centimetres past it (where the two centre lines
+              // cross): it is taken at the tip. It was left out, and the bracket designed for its own weight only.
+              const a = (q.at - pos[k]) * stretch[k], len = run[k + 1] - run[k];
+              if (k === 0 && tip[0] && a > -TIP_REACH && a < TIP_IN) return { a: TIP_IN, P: q.P };
+              if (k === spans - 1 && tip[1] && a > len - TIP_IN && a < len + TIP_REACH) return { a: len - TIP_IN, P: q.P };
+              return { a, P: q.P };
+            })
             .filter((q) => q.a > 1e-6 && q.a < run[k + 1] - run[k] - 1e-6);
           return { i: k, j: k + 1, EI: E * I, EA: E * (d.b / 1000) * (d.h / 1000), points };
         });
