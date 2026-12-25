@@ -9,6 +9,8 @@ const WORDS: [RegExp, string][] = [
   [/\bSDL\b/g, "تشطيبات"],
   [/\bLIVE\b/g, "حي"],
   [/\bEQX\b/g, "زلازل X"],
+  [/\bTQX\b/g, "لَيّ عارض X"],
+  [/\bTQY\b/g, "لَيّ عارض Y"],
   [/\bEQY\b/g, "زلازل Y"],
   [/\bWX\b/g, "رياح X"],
   [/\bWY\b/g, "رياح Y"],

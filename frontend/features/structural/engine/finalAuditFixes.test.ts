@@ -99,11 +99,12 @@ describe("what the sheets say", () => {
     expect(notes).not.toContain("NOT checked");
     expect(notes).toContain("carried by the frames of columns and beams");
   });
-  it("without core walls the lateral sheet does not speak of shear walls, and says what is not calculated", () => {
+  it("without core walls the lateral sheet does not speak of shear walls, and says the twist is in the columns' moments", () => {
     const s = set.sheets.find((q) => /LATERAL/.test(q.title.en))!, t = texts(s).join(" ");
     expect(s.title.en).not.toMatch(/SHEAR WALL/);
     expect(t).not.toMatch(/SHEAR WALL/);
-    expect(t).toContain("not calculated for frames");
+    expect(t).toContain("include the building's twist");
+    expect(t).toMatch(/Twist: most loaded column C\d+/);
   });
   it("nothing on any sheet starts below or beside its frame", () => {
     for (const s of set.sheets) for (const i of s.items) if (i.k === "text") {

@@ -31,6 +31,7 @@ import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type Gr
 import { FrameError } from "./frame2d";
 import { afterWallsLimit, beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
+import { FOOT_ON, stairLoadsOnGrid, stairSupports } from "./stairSupports";
 import { cantileverBeamLoads, designCantilever, balconyBacked } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
 import { PRACTICE_MIN_BEAM_DEPTH, PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
@@ -42,7 +43,7 @@ import { validateDesign } from "./validation";
 
 import { check3d } from "./buildingModel";
 import { columnLevels } from "./levels";
-import { beamStirrups, mostStirrups, parseStirrups, stirrupLabel, stirrupLegs } from "./stirrups";
+import { shearDepth, beamStirrups, mostStirrups, parseStirrups, stirrupLabel, stirrupLegs } from "./stirrups";
 import { BASEMENT, BEAM_COVER, TIE_DIA, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, slabMinSteel, withCode, concreteE } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
@@ -379,10 +380,10 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const asPos = flexureSteel(mPos, b, d, inputs.fcu, inputs.fy);
       const asNeg = flexureSteel(mNeg, b, d, inputs.fcu, inputs.fy);
       const vu = f ? f.vu * s : (wu * L) / 2 * (bm.contStart || bm.contEnd ? 1.15 : 1);
-      const qu = (vu * 1000) / (b * d);
+      const dv = shearDepth(h), qu = (vu * 1000) / (b * dv);
       const quMax = shearQmax(inputs.fcu);
       // the stirrups (stirrups.ts): a section that needs them closer than 10 cm is too small, like one past qu,max
-      const stirrups = qu > quMax ? null : beamStirrups(qu, b, d, inputs.fcu);
+      const stirrups = qu > quMax ? null : beamStirrups(qu, b, dv, inputs.fcu);
       if (asPos === null || asNeg === null || stirrups === null) continue; // deepen
 
       const asMin = beamMinSteel(inputs.fcu, inputs.fy, b, d);
@@ -666,6 +667,8 @@ export function designByFrames(layout: Layout, t: number, inputs: DesignInputs, 
     // what rests on the grid's beams from outside the grid: the reactions of the beams under sloped walls and of the
     // beams the engineer drew (none on a floor that has neither)
     const onGrid = slopedLoadsOnGrid(layout, t, inputs);
+    // and the stairs' flights on the floor beam at their foot
+    for (const [id, list] of stairLoadsOnGrid(layout, inputs, designStair)) onGrid.set(id, [...(onGrid.get(id) ?? []), ...list]);
     for (let pass = 0; pass < 2; pass++) {
       analysis = analyzeGravityFrames(layout, beams, columns, t, inputs, { unbraced: floors.unbraced });
       // With the concentrated reactions, AND without them: each force is the worse of the two. A load added on one
@@ -1069,7 +1072,13 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     if (plated.length) warnings.push(`plate-slabs:${plated.join(",")}`);
     if (assumed.length) warnings.push(`slab-rectangle-assumed:${assumed.join(",")}`); }
   // stairs found on the plan: their waist slabs
-  const stairs = (layout.stairs ?? []).map((s) => designStair(s, inputs));
+  const stairs = (layout.stairs ?? []).map((s) => { const d = designStair(s, inputs); return { ...d, supports: stairSupports(s, d, layout) }; });
+  { // what the plan does not show under a stair: said by name, no support is invented
+    const foot = stairs.filter((s) => s.supports && (!s.supports.floor || s.supports.floor.gap > FOOT_ON)).map((s) => s.id);
+    const ends = stairs.filter((s) => s.supports?.ends.some((e) => !e.held)).map((s) => s.id), unknown = stairs.filter((s) => !s.supports).map((s) => s.id);
+    if (foot.length) warnings.push(`stair-foot:${foot.join("، ")}`);
+    if (ends.length) warnings.push(`stair-landing-support:${ends.join("، ")}`);
+    if (unknown.length) warnings.push(`stair-supports-unknown:${unknown.join("، ")}`); }
   if (stairs.length) warnings.push(`stairs-found:${stairs.length}`);
   if (stairs.some((s) => s.notes.includes("stair-riser"))) warnings.push("stair-riser");
   if (stairs.some((s) => !s.ok)) warnings.push("stair-thicken");

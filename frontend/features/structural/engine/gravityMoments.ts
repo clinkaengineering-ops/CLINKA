@@ -20,11 +20,10 @@ import {
   CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, EFFECTIVE_HEIGHT_BRACED, EFFECTIVE_HEIGHT_FLEXIBLE, GRAVITY_MOMENT, LIVE_FACTOR, SHORT_COLUMN_LIMIT,
   columnAxial, minEccentricity, slenderMoment,
 } from "./codes/active";
-import { pmCapacity } from "./columnPM";
+import { pmCapacity, sideShare } from "./columnPM";
 
 export type ColumnPosition = "interior" | "edge" | "corner";
 
-const BAR16 = (Math.PI * 16 * 16) / 4;
 /** The flat-slab design caps spans here (mm); a longer gap is not a slab span. */
 const FLAT_MAX_SPAN = 12000;
 
@@ -166,7 +165,7 @@ export const flexibleFraming = (inputs: DesignInputs) => inputs.system === "flat
  * and dy (along Y) under Pu with moments mX (bending the X side) and mY.
  * Biaxial check, linear interaction (conservative):
  *   mX / MuX + mY / MuY ≤ 1, with MuX, MuY the capacities at Pu about each axis.
- * Each direction counts only the bars on its two faces.
+ * Each bar at its own depth: those on the side faces count with their shorter arm.
  * null when even 4 % is not enough.
  */
 export function biaxialSteel(dx: number, dy: number, pu: number, mX: number, mY: number, fcu: number, fy: number): number | null {
@@ -199,14 +198,11 @@ export const PREFERRED_MAX_STEEL = 0.03;
 /** Biaxial use ratio (Mx/Mux + My/Muy) of a column with steel `as`; Infinity when it cannot carry Pu. */
 export function biaxialUse(dx: number, dy: number, as: number, pu: number, mX: number, mY: number, fcu: number, fy: number): number {
   if (pu > columnAxial(fcu, fy, dx * dy, as)) return Infinity;
-  // bars on the two faces that resist each bending: the 4 corner bars work both
-  // ways, the others are spread on the faces by length (Φ16 assumed: more bars,
-  // so a smaller share — on the safe side)
-  let n = Math.max(4, Math.ceil(as / BAR16));
-  if (n % 2) n++;
-  const fX = (4 + (n - 4) * (dy / (dx + dy))) / n, fY = (4 + (n - 4) * (dx / (dx + dy))) / n;
-  const cx = mX > 0 ? pmCapacity(dy, dx, as * fX, fcu, fy, pu) : Infinity;
-  const cy = mY > 0 ? pmCapacity(dx, dy, as * fY, fcu, fy, pu) : Infinity;
+  // The bars go round the section: the 4 at the corners work both ways, the others are spread on the faces by
+  // length. The side-face bars used to be left out altogether — two rows of a column carrying a hall's roof beams
+  // in both directions came out 30Φ25 where 20Φ25 do (independent biaxial strain-compatibility check).
+  const cx = mX > 0 ? pmCapacity(dy, dx, as, fcu, fy, pu, sideShare(as, dy, dx)) : Infinity;
+  const cy = mY > 0 ? pmCapacity(dx, dy, as, fcu, fy, pu, sideShare(as, dx, dy)) : Infinity;
   if (cx === null || cy === null) return Infinity;
   return (mX > 0 ? mX / cx : 0) + (mY > 0 ? mY / cy : 0);
 }

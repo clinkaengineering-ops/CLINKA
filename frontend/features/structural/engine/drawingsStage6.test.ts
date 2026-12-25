@@ -72,7 +72,7 @@ describe("the landing beam of a stair", () => {
     expect(t).toContain(`LANDING BEAM ${d.b / 10}×${d.h / 10}, span ${(d.span / 1000).toFixed(2)} m`);
     expect(t).toContain(`bottom ${d.bottom.label} — top ${d.top.label}`);
     expect(t.some((x) => x.includes(`end reaction ${Math.round(d.vu)} kN`))).toBe(true);
-    expect(t.some((x) => x.includes("the engineer confirms these supports"))).toBe(true);
+    expect(t.some((x) => x.includes("see the supports below"))).toBe(true);
     const bbs = barSchedule(c.L, c.r, inputs, c.set.levels);
     expect(bbs.rows.filter((r) => r.mark === "ST-A-LB").map((r) => r.bar).sort()).toEqual(["bottom", "stirrup", "top"]);
   });

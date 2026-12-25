@@ -411,6 +411,8 @@ export interface ColumnDesign {
    * not less than the 3-D analysis found. Footings, rafts and piles use it.
    */
   axial?: number;
+  /** what the earthquake's overturning adds to (or takes off) the axial load at its foot, kN — from the 3-D analysis, a building held by frames */
+  quakeN?: number;
   tribArea: number; // m² per floor
   bars: BarSet;
   ties: string;

@@ -18,7 +18,9 @@ import { pointInPolygon } from "./polygon";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { edgeTops } from "./slabDetailing";
 import { barsAcross, FOOTING_COVER, starterBars } from "./foundationDetailing";
-import { crossTieAt, tieZones } from "./columnDetailing";
+import { TEMPORARY_SOIL } from "./footingQuake";
+import { FOOT_ON } from "./stairSupports";
+import { crossTieAt, tieZones, extraBars } from "./columnDetailing";
 import { storeyHeights as storeyHeightsOf } from "./storeys";
 import { barSchedule } from "./bbs";
 import { buildingQuantities, type BuildingQuantities } from "./quantities";
@@ -651,6 +653,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         [{ en: "Top mesh (each way)", ar: "الشبكة العلوية (في الاتجاهين)" }, raft.top.label],
         [{ en: "Area (follows the building)", ar: "المساحة (تتبع شكل المبنى)" }, { en: `${Math.round(raft.area)} m², edge ${(raft.projection / 1000).toFixed(2)} m beyond the column lines`, ar: `${Math.round(raft.area)} م²، ويبرز الحرف عن محاور الأعمدة ${(raft.projection / 1000).toFixed(2)} م` }],
         [{ en: "Working soil pressure: average / largest (edge)", ar: "ضغط التربة التشغيلي: المتوسط / الأقصى (عند الحرف)" }, `${Math.round(raft.qAverage)} / ${Math.round(raft.qWork)} kN/m²`],
+        ...(raft.qQuake !== undefined ? [[{ en: "Edge pressure with the lateral loads (allowed: static + 1/3)", ar: "ضغط الحرف مع الأحمال الأفقية (المسموح: الدائم + الثلث)" }, `${Math.round(raft.qQuake)} / ${Math.round(TEMPORARY_SOIL * inputs.soilBearing)} kN/m²`] as [Note, string]] : []),
         [{ en: "Resultant of the loads from the raft centre", ar: "بُعد محصلة الأحمال عن مركز اللبشة" }, `ex ${(Math.abs(raft.eccentricity.x) / 1000).toFixed(2)} m, ey ${(Math.abs(raft.eccentricity.y) / 1000).toFixed(2)} m`],
       ],
       { en: "RAFT SCHEDULE", ar: "جدول اللبشة" },
@@ -830,6 +833,14 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         pen.end();
       });
       y = top0 - tallest - 10;
+    }
+    const shaken = footings.filter((f) => f.quake);
+    if (shaken.length && !piles) {
+      const q = Math.round(Math.max(...shaken.map((f) => Math.min(9999, f.quake!.q)))), lim = Math.round(shaken[0].quake!.limit), bad = [...new Set(shaken.filter((f) => !f.quake!.ok).map((f) => f.type))];
+      notes.splice(1, 0, {
+        en: `Checked with the lateral loads' moment at the columns' feet: soil pressure up to ${q} kN/m², at least half of each footing pressed${bad.length ? ` — NOT ENOUGH under ${bad.join(", ")}` : ""}. Allowed then: ${lim} kN/m² (the static value + 1/3, for a load lasting seconds) — the soil report confirms it. What the tie beams would take of the moment is not counted.`,
+        ar: `رُوجعت القواعد تحت عزم الأحمال الأفقية عند أسفل الأعمدة: أقصى ضغط على التربة ${q} كن/م²، ويبقى نصف كل قاعدة على الأقل مضغوطاً${bad.length ? ` — غير كافية أسفل ${bad.join("، ")}` : ""}. المسموح حينها ${lim} كن/م² (المسموح الدائم + الثلث، لحمل يدوم ثواني) — يؤكده تقرير التربة. ولم يُحسب ما تتحمله الميدات من العزم.`,
+      });
     }
     if (footings.some((f) => f.parts))
       notes.push({ en: "CF = combined footing under neighbouring columns whose footings would overlap: bottom mesh both ways and a top mesh between the columns.", ar: "ق م = قاعدة مشتركة تحت أعمدة متجاورة كانت قواعدها ستتداخل: شبكة سفلية في الاتجاهين وشبكة علوية بين الأعمدة." });
@@ -1465,6 +1476,9 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
         const lapCm = Math.ceil((lapDiameters(inputs) * l.bars.dia) / 50) * 5;
         pen.text({ x: cx, y: cy - h / 2 - 11.5 }, 2.1, `ties ${l.ties}; @${z.sEnd} over ${z.lo / 10} cm at each end`, `كانات ${arLabel(l.ties)}؛ كل ${z.sEnd} مم على ${z.lo / 10} سم من كل طرف`, "TEXT");
         pen.text({ x: cx, y: cy - h / 2 - 14.6 }, 2.1, `lap ${lapCm} cm`, `الوصلة ${lapCm} سم`, "TEXT");
+        // more bars than the storey below has: the others have nothing to lap with, they start inside the column below
+        const more = extraBars(l.bars, r.levels[r.levels.indexOf(l) - 1]?.bars);
+        if (more) pen.text({ x: cx, y: cy - h / 2 - 17.7 }, 2.1, `${more} of these bars start ${lapCm} cm below this floor`, `${more} من هذه الأسياخ تبدأ أسفل هذا الدور بمقدار ${lapCm} سم`, "STEEL", { bold: true });
       }
     });
   });
@@ -2122,8 +2136,22 @@ function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     v(`The risers are taken for a storey ${((types[0].storey ?? inputs.floorHeight) / 1000).toFixed(2)} m high: a storey of another height needs its own number of steps, on the architect's drawing.`, `القوائم محسوبة على دور ارتفاعه ${((types[0].storey ?? inputs.floorHeight) / 1000).toFixed(2)} م: الدور الذي يختلف ارتفاعه يلزمه عدد درجات خاص به على رسم المعماري.`),
     v("At the knee the bottom bars of the flight and of the landing cross and continue a development length — never bend one bar around the inner corner.", "عند الكسرة يتقاطع التسليح السفلي للشاحط والبسطة ويمتد كلٌّ منهما طول تماسك — ويُمنع ثني السيخ حول الركن الداخلي."),
     v(`Steps cast with the waist; live load ${stairLiveMin(inputs.buildingType, inputs.floors)} kN/m² at least.`, `تُصبّ الدرجات مع البلاطة؛ الحمل الحي ${stairLiveMin(inputs.buildingType, inputs.floors)} كن/م² على الأقل.`),
-    v("The landing beam spans across the stair and carries half of each flight's load (taken over its whole length, on the safe side). Its two ends stand, at mid-height of the storey, on columns of the stair core or on walls: the plan of a floor does not show them — the engineer confirms these supports and carries the end reaction given down to the foundation.", "كمرة البسطة تمتد بعرض السلم وتحمل نصف حمل كل قلبة (مأخوذاً على طولها كله في جانب الأمان). ويرتكز طرفاها، عند منتصف ارتفاع الدور، على أعمدة بيت السلم أو على حوائط: مسقط الدور لا يُظهرها — يتأكد المهندس من هذه الركائز وينقل رد فعل الطرف المذكور إلى الأساسات."),
-    v(`The floor beam at the foot of the flight is a beam of the floor (see the slab sheet). The floor's design loads the stair's bay as an ordinary slab, not as a stair: the engineer checks that beam for the flight's reaction, ${Math.max(...types.map((s) => Math.round((s.wu * s.span) / 2000)))} kN per metre of flight width (ultimate).`, `كمرة الدور عند بداية القلبة من كمرات الدور (انظر لوحة السقف). تصميم الدور يحمّل باكية السلم كبلاطة عادية لا كسلم: يراجع المهندس هذه الكمرة على رد فعل القلبة، ${Math.max(...types.map((s) => Math.round((s.wu * s.span) / 2000)))} ك.ن لكل متر من عرض القلبة (أقصى).`),
+    v("The landing beam spans across the stair and carries half of each flight's load (taken over its whole length, on the safe side). Its two ends stand at mid-height of the storey: see the supports below.", "كمرة البسطة تمتد بعرض السلم وتحمل نصف حمل كل قلبة (مأخوذاً على طولها كله في جانب الأمان). ويرتكز طرفاها عند منتصف ارتفاع الدور: انظر الركائز أدناه."),
+    ...(design.stairs ?? []).flatMap((s) => {
+      const u = s.supports;
+      if (!u) return [v(`${s.id}: its supports are not known from this plan (turned, or one flight read). The engineer places the floor beam and the landing beam's supports.`, `${s.id}: ركائزه غير معروفة من هذا المسقط (مائل، أو قُرئت منه قلبة واحدة). يحدد المهندس كمرة الدور وركائز كمرة البسطة.`)];
+      const m = (g: number) => (g / 1000).toFixed(2), out = [];
+      out.push(u.floor
+        ? v(`${s.id}: the flights' foot rests on floor beam ${u.floor.beam}, designed for their reaction (${u.floor.reaction} kN ultimate) besides its floor load.${u.floor.gap > FOOT_ON ? ` THE FOOT STANDS ${m(u.floor.gap)} m FROM THAT BEAM: add a beam under it.` : ""}`, `${s.id}: ترتكز بداية القلبات على كمرة الدور ${arLabel(u.floor.beam)}، وقد صُمِّمت على رد فعلها (${u.floor.reaction} ك.ن أقصى) إضافة إلى حمل الدور.${u.floor.gap > FOOT_ON ? ` بداية القلبة تبعد ${m(u.floor.gap)} م عن هذه الكمرة: تُضاف كمرة أسفلها.` : ""}`)
+        : v(`${s.id}: NO FLOOR BEAM NEAR THE FLIGHTS' FOOT: add one.`, `${s.id}: لا توجد كمرة دور قرب بداية القلبات: تُضاف كمرة.`));
+      if (u.ends.length) {
+        const bad = u.ends.filter((e) => !e.held);
+        out.push(bad.length
+          ? v(`${s.id}: NO COLUMN UNDER ${bad.length === 2 ? "EITHER END" : "ONE END"} OF THE LANDING BEAM (nearest: ${bad.map((e) => `${e.column ?? "-"} at ${m(e.gap)} m`).join(", ")}). A column or a stub column on the floor beam is needed, for ${Math.round(s.landingBeam.vu)} kN.`, `${s.id}: لا يوجد عمود أسفل ${bad.length === 2 ? "طرفي" : "أحد طرفي"} كمرة البسطة (الأقرب: ${bad.map((e) => `${arLabel(e.column ?? "-")} على بعد ${m(e.gap)} م`).join("، ")}). يلزم عمود أو شمعة على كمرة الدور لحمل ${Math.round(s.landingBeam.vu)} ك.ن.`)
+          : v(`${s.id}: the landing beam's ends stand on columns ${u.ends.map((e) => e.column).join(" and ")}, ${Math.round(s.landingBeam.vu)} kN each.`, `${s.id}: يرتكز طرفا كمرة البسطة على العمودين ${u.ends.map((e) => arLabel(e.column ?? "")).join(" و")}، بمقدار ${Math.round(s.landingBeam.vu)} ك.ن لكل طرف.`));
+      }
+      return out;
+    }),
   ];
   if (types.length > 2) notes.push(v("Sections drawn for the first two types; the others follow the schedule.", "القطاعات لأول نوعين، والباقي حسب الجدول."));
   if (types.some((s) => !s.ok)) notes.unshift(v("Types marked ! need a thicker waist slab.", "الأنواع المعلَّمة بعلامة ! تحتاج إلى سُمك أكبر."));
@@ -2977,7 +3005,8 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     [w("Wind base shear X / Y", "قص القاعدة من الرياح X / Y"), `${L.baseShearWind.x} / ${L.baseShearWind.y} kN`],
     [w("Governs X / Y", "الحاكم X / Y"), w(`${L.governs.x} / ${L.governs.y}`, `${L.governs.x === "seismic" ? "زلازل" : "رياح"} / ${L.governs.y === "seismic" ? "زلازل" : "رياح"}`)],
     [w("Drift X / Y (limit)", "الإزاحة النسبية X / Y (الحد)"), `${L.drift.x} / ${L.drift.y} (${L.drift.limit})`],
-    [w("Eccentricity X / Y", "اللامركزية X / Y"), L.walls.length ? `${L.eccentricity.x} / ${L.eccentricity.y}` : w("not calculated for frames", "غير محسوبة للإطارات")],
+    [w("Eccentricity X / Y", "اللامركزية X / Y"), L.walls.length || L.torsion ? `${L.eccentricity.x} / ${L.eccentricity.y}` : w("not calculated", "غير محسوبة")],
+    ...(L.torsion ? [[w("Twist: most loaded column", "اللَّيّ: أكثر الأعمدة تأثراً"), L.torsion.worst.id ? `${L.torsion.worst.id}  ×${L.torsion.worst.factor}` : "×1.00"] as [{ en: string; ar: string }, string]] : []),
     [w("Frames' share of stiffness X / Y", "نصيب الإطارات من الجساءة X / Y"), `${Math.round(L.frameShare.x * 100)}% / ${Math.round(L.frameShare.y * 100)}%`],
     [w("Max column moment (frame action)", "أقصى عزم عمود من الإطارات"), `${L.columnMoment} kN.m`],
   ], w("SEISMIC & WIND DATA", "بيانات الزلازل والرياح"));
@@ -3000,7 +3029,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     w("Wall end bars over 0.15 L each end, closed ties Φ8@100.", "أسياخ الأطراف على طول 0.15 من طول الحائط في كل طرف، بكانات مقفولة Φ8@100."),
     w("The foundations of the walls are not designed by the platform: the engineer designs them.", "أساسات الحوائط الخرسانية لا تصممها المنصة: يصممها المهندس."),
   ] : [
-    w("Equivalent static method; the frames of columns and beams carry the whole lateral load. The torsion of the building, and the footings under these moments, are not calculated: the engineer checks them.", "طريقة القوى الاستاتيكية المكافئة؛ تتحمل إطارات الأعمدة والكمرات الحمل الأفقي كله. التواء المبنى، والقواعد تحت هذه العزوم، غير محسوبين: يراجعهما المهندس."),
+    w("Equivalent static method; the frames of columns and beams carry the whole lateral load. The columns' moments include the building's twist about its centre of stiffness (the real eccentricity ± 5 % of the side), and the footings are checked under them (foundation sheet).", "طريقة القوى الاستاتيكية المكافئة؛ تتحمل إطارات الأعمدة والكمرات الحمل الأفقي كله. تشمل عزوم الأعمدة لَيّ المبنى حول مركز جساءته (اللامركزية الفعلية ± 5% من البعد)، ورُوجعت القواعد تحتها (لوحة الأساسات)."),
   ];
   if (L.needsDynamic) {
     notes.unshift(w("NOT FOR CONSTRUCTION: this building needs a full dynamic analysis (ETABS / SAP) — see reasons in the review notes.", "غير صالح للتنفيذ: هذا المبنى يحتاج إلى تحليل ديناميكي كامل (ETABS / SAP) — انظر الأسباب في ملاحظات المراجعة."));
@@ -3135,6 +3164,9 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   // only at its heavier edge is to be centred under the loads first (the sheet says so)
   const raftFails = !!raft && raft.qAverage > inputs.soilBearing;
   if (raft && !raftFails && raft.qWork > inputs.soilBearing) warnings.push(`raft-eccentric:${Math.round(raft.qWork)}/${Math.round(inputs.soilBearing)}`);
+  if (raft && !raftFails && raft.qWork <= inputs.soilBearing && (raft.qQuake ?? 0) > TEMPORARY_SOIL * inputs.soilBearing) warnings.push(`raft-quake:${Math.round(raft.qQuake!)}/${Math.round(TEMPORARY_SOIL * inputs.soilBearing)}`);
+  // the isolated footings' own notes about the earthquake do not concern a raft
+  if (raft) warnings.splice(0, warnings.length, ...warnings.filter((w) => !w.startsWith("footings-quake")));
   let piles: PileFoundation | null = null;
   if (want === "piles" || raftFails) {
     const pile = inputs.pile && inputs.pile.diameter > 0 && inputs.pile.capacity > 0 ? inputs.pile : null;
@@ -3144,6 +3176,8 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
       // the building stands on piles: the note about a raft no longer applies
       warnings.splice(0, warnings.length, ...warnings.filter((w) => w !== "raft-recommended"));
       warnings.push(`piles-designed:${piles.total}`, ...piles.warnings);
+      warnings.splice(0, warnings.length, ...warnings.filter((w) => !w.startsWith("footings-quake")));
+      if (design.lateral) warnings.push("piles-quake"); // their share of the overturning and of the shear is not designed
     } else {
       // no pile data: the raft (if any) stays on the sheet, marked as not enough
       warnings.push(raftFails && raft ? `piles-needed:${Math.round(raft.qAverage)}/${Math.round(inputs.soilBearing)}` : "pile-data-missing");

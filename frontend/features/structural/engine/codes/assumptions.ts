@@ -39,3 +39,5 @@ export const CRACKED = { wall: 0.5, column: 0.7 } as const;
 export const FRAME_RESTRAINT = { solid: 0.5, hourdi: 0.25, flat: 0.2, hidden: 0.25, auto: 0.25 } as const;
 export const FRAME_MIN_SHARE = 0.25;
 export const DRIFT_SHAPE = 1.5;
+/** Accidental eccentricity of the storey force, share of the plan's side across it (ECP 201, EN 1998-1 4.3.2, ASCE 7 12.8.4.2). */
+export const ACCIDENTAL_ECCENTRICITY = 0.05;

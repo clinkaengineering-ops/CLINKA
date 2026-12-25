@@ -5,7 +5,8 @@
 //   DEAD  self weight of the columns, of the beams below the slab, and of the slabs,
 //   SDL   finishes, walls / parapets, balconies, roof room and tanks,
 //   LIVE  the live load of each floor,
-//   EQX, EQY, WX, WY  the storey forces of the lateral analysis, at each floor's centre.
+//   EQX, EQY, WX, WY  the storey forces of the lateral analysis, at each floor's centre,
+//   TQX, TQY  the torque of the earthquake's accidental eccentricity (5 % of the side across the force).
 // Slab loads reach the beams the way ETABS distributes a two-way / one-way
 // slab: 45° trapezoids and triangles, or one way along the ribs (exact linear
 // strips, not equivalent uniform loads).
@@ -26,10 +27,11 @@ import { columnLevels } from "./levels";
 import { roofLayoutOf } from "./design";
 import { cantileverBeamLoads } from "./cantilevers";
 import { BASEMENT, BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, WIND_FACTOR, concreteE, family, gravityUltimate, shearQmax, withCode } from "./codes/active";
-import { beamStirrups, mostStirrups } from "./stirrups";
+import { shearDepth, beamStirrups, mostStirrups } from "./stirrups";
+import { ACCIDENTAL_ECCENTRICITY } from "./codes/assumptions";
 
-export type Pattern = "DEAD" | "SDL" | "LIVE" | "EQX" | "EQY" | "WX" | "WY";
-export const PATTERNS: Pattern[] = ["DEAD", "SDL", "LIVE", "EQX", "EQY", "WX", "WY"];
+export type Pattern = "DEAD" | "SDL" | "LIVE" | "EQX" | "EQY" | "WX" | "WY" | "TQX" | "TQY";
+export const PATTERNS: Pattern[] = ["DEAD", "SDL", "LIVE", "EQX", "EQY", "WX", "WY", "TQX", "TQY"];
 
 export interface ModelStorey {
   name: string; // "GF", "F1" … "ROOF"
@@ -552,12 +554,16 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   const L = design.lateral;
   if (L) {
     const above = storeys.map((s, i) => ({ s, i })).filter((q) => q.s.kind !== "ground");
+    const side = (v: number[]) => (v.length ? (ACCIDENTAL_ECCENTRICITY * (Math.max(...v) - Math.min(...v))) / 1000 : 0); // m
+    const armX = side(layout.grid.y.map((g) => g.pos)), armY = side(layout.grid.x.map((g) => g.pos));
     L.storeys.forEach((f, k) => {
       const q = above[k];
       if (!q) return;
       const m = diaphragms[q.i].master;
       addNodal("EQX", m, [f.fx, 0, 0]);
       addNodal("EQY", m, [0, f.fx, 0]);
+      addNodal("TQX", m, [0, 0, 0, 0, 0, f.fx * armX]);
+      addNodal("TQY", m, [0, 0, 0, 0, 0, f.fx * armY]);
       addNodal("WX", m, [f.wx, 0, 0]);
       addNodal("WY", m, [0, f.wy, 0]);
     });
@@ -647,7 +653,8 @@ const ratio = (d: number, m: number) => (m > 1e-6 ? Math.round((d / m) * 1000) /
  * The lateral combinations for the beams of a building held by frames alone, both ways and both signs:
  * ECP 201: 1.12 D + αL ± S and 0.8 (1.4 D + 1.6 L ± 1.6 W); ACI 318 / ASCE 7: (1.2 + 0.2 SDS) D + L ± E,
  * (0.9 − 0.2 SDS) D ± E and 1.2 D + L ± W; EN 1990: D + 0.3 L ± E and 1.35 D + 1.05 L ± 1.5 W.
- * The earthquake is multiplied by the second-order factor when the storeys' stability asked for one.
+ * The earthquake is multiplied by the second-order factor when the storeys' stability asked for one, and comes with
+ * the torque of its accidental eccentricity, either way.
  */
 export function lateralCombos(design: DesignResult): Partial<Record<Pattern, number>>[] {
   const L = design.lateral;
@@ -656,11 +663,12 @@ export function lateralCombos(design: DesignResult): Partial<Record<Pattern, num
   const add = (dl: number, ll: number, lat: Partial<Record<Pattern, number>>) => out.push({ DEAD: dl, SDL: dl, ...(ll ? { LIVE: ll } : {}), ...lat });
   const eq = L.baseShearSeismic > 0, sds = L.sbc?.sds ?? 0;
   for (const sign of [1, -1]) {
-    if (eq) for (const p of ["EQX", "EQY"] as const) {
+    if (eq) for (const p of ["EQX", "EQY"] as const) for (const turn of [1, -1]) {
+      const tq = p === "EQX" ? "TQX" : "TQY";
       const f = sign * Math.max(1, (p === "EQX" ? L.secondOrder?.x : L.secondOrder?.y) ?? 1);
-      if (family === "ACI") { add(1.2 + 0.2 * sds, 1, { [p]: f }); add(0.9 - 0.2 * sds, 0, { [p]: f }); }
-      else if (family === "EC") add(1, 0.3, { [p]: f });
-      else { add(1.12, 0.5, { [p]: f }); add(0.9, 0, { [p]: f }); }
+      if (family === "ACI") { add(1.2 + 0.2 * sds, 1, { [p]: f, [tq]: turn * f }); add(0.9 - 0.2 * sds, 0, { [p]: f, [tq]: turn * f }); }
+      else if (family === "EC") add(1, 0.3, { [p]: f, [tq]: turn * f });
+      else { add(1.12, 0.5, { [p]: f, [tq]: turn * f }); add(0.9, 0, { [p]: f, [tq]: turn * f }); }
     }
     for (const p of ["WX", "WY"] as const) {
       if (family === "ACI") add(1.2, 1, { [p]: sign * WIND_FACTOR });
@@ -823,8 +831,8 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     const toSteel = BEAM_COVER + 8 + 10;
     /** the stirrups of a section for its shear; null: the section is too small for it */
     const stirrupsFor = (v: number, w: number, h: number) => {
-      const qu = (v * 1000) / (w * (h - toSteel));
-      return qu > shearQmax(inputs.fcu) ? null : beamStirrups(qu, w, h - toSteel, inputs.fcu);
+      const qu = (v * 1000) / (w * shearDepth(h));
+      return qu > shearQmax(inputs.fcu) ? null : beamStirrups(qu, w, shearDepth(h), inputs.fcu);
     };
     const fitsFor = (nd: { pos: number; neg: number; v: number }) => (w: number, h: number) =>
       [nd.pos, nd.neg].every((m) => m <= 0 || helpers.flexureSteel(m, w, h - toSteel, inputs.fcu, inputs.fy) !== null) && (nd.v <= 0 || stirrupsFor(nd.v, w, h) !== null);
@@ -1033,7 +1041,17 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     const worst = [...first.columns, ...first.beamsPos, ...first.beamsNeg, ...first.beamsShear].sort((a, b) => a.ratio - b.ratio).slice(0, 8);
     // the load each column brings to its foundation: never less than the 3-D analysis found at its foot
     const foot = new Map(afterCmp.columns.map((x) => [x.id, x.model]));
-    cur = { ...cur, columns: cur.columns.map((k) => ({ ...k, axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0) })) };
+    // and what the earthquake adds to it or takes off it (frames alone: with core walls this model gives the frames too much)
+    const quakeN = new Map<string, number>();
+    if (cur.lateral && !cur.lateral.walls.length && cur.lateral.baseShearSeismic > 0) {
+      const so = cur.lateral.secondOrder;
+      model.members.forEach((m, k) => {
+        if (m.kind !== "column" || m.storey !== 0) return;
+        const N = (p: Pattern) => Math.abs(finalRes.byPattern[p].ends[k].i[0]);
+        quakeN.set(m.ref, Math.round(Math.max((so?.x ?? 1) * (N("EQX") + N("TQX")), (so?.y ?? 1) * (N("EQY") + N("TQY")))));
+      });
+    }
+    cur = { ...cur, columns: cur.columns.map((k) => ({ ...k, axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0), ...(quakeN.has(k.id) ? { quakeN: quakeN.get(k.id)! } : {}) })) };
     return {
       design: cur,
       check: {

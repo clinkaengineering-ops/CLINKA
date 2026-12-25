@@ -25,6 +25,14 @@ export function tieZones(storeyH: number, longSide: number, spacing: number): Ti
 }
 
 /**
+ * Bars a storey has more than the one below it (a top storey under a hall's long beams). They have no bar to lap
+ * with: they start a full lap length below the floor, inside the column under it.
+ */
+export function extraBars(upper: { count: number }, below: { count: number } | null | undefined): number {
+  return below ? Math.max(0, upper.count - below.count) : 0;
+}
+
+/**
  * Cross-ties in one tie set. The corner bars are held by the tie itself; of the bars between them on a face, every
  * other one — starting with the first — is held by a cross-tie to the bar opposite, so that no bar is more than one
  * bar away from a held bar. `along` and `across` are the bars on each long and each short face, corners included.

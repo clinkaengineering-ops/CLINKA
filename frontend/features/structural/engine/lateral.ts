@@ -20,7 +20,7 @@ import { CONCRETE_UNIT, WIND_FACTOR, fyd, stirrupFyd, shearQcuCracked, shearQmax
 import * as SBC from "./codes/sbc301";
 import * as EC8 from "./codes/en1998";
 import { ECP201, designSpectrum, windExposure, type SeismicZone, type SoilClass, type WindTerrain } from "./codes/ecp201";
-import { CRACKED, DRIFT_SHAPE, FRAME_MIN_SHARE, FRAME_RESTRAINT } from "./codes/assumptions";
+import { ACCIDENTAL_ECCENTRICITY, CRACKED, DRIFT_SHAPE, FRAME_MIN_SHARE, FRAME_RESTRAINT } from "./codes/assumptions";
 
 export { ECP201, designSpectrum };
 export type { SeismicZone, SoilClass };
@@ -107,6 +107,11 @@ export interface LateralResult {
   /** storey shear / base shear for floors 1…n (moments up the building scale with it) */
   shearRatio: number[];
   eccentricity: { x: number; y: number; ok: boolean }; // as a fraction of the plan size
+  /**
+   * The building's twist, carried by the frames (a building with no core walls): the centre of stiffness of the
+   * columns (mm), and the column whose moment it raises most, with the factor. The moments above include it.
+   */
+  torsion?: { cr: Pt; cm: Pt; accidental: number; worst: { id: string; factor: number } };
   /** the second-order factors applied to the seismic shears and moments above (absent: none was needed) */
   secondOrder?: { x: number; y: number };
   /** the static method is outside its limits or the building is too tall / irregular */
@@ -446,6 +451,40 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     if (walls.some((w) => !w.ok)) warnings.push("wall-failed");
     if (!drift.ok) warnings.push("drift");
   }
+  // Torsion of a building held by its frames: each storey force acts at the floor's centre of mass, moved 5 % of the
+  // side either way (accidental); the floor turns about the columns' centre of stiffness, and every column takes the
+  // shear of that turn on top of its share: ΔV = V·e·k·r / Σ(k·r²). It only ever adds — a column the twist relieves
+  // keeps its share. `own`: the factor on the column's shear in the direction of the force; `cross`: the shear the
+  // twist gives it across the force, as a share of the building's shear.
+  let torsion: LateralResult["torsion"];
+  const twist = new Map<string, { ownX: number; ownY: number; crossX: number; crossY: number }>();
+  if (!hasCore && colI.length > 1 && sumIc.X > 0 && sumIc.Y > 0) {
+    const at = new Map(layout.columns.map((c) => [c.id, c.at]));
+    const pos = (id: string) => at.get(id) ?? { x: 0, y: 0 };
+    const cr = { x: colI.reduce((s, k) => s + k.y * pos(k.c.id).x, 0) / sumIc.Y, y: colI.reduce((s, k) => s + k.x * pos(k.c.id).y, 0) / sumIc.X };
+    let a = 0, ax = 0, ay = 0; // the slabs' centroid, as in the 3-D model
+    for (const p of layout.slabs) { const q = (p.max.x - p.min.x) * (p.max.y - p.min.y); a += q; ax += (q * (p.min.x + p.max.x)) / 2; ay += (q * (p.min.y + p.max.y)) / 2; }
+    const cm = a ? { x: ax / a, y: ay / a } : plan.centre;
+    const J = colI.reduce((s, k) => s + k.x * (pos(k.c.id).y - cr.y) ** 2 + k.y * (pos(k.c.id).x - cr.x) ** 2, 0);
+    ecc = { x: Math.abs(cr.x - cm.x) / 1000 / Math.max(1e-9, plan.lx), y: Math.abs(cr.y - cm.y) / 1000 / Math.max(1e-9, plan.ly), ok: true };
+    ecc.ok = ecc.x <= 0.15 && ecc.y <= 0.15;
+    if (!ecc.ok) reasons.push("torsion-frames");
+    if (J > 0) {
+      const accX = ACCIDENTAL_ECCENTRICITY * plan.lx * 1000, accY = ACCIDENTAL_ECCENTRICITY * plan.ly * 1000;
+      const eX = [cm.y - cr.y + accY, cm.y - cr.y - accY]; // a force along X, its arms about the centre of stiffness
+      const eY = [cm.x - cr.x + accX, cm.x - cr.x - accX];
+      let worst = { id: "", factor: 1 };
+      for (const k of colI) {
+        const dx = pos(k.c.id).x - cr.x, dy = pos(k.c.id).y - cr.y;
+        const ownX = Math.max(1, ...eX.map((e) => 1 + (sumIc.X * e * dy) / J)), ownY = Math.max(1, ...eY.map((e) => 1 + (sumIc.Y * e * dx) / J));
+        const crossY = Math.max(...eX.map((e) => Math.abs((k.y * e * dx) / J))), crossX = Math.max(...eY.map((e) => Math.abs((k.x * e * dy) / J)));
+        twist.set(k.c.id, { ownX, ownY, crossX, crossY });
+        const factor = Math.max(ownX, ownY);
+        if (factor > worst.factor) worst = { id: k.c.id, factor };
+      }
+      torsion = { cr: { x: Math.round(cr.x), y: Math.round(cr.y) }, cm: { x: Math.round(cm.x), y: Math.round(cm.y) }, accidental: ACCIDENTAL_ECCENTRICITY, worst: { id: worst.id, factor: Math.round(worst.factor * 100) / 100 } };
+    }
+  }
   if (warnings.includes("wall-failed") || warnings.includes("drift")) reasons.push("inadequate");
 
   // Columns: the frames take their stiffness share of the storey shear, at least
@@ -453,8 +492,12 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   // Moments at the ground storey; higher storeys scale with the storey shear.
   const share = { X: Math.max(FRAME_MIN_SHARE, Math.min(1, frameShare.x)), Y: Math.max(FRAME_MIN_SHARE, Math.min(1, frameShare.y)) };
   const columnMoments = colI.map((k) => {
-    const mx = (share.X * vX * (k.x / Math.max(1e-12, sumIc.X)) * hTall) / 2; // from X shear
-    const my = (share.Y * vY * (k.y / Math.max(1e-12, sumIc.Y)) * hTall) / 2; // from Y shear
+    // the earthquake's shears with the building's twist (the wind's without: it meets the facade evenly)
+    const tw = twist.get(k.c.id) ?? { ownX: 1, ownY: 1, crossX: 0, crossY: 0 };
+    const kx = k.x / Math.max(1e-12, sumIc.X), ky = k.y / Math.max(1e-12, sumIc.Y);
+    const colVx = Math.max(vX * kx, soX * Fb * kx * tw.ownX, soY * Fb * tw.crossX), colVy = Math.max(vY * ky, soY * Fb * ky * tw.ownY, soX * Fb * tw.crossY);
+    const mx = (share.X * colVx * hTall) / 2; // from X shear
+    const my = (share.Y * colVy * hTall) / 2; // from Y shear
     // strong-axis moment comes from the direction the long side runs in
     const strong = k.strongDir === "X" ? mx : k.strongDir === "Y" ? my : Math.max(mx, my);
     const weak = k.strongDir === "X" ? my : k.strongDir === "Y" ? mx : Math.max(mx, my) * (Math.min(k.c.b, k.c.t) / Math.max(k.c.b, k.c.t)) ** 2;
@@ -492,6 +535,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     columnMoments,
     shearRatio: shearRatio.map((r) => Math.round(r * 1000) / 1000),
     eccentricity: { ...ecc, x: Math.round(ecc.x * 100) / 100, y: Math.round(ecc.y * 100) / 100 },
+    ...(torsion ? { torsion } : {}),
     needsDynamic: reasons.length > 0,
     reasons,
     warnings,

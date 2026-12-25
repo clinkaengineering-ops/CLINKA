@@ -1,14 +1,28 @@
 // Columns under axial load + bending (ECP 203, ultimate limit state): strain
-// compatibility with the rectangular stress block, steel equal on the two
-// faces. Used for the moments the frames take from earthquakes and wind.
+// compatibility with the rectangular stress block, every bar at its own depth:
+// the bars go all round the section, so those on the side faces work too, but
+// with a shorter arm than the ones on the two bending faces.
 
 import { COLUMN_MIN_STEEL, SEISMIC_AXIAL, blockDepthRatio, columnAxial, columnFyd, columnStressBlock } from "./codes/active";
 const ES = 200_000; // N/mm²
 const EPS_CU = 0.003;
 const EDGE = 50; // mm, centre of the bars from the face
+const SIDE_LAYERS = 6;
+const BAR16 = (Math.PI * 16 * 16) / 4;
+
+/**
+ * The part of the steel that lies between the two bending faces, when the bars go round the section: four at the
+ * corners, the others shared by the faces by their length (Φ16 taken: more bars, so fewer of them at the corners —
+ * on the safe side). `depth` is the side that bends.
+ */
+export function sideShare(as: number, width: number, depth: number): number {
+  let n = Math.max(4, Math.ceil(as / BAR16));
+  if (n % 2) n++;
+  return ((n - 4) * (depth / (width + depth))) / n;
+}
 
 /** Axial capacity (kN) and moment capacity (kN·m) for a neutral-axis depth c (mm). */
-function section(c: number, b: number, t: number, as: number, fcu: number, fy: number) {
+function section(c: number, b: number, t: number, as: number, fcu: number, fy: number, side = 0) {
   const a = Math.min(blockDepthRatio(fcu) * c, t);
   const cc = columnStressBlock(fcu) * a * b; // N
   const fyd = columnFyd(fy);
@@ -16,49 +30,49 @@ function section(c: number, b: number, t: number, as: number, fcu: number, fy: n
   const stress = (eps: number) => Math.max(-fyd, Math.min(fyd, ES * eps));
   const fsc = stress((EPS_CU * (c - EDGE)) / c); // compression face bars (+ = compression)
   const fst = stress((EPS_CU * (c - d)) / c); // far face bars
-  const half = as / 2;
-  const n = cc + half * fsc + half * fst;
-  const m = cc * (t / 2 - a / 2) + half * fsc * (t / 2 - EDGE) - half * fst * (d - t / 2);
+  const half = ((1 - side) * as) / 2;
+  let n = cc + half * fsc + half * fst;
+  let m = cc * (t / 2 - a / 2) + half * fsc * (t / 2 - EDGE) - half * fst * (d - t / 2);
+  // the bars between the two bending faces, spread along the side faces
+  if (side > 0) for (let k = 0; k < SIDE_LAYERS; k++) {
+    const y = EDGE + ((k + 0.5) * (d - EDGE)) / SIDE_LAYERS;
+    const f = (((side * as) / SIDE_LAYERS) * stress((EPS_CU * (c - y)) / c));
+    n += f;
+    m += f * (t / 2 - y);
+  }
   return { n: n / 1000, m: m / 1e6 };
 }
 
-/** Does the section carry Pu (kN, compression +) with Mu (kN·m)? */
+/** Does the section carry Pu (kN, compression +) with Mu (kN·m)? `as`: all its steel, round its four faces. */
 export function pmOk(b: number, t: number, as: number, fcu: number, fy: number, pu: number, mu: number): boolean {
   // ECP 203 upper limit on axial load for columns
   const pMax = columnAxial(fcu, fy, b * t, as);
   if (pu > pMax) return false;
-  // find the neutral axis that gives N = Pu (N grows with c), then compare moments
-  let lo = 1, hi = 3 * t;
-  if (section(hi, b, t, as, fcu, fy).n < pu) return false;
-  if (section(lo, b, t, as, fcu, fy).n > pu) lo = 0.5; // nearly pure bending under tension: keep the bracket
-  for (let i = 0; i < 60; i++) {
-    const mid = (lo + hi) / 2;
-    if (section(mid, b, t, as, fcu, fy).n < pu) lo = mid;
-    else hi = mid;
-  }
-  return section(hi, b, t, as, fcu, fy).m >= mu - 1e-6;
+  const cap = pmCapacity(b, t, as, fcu, fy, pu, sideShare(as, b, t));
+  return cap !== null && cap >= mu - 1e-6;
 }
 
 /**
  * Moment capacity (kN·m) of the section at axial load Pu, bending the side `t`
- * (`b` the other side, `as` the steel on the two bending faces). null when the
- * section cannot carry Pu at all.
+ * (`b` the other side, `as` the steel, the part `side` of it between the two
+ * bending faces and the rest on them). null when the section cannot carry Pu at all.
  */
-export function pmCapacity(b: number, t: number, as: number, fcu: number, fy: number, pu: number): number | null {
+export function pmCapacity(b: number, t: number, as: number, fcu: number, fy: number, pu: number, side = 0): number | null {
   if (pu > columnAxial(fcu, fy, b * t, as)) return null;
+  // the neutral axis that gives N = Pu (N grows with c)
   let lo = 1, hi = 3 * t;
-  if (section(hi, b, t, as, fcu, fy).n < pu) return null;
-  if (section(lo, b, t, as, fcu, fy).n > pu) lo = 0.5;
+  if (section(hi, b, t, as, fcu, fy, side).n < pu) return null;
+  if (section(lo, b, t, as, fcu, fy, side).n > pu) lo = 0.5;
   for (let i = 0; i < 60; i++) {
     const mid = (lo + hi) / 2;
-    if (section(mid, b, t, as, fcu, fy).n < pu) lo = mid;
+    if (section(mid, b, t, as, fcu, fy, side).n < pu) lo = mid;
     else hi = mid;
   }
-  return Math.max(0, section(hi, b, t, as, fcu, fy).m);
+  return Math.max(0, section(hi, b, t, as, fcu, fy, side).m);
 }
 
 /**
- * Smallest total steel (mm², both faces) so the section carries Pu with Mu,
+ * Smallest total steel (mm², round the section) so the section carries Pu with Mu,
  * from 1 % up to 4 % of the section; null when even 4 % is not enough.
  * `depth` is the side that bends (t), `width` the other side (b).
  */

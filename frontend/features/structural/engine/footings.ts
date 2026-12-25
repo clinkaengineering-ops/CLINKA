@@ -1,7 +1,9 @@
 // Preliminary isolated footings (ECP 203): area from the allowable soil
-// pressure, depth from punching shear, bottom mesh from bending.
+// pressure, depth from punching shear, bottom mesh from bending; then the
+// same again with the earthquake's moment at the column's foot (footingQuake.ts).
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
+import { faceForces, footActions, punchingWithMoment, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
 import { WORKING_DIVISOR, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
 
 export interface FootingDesign {
@@ -22,6 +24,8 @@ export interface FootingDesign {
    */
   parts?: { id: string; dx: number; dy: number; w: number; d: number }[]; // w along X, d along Y (mm)
   top?: BarSet;
+  /** the soil under it with the earthquake's moments (absent: no lateral design, or a basement) */
+  quake?: FootingQuake;
 }
 
 export const PC_PROJECTION = 200; // plain concrete beyond the footing, each side (mm)
@@ -51,6 +55,8 @@ export interface RaftDesign {
   qWork: number;
   /** the average pressure (total load ÷ area), kN/m² */
   qAverage: number;
+  /** the edge pressure with the building's overturning by the earthquake or the wind, kN/m² (absent: no lateral design) */
+  qQuake?: number;
   /** the loads' resultant from the raft's centroid, mm, and what it adds to the edge pressure (1 = centred) */
   eccentricity: { x: number; y: number; factor: number };
   span: number; // largest column spacing used for bending and shear (mm)
@@ -221,7 +227,15 @@ export function designRaft(layout: Layout, design: DesignResult, inputs: DesignI
     return { count: n, dia: 32, label: `${n}Φ32/m'`, area: n * area(32) };
   };
   const pc = grow(projection + PC_PROJECTION);
-  return { ...u.box, h, bottom: mesh(as), top: mesh(as), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection };
+  // the whole building overturned by the earthquake or the wind: 6M ÷ (A·side) more at the edge, working level
+  let qQuake: number | undefined;
+  if (design.lateral) {
+    const Lt = design.lateral, so = Math.max(1, Lt.secondOrder?.x ?? 1, Lt.secondOrder?.y ?? 1);
+    const over = (f: (s: (typeof Lt.storeys)[number]) => number, k: number) => Lt.storeys.reduce((q, s) => q + f(s) * (s.z + h / 1000), 0) * k;
+    const mx = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wx, 1)), my = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wy, 1));
+    qQuake = qWork + Math.max((6 * mx) / (A * ((u.box.x1 - u.box.x0) / 1000)), (6 * my) / (A * ((u.box.y1 - u.box.y0) / 1000)));
+  }
+  return { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom: mesh(as), top: mesh(as), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection };
 }
 
 export function designFootings(
@@ -235,6 +249,8 @@ export function designFootings(
   const q = Math.max(50, inputs.soilBearing); // kN/m²
   const byId = new Map(layout.columns.map((c) => [c.id, c]));
   const out: FootingDesign[] = [];
+  const quake = footActions(design, inputs);
+  let enlarged = 0;
 
   for (const cd of design.columns) {
     const col = byId.get(cd.id);
@@ -246,8 +262,22 @@ export function designFootings(
     // equal projections from the column faces: (t0+2e)(b0+2e) = A
     const s = b0 + t0;
     const e = Math.max(0.3, (-s + Math.sqrt(s * s - 4 * (b0 * t0 - A))) / 4);
-    const L = Math.max(1000, up((t0 + 2 * e) * 1000, 50));
-    const B = Math.max(1000, up((b0 + 2 * e) * 1000, 50));
+    let L = Math.max(1000, up((t0 + 2 * e) * 1000, 50));
+    let B = Math.max(1000, up((b0 + 2 * e) * 1000, 50));
+    // with the earthquake's moment: longer on the side that needs it, until the soil carries it
+    const act = quake.get(cd.id);
+    if (act) {
+      const L0 = L, B0 = B;
+      for (let k = 0; k < 120; k++) {
+        const s = soilWithQuake({ L, B, h: 500 }, pu, pWork, act, q);
+        if (s.ok) break;
+        // no strip: neither side beyond twice the other
+        if ((s.side === "L" && L < 2 * B) || B >= 2 * L) L += 50;
+        else B += 50;
+      }
+      if (L > L0 || B > B0) enlarged++;
+    }
+    const pE = act ? quakeAxial(pu, act) : 0;
     const qu = (pu / ((L / 1000) * (B / 1000))); // kN/m²
 
     // punching shear at d/2 from the column faces, and one-way (wide beam)
@@ -266,7 +296,14 @@ export function designFootings(
       const asMin0 = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
       const rho = Math.max(flexureSteel((qu * Math.max(cL0, cB0) ** 2) / 2, 1000, d, inputs.fcu, inputs.fy) ?? asMin0, asMin0) / (1000 * d);
       const oneWay = shearQcu(inputs.fcu, d, rho);
-      if (qp <= lim && qL <= oneWay && qB <= oneWay) break;
+      let withQuake = true;
+      if (act) {
+        const Lm = L / 1000, Bm = B / 1000, V = pE * (1 - (pa * pb) / (Lm * Bm));
+        const tau = Math.max(punchingWithMoment(V, act.mL, cd.t, cd.b, d), punchingWithMoment(V, act.mB, cd.b, cd.t, d));
+        const vL = faceForces(pE, act.mL, Lm, Bm, cL0, d / 1000).v, vB = faceForces(pE, act.mB, Bm, Lm, cB0, d / 1000).v;
+        withQuake = tau <= lim && Math.max(vL, vB) / d <= oneWay && soilWithQuake({ L, B, h }, pu, pWork, act, 1.02 * q).ok;
+      }
+      if (qp <= lim && qL <= oneWay && qB <= oneWay && withQuake) break;
     }
     const d = h - 70;
     // bending at the column faces, per metre
@@ -274,8 +311,9 @@ export function designFootings(
     // each way: the slab minimum 0.6/fy·b·d (a Saudi office benchmark used
     // 0.18 % b·h; the old 0.075 % b·h gave 5Φ12/m in a 50 cm footing)
     const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
-    const asL = Math.max(flexureSteel((qu * cL * cL) / 2, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
-    const asB = Math.max(flexureSteel((qu * cB * cB) / 2, 1000, d - 15, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
+    const eL = act ? faceForces(pE, act.mL, L / 1000, B / 1000, cL, d / 1000).m : 0, eB = act ? faceForces(pE, act.mB, B / 1000, L / 1000, cB, d / 1000).m : 0;
+    const asL = Math.max(flexureSteel(Math.max((qu * cL * cL) / 2, eL), 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
+    const asB = Math.max(flexureSteel(Math.max((qu * cB * cB) / 2, eB), 1000, d - 15, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
     out.push({
       id: cd.id,
       type: "",
@@ -336,6 +374,12 @@ export function designFootings(
     }
   });
 
+  const puOf = new Map(design.columns.map((c) => [c.id, load(c)]));
+  for (const f of out) {
+    const act = quake.get(f.id);
+    if (act) f.quake = soilWithQuake(f, puOf.get(f.id)!, f.pWork, act, q);
+  }
+
   // Isolated footings, combined footings, or a raft — the usual office rule:
   //  · a raft when the footings need more than half of the building's area;
   //  · otherwise footings that run into each other are joined into combined
@@ -349,6 +393,9 @@ export function designFootings(
   // touched — put rafts under five-storey buildings whose soil was loaded to a
   // third of what it allows: 86 % of 211 real plans at 150 kN/m².)
   const warnings: string[] = [];
+  if (enlarged) warnings.push(`footings-quake:${enlarged}`);
+  { const bad = out.filter((f) => f.quake && !f.quake.ok).map((f) => f.id);
+    if (bad.length) warnings.push(`footings-quake-failed:${bad.join("، ")}`); }
   const rect = (f: FootingDesign) => {
     const hx = (f.orient === "X" ? f.L : f.B) / 2;
     const hy = (f.orient === "X" ? f.B : f.L) / 2;
@@ -453,7 +500,14 @@ export function designFootings(
     // bottom steel along X (the footing's L) and along Y
     const bottomOf = (o: number) => { const as = steel((qu * o * o) / 2); return as > member.area ? footingBars(as) : member; };
     const bottomX = bottomOf(ox), bottomY = bottomOf(oy);
+    // the earthquake's moments of all its columns together, along its own sides
+    const acts = members.flatMap((f) => { const a = quake.get(f.id); return a ? [{ f, a }] : []; });
+    const sum = acts.length ? {
+      mL: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mL : k.a.mB), 0), mB: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mB : k.a.mL), 0),
+      n: Math.max(...acts.map((k) => k.a.n)), storey: acts[0].a.storey,
+    } : null;
     combined.push({
+      ...(sum ? { quake: soilWithQuake({ L, B, h }, sumPu, pW, sum, q) } : {}),
       id: members[0].id,
       type: "",
       at,
@@ -482,5 +536,7 @@ export function designFootings(
     f.type = `CF${k + 1}`;
   }
   warnings.push(`footings-combined:${combined.length}`);
+  { const bad = [...new Set(combined.filter((f) => f.quake && !f.quake.ok).map((f) => f.type))];
+    if (bad.length) warnings.push(`footings-quake-failed:${bad.join("، ")}`); }
   return { footings: [...kept, ...combined], warnings };
 }

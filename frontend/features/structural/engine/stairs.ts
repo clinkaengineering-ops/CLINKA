@@ -46,6 +46,8 @@ export interface StairDesign {
   wl: number;
   /** the beam at the landing that carries the flights' far end (landingBeam.ts) */
   landingBeam: import("./landingBeam").LandingBeamDesign;
+  /** the floor beam and the columns near its two ends (stairSupports.ts); null: not known from this plan */
+  supports?: import("./stairSupports").StairSupports | null;
 }
 
 /**

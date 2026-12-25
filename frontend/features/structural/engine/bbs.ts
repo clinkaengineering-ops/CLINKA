@@ -15,7 +15,7 @@ import { statusLines, type CheckStatus } from "./checkStatus";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { edgeTops } from "./slabDetailing";
 import { starterBars } from "./foundationDetailing";
-import { crossTies, tieZones } from "./columnDetailing";
+import { crossTies, extraBars, tieZones } from "./columnDetailing";
 import { columnBarLayout } from "./drawings";
 import { storeyHeights } from "./storeys";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
@@ -175,13 +175,16 @@ function barScheduleImpl(
       if (last && last.l === l && last.from > 0 && last.h === h && last.members === members) last.to = s;
       else runs.push({ l, from: s, to: s, h, members });
     }
-    for (const { l, from, to, h: storeyH, members } of runs) {
+    for (const [ri, { l, from, to, h: storeyH, members }] of runs.entries()) {
+      // the bars this storey has more than the one below: longer, from a lap length below the floor
+      const more = ri > 0 && runs[ri - 1].l !== l ? extraBars(l.bars, runs[ri - 1].l.bars) : 0;
       const storeys = to - from + 1;
       const mark = from === 0 ? `${t.type} (B)` : `${t.type} (${from}–${to})`;
       const before = rows.length;
       // the column's bars are spliced above every floor: one bar a storey, a storey high plus its lap — a bar
       // through several storeys would be longer than the 12 m that is supplied, and could not be stood up
-      add({ element: "column", mark, bar: "vertical", dia: l.bars.dia, shape: "straight", perMember: l.bars.count * storeys, members, length: storeyH / 1000 + (lap * l.bars.dia) / 1000 });
+      add({ element: "column", mark, bar: "vertical", dia: l.bars.dia, shape: "straight", perMember: l.bars.count * storeys - more, members, length: storeyH / 1000 + (lap * l.bars.dia) / 1000 });
+      if (more) add({ element: "column", mark, bar: "vertical", dia: l.bars.dia, shape: "straight", perMember: more, members, length: storeyH / 1000 + (2 * lap * l.bars.dia) / 1000 });
       const tie = tieOf(l.ties);
       // tie sets of every storey of the group (columnDetailing.ts): closer over Lo at both ends, as on the detail sheet
       const sets = storeys * tieZones(storeyH, Math.max(l.b, l.t), tie.s).total;

@@ -19,6 +19,8 @@ const KIND: Record<Pattern, { sap: string; etabs: string }> = {
   LIVE: { sap: "Live", etabs: "Live" },
   EQX: { sap: "Quake", etabs: "Seismic" },
   EQY: { sap: "Quake", etabs: "Seismic" },
+  TQX: { sap: "Quake", etabs: "Seismic" },
+  TQY: { sap: "Quake", etabs: "Seismic" },
   WX: { sap: "Wind", etabs: "Wind" },
   WY: { sap: "Wind", etabs: "Wind" },
 };

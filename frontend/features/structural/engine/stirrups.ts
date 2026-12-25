@@ -38,6 +38,12 @@ export const stirrupArea = (label: string) => {
 };
 
 /**
+ * The depth a beam's shear is taken on: 50 mm less than its height — Φ12 stirrups with Φ25 bars leave no more (the
+ * calculation records check it there; the design took 43 mm, and gave stirrups 2–3 % short of its own check).
+ */
+export const shearDepth = (h: number) => h - 50;
+
+/**
  * Stirrups for a shear stress qu (N/mm²) in a beam b × d (mm); null when the section needs them closer than 10 cm.
  */
 export function beamStirrups(qu: number, b: number, d: number, fc: number): string | null {
