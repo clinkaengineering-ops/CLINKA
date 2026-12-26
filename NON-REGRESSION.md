@@ -1,0 +1,42 @@
+# Non-regression protocol
+
+Mandatory for every change to CLINKA, by anyone, person or AI. An improvement stays an improvement in every later version.
+
+## Before the change
+
+1. Read `frontend/features/structural/engine/quality/knownDefects.ts` for the modules you will touch: do not repeat an old mistake.
+2. List what depends on the code: who imports it, the data it shares, the 2-D plan, the 3-D view, the calculations, the sheets, the exports, **and projects already saved with an engineer's edits**. If you cannot tell, find out first.
+3. Run the tests of those parts and note what fails already.
+4. Work on a branch. Make the smallest change that removes the cause.
+
+## The change
+
+- Fix the cause, for every project; never for one drawing. Do not hide an element, loosen a check, or skip a test.
+- A structural decision (a column's or beam's place, a support, a section, reinforcement, a load, an assumption) is never changed silently: it is said on the page, and the engineer can undo it. A project already edited keeps what its edits were made on.
+- A defect gets a number `P-###`, a test that fails without the fix, and a line in `knownDefects.ts`: fault, cause, commit, test. The commit gives the date, the version and the files. A defect whose cause is not known stays `open`.
+
+## After the change
+
+| Protection | Where | Run (in `frontend/`) |
+|---|---|---|
+| Every defect ever fixed | `knownDefects.ts`, held to its tests by `quality.test.ts` | `npm run test:structural` |
+| Accepted results: plans, sections, forces, steel, four codes, saved edits | `quality/baseline.json` | same |
+| Nothing taken away: tests, checks, defects, results | `scripts/regression-guard.mjs` | `npm run guard` |
+| The page itself: open, design, edit, undo, reload | `tests/structural/` | `npm run test:e2e:structural` |
+| The rest of the platform | all other tests | `npm run test:coverage` |
+
+A number in the baseline changed? If you did not mean it, it is a regression: stop, find the first change that caused it, and take that change back. If you meant it, run with `UPDATE_BASELINE=1` and add to `regression-approvals.json`:
+
+```json
+{ "date": "YYYY-MM-DD", "kind": "baseline-changed", "what": "villa EG", "reason": "why the new value is right", "approvedBy": "who said yes" }
+```
+
+The same file approves a test, check or defect that has to go (`test-removed`, `test-switched-off`, `check-removed`, `defect-dropped`). Only the owner approves.
+
+## Merging
+
+GitHub runs all of the above on every push to a `feat/` branch and on every pull request. Merge into `master` only when it is green **and** the owner has said yes to that merge. To go back: `git revert` the change; nothing is deleted from history.
+
+## The report of each change
+
+What was asked · cause · files · what could be affected · tests before and after · results that changed · what was not verified · status: **VERIFIED**, **VERIFIED WITH LIMITATIONS**, **NEEDS REVIEW**, **FAILED** or **ROLLED BACK**. Passing tests are evidence about the software, not a certificate that a building is safe.

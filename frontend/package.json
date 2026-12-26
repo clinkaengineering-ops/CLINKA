@@ -11,6 +11,8 @@
     "test:watch": "vitest",
     "test:structural": "vitest run features/structural --exclude \"**/*.local.test.ts\" --testTimeout=30000 --hookTimeout=30000",
     "test:coverage": "vitest run --coverage --exclude \"**/features/structural/**\" && npm run test:structural",
+    "guard": "node scripts/regression-guard.mjs",
+    "test:e2e:structural": "playwright test --config playwright.structural.config.ts",
     "test:e2e": "playwright test",
     "test:e2e:tunnel": "playwright test",
     "test:smoke": "node --experimental-strip-types tests/smoke.mts",
