@@ -1020,7 +1020,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   if (other) {
     const bad = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => !b.ok).map((b) => `F${k + 1}-${b.id}`));
     const open = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => b.supports.some((s) => s.kind === "new")).map((b) => `F${k + 1}-${b.id}`));
-    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, `other-floors:${other.floors.filter((f) => f.count > 0).length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
+    const past = other.floors.flatMap((f) => (f.count > 0 ? f.layout.cantilevers ?? [] : []).filter((c) => c.projects)), far = Math.max(0, ...past.map((c) => c.projection));
+    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, ...(past.length ? [`floor-stands-out:${(far / 1000).toFixed(2)}`] : []), `other-floors:${other.floors.filter((f) => f.count > 0).length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
   }
   // a different floor was given (a mezzanine's plan) but the number of floors leaves it no slab: it is NOT designed — said,
   // so that it is not taken as part of the design (a mosque: ground plan + mezzanine plan, floors = 1)
@@ -1309,6 +1310,8 @@ export function roofLayoutOf(layout: Layout): Layout {
     beams: layout.beams.map((b) =>
       isPerimeterBeam(layout, b) ? { ...b, carriesWall: true, wallThickness: ROOF.parapetThickness } : { ...b, carriesWall: false, wallThickness: 0 },
     ),
+    // (over a floor that stands out the roof ends in its parapet, not in a wall)
+    ...(layout.cantilevers?.some((c) => c.wall) ? { cantilevers: layout.cantilevers.map((c) => ({ ...c, wall: undefined })) } : {}),
   };
 }
 

@@ -5,7 +5,7 @@ import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 import { findArchColumns, findShafts, type ArchColumn } from "./archColumns";
 import { removeVoidPanels } from "./openings";
 import { findAxes } from "./axes";
-import { findStairs, findSteps, findUnreadStairs, splitOutsideStairs, type Stair, type Steps, type UnreadStair } from "./stairs";
+import { climbingStairs, findStairs, findSteps, findUnreadStairs, splitOutsideStairs, type Stair, type Steps, type UnreadStair } from "./stairs";
 import { findDomes, findMinarets, findRoundStairs, roundStairOpenings, type RoundStair } from "./specialElements";
 import { findCantilevers } from "./cantilevers";
 import { applySlabEdges } from "./slabEdges";
@@ -19,6 +19,7 @@ import { applySystemChoices, proposeWithSystems } from "./systemChoice";
 import { columnsOfPartOnly } from "./autoColumns";
 import { lessFence } from "./fence";
 import { gridOfLayout, mergeEdits, onGrid } from "./floorEdits";
+import { storeyHeights } from "./storeys";
 import type { LayoutOptions } from "./layout";
 import type { DesignInputs, Layout, ParsedDrawing, Wall } from "./types";
 
@@ -84,13 +85,15 @@ function roomNames(drawing: ParsedDrawing) {
 /** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
 export function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeElements, keepBeams?: Record<string, boolean>): Layout {
   // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
-  const st = splitOutsideStairs(ld.stairs, l);
+  // …and neither are the entrance's steps inside it, too few to climb a storey
+  const climb = climbingStairs(ld.stairs, Math.min(...storeyHeights(inputs)));
+  const st = splitOutsideStairs(climb.stairs, l), steps = [...(ld.steps ?? []), ...climb.steps];
   // a round stair inside the building leaves a hole in the floor; a tight one in a mosque or a hall is a minaret's
   const round = splitOutsideStairs(ld.roundStairs ?? [], l).inside;
   const minarets = findMinarets(ld.drawing, ld.roundStairs ?? [], inputs.buildingType === "assembly");
   const domes = findDomes(ld.drawing, inputs.buildingType === "assembly");
-  const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(domes.length ? [`domes:${domes.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(ld.steps?.length ? [`steps-found:${ld.steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
-  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round)], free), roundStairs: round, minarets, ...(domes.length ? { domes } : {}), stairs: st.inside, steps: ld.steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
+  const warnings = [...l.warnings, ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(domes.length ? [`domes:${domes.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(steps.length ? [`steps-found:${steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
+  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round)], free), roundStairs: round, minarets, ...(domes.length ? { domes } : {}), stairs: st.inside, steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
   return { ...applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };

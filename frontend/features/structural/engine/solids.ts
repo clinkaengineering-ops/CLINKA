@@ -3,12 +3,13 @@
 // view. Taken from the analysis model (so it shows exactly what was analysed,
 // floor by floor, with the floors that differ) and the designed foundations.
 import type { BuildingModel, ModelStorey } from "./buildingModel";
-import type { Stair } from "./stairs";
+import type { Stair, Steps } from "./stairs";
+import type { Cantilever } from "./cantilevers";
 import { pointInPolygon } from "./polygon";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 import type { FootingDesign, RaftDesign } from "./footings";
 
-export type SolidKind = "column" | "beam" | "slab" | "footing" | "stair";
+export type SolidKind = "column" | "beam" | "slab" | "footing" | "stair" | "balcony";
 
 /** A box, metres: centre, size along its own x / y / z, and its turn about the vertical axis (radians). */
 export interface Solid {
@@ -44,6 +45,10 @@ export interface FloorDetail {
   thickness: (st: ModelStorey, panel: string) => number | undefined;
   /** the stairs from the floor below up to this storey's slab, and their waist, mm */
   stairs: (st: ModelStorey) => { stair: Stair; t: number }[];
+  /** the balconies of this storey's slab, and where the floor stands out past the axes, with their thickness, mm */
+  balconies: (st: ModelStorey) => { c: Cantilever; t: number }[];
+  /** the entrance's steps: on the ground, once in the building */
+  entrance: Steps[];
 }
 export function floorDetail(layout: Layout, design: DesignResult, inputs: DesignInputs): FloorDetail {
   const slabsOf = (st: ModelStorey) =>
@@ -53,6 +58,13 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
     : design.slabs;
   const maps = new Map<string, Map<string, number>>();
   const waist = new Map((design.stairs ?? []).map((s) => [s.id, s.t]));
+  const others = design.otherFloors ?? [];
+  // A stair is taken from one plan and shown on the floors that have it. A floor whose own plan draws its stairs, and
+  // none of them here, does not have this one (P-130).
+  const on = (st: ModelStorey, s: Stair) => {
+    const own = st.floor === undefined ? undefined : others[st.floor]?.layout.stairs;
+    return !own?.length || own.some((q) => q.min.x < s.max.x && q.max.x > s.min.x && q.min.y < s.max.y && q.max.y > s.min.y);
+  };
   return {
     openings: (st) => (st.floor !== undefined ? design.otherFloors?.[st.floor]?.layout.openings : layout.openings) ?? [],
     thickness: (st, panel) => {
@@ -61,7 +73,15 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
       return m.get(panel);
     },
     // a roof nobody uses is not reached by the stair
-    stairs: (st) => (st.kind === "roof" && inputs.roofAccessible === false ? [] : (layout.stairs ?? []).flatMap((s) => { const t = waist.get(s.id); return t ? [{ stair: s, t }] : []; })),
+    stairs: (st) => (st.kind === "roof" && inputs.roofAccessible === false ? [] : (layout.stairs ?? []).flatMap((s) => { const t = waist.get(s.id); return t && on(st, s) ? [{ stair: s, t }] : []; })),
+    balconies: (st) => {
+      if (st.kind === "ground") return [];
+      const f = st.floor === undefined ? undefined : others[st.floor];
+      const lay = f?.layout ?? layout, made = new Map((f ? f.cantilevers ?? [] : design.cantilevers ?? []).map((c) => [c.id, c.t]));
+      // the roof covers a floor that stands out; over a balcony only when it is built on that floor's own plan (as its sheet shows)
+      return (lay.cantilevers ?? []).flatMap((c) => { const t = made.get(c.id); return t && (st.kind !== "roof" || c.projects || f) ? [{ c, t }] : []; });
+    },
+    entrance: (layout.steps ?? []).filter((s) => s.entrance && s.angle === undefined),
   };
 }
 
@@ -102,11 +122,25 @@ export function stairSolids(s: Stair, waist: number, z0: number, z1: number, sto
   return out;
 }
 
+/** the riser an entrance's steps are shown with, m (it is not on the plan) */
+const ENTRANCE_RISER = 0.15;
+/** The entrance's steps on the ground (z0), climbing into the building: away from the nearer end of its outline. */
+export function entranceSolids(s: Steps, layout: Layout, z0: number): Solid[] {
+  const X = s.entrance !== "Y";
+  const axis = (X ? layout.grid.x : layout.grid.y).map((g) => g.pos);
+  const lo = X ? s.min.x : s.min.y, hi = X ? s.max.x : s.max.y, up = lo - Math.min(...axis) <= Math.max(...axis) - hi;
+  const go = (hi - lo) / 1000 / s.treads, c = (X ? s.min.y + s.max.y : s.min.x + s.max.x) / 2000, wide = (X ? s.max.y - s.min.y : s.max.x - s.min.x) / 1000;
+  return Array.from({ length: s.treads }, (_, k) => {
+    const sz = (k + 1) * ENTRANCE_RISER, at = up ? lo / 1000 + (k + 0.5) * go : hi / 1000 - (k + 0.5) * go;
+    return { kind: "stair" as const, cx: X ? at : c, cy: X ? c : at, cz: z0 + sz / 2, sx: X ? go : wide, sy: X ? wide : go, sz, rot: 0, storey: 0, label: `${s.id} entrance` };
+  });
+}
+
 /**
  * `model`: the 3-D analysis model. Beams hang below the slab's top surface;
  * a flat slab's strips are not beams and are left out (the slab shows them).
  */
-export function concreteSolids(model: BuildingModel, footings: FootingDesign[] = [], raft: RaftDesign | null = null, openings: FloorOpening[] = [], pieces?: (floor: number | undefined) => { panel: string; poly: Pt[] }[], detail?: FloorDetail): Solid[] {
+export function concreteSolids(model: BuildingModel, footings: FootingDesign[] = [], raft: RaftDesign | null = null, openings: FloorOpening[] = [], pieces?: (floor: number | undefined) => { panel: string; poly: Pt[] }[], detail?: FloorDetail, plan?: Layout): Solid[] {
   const out: Solid[] = [];
   const N = model.nodes;
   for (const m of model.members) {
@@ -166,6 +200,13 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
       }
     });
   if (detail) model.storeys.forEach((st, storey) => { for (const { stair, t } of detail.stairs(st)) out.push(...stairSolids(stair, t, st.z - st.height, st.z, storey)); });
+  if (detail) model.storeys.forEach((st, storey) => {
+    for (const { c, t } of detail.balconies(st))
+      out.push({ kind: "balcony", cx: (c.min.x + c.max.x) / 2000, cy: (c.min.y + c.max.y) / 2000, cz: st.z - t / 2000, sx: (c.max.x - c.min.x) / 1000, sy: (c.max.y - c.min.y) / 1000, sz: t / 1000, rot: 0, storey, label: `${c.id} ${t} mm` });
+  });
+  // the entrance's steps stand on the ground: under the first floor of the building, and nowhere else
+  const gf = model.storeys.findIndex((st) => st.kind !== "ground");
+  if (detail && plan && gf >= 0) for (const s of detail.entrance) out.push(...entranceSolids(s, plan, model.storeys[gf].z - model.storeys[gf].height).map((q) => ({ ...q, storey: gf })));
   // the foundations: their top at the columns' feet (z = 0)
   if (raft) {
     const x0 = raft.x0 / 1000, x1 = raft.x1 / 1000, y0 = raft.y0 / 1000, y1 = raft.y1 / 1000;

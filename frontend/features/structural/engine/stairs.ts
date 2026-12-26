@@ -138,6 +138,8 @@ export interface Steps {
   min: Pt;
   max: Pt;
   angle?: number;
+  /** a flight long enough to look like a stair, that climbs no storey (climbingStairs): the building's entrance — the way it is walked */
+  entrance?: "X" | "Y";
 }
 
 /** Something the architect drew on his stairs layer, or named a stair, that the platform could not read as one. */
@@ -443,6 +445,27 @@ function groupFlights(d: ParsedDrawing): { stairs: Stair[]; steps: Steps[] } {
     });
   }
   return { stairs, steps };
+}
+
+/** the highest riser anyone climbs, mm: past it the steps drawn do not reach the floor above */
+const RISER_CLIMBED = 220;
+/**
+ * The stairs that climb from floor to floor, and the flights that cannot: eight steps inside the entrance of a block
+ * (P-130) were taken for a second stair and put on every floor. One flight alone may be half of a stair, the rest left
+ * out of the plan — so it is only the entrance's when the same plan draws another stair whole, which does climb the
+ * storey, and this one would need risers nobody climbs. They stay as steps: on the ground, told, not designed.
+ */
+export function climbingStairs(stairs: Stair[], storey: number): { stairs: Stair[]; steps: Steps[] } {
+  const risers = (s: Stair) => s.flights.reduce((a, f) => a + f.treads + 1, 0);
+  const climbs = (s: Stair) => storey / risers(s) <= RISER_CLIMBED;
+  if (!stairs.some((s) => s.flights.length > 1 && climbs(s))) return { stairs, steps: [] };
+  const up: Stair[] = [], steps: Steps[] = [];
+  for (const s of stairs) {
+    if (s.flights.length > 1 || climbs(s)) { up.push(s); continue; }
+    const f = s.flights[0];
+    steps.push({ id: `STE${steps.length + 1}`, treads: f.treads, going: f.going, width: f.width, min: f.min, max: f.max, ...(f.angle !== undefined ? { angle: f.angle } : {}), entrance: f.dir });
+  }
+  return { stairs: up, steps };
 }
 
 /**

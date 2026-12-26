@@ -31,8 +31,8 @@ interface Props {
 }
 
 /** concrete greys, a little different per element so the eye tells them apart */
-const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, footing: 0x8a867f, stair: 0xb8a98c };
-const KINDS: SolidKind[] = ["slab", "beam", "column", "footing", "stair"];
+const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, footing: 0x8a867f, stair: 0xb8a98c, balcony: 0xd0cbbd };
+const KINDS: SolidKind[] = ["slab", "beam", "column", "footing", "stair", "balcony"];
 
 /**
  * The whole building as concrete: every column, beam, slab and footing a solid
@@ -69,7 +69,7 @@ function Viewer({ layout, design, inputs, footings, raft, hot, onPick }: Props) 
     }
   }, [layout, design, inputs]);
   // the floor's openings go with it: a slab is drawn with its own outline and the holes through it
-  const solids = useMemo<Solid[]>(() => (model ? concreteSolids(model, footings ?? [], raft ?? null, layout.openings ?? [], (floor) => edgePieces(layout, design, floor), floorDetail(layout, design, inputs)) : []), [model, footings, raft, layout, design, inputs]);
+  const solids = useMemo<Solid[]>(() => (model ? concreteSolids(model, footings ?? [], raft ?? null, layout.openings ?? [], (floor) => edgePieces(layout, design, floor), floorDetail(layout, design, inputs), layout) : []), [model, footings, raft, layout, design, inputs]);
   const storeys = model?.storeys.length ?? 0;
 
   const [upTo, setUpTo] = useState(Infinity);
@@ -185,7 +185,7 @@ function Viewer({ layout, design, inputs, footings, raft, hot, onPick }: Props) 
           for (const { mesh, s } of shaped) mesh.visible = withSlabs && !off(s);
           for (const [kind, { mesh, items }] of meshes) {
             items.forEach((s, i) => {
-              const hidden = off(s) || (kind === "slab" && !withSlabs);
+              const hidden = off(s) || ((kind === "slab" || kind === "balcony") && !withSlabs);
               dummy.position.set(s.cx - cx, s.cz, -(s.cy - cy));
               dummy.rotation.set(0, s.rot, 0);
               // a hidden box is squeezed to nothing (instances cannot be switched off one by one)
@@ -221,7 +221,7 @@ function Viewer({ layout, design, inputs, footings, raft, hot, onPick }: Props) 
         // the selected element, on the floors it is selected on, in the selection's colour
         const plain = new THREE.Color(1, 1, 1), lit = new THREE.Color(2.2, 1.25, 0.25);
         const select = (hot: Map<number, string> | undefined) => {
-          const isHot = (s: Solid) => s.kind !== "footing" && s.kind !== "stair" && hot?.get(s.storey + slab0) === refOf(s);
+          const isHot = (s: Solid) => s.kind !== "footing" && s.kind !== "stair" && s.kind !== "balcony" && hot?.get(s.storey + slab0) === refOf(s);
           for (const { mesh, items } of meshes.values()) {
             items.forEach((s, i) => mesh.setColorAt(i, isHot(s) ? lit : plain));
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -377,7 +377,7 @@ function Viewer({ layout, design, inputs, footings, raft, hot, onPick }: Props) 
       </div>
       <div ref={host} className="w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800" />
       <p className="text-xs text-slate-500">
-        {t("st.c3d.stats", { c: count("column"), b: count("beam"), s: count("slab"), f: count("footing"), n: storeys })}{count("stair") > 0 && ` · ${t("st.c3d.stairs")}`} · {t("st.c3d.mouse")}
+        {t("st.c3d.stats", { c: count("column"), b: count("beam"), s: count("slab"), f: count("footing"), n: storeys })}{count("balcony") > 0 && ` · ${t("st.c3d.balconies", { n: count("balcony") })}`}{count("stair") > 0 && ` · ${t("st.c3d.stairs")}`} · {t("st.c3d.mouse")}
       </p>
     </div>
   );

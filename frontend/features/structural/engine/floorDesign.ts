@@ -19,9 +19,10 @@ import { applySlabCuts } from "./slabCuts";
 import { markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
 import { findShafts } from "./archColumns";
-import { findStairs, findSteps } from "./stairs";
+import { climbingStairs, findStairs, findSteps } from "./stairs";
+import { storeyHeights } from "./storeys";
 import { findRoundStairs, roundStairOpenings } from "./specialElements";
-import { findCantilevers } from "./cantilevers";
+import { findCantilevers, findProjections } from "./cantilevers";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
 /** A different floor ready for the designer. */
@@ -279,8 +280,11 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
     ...(free?.slabs?.length ? { freeSlabs: free.slabs } : {}),
   });
   const openings = applyFreeOpenings([...findShafts(d), ...roundStairOpenings(findRoundStairs(d)), ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
+  // its balconies, and where it stands out past the building's last axis: a slab carried beyond the façade beam
+  const balconies = findCantilevers(d, base);
+  const cantilevers = [...balconies, ...findProjections(check.walls, base, inputs.floorHeight, balconies)].map((c, k) => ({ ...c, id: `K${k + 1}` }));
   const edged = applySlabEdges(
-    removeVoidPanels(markWetPanels({ ...base, openings, ...(design.minarets?.length ? { minarets: design.minarets } : {}), stairs: findStairs(d), cantilevers: findCantilevers(d, base) }, roomNames(d))),
+    removeVoidPanels(markWetPanels({ ...base, openings, ...(design.minarets?.length ? { minarets: design.minarets } : {}), stairs: climbingStairs(findStairs(d), Math.min(...storeyHeights(inputs))).stairs, cantilevers }, roomNames(d))),
     offAxis, edges, inputs, walls, more.edits?.beams,
   );
   const cutOut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged;

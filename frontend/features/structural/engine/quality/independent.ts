@@ -9,6 +9,7 @@ import { ANOMALY } from "../anomalies";
 import { barsOutsideConcrete, type DrawingSet } from "../drawings";
 import type { BarSchedule } from "../bbs";
 import { BEAM_COVER, TIE_DIA, barCentre, columnFyd, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
+import { designFloorIsBuilt, realFloors } from "../floorSet";
 import { load, onGround } from "../footings";
 import type { Solid } from "../solids";
 import type { DesignInputs, DesignResult, Layout, ParsedDrawing, Pt, Wall } from "../types";
@@ -295,7 +296,13 @@ export const RULES: Rule[] = [
     run: (c) => {
       if (!c.bbs) return notRun("no bar schedule");
       const marks = new Set(c.bbs.rows.map((r) => r.mark.split(" ")[0])), out: string[] = [];
-      for (const b of [...new Set(c.design.beams.map((x) => x.type)), ...c.design.slabs.map((s) => s.id), ...(c.design.slopedBeams ?? []).map((x) => x.id), ...new Set(c.design.columns.map((x) => x.type))]) if (!marks.has(b)) out.push(b);
+      const of = (f: Pick<DesignResult, "beams" | "slabs" | "slopedBeams">, tag = "") => [...new Set(f.beams.map((x) => x.type)), ...f.slabs.map((s) => s.id), ...(f.slopedBeams ?? []).map((x) => x.id)].map((id) => tag + id);
+      // what is built, and only that: the plan the columns start from may be no slab's (P-134), and each floor with a
+      // plan of its own and the roof have their own rows
+      const own = designFloorIsBuilt(realFloors(c.layout, c.design, c.inputs)) ? of(c.design) : [], many = c.inputs.floors > 1 && !!c.design.roof;
+      const others = many ? (c.design.otherFloors ?? []).flatMap((f, k) => (f.count > 0 ? of(f, `F${k + 1}-`) : [])) : [];
+      const roof = many ? of({ beams: c.design.roof!.beams, slabs: c.design.roof!.slabs }, "R-") : [];
+      for (const b of [...own, ...others, ...roof, ...new Set(c.design.columns.map((x) => x.type))]) if (!marks.has(b)) out.push(b);
       return { verdict: out.length ? "fail" : "pass", detail: `${c.bbs.rows.length} rows; missing ${out.length}${out.length ? `: ${list(out)}` : ""}`, elements: out };
     },
   },

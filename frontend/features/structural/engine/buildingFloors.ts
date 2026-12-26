@@ -349,6 +349,20 @@ export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: numbe
   return out;
 }
 
+/**
+ * The floor whose plan the slabs left over have, when the columns start from the ground floor's plan. A slab is made
+ * for what stands on it; the ground floor's walls, garage and entrance stand on the ground. With an upper floor drawn,
+ * repeating the ground floor's plan above it is wrong (P-131): the highest floor with a plan of its own is the one that
+ * repeats — a typical one first. Null: nothing changes (no such floor, or an upper floor is the same as the ground's).
+ */
+export function repeatedFloor(floors: Pick<FloorPlan, "kind" | "sameAs">[], design: number): number | null {
+  const d = floors[design];
+  const above = (f: Pick<FloorPlan, "kind">) => f.kind === "upper" || f.kind === "typical";
+  if (!d || d.kind !== "ground" || floors.some((f) => above(f) && f.sameAs === d.sameAs)) return null;
+  const own = floors.map((f, i) => (f.sameAs === i && above(f) ? i : -1)).filter((i) => i >= 0);
+  return own.find((i) => floors.some((f) => f.sameAs === i && f.kind === "typical")) ?? own[own.length - 1] ?? null;
+}
+
 // ─── columns through the floors ───────────────────────────────────────────
 
 export type ColumnIssue =

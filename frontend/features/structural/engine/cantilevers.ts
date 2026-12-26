@@ -5,7 +5,7 @@
 // out from it, with return lines at its two ends coming back to the façade —
 // the U shape of a balcony on the plan. The slab cantilevers from the outer
 // beam, which carries it (and its moment goes into the floor slab behind).
-import type { BarSet, DesignInputs, Layout, ParsedDrawing, Pt } from "./types";
+import type { BarSet, DesignInputs, Layout, ParsedDrawing, Pt, Wall } from "./types";
 import { pointInPolygon } from "./polygon";
 import { CANTILEVER, CONCRETE_UNIT, balconyLive, balconySpanDepth, DEAD_FACTOR, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
@@ -23,6 +23,10 @@ export interface Cantilever {
   projection: number;
   /** length along the beam, mm */
   length: number;
+  /** the floor itself stands out here (findProjections), not a balcony beyond its wall: the roof covers it too */
+  projects?: boolean;
+  /** the wall on its tip, mm: thickness and height — left out: a balcony's parapet */
+  wall?: { t: number; h: number };
 }
 
 export interface CantileverDesign {
@@ -114,6 +118,63 @@ export function findCantilevers(d: ParsedDrawing, layout: Layout): Cantilever[] 
   return out.map((c, k) => ({ ...c, id: `K${k + 1}` }));
 }
 
+/** the walls of one line of a façade, with its windows and doors between them, mm */
+const RUN_GAP = 3000;
+/** a floor standing out less than this is a wall drawn off its line, mm */
+const MIN_STAND_OUT = 400;
+/**
+ * Where an upper floor stands out past the floor under it — a metre over the street, with its balconies in it. The
+ * building's axes are the lower floor's, so all that lay beyond the last one was cut away (P-132). Read from the
+ * floor's own walls: a run of them parallel to an outer beam and outside it, closed at both ends by walls that come
+ * back to the beam. The slab is carried from the beam, with that wall on its tip taken at its full height (a balcony's
+ * parapet is drawn the same way, and is lighter).
+ */
+export function findProjections(walls: Wall[], layout: Layout, storey: number, known: Cantilever[] = []): Cantilever[] {
+  const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
+  const out: Cantilever[] = [];
+  for (const bm of layout.beams) {
+    const X = bm.axis === "X";
+    let before = false, after = false;
+    for (let k = bm.from; k < bm.to; k++) {
+      before ||= X ? cellIn(k, bm.line - 1) : cellIn(bm.line - 1, k);
+      after ||= X ? cellIn(k, bm.line) : cellIn(bm.line, k);
+    }
+    if (before === after) continue;
+    const sign = after ? -1 : 1, line = X ? bm.a.y : bm.a.x;
+    const across = (p: Pt) => (X ? p.y : p.x), along = (p: Pt) => (X ? p.x : p.y);
+    const from = Math.min(along(bm.a), along(bm.b)), to = Math.max(along(bm.a), along(bm.b));
+    const spanOf = (w: Wall): [number, number] => [Math.min(along(w.a), along(w.b)), Math.max(along(w.a), along(w.b))];
+    const parallel = walls.filter((w) => w.orientation === (X ? "H" : "V")).map((w) => ({ w, off: (across(w.a) - line) * sign, s: spanOf(w) }))
+      .filter((q) => q.off >= MIN_STAND_OUT && q.off <= CANTILEVER.maxProjection).sort((p, q) => p.s[0] - q.s[0]);
+    const returns = walls.filter((w) => w.orientation === (X ? "V" : "H"));
+    // the walls of each line, end to end
+    const runs: { off: number; a: number; b: number; t: number }[] = [];
+    for (const { w, off, s } of parallel) {
+      const r = runs.find((q) => Math.abs(q.off - off) < 150 && s[0] - q.b <= RUN_GAP);
+      if (r) { r.b = Math.max(r.b, s[1]); r.t = Math.max(r.t, w.thickness); }
+      else runs.push({ off, a: s[0], b: s[1], t: w.thickness });
+    }
+    const closed = (r: { off: number }, at: number) => returns.some((w) => {
+      if (Math.abs(along(w.a) - at) > 300) return false;
+      const o = [w.a, w.b].map((p) => (across(p) - line) * sign);
+      return Math.min(...o) <= 400 && Math.max(...o) >= r.off - 300;
+    });
+    let best: Cantilever | null = null;
+    for (const r of runs) {
+      const lo = Math.max(r.a, from), hi = Math.min(r.b, to);
+      if (hi - lo < 1000 || !closed(r, r.a) || !closed(r, r.b) || (best && best.projection >= r.off)) continue;
+      const tip = line + sign * r.off, l = Math.min(line, tip), h = Math.max(line, tip);
+      best = {
+        id: "", beamId: bm.id, side: X ? (sign > 0 ? "+Y" : "-Y") : sign > 0 ? "+X" : "-X",
+        min: X ? { x: lo, y: l } : { x: l, y: lo }, max: X ? { x: hi, y: h } : { x: h, y: hi },
+        projection: Math.round(r.off), length: Math.round(hi - lo), projects: true, wall: { t: r.t, h: storey },
+      };
+    }
+    if (best && !known.some((c) => c.beamId === best!.beamId && c.side === best!.side)) out.push(best);
+  }
+  return out;
+}
+
 /** Line load (kN/m, ultimate) the cantilevers put on each beam, averaged over the beam's length. */
 export function cantileverBeamLoads(layout: Layout, floorT: number, inputs: DesignInputs): Map<string, number> {
   const m = new Map<string, number>();
@@ -158,7 +219,8 @@ export function designCantilever(c: Cantilever, floorT: number, inputs: DesignIn
   const L = c.projection / 1000;
   const t = Math.max(floorT, CANTILEVER.minThickness, Math.ceil(c.projection / balconySpanDepth(inputs.fy) / 10) * 10);
   const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover, balconyLive(inputs.liveLoad));
-  const parapet = DEAD_FACTOR * CANTILEVER.parapetThickness * CANTILEVER.parapetHeight * inputs.wallUnitWeight; // kN/m
+  const onTip = c.wall ? (c.wall.t / 1000) * Math.max(CANTILEVER.parapetHeight, (c.wall.h - t) / 1000) : CANTILEVER.parapetThickness * CANTILEVER.parapetHeight;
+  const parapet = DEAD_FACTOR * onTip * inputs.wallUnitWeight; // kN/m
   const mu = (wu * L * L) / 2 + parapet * L;
   const d = t - inputs.cover - 6;
   const asMin = slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu);

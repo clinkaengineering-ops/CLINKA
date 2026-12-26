@@ -555,8 +555,10 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w, wb: w });
     }
     // balconies on the typical floors (their ultimate line load, as a superimposed dead load)
-    if (st.kind === "typical" || st.kind === "other") {
-      const cant = cantileverBeamLoads(v.lay, v.t, inputs);
+    // (and on the roof over a floor that stands out past the building's axes)
+    const projects = st.kind === "roof" && !!v.lay.cantilevers?.some((c) => c.projects);
+    if (st.kind === "typical" || st.kind === "other" || projects) {
+      const cant = cantileverBeamLoads(projects ? { ...v.lay, cantilevers: v.lay.cantilevers!.filter((c) => c.projects) } : v.lay, v.t, inputs);
       for (const bmm of beamMembers[si]) {
         const w = cant.get(bmm.beam.id);
         if (w) addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w / DEAD_FACTOR, wb: w / DEAD_FACTOR });

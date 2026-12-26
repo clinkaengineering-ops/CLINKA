@@ -60,7 +60,7 @@ import { runQuality } from "../engine/quality/run";
 import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
-import { classifySheets, columnsThroughFloors, listFloors, storeyLevels, type SheetRole } from "../engine/buildingFloors";
+import { classifySheets, columnsThroughFloors, listFloors, repeatedFloor, storeyLevels, type SheetRole } from "../engine/buildingFloors";
 import { floorSequence, layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
 import { openHall } from "../engine/openHalls";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
@@ -807,6 +807,9 @@ export function StructuralAssistantPage() {
     if (!through || !layout || designFloor < 0) return [];
     const kind = floors[designFloor].sameAs;
     const out: { sheet: number; title: string; count: number; below: boolean; lay: ReturnType<typeof layoutOnFloor>; make: FloorSource["make"]; under: { drawing: ParsedDrawing; walls: Wall[] }; hall: { w: number; h: number } | null }[] = [];
+    // the columns start from the ground floor's plan: the floors above repeat the upper floor's, not the ground's
+    const repeats = repeatedFloor(floors, designFloor), size = (i: number) => floorCounts[floors[i].sheet] ?? floors.filter((o) => o.sameAs === i).length;
+    const rest = repeats === null ? 0 : inputs.floors - 1 - checkedFloors.reduce((a, f) => { const i = floors.indexOf(f); return a + (i !== repeats && f.sameAs === i && i !== designFloor && f.kind !== "ground" && f.kind !== "basement" ? size(i) : 0); }, 0);
     let above = false; // a different floor above the design floor was met: the next ones stand on it, not on the design floor
     checkedFloors.forEach((f, k) => {
       const index = floors.indexOf(f);
@@ -814,7 +817,7 @@ export function StructuralAssistantPage() {
       if (f.sameAs !== index || f.sameAs === kind || f.kind === "ground" || f.kind === "basement" || !check) return;
       const members = floors.filter((o) => o.sameAs === index).length;
       // the floors are listed bottom to top: before the design floor means below it
-      const count = floorCounts[f.sheet] ?? members, below = index < designFloor;
+      const count = floorCounts[f.sheet] ?? (index === repeats ? Math.max(members, rest) : members), below = index < designFloor;
       // a mezzanine's hall that its drawing does not cross with an X: taken open, said, and corrected with one click
       const hall = f.kind === "mezzanine" ? openHall(layoutOnFloor(layout, check, inputs).layout, outlineEdges(check.drawing)) : null;
       const voids = hall && !hallSlab[f.sheet] ? [hall] : [];
