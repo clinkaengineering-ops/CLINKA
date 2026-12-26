@@ -4,7 +4,8 @@
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
 import { faceForces, footActions, punchingWithMoment, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
-import { WORKING_DIVISOR, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
+import { WORKING_DIVISOR, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
+import { raftMoments, type RaftColumn } from "./raftSprings";
 
 export interface FootingDesign {
   id: string; // column id it carries
@@ -45,6 +46,24 @@ function footingBars(asPerM: number): BarSet {
   return { count: n, dia: 25, label: `${n}Φ25/m'`, area: n * area(25) };
 }
 
+/** bottom bars added to the raft's mesh under a column, one way */
+export interface RaftExtra {
+  /** the column */
+  id: string;
+  /** the bars' direction */
+  dir: "X" | "Y";
+  /** E1, E2 …: bars of one number, size, width and length */
+  mark: string;
+  /** per metre, in the gaps of the bottom mesh */
+  bars: BarSet;
+  /** bars in all, over `width` mm centred on the column */
+  count: number;
+  width: number;
+  /** from the column's centre to the two ends of the bars, mm (towards the smaller and the larger coordinate) */
+  back: number;
+  fore: number;
+}
+
 export interface RaftDesign {
   /** bounding box of the raft, mm (the raft itself follows the building: outline) */
   x0: number; y0: number; x1: number; y1: number;
@@ -59,7 +78,20 @@ export interface RaftDesign {
   qQuake?: number;
   /** the loads' resultant from the raft's centroid, mm, and what it adds to the edge pressure (1 = centred) */
   eccentricity: { x: number; y: number; factor: number };
-  span: number; // largest column spacing used for bending and shear (mm)
+  span: number; // largest column spacing used for shear (mm)
+  /** bottom bars added under the columns whose strip needs more than the mesh */
+  extra: RaftExtra[];
+  /** the raft solved on soil springs (raftSprings.ts); absent only when it could not be solved, and the hand rule was used */
+  springs?: {
+    /** the three soils it was solved on, kN/m³ */
+    ks: number[];
+    /** ultimate moments, kN·m/m: the largest at a column's face, away from the columns, and on top */
+    under: number; field: number; top: number;
+    /** the largest pressure anywhere under it on the stiffest of the soils, working loads, kN/m² */
+    qPeak: number;
+    /** part of it that lifts off the soil */
+    lifted: number;
+  };
   /** raft area, m² (the building outline grown by the projection) */
   area: number;
   /** edges of the raft and of the plain concrete under it (mm) */
@@ -127,6 +159,25 @@ export function rectUnion(rects: Rect[]): { area: number; edges: Seg[]; box: Rec
   return { area, edges, box: { x0: X[0], y0: Y[0], x1: X[X.length - 1], y1: Y[Y.length - 1] } };
 }
 
+/** The rectangles with the gaps they enclose (light wells, a courtyard) covered too. */
+function filled(rects: Rect[], box: Rect): Rect[] {
+  const X = [...new Set(rects.flatMap((r) => [r.x0, r.x1]))].sort((a, b) => a - b), Y = [...new Set(rects.flatMap((r) => [r.y0, r.y1]))].sort((a, b) => a - b);
+  const nx = X.length - 1, ny = Y.length - 1, open = new Set<number>(), stack: [number, number][] = [];
+  const full = (i: number, j: number) => rects.some((r) => X[i] >= r.x0 && X[i + 1] <= r.x1 && Y[j] >= r.y0 && Y[j + 1] <= r.y1);
+  for (let i = 0; i < nx; i++) stack.push([i, 0], [i, ny - 1]);
+  for (let j = 0; j < ny; j++) stack.push([0, j], [nx - 1, j]);
+  while (stack.length) {
+    const [i, j] = stack.pop()!;
+    if (i < 0 || j < 0 || i >= nx || j >= ny || open.has(i * ny + j) || full(i, j)) continue;
+    open.add(i * ny + j);
+    stack.push([i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]);
+  }
+  if (!open.size) return [box];
+  const wells: Rect[] = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (!open.has(i * ny + j) && !full(i, j)) wells.push({ x0: X[i], y0: Y[j], x1: X[i + 1], y1: Y[j + 1] });
+  return [...rects, ...wells];
+}
+
 /**
  * A raft under the whole building, used when isolated footings overlap. It
  * follows the building (its floor cells grown by the projection), not the
@@ -135,7 +186,7 @@ export function rectUnion(rects: Rect[]): { area: number; edges: Seg[]; box: Rec
  * for a 635 m² floor). Depth: punching at every column and one-way (wide
  * beam) shear between columns, concrete only.
  */
-export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: DesignInputs): RaftDesign {
+export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: DesignInputs, orient?: (c: Column) => "X" | "Y"): RaftDesign {
   const { layout, design } = onGround(whole, wholeDesign);
   const cols = layout.columns;
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
@@ -215,16 +266,39 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   const ex = pSum > 0 && cellArea > 0 ? px / pSum - centroid.x : 0, ey = pSum > 0 && cellArea > 0 ? py / pSum - centroid.y : 0;
   const factor = 1 + (6 * Math.abs(ex)) / Math.max(1, u.box.x1 - u.box.x0) + (6 * Math.abs(ey)) / Math.max(1, u.box.y1 - u.box.y0);
   const qWork = qAverage * factor;
-  const M = (qu * factor * (span / 1000) ** 2) / 10; // kN·m per m, both faces (under the harder-pressed edge)
-  // Deep enough for its bending with no more than 0.6 % steel: a thin raft full
-  // of Φ25 at 7 cm is neither economical nor castable — an office thickens it.
-  for (; h < 3000; h += 50) {
-    const a = flexureSteel(M, 1000, h - 80, inputs.fcu, inputs.fy);
-    if (a !== null && a <= 0.006 * 1000 * (h - 80)) break;
+  // Its bending: a plate on soil springs, by strips (raftSprings.ts).
+  const rects = [...cells, ...colRects].map((r) => ({ x0: r.x0 - projection, y0: r.y0 - projection, x1: r.x1 + projection, y1: r.y1 + projection }));
+  // the raft fills the wells its outline encloses (rectUnion): so does the plate
+  const plate = filled(rects, u.box);
+  const sized = new Map(design.columns.map((c) => [c.id, c]));
+  const onRaft: RaftColumn[] = cols.flatMap((c) => {
+    const s = sized.get(c.id);
+    if (!s) return [];
+    const long = Math.max(s.b, s.t), short = Math.min(s.b, s.t), way = orient?.(c);
+    // turned an unknown way: its short side both ways, the safer face
+    return [{ id: c.id, at: c.at, w: way === "X" ? long : short, d: way === "Y" ? long : short, p: load(s) }];
+  });
+  const E = concreteE(inputs.fcu) * 1000;
+  const solve = (soils?: number[]) => raftMoments(plate, A, h, E, Math.max(50, inputs.soilBearing), onRaft, span, soils);
+  // its thickness on the softest soil, which bends it most; then on all three, and thicker still if one of them asks
+  const soft = [0.5];
+  let rm = solve(soft), all = false;
+  const rule = (qu * factor * (span / 1000) ** 2) / 10; // the hand rule, kept for a raft that cannot be solved
+  const needs = () => ({ field: rm?.bottomField ?? rule * 1.25, top: rm?.topField ?? rule, under: rm ? Math.max(0, ...rm.under.map((k) => k.m)) : rule * 1.25 });
+  // Deep enough for its bending with no more than 0.6 % steel in its meshes and
+  // 0.9 % under a column: a thin raft full of Φ25 at 7 cm is neither economical
+  // nor castable — an office thickens it.
+  const deep = (m: number, most: number) => { const a = flexureSteel(m, 1000, h - 80, inputs.fcu, inputs.fy); return a !== null && a <= most * 1000 * (h - 80); };
+  for (let pass = 0; pass < 6; pass++) {
+    const n = needs(), h0 = h;
+    while (h < 3000 && !(deep(n.field, 0.006) && deep(n.top, 0.006) && deep(n.under, 0.009))) h += 50;
+    if (h === h0 && all) break;
+    all = h === h0;
+    rm = solve(all ? undefined : soft); // thicker, it spreads its loads wider: its moments again
   }
   const d = h - 80;
   const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
-  const as = Math.max(flexureSteel(M, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
+  const steel = (m: number) => Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
   const mesh = (v: number) => {
     // no closer than 12.5 cm: a heavy raft takes Φ28 or Φ32 rather than Φ25 at 8 cm
     for (const dia of [16, 18, 20, 22, 25, 28, 32]) {
@@ -234,6 +308,45 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     const n = Math.ceil(v / area(32));
     return { count: n, dia: 32, label: `${n}Φ32/m'`, area: n * area(32) };
   };
+  // The bottom mesh carries the raft away from the columns; under a column that
+  // needs more, bars are added in the mesh's gaps — no more of them than the mesh has.
+  const demand = needs();
+  let bottom = mesh(steel(demand.field));
+  for (let k = 0; k < 20 && steel(demand.under) > bottom.area + bottom.count * area(32); k++) bottom = mesh(bottom.area * 1.12);
+  const extra: RaftExtra[] = [];
+  if (rm) {
+    // what the mesh alone carries
+    let lo = 0, hi = demand.under + 1;
+    for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2, a = flexureSteel(m, 1000, d, inputs.fcu, inputs.fy); if (a !== null && a <= bottom.area) lo = m; else hi = m; }
+    const lap = lapDiameters(inputs.fcu, inputs.fy);
+    const inRaft = (x: number, y: number) => plate.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1);
+    for (const k of rm.under) {
+      const miss = steel(k.m) - bottom.area;
+      if (miss <= 0) continue;
+      let bars: BarSet | null = null;
+      for (const dia of [16, 18, 20, 22, 25, 28, 32]) {
+        const n = Math.max(3, Math.ceil(miss / area(dia)));
+        if (dia >= bottom.dia - 4 && n <= bottom.count) { bars = { count: n, dia, label: `${n}Φ${dia}/m'`, area: n * area(dia) }; break; }
+      }
+      bars ??= { count: bottom.count, dia: 32, label: `${bottom.count}Φ32/m'`, area: bottom.count * area(32) };
+      const c = onRaft.find((q) => q.id === k.id)!, X = k.dir === "X", run = k.reach(lo);
+      // past where the mesh is enough by the raft's depth or 12 diameters, and a full development from the column's face
+      const past = (v: number) => Math.max(v + Math.max(d, 12 * bars!.dia), (X ? c.w : c.d) / 2 + lap * bars!.dia);
+      const room = (sg: number, along: boolean) => { let v = 0; while (v < 12000 && inRaft(c.at.x + (along === X ? sg * (v + 50) : 0), c.at.y + (along === X ? 0 : sg * (v + 50)))) v += 50; return v - 75; };
+      const end = (v: number, sg: number) => Math.min(up(v, 125), up(room(sg, true) - 49, 50));
+      const side = (sg: number) => Math.min(k.half, room(sg, false));
+      const width = up(side(-1) + side(1), 100);
+      extra.push({ id: k.id, dir: k.dir, mark: "", bars, count: Math.ceil((bars.count * width) / 1000), width, back: end(past(run.back), -1), fore: end(past(run.fore), 1) });
+    }
+    const marks = new Map<string, string>();
+    for (const x of [...extra].sort((a, b) => b.bars.area - a.bars.area || b.back + b.fore - a.back - a.fore)) {
+      const key = `${x.bars.label}|${x.count}|${x.back + x.fore}`;
+      if (!marks.has(key)) marks.set(key, `E${marks.size + 1}`);
+      x.mark = marks.get(key)!;
+    }
+  }
+  if (rm && !all) rm = solve() ?? rm;
+  const springs = rm ? { ks: rm.ks, under: demand.under, field: demand.field, top: demand.top, qPeak: Math.max(qWork, qAverage * rm.peak), lifted: rm.lifted } : undefined;
   const pc = grow(projection + PC_PROJECTION);
   // the whole building overturned by the earthquake or the wind: 6M ÷ (A·side) more at the edge, working level
   let qQuake: number | undefined;
@@ -243,7 +356,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     const mx = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wx, 1)), my = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wy, 1));
     qQuake = qWork + Math.max((6 * mx) / (A * ((u.box.x1 - u.box.x0) / 1000)), (6 * my) / (A * ((u.box.y1 - u.box.y0) / 1000)));
   }
-  return { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom: mesh(as), top: mesh(as), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection };
+  return { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: mesh(steel(demand.top)), extra, ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection };
 }
 
 export function designFootings(

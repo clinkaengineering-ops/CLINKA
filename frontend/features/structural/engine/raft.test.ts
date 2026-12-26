@@ -30,7 +30,11 @@ describe("raft", () => {
     expect(r.qWork).toBeCloseTo(r.qAverage, 6);
     // punching (by hand, fcu 25): h 800 gives 1.40 > 1.29 N/mm², h 850 gives 1.25 ≤ 1.29
     // wide beam at 850: 200 × (3 − 0.15 − 0.77) / 0.77 = 540 ≤ 653 kN/m²
-    expect(r.h).toBe(850);
+    // that is the least depth; the edge columns are loaded like the middle ones here, which bends the raft up
+    // between them, and it is thickened until its meshes need no more than 0.6 % steel
+    expect(r.h).toBeGreaterThanOrEqual(850);
+    expect(r.h).toBeLessThanOrEqual(1000);
+    expect(r.top.area).toBeLessThanOrEqual(1.15 * 0.006 * 1000 * (r.h - 80));
   });
 
   it("an L building: the raft follows it, not the rectangle around it", () => {

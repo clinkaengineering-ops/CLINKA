@@ -54,6 +54,11 @@ export interface PlateInput {
   support: (a: Pt, b: Pt) => EdgeSupport;
   /** points held against deflection (columns), mm */
   points?: Pt[];
+  /** per corner: a spring under it, kN/m (soil), and a load on it, kN (downwards) */
+  springs?: ArrayLike<number>;
+  loads?: ArrayLike<number>;
+  /** the springs push and never pull: where the slab lifts, it is free */
+  pushOnly?: boolean;
 }
 
 export interface PlateResult {
@@ -168,6 +173,7 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
     load += inp.q * A;
     Bs.push({ B, dofs, A, ke });
   });
+  if (inp.loads) for (let i = 0; i < nN; i++) { f[i] += inp.loads[i]; load += inp.loads[i]; }
   // what is held
   const held = new Uint8Array(n);
   for (let e = 0; e < edges.length; e++) {
@@ -184,7 +190,7 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
   }
   const free: number[] = [];
   for (let i = 0; i < n; i++) if (!held[i]) free.push(i);
-  if (free.length === n || !free.length) return free.length ? null : zero(mesh, load);
+  if ((free.length === n && !inp.springs) || !free.length) return free.length ? null : zero(mesh, load);
   // Banded Cholesky on the free unknowns. Numbered along the slab's longer side, an unknown meets only the
   // unknowns of the triangles round it, a narrow band of the matrix: a panel of 1 500 unknowns is solved
   // in milliseconds instead of seconds (the full matrix was the slowest step of a design with such slabs).
@@ -215,6 +221,7 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
       for (let q = 0; q < el.dofs.length; q++) { const j = rank[el.dofs[q]]; if (j >= 0 && j <= i) band[at(i, j)] += el.ke[p * 6 + q]; }
     }
   }
+  if (inp.springs) for (let i = 0; i < nN; i++) if (rank[i] >= 0) band[at(rank[i], rank[i])] += inp.springs[i];
   order.forEach((d, p) => { b[p] = f[d]; });
   for (let j = 0; j < m; j++) {
     const diag = band[at(j, j)];
@@ -229,9 +236,33 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
       band[at(i, j)] = s / l;
     }
   }
-  for (let i = 0; i < m; i++) { let s = b[i]; for (let k = Math.max(0, i - bw); k < i; k++) s -= band[at(i, k)] * b[k]; b[i] = s / band[at(i, i)]; }
-  for (let i = m - 1; i >= 0; i--) { let s = b[i]; for (let k = i + 1; k <= Math.min(m - 1, i + bw); k++) s -= band[at(k, i)] * b[k]; b[i] = s / band[at(i, i)]; }
-  order.forEach((d, p) => { u[d] = b[p]; });
+  const back = () => {
+    for (let i = 0; i < m; i++) { let s = b[i]; for (let k = Math.max(0, i - bw); k < i; k++) s -= band[at(i, k)] * b[k]; b[i] = s / band[at(i, i)]; }
+    for (let i = m - 1; i >= 0; i--) { let s = b[i]; for (let k = i + 1; k <= Math.min(m - 1, i + bw); k++) s -= band[at(k, i)] * b[k]; b[i] = s / band[at(i, i)]; }
+    order.forEach((d, p) => { u[d] = b[p]; });
+  };
+  back();
+  if (inp.springs && inp.pushOnly) {
+    // the pull a lifted spring would give is put back as a load, and the slab solved again with the same matrix
+    // (each step's length by Aitken's rule: a few steps instead of hundreds when much of it lifts)
+    const pull = new Float64Array(nN);
+    let miss = new Float64Array(nN), step = 1;
+    for (let pass = 0; pass < 200; pass++) {
+      const now = new Float64Array(nN);
+      let change = 0, dot = 0, len = 0;
+      for (let i = 0; i < nN; i++) {
+        now[i] = inp.springs[i] * Math.min(0, u[i]) - pull[i];
+        const d = now[i] - miss[i];
+        change += Math.abs(now[i]); dot += miss[i] * d; len += d * d;
+      }
+      if (change <= 1e-6 * Math.abs(load)) break;
+      if (pass > 0 && len > 0) step = Math.min(20, Math.max(0.1, -step * (dot / len)));
+      for (let i = 0; i < nN; i++) pull[i] += step * now[i];
+      miss = now;
+      order.forEach((d, p) => { b[p] = f[d] + (d < nN ? pull[d] : 0); });
+      back();
+    }
+  }
   // the forces the deflected slab puts on every unknown (Σ Ke u): what a support must give back
   const fint = new Float64Array(n);
   for (const el of Bs) for (let p = 0; p < el.dofs.length; p++) { let s = 0; for (let q = 0; q < el.dofs.length; q++) s += el.ke[p * 6 + q] * u[el.dofs[q]]; fint[el.dofs[p]] += s; }
@@ -251,6 +282,7 @@ export function solvePlate(inp: PlateInput): PlateResult | null {
     reactions.push({ node: i, at: mesh.nodes[i], r });
     sum += r;
   }
+  if (inp.springs) for (let i = 0; i < nN; i++) sum += held[i] ? 0 : inp.springs[i] * (inp.pushOnly ? Math.max(0, u[i]) : u[i]);
   // the fixing moment of every fixed side: the force that goes with its slope, over its length
   const edgeMoments: PlateResult["edgeMoments"] = [];
   mesh.tris.forEach((t, ti) => {

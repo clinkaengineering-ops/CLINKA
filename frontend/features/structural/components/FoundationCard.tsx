@@ -145,10 +145,11 @@ export function FoundationCard({
       )}
 
       {set.raft && (
-        <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-4">
+        <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-5">
           {[
             ["thickness", `${set.raft.h / 10} ${lang === "ar" ? "سم" : "cm"}`],
             ["mesh", `${lab(set.raft.bottom.label)} / ${lab(set.raft.top.label)}`],
+            ["extra", set.raft.extra.length ? `${set.raft.extra.length}` : t("st.fnd.raft.noExtra")],
             ["area", `${Math.round(set.raft.area)} ${lang === "ar" ? "م²" : "m²"}`],
             ["pressure", `${Math.round(set.raft.qAverage)} – ${Math.round(set.raft.qWork)} / ${Math.round(q)} ${lang === "ar" ? "كن/م²" : "kN/m²"}`],
           ].map(([k, v]) => (

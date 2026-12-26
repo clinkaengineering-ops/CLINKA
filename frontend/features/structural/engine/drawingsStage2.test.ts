@@ -94,7 +94,11 @@ describe("a raft is drawn", () => {
     expect(t).toContain(`BOTTOM MESH ${raft.bottom.label} each way`);
     expect(t.some((x) => x.startsWith("starters ") && x.includes("above the raft (lap)"))).toBe(true);
     expect(t.some((x) => x.includes("never under a column"))).toBe(true);
-    expect(t.some((x) => x.includes("this design does not give them"))).toBe(true);
+    // the bars added under the columns: every kind in the table, and every one on the plan at its column
+    expect(raft.extra.length).toBeGreaterThan(0);
+    for (const e of raft.extra) expect(t).toContain(`${e.mark} ×${raft.extra.filter((q) => q.mark === e.mark).length}`);
+    const plan = texts(c.set.sheets[1]);
+    for (const m of new Set(raft.extra.map((e) => e.mark))) expect(plan.filter((x) => x === m)).toHaveLength(raft.extra.filter((e) => e.mark === m).length);
     // the dots of the cut bars: more of them where the mesh is closer
     const dots = (sheet.items as Item[]).filter((i) => i.k === "circle" && i.layer === "STEEL" && i.fill).length;
     expect(dots).toBeGreaterThan(2 * raft.bottom.count);

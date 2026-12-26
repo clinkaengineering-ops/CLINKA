@@ -366,6 +366,10 @@ function barScheduleImpl(
       const bars = (m: { count: number; dia: number }) => Math.ceil((m.count * r.area * (1 + (lap * m.dia) / 1000 / 12)) / 12);
       for (const [bar, m] of [["bottom-x", r.bottom], ["bottom-y", r.bottom], ["top-x", r.top], ["top-y", r.top]] as const)
         add({ element: "footing", mark: "RAFT", bar, dia: m.dia, shape: "straight", perMember: bars(m), members: 1, length: 12 });
+      // the bars added under the columns, by their marks
+      const extras = new Map<string, { x: (typeof r.extra)[number]; n: number }>();
+      for (const x of r.extra) { const g = extras.get(x.mark + x.dir); if (g) g.n++; else extras.set(x.mark + x.dir, { x, n: 1 }); }
+      for (const { x, n } of extras.values()) add({ element: "footing", mark: `RAFT ${x.mark}`, bar: x.dir === "X" ? "bottom-x" : "bottom-y", dia: x.bars.dia, shape: "straight", perMember: x.count, members: n, length: (x.back + x.fore) / 1000 });
       // chairs holding the top mesh: Φ16, one per square metre, standing the raft's depth
       add({ element: "footing", mark: "RAFT", bar: "chair", dia: 16, shape: "hooked", perMember: Math.ceil(r.area), members: 1, length: r.h / 1000 + 0.6 });
     }    const tgroups = new Map<string, { t: TieBeamDesign; n: number }>();

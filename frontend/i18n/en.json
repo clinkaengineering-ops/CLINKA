@@ -2694,6 +2694,8 @@
   "st.fnd.ties": "{n} tie beams join the footings — their schedule and sections are on the foundation sheet.",
   "st.fnd.raft.thickness": "Thickness",
   "st.fnd.raft.mesh": "Bottom / top mesh",
+  "st.fnd.raft.extra": "Extra bottom bars under columns (places)",
+  "st.fnd.raft.noExtra": "none needed",
   "st.fnd.raft.area": "Area",
   "st.fnd.raft.pressure": "Soil pressure: average – largest / allowable",
   "st.fnd.pile": "Pile reinforcement: {b} and a spiral {s}. Pile length, type and load tests per the soil report.",

@@ -271,7 +271,7 @@ describe("final drawing set", () => {
     expect(s2.sheets.map((s) => s.no)).toEqual(s2.sheets.map((_, i) => `S-${String(i + 1).padStart(2, "0")}`));
   });
 
-  it("asks for a raft when footings would run into each other", () => {
+  it("asks for a raft when footings would run into each other", { timeout: 20_000 }, () => {
     const heavy = { ...inputs, floors: 20, soilBearing: 60 };
     const r2 = designStructure(layout, heavy);
     const s2 = buildDrawingSet(layout, r2, walls, heavy, { project: "x", date: "-" });

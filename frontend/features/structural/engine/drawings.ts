@@ -601,7 +601,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   const footingTypes = new Set(footings.map((f) => f.type)).size;
   // the tables' own height: the footings', then the tie beams' and their sections (the notes stand beside them)
   const tieTypes = new Set(ties.map((t) => t.type)).size;
-  const tables = ((raft ? 5 : footingTypes) + 1) * 8 + 55, tieRoom = !raft && !piles && ties.length ? (tieTypes + 1) * 8 + 17 + 22 + Math.max(...ties.map((t) => t.h)) / 20 : 0;
+  const tables = ((raft ? 6 : footingTypes) + 1) * 8 + 55, tieRoom = !raft && !piles && ties.length ? (tieTypes + 1) * 8 + 17 + 22 + Math.max(...ties.map((t) => t.h)) / 20 : 0;
   const { planArea, m, box } = arrange(layout, tieRoom ? (footingTypes + 1) * 8 + 21 + tieRoom : tables);
   const title = { en: "FOUNDATION PLAN", ar: "لوحة الأساسات" };
   frame(pen, meta, "S-02", title, `1:${m.scale}`);
@@ -644,6 +644,17 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       bar({ x: cx + w * 0.14, y: cy - hh * 0.3 }, { x: cx + w * 0.14, y: cy + hh * 0.3 }, "SLAB-TOP", `TOP ${tl}`, `علوي ${arLabel(tl)}`, true, false);
     }
     drawColumns(pen, onGround(layout, design).layout, design, walls, m, false);
+    // the bars added under the columns: each drawn at its length, with its mark
+    const at = new Map(layout.columns.map((k) => [k.id, k.at]));
+    for (const e of raft.extra) {
+      const q = at.get(e.id);
+      if (!q) continue;
+      const X = e.dir === "X", p = (v: number) => m.P(X ? { x: q.x + v, y: q.y } : { x: q.x, y: q.y + v }), a = p(-e.back), b = p(e.fore), o = 2.2;
+      const A = X ? { x: a.x, y: a.y - o } : { x: a.x - o, y: a.y }, B = X ? { x: b.x, y: b.y - o } : { x: b.x - o, y: b.y };
+      pen.line(A, B, "SLAB-BOT");
+      if (X) pen.text({ x: B.x - 3, y: B.y - 2.4 }, 1.9, e.mark, e.mark, "SLAB-BOT", { bold: true, ltr: true });
+      else pen.text({ x: B.x - 1, y: B.y - 3 }, 1.9, e.mark, e.mark, "SLAB-BOT", { rot: 90, bold: true, ltr: true });
+    }
     y -= pen.table(
       x, y,
       [W * 0.4, W * 0.6],
@@ -652,9 +663,11 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         [{ en: "Thickness", ar: "السمك" }, { en: `${raft.h / 10} cm`, ar: `${raft.h / 10} سم` }],
         [{ en: "Bottom mesh (each way)", ar: "الشبكة السفلية (في الاتجاهين)" }, raft.bottom.label],
         [{ en: "Top mesh (each way)", ar: "الشبكة العلوية (في الاتجاهين)" }, raft.top.label],
+        [{ en: "Extra bottom bars under columns", ar: "حديد سفلي إضافي تحت الأعمدة" }, raft.extra.length ? { en: `E1 … E${new Set(raft.extra.map((e) => e.mark)).size}: see the raft details sheet`, ar: `E1 … E${new Set(raft.extra.map((e) => e.mark)).size}: راجع لوحة تفاصيل اللبشة` } : { en: "none needed", ar: "غير مطلوب" }],
         [{ en: "Area (follows the building)", ar: "المساحة (تتبع شكل المبنى)" }, { en: `${Math.round(raft.area)} m², edge ${(raft.projection / 1000).toFixed(2)} m beyond the column lines`, ar: `${Math.round(raft.area)} م²، ويبرز الحرف عن محاور الأعمدة ${(raft.projection / 1000).toFixed(2)} م` }],
         [{ en: "Working soil pressure: average / largest (edge)", ar: "ضغط التربة التشغيلي: المتوسط / الأقصى (عند الحرف)" }, `${Math.round(raft.qAverage)} / ${Math.round(raft.qWork)} kN/m²`],
         ...(raft.qQuake !== undefined ? [[{ en: "Edge pressure with the lateral loads (allowed: static + 1/3)", ar: "ضغط الحرف مع الأحمال الأفقية (المسموح: الدائم + الثلث)" }, `${Math.round(raft.qQuake)} / ${Math.round(TEMPORARY_SOIL * inputs.soilBearing)} kN/m²`] as [Note, string]] : []),
+        ...(raft.springs ? [[{ en: "Largest local pressure, raft on soil springs", ar: "أكبر ضغط موضعي (اللبشة على سوست تربة)" }, `${Math.round(raft.springs.qPeak)} kN/m²`] as [Note, string]] : []),
         [{ en: "Resultant of the loads from the raft centre", ar: "بُعد محصلة الأحمال عن مركز اللبشة" }, `ex ${(Math.abs(raft.eccentricity.x) / 1000).toFixed(2)} m, ey ${(Math.abs(raft.eccentricity.y) / 1000).toFixed(2)} m`],
       ],
       { en: "RAFT SCHEDULE", ar: "جدول اللبشة" },
@@ -668,7 +681,11 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       notes.unshift({ en: `NOT ADEQUATE: the soil pressure under the raft (${Math.round(raft.qAverage)} kN/m²) exceeds the allowable ${Math.round(inputs.soilBearing)} kN/m². Piles are needed: enter the pile diameter and safe load from the soil report to get the pile layout.`, ar: `غير كافية: ضغط التربة أسفل اللبشة (${Math.round(raft.qAverage)} كن/م²) أكبر من المسموح (${Math.round(inputs.soilBearing)} كن/م²). يلزم خوازيق: أدخل قطر الخازوق وحمله الآمن من تقرير التربة لتحصل على توزيع الخوازيق.` });
       pen.text({ x: (c.x + d.x) / 2, y: c.y + 9 }, 3.4, "RAFT NOT ADEQUATE — PILES NEEDED", "اللبشة غير كافية — يلزم خوازيق", "STEEL", { bold: true });
     }
-    notes.push({ en: "Add extra top/bottom bars under heavy columns after a full analysis.", ar: "يُضاف حديد إضافي علوي وسفلي تحت الأعمدة الثقيلة بعد التحليل الكامل." });
+    if (raft.springs) {
+      const lo = Math.round(raft.springs.ks[0]), hi = Math.round(raft.springs.ks[2]);
+      notes.push({ en: `The raft is solved on soil springs of ${lo} to ${hi} kN/m³, estimated from the allowable pressure, and designed for the worst. The soil report is to give the real modulus and the settlement, which this design does not calculate.`, ar: `حُلَّت اللبشة على سوست تربة من ${lo} إلى ${hi} كن/م³ مقدّرة من الجهد المسموح، وصُمِّمت على الأسوأ. يُؤخذ المعامل الفعلي والهبوط من تقرير التربة، فهذا التصميم لا يحسب الهبوط.` });
+      if (raft.springs.qPeak > inputs.soilBearing && raft.qWork <= inputs.soilBearing) notes.push({ en: `On the stiffest of these soils the pressure reaches ${Math.round(raft.springs.qPeak)} kN/m² locally, above the allowable ${Math.round(inputs.soilBearing)} kN/m², although the average is within it: the soil engineer is to accept it.`, ar: `على أصلب هذه القيم يصل الضغط موضعيًا إلى ${Math.round(raft.springs.qPeak)} كن/م²، أعلى من المسموح ${Math.round(inputs.soilBearing)} كن/م²، مع أن المتوسط في الحدود: يلزم قبول مهندس التربة.` });
+    } else notes.push({ en: "The raft could not be solved on soil springs: its steel is by the hand rule and is to be checked by a full analysis.", ar: "تعذّر حل اللبشة على سوست تربة: تسليحها بالقاعدة اليدوية ويلزم مراجعته بتحليل كامل." });
   } else {
     for (const f of footings) {
       const hx = (f.orient === "X" ? f.L : f.B) / 2, hy = (f.orient === "X" ? f.B : f.L) / 2;
@@ -1607,10 +1624,17 @@ function raftDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignIn
       [v("Bottom", "السفلية"), raft.bottom.label, v(`${lapDiameters(inputs)}Φ, staggered, in the middle of the spans between columns — never under a column`, `${lapDiameters(inputs)} مرة القطر بالتبادل، في منتصف البحور بين الأعمدة — وتُمنع تحت الأعمدة`)],
       [v("Top", "العلوية"), raft.top.label, v(`${lapDiameters(inputs)}Φ, staggered, on the column lines — never in the middle of a span`, `${lapDiameters(inputs)} مرة القطر بالتبادل، على خطوط الأعمدة — وتُمنع في منتصف البحور`)],
     ], v(`RAFT REINFORCEMENT — t = ${raft.h / 10} cm`, `تسليح اللبشة — السُمك ${raft.h / 10} سم`));
+  const kinds = [...new Map(raft.extra.map((e) => [e.mark, e])).values()].sort((a, b) => a.mark.localeCompare(b.mark, "en", { numeric: true }));
+  if (kinds.length) {
+    // two marks a row: a raft of many column loads has many kinds
+    const cell = (e: (typeof kinds)[number] | undefined) => (e ? [`${e.mark} ×${raft.extra.filter((q) => q.mark === e.mark).length}`, `${e.count}Φ${e.bars.dia}`, `${(e.width / 1000).toFixed(2)} / ${((e.back + e.fore) / 1000).toFixed(2)}`] : ["", "", ""]);
+    const half = Math.ceil(kinds.length / 2), head = [v("MARK", "الرمز"), v("BARS", "الأسياخ"), v("WIDTH / LENGTH m", "العرض / الطول م")];
+    y -= 4 + pen.table(AREA.x0 + 10, y - 4, [0.14, 0.14, 0.22, 0.14, 0.14, 0.22].map((s) => s * tw), [...head, ...head], Array.from({ length: half }, (_, i) => [...cell(kinds[i]), ...cell(kinds[i + half])]), v("EXTRA BOTTOM BARS UNDER THE COLUMNS", "حديد سفلي إضافي تحت الأعمدة"));
+  }
   const notes = [
     v("The raft bends upward between the columns: the bottom mesh is in tension under the columns and the top mesh in the spans. The laps are placed away from each mesh's tension.", "اللبشة تنحني لأعلى بين الأعمدة: الشبكة السفلية مشدودة تحت الأعمدة والعلوية مشدودة في البحور، ولذلك تُبعَد الوصلات عن مناطق الشد لكل شبكة."),
     v("At the edge the bottom bars turn up and the top bars turn down, lapping each other over the raft's depth.", "عند الحرف تُكسَّح الأسياخ السفلية لأعلى والعلوية لأسفل، وتتراكب على ارتفاع اللبشة."),
-    v("The meshes are the same over the whole raft, from the largest span. Extra bars under the heavier columns are added by the engineer after a full analysis of the raft: this design does not give them.", "الشبكتان ثابتتان على كامل اللبشة ومحسوبتان من أكبر بحر. الحديد الإضافي تحت الأعمدة الأثقل يضيفه المهندس بعد تحليل كامل للّبشة: هذا التصميم لا يعطيه."),
+    v("The meshes are the same over the whole raft. The extra bars E are laid in the bottom mesh's gaps, centred on their column over the width given; at the raft's edge they turn up like the mesh. The earthquake's bending of the raft is not included.", "الشبكتان ثابتتان على كامل اللبشة. توضع الأسياخ الإضافية E بين أسياخ الشبكة السفلية، متمركزة على العمود بالعرض المذكور، وتُكسَّح عند حرف اللبشة مثل الشبكة. لا يشمل التصميم انحناء اللبشة من الزلازل."),
     v("Insulation under and round the raft as the soil report asks.", "العزل أسفل اللبشة وحولها حسب توصيات تقرير التربة."),
   ];
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 10, y: y - 3 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x0 + 10 + tw }));
@@ -3160,7 +3184,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   // engineer asks for them). Piles need the pile's diameter and safe load from
   // the soil report: without them the platform says so and designs none.
   const want = inputs.foundation ?? "auto";
-  let raft = want !== "piles" && (want === "raft" || warnings.includes("raft-recommended")) ? designRaft(layout, design, inputs) : null;
+  let raft = want !== "piles" && (want === "raft" || warnings.includes("raft-recommended")) ? designRaft(layout, design, inputs, (c) => columnOrientation(c, walls)) : null;
   // piles when the soil cannot carry the building at all (average pressure); a raft that fails
   // only at its heavier edge is to be centred under the loads first (the sheet says so)
   const raftFails = !!raft && raft.qAverage > inputs.soilBearing;
