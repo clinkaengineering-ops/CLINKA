@@ -163,8 +163,22 @@ export function moveAxisTo(e0: LayoutEdits, c: EditContext, axis: "X" | "Y", ind
   return { ...e, ...(tops ? { columnTops: tops } : {}), ...(axis === "X" ? { gridX: next } : { gridY: next }) };
 }
 export function addAxisAt(e0: LayoutEdits, c: EditContext, axis: "X" | "Y", pos: number): LayoutEdits | null {
-  const e = bakedOn(e0, c.auto);
-  return addAxis(e, axis, gridOfLayout(c.layout)[axis === "X" ? "x" : "y"], pos);
+  const e = bakedOn(e0, c.auto), grid = gridOfLayout(c.layout);
+  const out = addAxis(e, axis, grid[axis === "X" ? "x" : "y"], pos);
+  if (!out || !c.layout.settled) return out;
+  // Columns were moved into the walls: they are given one by one, and a new axis would have none. As on straight axes,
+  // it gets a column at every beam it crosses (P-141), each an edit like any other.
+  const k = grid[axis === "X" ? "x" : "y"].filter((p) => p < pos).length, lines = axis === "X" ? grid.y : grid.x;
+  const columns = { ...out.columns };
+  lines.forEach((v, j) => {
+    const crossed = c.layout.beams.some((b) => {
+      const [across, along] = axis === "X" ? [[b.a.y, b.b.y], [b.a.x, b.b.x]] : [[b.a.x, b.b.x], [b.a.y, b.b.y]];
+      return across.every((q) => Math.abs(q - v) < 1) && Math.min(...along) < pos && Math.max(...along) > pos;
+    });
+    const key = axis === "X" ? `${k},${j}` : `${j},${k}`;
+    if (crossed && columns[key] === undefined) columns[key] = true;
+  });
+  return { ...out, columns };
 }
 export function deleteAxisAt(e0: LayoutEdits, c: EditContext, axis: "X" | "Y", index: number): LayoutEdits | null {
   const e = bakedOn(e0, c.auto);

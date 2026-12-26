@@ -2,6 +2,7 @@
 // no slab over an open yard, and every wall's weight in the earthquake.
 import { describe, expect, it } from "vitest";
 import { buildModel } from "./buildingModel";
+import { addAxisAt } from "./editOps";
 import { designStructure } from "./design";
 import { NO_EDITS, onOldPlacing, onPlacing } from "./edits";
 import { proposeLayout } from "./layout";
@@ -79,6 +80,19 @@ describe("a project edited before columns were moved into the walls", () => {
   });
   it("P-140: the engineer is told how many columns were left", () => {
     expect(proposeLayout(block, [], inputs, { edges: segs(block), keptPlaces: 3 }).warnings).toContain("columns-kept:3");
+  });
+});
+
+describe("an axis added where columns were moved into the walls", () => {
+  it("P-141: it gets a column at every beam it crosses, as on straight axes, and undoing it is one edit", () => {
+    const fit = settledColumns(block, [], inputs, { edges: segs(block) }, [])!;
+    const l = proposeLayout(block, [], inputs, { edges: segs(block), ...fit }), x = 2400;
+    const e = addAxisAt(NO_EDITS, { auto: l, layout: l, floor: "", all: true, ofDesign: true }, "X", x)!;
+    const out = proposeLayout(block, [], inputs, { edges: segs(block), ...fit, gridX: e.gridX, gridY: l.grid.y.map((g) => g.pos), columnOverrides: e.columns });
+    const crossed = l.beams.filter((b) => Math.abs(b.a.y - b.b.y) < 1 && Math.min(b.a.x, b.b.x) < x && Math.max(b.a.x, b.b.x) > x);
+    expect(crossed.length).toBeGreaterThan(3);
+    expect(out.columns.filter((c) => Math.abs(c.at.x - x) < 1)).toHaveLength(crossed.length);
+    expect(out.columns).toHaveLength(l.columns.length + crossed.length);
   });
 });
 
