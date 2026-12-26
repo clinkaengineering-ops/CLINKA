@@ -117,7 +117,7 @@ export function findIssues(floors: IssueFloor[], built?: { model: BuildingModel;
       for (const b of layout.beams)
         for (const e of ["a", "b"] as const) {
           const q = b[e];
-          if (b.onSloped?.[e] || cols.some((c) => dist(c.at, q) <= SAME)) continue;
+          if (b.onSloped?.[e] || b.corner?.[e] || cols.some((c) => dist(c.at, q) <= SAME)) continue;
           const held = lines.some((o) => { if (o.id === b.id) return false; const z = toLine(q, o.a, o.b); return z.d <= SAME && ((z.s > 100 && z.L - z.s > 100) || (!!b.grid && o.grid)); });
           if (!held) add("beamEnd", "critical", k, [b.id], q, { len: r1(dist(b.a, b.b) / 1000) });
         }

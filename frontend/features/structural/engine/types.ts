@@ -223,6 +223,11 @@ export interface Beam {
    * there. "holds": the sloped beam ends there with no column — this beam is a bracket carrying it at its tip.
    */
   onSloped?: { a?: "rests" | "holds"; b?: "rests" | "holds" };
+  /**
+   * An end at a corner of the floor with no column in it (beamEnds.ts). "holds": this beam runs a short way past its
+   * column to the corner and carries, at its tip, the beam that "rests" there.
+   */
+  corner?: { a?: "rests" | "holds"; b?: "rests" | "holds" };
 }
 
 export interface SlabPanel {

@@ -1,8 +1,10 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
+import { holdBeamEnds, type Corner } from "./beamEnds";
+import { applySlabEdges } from "./slabEdges";
 import { hostLines, type HostLines } from "./guestAxes";
 import { outsideMap } from "./outside";
 import { coversCell, drawnReach, onAxes, validFreeSlab, type DrawnReach } from "./freeSlabs";
-import { slopedRuns } from "./slopedBeams";
+import { beamRuns, slopedRuns, touchesFloor } from "./slopedBeams";
 import { cellsOutline, regionArea } from "./polygon";
 import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, Segment, SlabPanel, Wall } from "./types";
 import { cubicleWalls, distToWall, type Door } from "./walls";
@@ -247,7 +249,38 @@ export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs
   const added = new Set<string>();
   const restOn = new Set<string>(); // "X:i,j" — beams along X split at (i, j), resting on the Y beam through it
   const girders = new Set<string>(); // "X:j,i" — grid edges given a beam so that it carries the ones crossing it
-  let L = layoutOnce(walls, doors, inputs, opts, added, restOn, girders);
+  const needs = new Set<string>(); // corners of the floor whose beams nothing else can hold: a column is proposed there
+  const lay = (): Layout => {
+    const once = () => {
+      let l = layoutOnce(walls, doors, inputs, opts, added, restOn, girders, needs, decide);
+      for (let guard = 0; guard < 8 && needs.size; guard++) {
+        needs.forEach((k) => { added.add(k); corners.add(k); });
+        l = layoutOnce(walls, doors, inputs, opts, added, restOn, girders, needs, decide);
+      }
+      return l;
+    };
+    let l = once();
+    // The floor cut at the sloped walls as it will be: which ends still hang there?
+    if (opts.archColumns && opts.archColumns.length >= 4 && opts.offAxisWalls?.length)
+      for (let guard = 0; guard < 4; guard++) {
+        const hang = hangingEnds(applySlabEdges(l, opts.offAxisWalls, opts.edges ?? [], inputs, walls), opts.offAxisWalls).filter((k) => !decide.has(k));
+        if (!hang.length) break;
+        hang.forEach((k) => decide.add(k));
+        l = once();
+      }
+    // said apart from the columns added for a long beam: the reason is another
+    l.warnings = l.warnings.map((w) => {
+      const at = /^column-added:(.+)$/.exec(w)?.[1];
+      const c = at && l.columns.find((q) => l.grid.x[q.xi].id + l.grid.y[q.yi].id === at);
+      return c && corners.has(`${c.xi},${c.yi}`) ? `column-corner:${at}` : w;
+    });
+    // that many corners without a column are not the architect's doing: the floor's outline was read wrong, or it is no floor plan
+    const n = l.warnings.filter((w) => w.startsWith("column-corner:")).length;
+    if (n >= 5 && n >= 0.2 * (opts.archColumns?.length ?? 0)) l.warnings.push(`corners-many:${n}`);
+    return l;
+  };
+  const corners = new Set<string>(), decide = new Set<string>();
+  let L = lay();
   const arch = opts.archColumns && opts.archColumns.length >= 4;
   if (!arch) return L;
   const maxBeam = inputs.maxSpan * 1.35;
@@ -293,9 +326,11 @@ export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs
           (g) => g.axis !== b.axis && g.line === k && Math.min(g.from, g.to) < b.line && Math.max(g.from, g.to) > b.line && g.length <= (walled ? maxBeam : OPEN_ROOM_BEAM),
         );
         const restKey = `${b.axis}:${key}`;
+        // the beam crossing here already rests on this one: the two cannot rest on each other
+        const mutual = restOn.has(`${b.axis === "X" ? "Y" : "X"}:${key}`);
         // no beam there, but the architect stood a column either side: one is run between the two
         const edges = girder || walled || host.guest(k) ? undefined : between(b.axis, k, b.line);
-        if ((girder || edges) && !restOn.has(restKey) && (!bestBeam || score < bestBeam.score)) bestBeam = { key: restKey, score, edges };
+        if (!mutual && (girder || edges) && !restOn.has(restKey) && (!bestBeam || score < bestBeam.score)) bestBeam = { key: restKey, score, edges };
         if (opts.columnOverrides?.[key] === undefined && !host.guest(k) && (!bestCol || score < bestCol.score)) bestCol = { key, score, free: !walled };
       }
       // the beam is preferred when it is about as well placed as the column — and always to a column out in a room
@@ -306,14 +341,29 @@ export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs
     if (!pick) break;
     if (pick.kind === "beam") { restOn.add(pick.key); pick.edges?.forEach((e) => girders.add(e)); }
     else added.add(pick.key);
-    L = layoutOnce(walls, doors, inputs, opts, added, restOn, girders);
+    L = lay();
   }
   const kept = L.beams.filter((b) => deep.has(beamAt(b)));
   if (kept.length) L.warnings.push(`hall-long-beams:${kept.map((b) => b.id).join("، ")}`);
   return L;
 }
 
-function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>, restOn: Set<string> = new Set(), girders: Set<string> = new Set()): Layout {
+/** the grid's crossings where a beam ends on no column, no beam running across and no sloped wall's beam */
+function hangingEnds(l: Layout, off: { a: Pt; b: Pt; thickness: number }[]): string[] {
+  const runs = beamRuns(l, off).filter((r) => r.length >= 1500 && touchesFloor(l, r)); // the walls that get a beam of their own
+  const out = new Set<string>();
+  for (const b of l.beams)
+    for (const [e, k] of [["a", b.from], ["b", b.to]] as const) {
+      const p = b[e], [i, j] = b.axis === "X" ? [k, b.line] : [b.line, k];
+      if (b.onSloped?.[e] || b.corner?.[e] || l.columns.some((c) => Math.hypot(c.at.x - p.x, c.at.y - p.y) <= 150)) continue;
+      if (l.beams.some((o) => o.axis !== b.axis && o.line === k && o.from < b.line && o.to > b.line)) continue;
+      if (runs.some((w) => distToSeg(p, w.a, w.b) <= 400 && [w.a, w.b].every((q) => Math.hypot(q.x - p.x, q.y - p.y) > 500))) continue; // its beam runs on under the end
+      out.add(`${i},${j}`);
+    }
+  return [...out];
+}
+
+function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>, restOn: Set<string> = new Set(), girders: Set<string> = new Set(), needs: Set<string> = new Set(), decide: Set<string> = new Set()): Layout {
   const warnings: string[] = [];
   // toilet cubicles' partitions load the slab (below) and nothing else: no axis, no beam, no column by them
   const cubicle = cubicleWalls(walls);
@@ -764,6 +814,29 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   for (let j = 0; j < ny; j++) if (gy.guest(j)) trim(beamX[j], nx, (k) => !!colAt[k]?.[j], (k) => !gx.guest(k) && !!beamY[k]?.[j - 1] && !!beamY[k]?.[j]);
   for (let i = 0; i < nx; i++) if (gx.guest(i)) trim(beamY[i], ny, (k) => !!colAt[i]?.[k], (k) => !gy.guest(k) && !!beamX[k]?.[i - 1] && !!beamX[k]?.[i]);
 
+  // With the architect's columns a beam stands under a wall and stops where the wall does — often on nothing. Every end
+  // is given something to stand on (beamEnds.ts); what only a column can hold is handed back to be proposed.
+  needs.clear();
+  let cornerTips: Corner[] = [];
+  // Where a sloped wall runs through a cell the grid's corner may lie beyond it, and the beams are cut at the wall
+  // afterwards (slabEdges.ts): an end there is left, and decided only once it is seen to hang after the cut.
+  const cutOff = (i: number, j: number) =>
+    !decide.has(`${i},${j}`) &&
+    ([[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]] as const).some(([a, b]) => cellIn(a, b) && (opts.offAxisWalls ?? []).some((w) => clippedLength(w.a, w.b, xs[a], ys[b], xs[a + 1], ys[b + 1]) >= 300));
+  const holdEnds = () => {
+    if (!arch) return;
+    const r = holdBeamEnds({
+      xs, ys, beamX, beamY, cellIn, maxBeam, cutOff,
+      column: (i, j) => !!colAt[i]?.[j],
+      guestX: (i) => gx.guest(i), guestY: (j) => gy.guest(j),
+      rests: (axis, i, j) => restOn.has(`${axis}:${i},${j}`),
+    });
+    needs.clear();
+    r.columns.filter((k) => opts.columnOverrides?.[k] === undefined).forEach((k) => needs.add(k));
+    cornerTips = r.corners;
+  };
+  holdEnds();
+
   // Slab panels = inside cells joined wherever no beam separates them.
   type Comp = { x0: number; x1: number; y0: number; y1: number; cells: number; list: [number, number][] };
   const panels = (): Comp[] => {
@@ -839,6 +912,8 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     if (key[0] === "X") beamX[a][b] = cellIn(b, a - 1) || cellIn(b, a);
     else beamY[a][b] = cellIn(a - 1, b) || cellIn(a, b);
   }
+
+  holdEnds(); // …and the ends of the beams dividing large panels
 
   // The engineer's word is final: beams added or taken away edge by edge
   // (only where the edge borders the building).
@@ -928,6 +1003,20 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     flush();
   }
 
+  // the two beams of a corner held by a short overhang: which carries, which rests
+  for (const c of cornerTips) {
+    if (colAt[c.i]?.[c.j]) continue;
+    const ending = (axis: "X" | "Y") => beams.filter((b) => b.axis === axis && b.line === (axis === "X" ? c.j : c.i) && [b.from, b.to].includes(axis === "X" ? c.i : c.j));
+    const holds = ending(c.holds), rests = ending(c.holds === "X" ? "Y" : "X");
+    if (holds.length !== 1 || rests.length !== 1) continue; // the engineer changed the beams there
+    const k = c.holds === "X" ? c.i : c.j, base = holds[0].from === k ? holds[0].to : holds[0].from;
+    if (!(c.holds === "X" ? colAt[base]?.[c.j] : colAt[c.i]?.[base])) continue; // its column was taken away
+    const mark = (b: Beam, at: number, as: "holds" | "rests") => { b.corner = { ...b.corner, [b.from === at ? "a" : "b"]: as }; };
+    mark(holds[0], k, "holds");
+    mark(rests[0], c.holds === "X" ? c.j : c.i, "rests");
+    warnings.push(`corner-overhang:${grid.x[c.i].id}${grid.y[c.j].id}`);
+  }
+
   // A beam end with no column, and no other beam running through that point,
   // has nothing under it: a cantilever this preliminary design does not handle.
   const through = (axis: "X" | "Y", line: number, k: number) =>
@@ -936,7 +1025,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   for (const b of beams) {
     for (const k of [b.from, b.to]) {
       const [i, j] = b.axis === "X" ? [k, b.line] : [b.line, k];
-      if (present[i][j]) continue;
+      if (present[i][j] || b.corner?.[k === b.from ? "a" : "b"]) continue;
       const crossed = b.axis === "X" ? through("Y", i, j) : through("X", j, i);
       const id = `${grid.x[i].id}${grid.y[j].id}`;
       if (!crossed && !flagged.has(id)) {
@@ -1003,11 +1092,13 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       if (horizontal ? at <= y0 || at >= y1 : at <= x0 || at >= x1) continue;
       const lo = Math.max(horizontal ? x0 : y0, Math.min(horizontal ? w.a.x : w.a.y, horizontal ? w.b.x : w.b.y));
       const hi = Math.min(horizontal ? x1 : y1, Math.max(horizontal ? w.a.x : w.a.y, horizontal ? w.b.x : w.b.y));
-      if (hi - lo < 300) continue;
-      // a wall on an inner beam line is carried by the beam
-      const onBeam = beams.some((bm) => bm.axis === (horizontal ? "X" : "Y") && Math.abs((horizontal ? bm.a.y : bm.a.x) - at) < 200);
-      if (onBeam) continue;
-      kN += ((hi - lo) / 1000) * (w.thickness / 1000) * wallH * inputs.wallUnitWeight;
+      // the length of it on a beam of its line is carried by the beam; past the beam's end it stands on the slab
+      const on = beams
+        .filter((bm) => bm.axis === (horizontal ? "X" : "Y") && Math.abs((horizontal ? bm.a.y : bm.a.x) - at) < 200)
+        .reduce((s, bm) => s + Math.max(0, Math.min(hi, horizontal ? Math.max(bm.a.x, bm.b.x) : Math.max(bm.a.y, bm.b.y)) - Math.max(lo, horizontal ? Math.min(bm.a.x, bm.b.x) : Math.min(bm.a.y, bm.b.y))), 0);
+      const free = hi - lo - on;
+      if (free < 300) continue;
+      kN += (free / 1000) * (w.thickness / 1000) * wallH * inputs.wallUnitWeight;
     }
     // sloped and curved walls have no axis, so no beam: the length of each inside
     // the panel (its whole rectangle: there is no beam under it at the edge) loads the slab

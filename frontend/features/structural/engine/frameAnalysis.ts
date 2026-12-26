@@ -120,6 +120,9 @@ export function analyzeGravityFrames(
   const girderAt = (dir: "X" | "Y", line: number, k: number) =>
     layout.beams.find((g) => dById.has(g.id) && g.axis !== dir && g.line === k && Math.min(g.from, g.to) < line && Math.max(g.from, g.to) > line);
   const gridPos = (axis: "X" | "Y", k: number) => (axis === "X" ? xs[k] : ys[k]);
+  /** the short overhang a line rests on at a corner of the floor with no column (beamEnds.ts) */
+  const cornerHolder = (dir: "X" | "Y", line: number, k: number) =>
+    layout.beams.find((g) => dById.has(g.id) && g.axis !== dir && g.line === k && ((g.corner?.a === "holds" && g.from === line) || (g.corner?.b === "holds" && g.to === line)));
   let pointLoads = new Map<string, { at: number; P: number; from: string }[]>(); // girder id → loads at a grid position (m)
   let reactions = pointLoads;
 
@@ -146,13 +149,17 @@ export function analyzeGravityFrames(
     const tip = [false, false];
     if (firstB.onSloped) { const lo = mm(firstB.a) <= mm(firstB.b) ? "a" : "b"; if (firstB.onSloped[lo]) { pos[0] = mm(firstB[lo]); tip[0] = firstB.onSloped[lo] === "holds"; } }
     if (lastB.onSloped) { const hi = mm(lastB.a) <= mm(lastB.b) ? "b" : "a"; if (lastB.onSloped[hi]) { pos[pos.length - 1] = mm(lastB[hi]); tip[1] = lastB.onSloped[hi] === "holds"; } }
+    // the overhang carrying another beam at a corner of the floor: its tip is free
+    const endOf = (b: (typeof chain)[number], k: number) => b.corner?.[k === b.from ? "a" : "b"];
+    if (endOf(firstB, idx[0]) === "holds") tip[0] = true;
+    if (endOf(lastB, idx[idx.length - 1]) === "holds") tip[1] = true;
     // a beam between columns that are not on one line runs slantwise: it spans its real length, not that length's
     // projection on the axis (the plan coordinates along it are stretched by the same ratio)
     const stretch = chain.map((b, k) => (b.skew && pos[k + 1] > pos[k] ? Math.max(1, b.length / 1000 / (pos[k + 1] - pos[k])) : 1));
     const run = [pos[0]];
     chain.forEach((_, k) => run.push(run[k] + (pos[k + 1] - pos[k]) * stretch[k]));
     const cols: (Column | undefined)[] = idx.map((k) => colAt.get(dir === "X" ? `${k},${line}` : `${line},${k}`));
-    const girders = idx.map((k, n) => (cols[n] ? undefined : girderAt(dir, line, k)));
+    const girders = idx.map((k, n) => (cols[n] ? undefined : girderAt(dir, line, k) ?? cornerHolder(dir, line, k)));
     if (!cols.some(Boolean) && !girders.some(Boolean)) continue; // nothing holds this line up
     // the column side along the frame: from the architect's drawing, else both ways
     const unknown = cols.some((c) => c && !(c.arch && c.arch.w !== c.arch.h) && size.get(c.id) && size.get(c.id)!.b !== size.get(c.id)!.t);
@@ -176,6 +183,7 @@ export function analyzeGravityFrames(
       const EIg = (E * (d.b / 1000) * (d.h / 1000) ** 3) / 12;
       const g0 = gridPos(g.axis, Math.min(g.from, g.to)), g1 = gridPos(g.axis, Math.max(g.from, g.to));
       const at = gridPos(g.axis, line);
+      if (g.corner && (Math.abs(at - g0) < 1e-6 || Math.abs(at - g1) < 1e-6)) return (3 * EIg) / (g1 - g0) ** 3; // at the tip of an overhang
       const a = Math.max(0.05, at - g0), b = Math.max(0.05, g1 - at);
       return (3 * EIg * (g1 - g0)) / (a * a * b * b);
     });
