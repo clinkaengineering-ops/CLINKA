@@ -325,6 +325,21 @@ describe("upload config", () => {
       expect(signedNoVersion).toContain("projects/spec.pdf");
     });
 
+    it("signs a link exactly as Cloudinary documents it, with nothing appended", () => {
+      const { getAuthenticatedCloudinaryDownloadUrl } = require("./upload");
+      const publicId = "projects/plans.dwg";
+      const signature = require("crypto")
+        .createHash("sha1")
+        .update(`${publicId}mock-secret-key-12345`)
+        .digest("base64")
+        .replace(/\//g, "_")
+        .replace(/\+/g, "-")
+        .slice(0, 8);
+      expect(
+        getAuthenticatedCloudinaryDownloadUrl(`https://res.cloudinary.com/bkv1llhu/raw/authenticated/v1792344372/${publicId}`),
+      ).toBe(`https://res.cloudinary.com/bkv1llhu/raw/authenticated/s--${signature}--/v1792344372/${publicId}`);
+    });
+
     it("explicitly distinguishes upload vs authenticated and rejects public upload delivery types", () => {
       const { getAuthenticatedCloudinaryDownloadUrl } = require("./upload");
 

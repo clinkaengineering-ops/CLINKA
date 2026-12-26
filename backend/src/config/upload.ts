@@ -462,6 +462,8 @@ export function getAuthenticatedCloudinaryDownloadUrl(storedUrl: string): string
       sign_url: true,
       secure: true,
       version: version,
+      // cloudinary 2 appends ?_a=... (its own usage statistics) to a link unless told not to
+      urlAnalytics: false,
     });
 
     if (!signedUrl || !signedUrl.includes("/s--")) {
