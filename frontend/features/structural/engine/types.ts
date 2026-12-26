@@ -303,6 +303,8 @@ export interface Layout {
   steps?: import("./stairs").Steps[];
   /** cells the drawn lines close that are no floor: an entrance's landing, a strip beyond the last wall (layout.ts) */
   guests?: import("./guestAxes").Guests;
+  /** pocket balconies in a corner of the upper floors, and the columns on transfer beams that hold it (pocketCorner.ts) */
+  pockets?: import("./pocketCorner").PocketCorner[];
   outsideStrips?: { min: Pt; max: Pt }[];
   /** stair drawings the platform could not read as stairs (stairs.ts): for the engineer to look at */
   unreadStairs?: import("./stairs").UnreadStair[];

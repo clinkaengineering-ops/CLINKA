@@ -21,6 +21,7 @@ import { barsAcross, FOOTING_COVER, starterBars } from "./foundationDetailing";
 import { mixedCodeLines } from "./codes/methods";
 import { TEMPORARY_SOIL } from "./footingQuake";
 import { FOOT_ON } from "./stairSupports";
+import { groundRise } from "./stairs";
 import { crossTieAt, tieZones, extraBars } from "./columnDetailing";
 import { storeyHeights as storeyHeightsOf } from "./storeys";
 import { barSchedule } from "./bbs";
@@ -458,9 +459,23 @@ function drawShearWalls(pen: Pen, design: DesignResult, m: ReturnType<typeof pla
   }
 }
 
-function drawBeams(pen: Pen, layout: Layout, design: DesignResult, m: ReturnType<typeof planMapping>, tags: boolean) {
+/** the transfer beams in this slab: they take the place of the floor's own beams on their line */
+type Transfers = NonNullable<DesignResult["transfers"]>;
+function drawBeams(pen: Pen, layout: Layout, design: DesignResult, m: ReturnType<typeof planMapping>, tags: boolean, transfers: Transfers = []) {
   const d = new Map(design.beams.map((b) => [b.id, b]));
+  for (const t of transfers) {
+    const hw = t.b0 / 2, X = t.axis === "X", off = X ? { x: 0, y: hw } : { x: hw, y: 0 };
+    for (const s of [-1, 1]) pen.line(m.P({ x: t.a.x + s * off.x, y: t.a.y + s * off.y }), m.P({ x: t.b.x + s * off.x, y: t.b.y + s * off.y }), "BEAM");
+    const mid = m.P({ x: (t.a.x + t.b.x) / 2 + off.x, y: (t.a.y + t.b.y) / 2 + off.y }), label = `${t.id} (${t.b0 / 10}×${t.h / 10})`;
+    if (tags) { if (X) pen.label({ x: mid.x, y: mid.y + 1 }, 2.4, label, "BEAM"); else pen.label({ x: mid.x + 3.2, y: mid.y }, 2.4, label, "BEAM", { rot: 90 }); }
+  }
+  const under = (bm: Layout["beams"][number]) => transfers.some((t) => {
+    if (t.axis !== bm.axis) return false;
+    const X = t.axis === "X", v = X ? (bm.a.x + bm.b.x) / 2 : (bm.a.y + bm.b.y) / 2, e = X ? [t.a.x, t.b.x] : [t.a.y, t.b.y];
+    return Math.abs(X ? t.a.y - bm.a.y : t.a.x - bm.a.x) < 60 && v > Math.min(...e) && v < Math.max(...e);
+  });
   for (const bm of layout.beams) {
+    if (under(bm)) continue;
     const bd = d.get(bm.id);
     const hw = (bd?.b ?? 250) / 2;
     const off = bm.axis === "X" ? { x: 0, y: hw } : { x: hw, y: 0 };
@@ -873,7 +888,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
 
 function slabSheet(
   meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[],
-  o: { no?: string; title?: { en: string; ar: string }; extraNote?: { en: string; ar: string }; inputs?: DesignInputs } = {},
+  o: { no?: string; title?: { en: string; ar: string }; extraNote?: { en: string; ar: string }; inputs?: DesignInputs; transfers?: Transfers } = {},
 ): DrawingSheet {
   const pen = new Pen();
   // beam reinforcement panel on the left (sheet reads right to left), plan beside the title block
@@ -889,7 +904,7 @@ function slabSheet(
   notesBlock(pen, AREA.x0, ySteps, panelW, { en: "HOW THE SLAB BARS ARE LAID", ar: "طريقة رص حديد تسليح البلاطات" }, slabLayingSteps(design));
   pen.line({ x: AREA.x0 + panelW + 3, y: AREA.y0 }, { x: AREA.x0 + panelW + 3, y: AREA.y1 }, "TABLE");
   drawGrid(pen, layout, m);
-  drawBeams(pen, layout, design, m, true);
+  drawBeams(pen, layout, design, m, true, o.transfers);
   drawColumns(pen, layout, design, walls, m, true);
   const sd = new Map(design.slabs.map((s) => [s.id, s]));
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
@@ -1350,8 +1365,13 @@ function floorSheets(meta: SheetMeta, f: RealFloor, design: DesignResult, walls:
     en.push("The ground floor's slab, over the basement.");
     ar.push("بلاطة أرضية الدور الأرضي، فوق البدروم.");
   }
+  const transfers = (design.transfers ?? []).filter((t) => t.ok && t.below > 0 && f.kind !== "roof" && f.slabs.includes(t.below));
+  for (const t of transfers) {
+    en.push(`${t.id} is a TRANSFER BEAM ${t.b0}×${t.h} mm: column ${t.column} starts on it (${t.P} kN). Bottom ${t.bottom.label}, top ${t.top.label}, stirrups ${t.stirrups}. A preliminary size, not in the bar schedule: the engineer details it before it is built.`);
+    ar.push(`${arLabel(t.id)} كمرة تحويل ${t.b0}×${t.h} مم: يبدأ العمود ${arLabel(t.column)} من فوقها (${t.P} ك.ن). سفلي ${arLabel(t.bottom.label)}، علوي ${arLabel(t.top.label)}، كانات ${arLabel(t.stirrups)}. مقاس مبدئي غير داخل في جدول تفريد الحديد: يفصّلها المهندس قبل التنفيذ.`);
+  }
   if (mark) { en.push(`Its marks begin with ${mark} in the bar schedule.`); ar.push(`رموزه في جدول تفريد الحديد تبدأ بـ ${mark}`); }
-  out.push(slabSheet(meta, f.layout, f.design, walls, { inputs: { ...inputs, liveLoad: f.live, floorCover: f.finishes }, no: no(), title, extraNote: { en: en.join(" "), ar: ar.join(" ") } }));
+  out.push(slabSheet(meta, f.layout, f.design, walls, { inputs: { ...inputs, liveLoad: f.live, floorCover: f.finishes }, no: no(), title, extraNote: { en: en.join(" "), ar: ar.join(" ") }, transfers }));
   const types = beamSchedule(f.design);
   for (let i = 0; i * 4 < Math.max(1, types.length); i++) out.push(beamSheet(meta, f.design, inputs, no(), i + 1, types.slice(i * 4, i * 4 + 4), name, f.layout));
   // beams under sloped walls: a key plan and their schedule, 22 a sheet
@@ -2007,7 +2027,7 @@ function stairTypes(design: DesignResult) {
   });
 }
 const STAIRS_PER_SHEET = 2;
-function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, page = 0, pages = 1): DrawingSheet {
+function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, page = 0, pages = 1, raised: ReturnType<typeof groundRise> = null): DrawingSheet {
   const pen = new Pen();
   const part = pages > 1 ? ` (${page + 1}/${pages})` : "";
   const title = { en: `STAIR DETAILS${part}`, ar: `تفاصيل السلالم${part}` };
@@ -2032,8 +2052,9 @@ function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   const k = 1 / sc;
   shown.forEach((s, idx) => {
     const name = `ST${first + idx + 1}`;
-    const treads = Math.max(1, Math.round((s.span - s.width) / s.going));
-    const run = treads * s.going * k, landing = (s.span - treads * s.going) * k;
+    // (a flight whose two ends the plan shows is drawn as it is: its span is taken one going longer, on the safe side)
+    const treads = s.flightRisers ? s.flightRisers - 1 : Math.max(1, Math.round((s.span - s.width) / s.going));
+    const run = treads * s.going * k, landing = s.flightRisers ? s.width * k : (s.span - treads * s.going) * k;
     const rise = (treads + 1) * s.riser * k;
     const t = s.t * k;
     const beam = 250 * k, beamH = 500 * k;
@@ -2160,6 +2181,7 @@ function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   const notes = [
     v("Flight and landing act as one waist slab simply supported between the floor beam and the landing beam (wL²/8, on the safe side).", "الشاحط والبسطة بلاطة واحدة بسيطة الارتكاز بين كمرة الدور وكمرة البسطة (wL²/8 في جانب الأمان)."),
     v(`The risers are taken for a storey ${((types[0].storey ?? inputs.floorHeight) / 1000).toFixed(2)} m high: a storey of another height needs its own number of steps, on the architect's drawing.`, `القوائم محسوبة على دور ارتفاعه ${((types[0].storey ?? inputs.floorHeight) / 1000).toFixed(2)} م: الدور الذي يختلف ارتفاعه يلزمه عدد درجات خاص به على رسم المعماري.`),
+    ...(raised ? [v(`Ground floor taken ${(raised.rise / 1000).toFixed(2)} m above the foot of the entrance's steps (${raised.risers} risers of ${Math.round(raised.riser)} mm): the stair is drawn alike on every floor and climbs ${(inputs.floorHeight / 1000).toFixed(2)} m. No level is read from the plan: confirm with the architect. Walls holding the fill between the two levels are not designed here.`, `أُخذ منسوب الدور الأرضي أعلى من بداية درج المدخل بمقدار ${(raised.rise / 1000).toFixed(2)} م (${raised.risers} قوائم × ${Math.round(raised.riser)} مم)، لأن السلم مرسوم بالشكل نفسه في كل الأدوار ويصعد ${(inputs.floorHeight / 1000).toFixed(2)} م. لم يُقرأ منسوب من المسقط: يؤكَّد مع المعماري. والحوائط الساندة للردم بين المنسوبين غير مصممة هنا.`)] : []),
     v("At the knee the bottom bars of the flight and of the landing cross and continue a development length — never bend one bar around the inner corner.", "عند الكسرة يتقاطع التسليح السفلي للشاحط والبسطة ويمتد كلٌّ منهما طول تماسك — ويُمنع ثني السيخ حول الركن الداخلي."),
     v(`Steps cast with the waist; live load ${stairLiveMin(inputs.buildingType, inputs.floors)} kN/m² at least.`, `تُصبّ الدرجات مع البلاطة؛ الحمل الحي ${stairLiveMin(inputs.buildingType, inputs.floors)} كن/م² على الأقل.`),
     v("The landing beam spans across the stair and carries half of each flight's load (taken over its whole length, on the safe side). Its two ends stand at mid-height of the storey: see the supports below.", "كمرة البسطة تمتد بعرض السلم وتحمل نصف حمل كل قلبة (مأخوذاً على طولها كله في جانب الأمان). ويرتكز طرفاها عند منتصف ارتفاع الدور: انظر الركائز أدناه."),
@@ -3250,7 +3272,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   if (design.stairs?.length) {
     // a section for every stair type: two a sheet
     const sPages = Math.max(1, Math.ceil(stairTypes(design).length / STAIRS_PER_SHEET));
-    for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, design, inputs, next(), p, sPages));
+    for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, design, inputs, next(), p, sPages, groundRise(layout, inputs)));
   }
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
   // a section through the structure, and the quantities of the whole building

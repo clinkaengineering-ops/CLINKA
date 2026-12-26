@@ -299,7 +299,9 @@ jobs:
     name: Coolify Continuous Deployment
     needs: [regression-guard, backend, frontend, structural-tests, backend-integration, structural-e2e]
     runs-on: ubuntu-latest
-    if: (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && github.event_name == 'push'
+    # Off until the owner says the work is finished: until then master is the safe copy of the work, not a release.
+    # To turn it on: GitHub > Settings > Secrets and variables > Actions > Variables > LIVE_DEPLOY = on
+    if: vars.LIVE_DEPLOY == 'on' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && github.event_name == 'push'
     timeout-minutes: 10
     steps:
       - name: Deploy Backend to Coolify

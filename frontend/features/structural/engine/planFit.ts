@@ -202,7 +202,14 @@ const COURT = { min: 500, max: 2500 };
  * open balcony has its parapet or railing. The slab stops at those walls; the façades' beams run on as a frame.
  */
 export function openCorners(l: Layout, walls: Wall[], lines: { a: Pt; b: Pt }[], known: Void[] = []): (Void & { kind: "well" })[] {
-  const xs = l.grid.x.map((g) => g.pos), ys = l.grid.y.map((g) => g.pos), out: (Void & { kind: "well" })[] = [];
+  return cornerYards(l, walls, lines, known).map((y) => ({ ...y.hole, kind: "well" }));
+}
+
+/** a yard in the building's corner: the corner's crossing, the way the building lies from it, and the two walls that close it */
+export interface CornerYard { i: number; j: number; sx: 1 | -1; sy: 1 | -1; v: Wall; h: Wall; hole: Void }
+
+export function cornerYards(l: Layout, walls: Wall[], lines: { a: Pt; b: Pt }[], known: Void[] = []): CornerYard[] {
+  const xs = l.grid.x.map((g) => g.pos), ys = l.grid.y.map((g) => g.pos), out: CornerYard[] = [];
   const cell = (i: number, j: number) => !!l.inside[i]?.[j];
   const range = (w: Wall): [number, number] => (w.orientation === "H" ? [Math.min(w.a.x, w.b.x), Math.max(w.a.x, w.b.x)] : [Math.min(w.a.y, w.b.y), Math.max(w.a.y, w.b.y)]);
   /** the share of p…q on a façade's line with a line of some length drawn along it */
@@ -221,7 +228,7 @@ export function openCorners(l: Layout, walls: Wall[], lines: { a: Pt; b: Pt }[],
     const round = [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]].filter(([a, b]) => cell(a, b));
     if (round.length !== 1) continue;
     const sx = round[0][0] === i ? 1 : -1, sy = round[0][1] === j ? 1 : -1, x = xs[i], y = ys[j];
-    let best: Void | null = null;
+    let best: Void | null = null, by: { v: Wall; h: Wall } | null = null;
     for (const v of walls) {
       const a = v.orientation === "V" ? (v.a.x - x) * sx : 0;
       if (a < COURT.min || a > COURT.max) continue;
@@ -234,12 +241,12 @@ export function openCorners(l: Layout, walls: Wall[], lines: { a: Pt; b: Pt }[],
         // from the façade beams' faces to the walls' faces
         const x0 = x + sx * 125, x1 = x + sx * (a - v.thickness / 2), y0 = y + sy * 125, y1 = y + sy * (b - h.thickness / 2);
         const q = { at: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
-        if (!best || q.w * q.h < best.w * best.h) best = q;
+        if (!best || q.w * q.h < best.w * best.h) { best = q; by = { v, h }; }
       }
     }
     // (a well or a stair standing there is read already)
     const b = best;
-    if (b && !known.some((o) => Math.abs(o.at.x - b.at.x) < (o.w + b.w) / 2 && Math.abs(o.at.y - b.at.y) < (o.h + b.h) / 2)) out.push({ ...b, kind: "well" });
+    if (b && by && !known.some((o) => Math.abs(o.at.x - b.at.x) < (o.w + b.w) / 2 && Math.abs(o.at.y - b.at.y) < (o.h + b.h) / 2)) out.push({ i, j, sx, sy, ...by, hole: b });
   }
   return out;
 }
