@@ -90,6 +90,10 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
     const d = designBeam.get(b.id);
     const ms = model.members.filter((m) => m.kind === "beam" && m.ref === b.id && own.includes(m.storey));
     if (floating.has(b.id)) { add(b.id, "beam", "apart", "rests on nothing: left out of the analysis and of the 3-D view (said to the engineer)"); continue; }
+    // under a column that starts in mid-air the floor's beam is the transfer beam, with its section (transferBeams.ts)
+    const tb = ms.length ? undefined : (design.transfers ?? []).find((q) => q.ok && q.axis === b.axis && own.includes(q.below - 1 + (design.basement ? 1 : 0))
+      && Math.abs(b.axis === "X" ? q.a.y - b.a.y : q.a.x - b.a.x) < PLACE && (b.axis === "X" ? [b.a.x, b.b.x] : [b.a.y, b.b.y]).every((v) => v > (b.axis === "X" ? q.a.x : q.a.y) - PLACE && v < (b.axis === "X" ? q.b.x : q.b.y) + PLACE));
+    if (tb && model.members.some((m) => m.ref === tb.id) && solids.some((s) => label(s) === tb.id)) { add(b.id, "beam", "agree", `part of the transfer beam ${tb.id}`); continue; }
     if (!ms.length) { add(b.id, "beam", "missing", "not in the analysis model"); continue; }
     if (!d) { add(b.id, "beam", flat ? "agree" : "missing", flat ? "" : "in the analysis, not designed"); continue; }
     const ss = solids.filter((s) => s.kind === "beam" && label(s) === b.id && own.includes(s.storey));

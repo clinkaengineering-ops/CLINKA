@@ -2,6 +2,7 @@
 // (ECP 203, limit states). Produces sizes and reinforcement an engineer then
 // reviews — not a final design.
 import { designTransferBeams } from "./transferBeams";
+import { standingPockets } from "./pocketCorner";
 import { buildingHeight, storeyHeights, storeyHeightsGiven, tallestStorey } from "./storeys";
 import { isPlatePanel, plateEdgeLoad, platePanel } from "./slabPlate";
 import { checkGeometry } from "./geometryCheck";
@@ -837,6 +838,10 @@ export function failedUnderTransfers(columns: ColumnDesign[], inputs: DesignInpu
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
 export function designStructure(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}) : DesignResult {
   const r = withCode(inputs.profile, () => designStructureImpl(layout, inputs, building));
+  // …and the columns of the pocket balconies, which start on the ground floor's beam (pocketCorner.ts)
+  const n = Math.max(1, inputs.floors), given = building.planted ?? [];
+  const onBeam = n < 2 ? [] : standingPockets(layout).filter((p) => !given.some((q) => q.id === p.column.id)).map((p) => ({ id: p.column.id, share: (n - 1) / n }));
+  if (onBeam.length) building = { ...building, planted: [...given, ...onBeam] };
   // a column that starts in mid-air: the beam that must carry it to the columns that go down (transferBeams.ts)
   if (!building.planted?.length) return r;
   let transfers = designTransferBeams(layout, r, inputs, building.planted);
@@ -861,7 +866,7 @@ export function designStructure(layout: Layout, inputs: DesignInputs, building: 
     transfers,
     // the calculation records again, with the transfer beams in them
     records: traceDesign({ ...whole, transfers }, inputs),
-    warnings: [...whole.warnings, ...(weak.length ? [`transfer-column-failed:${weak.join("، ")}`] : []), `transfer-beams:${transfers.map((t) => t.column).join(",")}`, ...(bad.length ? [`transfer-failed:${bad.map((t) => t.column).join(",")}`] : [])],
+    warnings: [...whole.warnings, ...(weak.length ? [`transfer-column-failed:${weak.join("، ")}`] : []), `transfer-beams:${transfers.map((t) => t.column).join(",")}`, ...(onBeam.length ? [`pocket-corner:${onBeam.map((p) => p.id).join(",")}`] : []), ...(bad.length ? [`transfer-failed:${bad.map((t) => t.column).join(",")}`] : [])],
   };
 }
 

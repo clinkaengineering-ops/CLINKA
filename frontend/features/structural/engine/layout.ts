@@ -168,6 +168,10 @@ export interface LayoutOptions {
   steps?: { min: Pt; max: Pt }[];
   /** the axes among gridX / gridY that are there only for a column the engineer drew (guestAxes.ts) */
   guests?: import("./guestAxes").Guests;
+  /** pocket balconies in a corner of the upper floors (pocketCorner.ts): kept on the layout */
+  pockets?: import("./pocketCorner").PocketCorner[];
+  /** grid cells that are no floor, whatever the walls say (a pocket's corner on the upper floors) */
+  notInside?: boolean[][];
   /** the size of a column the engineer drew himself, by its crossing "xi,yi" (freeElements.ts) */
   columnSizes?: Record<string, { w: number; h: number; round?: boolean; angle?: number; uid: string }>;
   /** beams the engineer drew anywhere on the plan (freeElements.ts) */
@@ -533,6 +537,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   }
   if (opts.cells) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) inside[i][j] = !!opts.cells[i]?.[j];
   if (opts.alsoInside) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (opts.alsoInside[i]?.[j]) inside[i][j] = true;
+  if (opts.notInside) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (opts.notInside[i]?.[j]) inside[i][j] = false;
   // A slab the engineer drew is floor: every cell it covers, that the walls did not make one, becomes one
   // (freeSlabs.ts takes out again what of the cell the outline does not cover).
   const forcedCells: [number, number][] = [];
@@ -1139,5 +1144,5 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
 
   // the floor area inside the walls within the grid's extent, by the raster: what the panels' areas are checked against
   const insideArea = om && heard ? Math.round(om.insideShare({ x: xs[0], y: ys[0] }, { x: xs[nx - 1], y: ys[ny - 1] }) * (xs[nx - 1] - xs[0]) * (ys[ny - 1] - ys[0]) / 1e4) / 100 : undefined;
-  return { grid, inside, columns, beams, slabs, warnings, ...(opts.settled ? { settled: opts.settled } : {}), ...(opts.guests?.x.length || opts.guests?.y.length ? { guests: opts.guests } : {}), ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(opts.freeSlabs?.length ? { freeSlabs: opts.freeSlabs, forcedCells } : {}), ...(strips.length ? { outsideStrips: strips } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
+  return { grid, inside, columns, beams, slabs, warnings, ...(opts.settled ? { settled: opts.settled } : {}), ...(opts.guests?.x.length || opts.guests?.y.length ? { guests: opts.guests } : {}), ...(opts.pockets?.length ? { pockets: opts.pockets } : {}), ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(opts.freeSlabs?.length ? { freeSlabs: opts.freeSlabs, forcedCells } : {}), ...(strips.length ? { outsideStrips: strips } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
 }

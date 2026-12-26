@@ -459,9 +459,23 @@ function drawShearWalls(pen: Pen, design: DesignResult, m: ReturnType<typeof pla
   }
 }
 
-function drawBeams(pen: Pen, layout: Layout, design: DesignResult, m: ReturnType<typeof planMapping>, tags: boolean) {
+/** the transfer beams in this slab: they take the place of the floor's own beams on their line */
+type Transfers = NonNullable<DesignResult["transfers"]>;
+function drawBeams(pen: Pen, layout: Layout, design: DesignResult, m: ReturnType<typeof planMapping>, tags: boolean, transfers: Transfers = []) {
   const d = new Map(design.beams.map((b) => [b.id, b]));
+  for (const t of transfers) {
+    const hw = t.b0 / 2, X = t.axis === "X", off = X ? { x: 0, y: hw } : { x: hw, y: 0 };
+    for (const s of [-1, 1]) pen.line(m.P({ x: t.a.x + s * off.x, y: t.a.y + s * off.y }), m.P({ x: t.b.x + s * off.x, y: t.b.y + s * off.y }), "BEAM");
+    const mid = m.P({ x: (t.a.x + t.b.x) / 2 + off.x, y: (t.a.y + t.b.y) / 2 + off.y }), label = `${t.id} (${t.b0 / 10}×${t.h / 10})`;
+    if (tags) { if (X) pen.label({ x: mid.x, y: mid.y + 1 }, 2.4, label, "BEAM"); else pen.label({ x: mid.x + 3.2, y: mid.y }, 2.4, label, "BEAM", { rot: 90 }); }
+  }
+  const under = (bm: Layout["beams"][number]) => transfers.some((t) => {
+    if (t.axis !== bm.axis) return false;
+    const X = t.axis === "X", v = X ? (bm.a.x + bm.b.x) / 2 : (bm.a.y + bm.b.y) / 2, e = X ? [t.a.x, t.b.x] : [t.a.y, t.b.y];
+    return Math.abs(X ? t.a.y - bm.a.y : t.a.x - bm.a.x) < 60 && v > Math.min(...e) && v < Math.max(...e);
+  });
   for (const bm of layout.beams) {
+    if (under(bm)) continue;
     const bd = d.get(bm.id);
     const hw = (bd?.b ?? 250) / 2;
     const off = bm.axis === "X" ? { x: 0, y: hw } : { x: hw, y: 0 };
@@ -874,7 +888,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
 
 function slabSheet(
   meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[],
-  o: { no?: string; title?: { en: string; ar: string }; extraNote?: { en: string; ar: string }; inputs?: DesignInputs } = {},
+  o: { no?: string; title?: { en: string; ar: string }; extraNote?: { en: string; ar: string }; inputs?: DesignInputs; transfers?: Transfers } = {},
 ): DrawingSheet {
   const pen = new Pen();
   // beam reinforcement panel on the left (sheet reads right to left), plan beside the title block
@@ -890,7 +904,7 @@ function slabSheet(
   notesBlock(pen, AREA.x0, ySteps, panelW, { en: "HOW THE SLAB BARS ARE LAID", ar: "طريقة رص حديد تسليح البلاطات" }, slabLayingSteps(design));
   pen.line({ x: AREA.x0 + panelW + 3, y: AREA.y0 }, { x: AREA.x0 + panelW + 3, y: AREA.y1 }, "TABLE");
   drawGrid(pen, layout, m);
-  drawBeams(pen, layout, design, m, true);
+  drawBeams(pen, layout, design, m, true, o.transfers);
   drawColumns(pen, layout, design, walls, m, true);
   const sd = new Map(design.slabs.map((s) => [s.id, s]));
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
@@ -1351,8 +1365,13 @@ function floorSheets(meta: SheetMeta, f: RealFloor, design: DesignResult, walls:
     en.push("The ground floor's slab, over the basement.");
     ar.push("بلاطة أرضية الدور الأرضي، فوق البدروم.");
   }
+  const transfers = (design.transfers ?? []).filter((t) => t.ok && t.below > 0 && f.kind !== "roof" && f.slabs.includes(t.below));
+  for (const t of transfers) {
+    en.push(`${t.id} is a TRANSFER BEAM ${t.b0}×${t.h} mm: column ${t.column} starts on it (${t.P} kN). Bottom ${t.bottom.label}, top ${t.top.label}, stirrups ${t.stirrups}. A preliminary size, not in the bar schedule: the engineer details it before it is built.`);
+    ar.push(`${arLabel(t.id)} كمرة تحويل ${t.b0}×${t.h} مم: يبدأ العمود ${arLabel(t.column)} من فوقها (${t.P} ك.ن). سفلي ${arLabel(t.bottom.label)}، علوي ${arLabel(t.top.label)}، كانات ${arLabel(t.stirrups)}. مقاس مبدئي غير داخل في جدول تفريد الحديد: يفصّلها المهندس قبل التنفيذ.`);
+  }
   if (mark) { en.push(`Its marks begin with ${mark} in the bar schedule.`); ar.push(`رموزه في جدول تفريد الحديد تبدأ بـ ${mark}`); }
-  out.push(slabSheet(meta, f.layout, f.design, walls, { inputs: { ...inputs, liveLoad: f.live, floorCover: f.finishes }, no: no(), title, extraNote: { en: en.join(" "), ar: ar.join(" ") } }));
+  out.push(slabSheet(meta, f.layout, f.design, walls, { inputs: { ...inputs, liveLoad: f.live, floorCover: f.finishes }, no: no(), title, extraNote: { en: en.join(" "), ar: ar.join(" ") }, transfers }));
   const types = beamSchedule(f.design);
   for (let i = 0; i * 4 < Math.max(1, types.length); i++) out.push(beamSheet(meta, f.design, inputs, no(), i + 1, types.slice(i * 4, i * 4 + 4), name, f.layout));
   // beams under sloped walls: a key plan and their schedule, 22 a sheet

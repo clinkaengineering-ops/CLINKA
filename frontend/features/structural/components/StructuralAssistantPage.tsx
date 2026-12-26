@@ -84,10 +84,11 @@ import { combineDrawings, fileTitle } from "../engine/multiFile";
 import { isSpecialFloor } from "../engine/typicalFloor";
 import { autoColumns, axisColumns, completeArchitectColumns } from "../engine/autoColumns";
 import { settledColumns } from "../engine/planFit";
+import type { LayoutOptions } from "../engine/layout";
 import { lessFence } from "../engine/fence";
 import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, type FloorSource } from "../engine/floorEdits";
 import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
-import { finishLayout, layoutWithEdits, readPlan, type Loaded } from "../engine/planLayout";
+import { finishLayout, layoutWithEdits, optionsWithPockets, readPlan, type Loaded } from "../engine/planLayout";
 
 type Stage = "upload" | "scan" | "sheet" | "inputs" | "result";
 /** the parts of the result under the plan */
@@ -662,7 +663,34 @@ export function StructuralAssistantPage() {
   // a project the engineer had edited before that was done keeps its columns, and is told (P-140)
   const oldPlacing = onOldPlacing(edits);
   const settled = oldPlacing ? null : canSettle, keptPlaces = oldPlacing ? canSettle?.settled.moved : undefined;
-  const baseOpts = useMemo(
+  // What every sheet of the file is (the platform's reading, corrected by the engineer).
+  const sheetInfos = useMemo(() => (raw && raw.sheets.length >= 1 ? classifySheets(raw.drawing, raw.sheets) : []), [raw]);
+  const roleOf = (i: number): SheetRole => roleOverride[i] ?? sheetInfos[i]?.role ?? "other";
+  // more than one project in the file (a house and a mosque of the same client): the engineer picks one
+  const projects = useMemo(() => (raw && raw.sheets.length > 1 ? sheetProjects(raw.drawing, raw.sheets) : []), [raw]);
+  const roleKey = sheetInfos.map((s) => roleOverride[s.sheet] ?? s.role).join(",");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const planSheets = useMemo(() => sheetInfos.filter((s) => roleOf(s.sheet) === "plan").map((s) => s.sheet), [roleKey]);
+  /** the platform's pick; made again among the plans in use when its first one is out (another project of the file was chosen) */
+  const planPick = useMemo(() => {
+    if (!raw || !pendingPick || planSheets.includes(raw.sheets.indexOf(pendingPick.sheet)) || !planSheets.length) return pendingPick;
+    return pickTypicalFloor(raw.drawing, planSheets.map((i) => raw.sheets[i]));
+  }, [raw, pendingPick, planSheets]);
+  /** the plan the columns start from: the engineer's choice, else the platform's pick, else the first plan */
+  const refSheet = useMemo(() => {
+    if (!raw) return null;
+    if (refPick !== null && planSheets.includes(refPick)) return refPick;
+    const auto = planPick ? raw.sheets.indexOf(planPick.sheet) : -1;
+    return planSheets.includes(auto) ? auto : planSheets[0] ?? null;
+  }, [raw, refPick, planPick, planSheets]);
+  // Every floor of the building: which are the same, and each column on each floor.
+  const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets, planSheets, refSheet) : []), [raw, planSheets, refSheet]);
+  const loadedTitle = loaded?.sheetTitle ?? "";
+  const designFloor = useMemo(
+    () => (raw && loaded ? floors.findIndex((f) => raw.sheets[f.sheet]?.title === loaded.sheetTitle) : -1),
+    [floors, raw, loaded],
+  );
+  const plainOpts = useMemo(
     () =>
       loaded
         ? {
@@ -681,6 +709,12 @@ export function StructuralAssistantPage() {
         : {},
     [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces],
   );
+  // …with the balcony set into a corner of the floors above, when they all have one plan (pocketCorner.ts)
+  const baseOpts = useMemo<LayoutOptions>(() => {
+    const own = designFloor >= 0 && floors[designFloor].kind === "ground" ? floors.filter((f, i) => f.sameAs === i && i !== floors[designFloor].sameAs && f.kind !== "roof") : [];
+    if (!raw || !loaded || !settled || own.length !== 1 || !["upper", "typical"].includes(own[0].kind)) return plainOpts;
+    return optionsWithPockets(loaded, applyAnswers(cropToSheet(raw.drawing, raw.sheets[own[0].sheet]), answers[String(own[0].sheet)]), inputs, plainOpts);
+  }, [raw, loaded, settled, floors, designFloor, answers, inputs, plainOpts]);
   const auto = useMemo<Layout | null>(
     () => (loaded && stage === "result" ? finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, baseOpts), loaded, inputs) : null),
     [loaded, inputs, stage, baseOpts],
@@ -714,26 +748,6 @@ export function StructuralAssistantPage() {
   /** the plan with the edits that are not applied yet: its geometry only (quick), for the canvas */
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const previewLayout = useMemo<Layout | null>(() => (pending ? layoutOf(edits) : null), [pending, loaded, auto, edits, inputs, baseOpts]);
-  // What every sheet of the file is (the platform's reading, corrected by the engineer).
-  const sheetInfos = useMemo(() => (raw && raw.sheets.length >= 1 ? classifySheets(raw.drawing, raw.sheets) : []), [raw]);
-  const roleOf = (i: number): SheetRole => roleOverride[i] ?? sheetInfos[i]?.role ?? "other";
-  // more than one project in the file (a house and a mosque of the same client): the engineer picks one
-  const projects = useMemo(() => (raw && raw.sheets.length > 1 ? sheetProjects(raw.drawing, raw.sheets) : []), [raw]);
-  const roleKey = sheetInfos.map((s) => roleOverride[s.sheet] ?? s.role).join(",");
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const planSheets = useMemo(() => sheetInfos.filter((s) => roleOf(s.sheet) === "plan").map((s) => s.sheet), [roleKey]);
-  /** the platform's pick; made again among the plans in use when its first one is out (another project of the file was chosen) */
-  const planPick = useMemo(() => {
-    if (!raw || !pendingPick || planSheets.includes(raw.sheets.indexOf(pendingPick.sheet)) || !planSheets.length) return pendingPick;
-    return pickTypicalFloor(raw.drawing, planSheets.map((i) => raw.sheets[i]));
-  }, [raw, pendingPick, planSheets]);
-  /** the plan the columns start from: the engineer's choice, else the platform's pick, else the first plan */
-  const refSheet = useMemo(() => {
-    if (!raw) return null;
-    if (refPick !== null && planSheets.includes(refPick)) return refPick;
-    const auto = planPick ? raw.sheets.indexOf(planPick.sheet) : -1;
-    return planSheets.includes(auto) ? auto : planSheets[0] ?? null;
-  }, [raw, refPick, planPick, planSheets]);
   /** storey heights read from the level marks of the elevations and sections (a suggestion only) */
   const levelHint = useMemo(
     () => (raw ? storeyLevels(raw.drawing, raw.sheets, sheetInfos.filter((s) => ["elevation", "section"].includes(roleOf(s.sheet))).map((s) => s.sheet)) : null),
@@ -784,13 +798,6 @@ export function StructuralAssistantPage() {
     pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title, planPick && planPick.sheet === s && refPick === null ? planPick : null, String(refSheet));
   };
 
-  // Every floor of the building: which are the same, and each column on each floor.
-  const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets, planSheets, refSheet) : []), [raw, planSheets, refSheet]);
-  const loadedTitle = loaded?.sheetTitle ?? "";
-  const designFloor = useMemo(
-    () => (raw && loaded ? floors.findIndex((f) => raw.sheets[f.sheet]?.title === loaded.sheetTitle) : -1),
-    [floors, raw, loaded],
-  );
   /** the floors laid over the design floor (the roof plan is not a floor to check) */
   const checkedFloors = useMemo(() => floors.filter((f) => f.kind !== "roof"), [floors]);
   const through = useMemo(() => {
@@ -839,7 +846,7 @@ export function StructuralAssistantPage() {
       if (!below) above = true;
       const makeWith = (u: typeof under) => (edits?: Edits) => layoutOnFloor(layout, check, inputs, { voids, under: u, edits });
       const make = makeWith(under), lay = make();
-      if (lay.terrace && count > 1) out.push({ ...one, count: 1, lay, make }, { ...one, count: count - 1, lay: makeWith(undefined)(), make: makeWith(undefined) });
+      if ((lay.terrace || lay.closedYard) && count > 1) out.push({ ...one, count: 1, lay, make }, { ...one, count: count - 1, lay: makeWith(undefined)(), make: makeWith(undefined) });
       else out.push({ ...one, count, lay, make });
     });
     return out;
