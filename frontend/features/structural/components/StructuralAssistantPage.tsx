@@ -74,7 +74,7 @@ import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, PanelSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
 import { SpecialElements } from "./SpecialElements";
-import { NO_EDITS, isEdited, type LayoutEdits } from "../engine/edits";
+import { NO_EDITS, isEdited, onOldPlacing, onPlacing, type LayoutEdits } from "../engine/edits";
 import { buildLearningRecord, learningRecordProblem } from "../engine/learning";
 import { ANOMALY, columnSizeOf, findAnomalies } from "../engine/anomalies";
 import { proposeWithSystems } from "../engine/systemChoice";
@@ -244,8 +244,10 @@ export function StructuralAssistantPage() {
   /** the states undone, newest last (redo); a new edit empties it */
   const [future, setFuture] = useState<Edits[]>([]);
   // every edit is one click, so the current state is the one on screen: no updater side effects
-  const setEdits = (next: Edits | ((e: Edits) => Edits)) => {
+  const setEdits = (next: Edits | ((e: Edits) => Edits), restored = false) => {
     let n = typeof next === "function" ? next(edits) : next;
+    // (an earlier version brought back keeps its own way of placing the columns)
+    if (!restored && n !== edits) n = onPlacing(edits, n);
     // the keys are read on these axes; the axes are proposed again when the design data changes (floorEdits.ts)
     if (n !== edits && autoRef.current && isEdited(n)) n = onGrid(n, gridOfLayout(autoRef.current)).edits;
     if (n === edits) return;
@@ -653,10 +655,13 @@ export function StructuralAssistantPage() {
   );
   const holesToFill = architectCols && loaded ? completed.length - loaded.archColumns.length : 0;
   // straight axes that leave a column in a corridor or a slab past the façade: those columns go into the walls (planFit.ts)
-  const settled = useMemo(
+  const canSettle = useMemo(
     () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes: loaded.axes ?? undefined }, loaded.openings) : null),
     [loaded, stage, architectCols, colMode, inputs],
   );
+  // a project the engineer had edited before that was done keeps its columns, and is told (P-140)
+  const oldPlacing = onOldPlacing(edits);
+  const settled = oldPlacing ? null : canSettle, keptPlaces = oldPlacing ? canSettle?.settled.moved : undefined;
   const baseOpts = useMemo(
     () =>
       loaded
@@ -668,13 +673,13 @@ export function StructuralAssistantPage() {
               : colMode !== "axes" && wallColumns.length >= 4
                 ? wallColumns
                 : settled?.archColumns,
-            ...(settled ? { settled: settled.settled } : {}),
+            ...(settled ? { settled: settled.settled } : {}), ...(keptPlaces ? { keptPlaces } : {}),
             edges: loaded.edges,
             offAxisWalls: loaded.offAxis, steps: loaded.steps,
             archAxes: loaded.axes ?? undefined,
           }
         : {},
-    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled],
+    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces],
   );
   const auto = useMemo<Layout | null>(
     () => (loaded && stage === "result" ? finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, baseOpts), loaded, inputs) : null),
@@ -2432,8 +2437,8 @@ export function StructuralAssistantPage() {
                 inputs={inputs}
                 onHeld={setHeldFails}
                 onGo={(floor, id) => { openEditorFloor(floor > 0 ? String(floor) : ""); openEditor({ panel: "issues", id }); }}
-                onRestore={(v) => { setEdits(v.edits); setInputs(v.inputs); }}
-                onCorrect={setEdits}
+                onRestore={(v) => { setEdits(v.edits, true); setInputs(v.inputs); }}
+                onCorrect={(e) => setEdits(e)}
                 onExport={(json) => download(`${baseName}-quality.json`, json, "application/json")}
               />
             )}

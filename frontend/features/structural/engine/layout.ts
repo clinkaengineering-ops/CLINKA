@@ -158,6 +158,8 @@ export interface LayoutOptions {
   edges?: Segment[];
   /** columns moved off the straight axes into the walls, and the beams that follow them (planFit.ts) */
   settled?: import("./planFit").Settled;
+  /** columns that would be moved into the walls but for the engineer's edits, made before that was done (P-140) */
+  keptPlaces?: number;
   /** the architect's axes (mm): grid lines start from them when there are no columns */
   archAxes?: { x: number[]; y: number[] };
   /** sloped and curved walls (centre lines, mm): they get no axis, their weight goes on the slab under them */
@@ -1091,6 +1093,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   }
   if (slabs.length === 0) warnings.push("no-slabs");
   if (opts.settled) warnings.push(`columns-settled:${opts.settled.moved}`);
+  if (opts.keptPlaces) warnings.push(`columns-kept:${opts.keptPlaces}`);
   // Brick walls standing inside a panel, away from its beams, load the slab itself:
   // their length clipped to the panel less 20 cm from its edges, at a storey's height
   const inset = 200;

@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { buildModel } from "./buildingModel";
 import { designStructure } from "./design";
+import { NO_EDITS, onOldPlacing, onPlacing } from "./edits";
 import { proposeLayout } from "./layout";
 import { bareColumns, openCorners, planFit, settledColumns } from "./planFit";
 import { RULES } from "./quality/independent";
@@ -59,6 +60,25 @@ describe("columns moved into the walls", () => {
     const run = (layout: Layout) => rule.run({ layout, design: {} as never, inputs, read });
     expect(run({ ...straight, openings: [well] }).verdict).toBe("review");
     expect(run({ ...proposeLayout(block, [], inputs, { edges: segs(block), ...fit! }), openings: [well] }).verdict).toBe("pass");
+  });
+});
+
+describe("a project edited before columns were moved into the walls", () => {
+  const cut = { ...NO_EDITS, columns: { "1,1": false } };
+  it("P-140: its columns stay on the placing its edits were made on, and a new project's edits are on the new one", () => {
+    expect(onOldPlacing(cut)).toBe(true); // saved before: no mark
+    expect(onOldPlacing(NO_EDITS)).toBe(false); // never edited: the new proposal
+    // edited again, it is still the old one…
+    expect(onOldPlacing(onPlacing(cut, { ...cut, columns: { "1,1": false, "2,1": false } }))).toBe(true);
+    // …and a first edit made now takes the new one, and keeps it
+    const first = onPlacing(NO_EDITS, cut);
+    expect(onOldPlacing(first)).toBe(false);
+    expect(onOldPlacing(onPlacing(first, { ...first, columns: {}, beams: { "X:1,0": false } }))).toBe(false);
+    // an edit that only changes one floor counts as well
+    expect(onOldPlacing({ ...NO_EDITS, floors: { "1": cut } })).toBe(true);
+  });
+  it("P-140: the engineer is told how many columns were left", () => {
+    expect(proposeLayout(block, [], inputs, { edges: segs(block), keptPlaces: 3 }).warnings).toContain("columns-kept:3");
   });
 });
 

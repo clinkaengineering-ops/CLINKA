@@ -20,6 +20,11 @@ export interface LayoutEdits {
   guests?: { x: number[]; y: number[] };
   /** the axes the keys above were made on: the axes are proposed again when the design data changes (floorEdits.ts) */
   on?: { x: number[]; y: number[] };
+  /**
+   * Which way of placing the columns the edits were made on: absent = the straight axes alone; 2 = with the columns out
+   * of the walls moved into them (planFit.ts). Edits stay on the one they were made on (P-140).
+   */
+  placing?: 2;
   /** edits of one slab only: "1" = the ceiling of the ground floor … n = the roof; "*" = every slab with a plan of its own */
   floors?: Record<string, LayoutEdits>;
   /** the highest slab a column carries, by the column's place "x,y": it stops there */
@@ -31,6 +36,15 @@ export const NO_EDITS: LayoutEdits = { columns: {} };
 export function isEdited(e: LayoutEdits): boolean {
   return !!(e.gridX || e.gridY || Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length || Object.keys(e.systems ?? {}).length || e.free?.columns?.length || e.free?.beams?.length || e.free?.openings?.length || e.free?.removedOpenings?.length || e.free?.removedSloped?.length || e.free?.cuts?.length || e.free?.slabs?.length || Object.values(e.floors ?? {}).some(isEdited) || Object.keys(e.columnTops ?? {}).length);
 }
+
+/** An edit made: the first one takes the way the columns are placed now, the later ones keep the first one's. */
+export function onPlacing(before: LayoutEdits, after: LayoutEdits): LayoutEdits {
+  if (!isEdited(after)) return after;
+  const placing = isEdited(before) ? before.placing : 2;
+  return after.placing === placing ? after : { ...after, placing };
+}
+/** Edits made before columns were moved into the walls: that project's columns are left where they were. */
+export const onOldPlacing = (e: LayoutEdits): boolean => isEdited(e) && e.placing !== 2;
 
 /** Closest axes may be to each other, mm. */
 export const MIN_AXIS_GAP = 300;
