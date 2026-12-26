@@ -12,7 +12,7 @@ import { designFootings, designRaft, onGround, PC_PROJECTION, PC_THICKNESS, type
 import { beamSchedule } from "./schedules";
 import { verificationSummary } from "./codes";
 import { checkDesignInputs } from "./codes/basis";
-import { BEAM_COVER, TIE_BEAM, TIE_DIA, stairLiveMin, codeNames, family, lapDiameters as codeLap, withCode } from "./codes/active";
+import { BEAM_COVER, TIE_BEAM, TIE_DIA, stairLiveMin, codeNames, family, tieSpacingRule, lapDiameters as codeLap, withCode } from "./codes/active";
 import { designTieBeams, type TieBeamDesign } from "./tieBeams";
 import { pointInPolygon } from "./polygon";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
@@ -589,7 +589,7 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   // no column at all (a plan read without one): no schedule rather than a crash
   if (levels.length) y -= pen.table(x, y, [first, cnt, ...ranges.map(() => per)], head, rows, { en: "COLUMNS SCHEDULE (cm)", ar: "جدول الأعمدة (سم)" });
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
-  pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing 15Φ; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى 15Φ، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
+  pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing ${family === "ACI" ? "16Φ (48Φ of the tie, least side)" : "15Φ"}; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى ${family === "ACI" ? "16Φ (و48 مرة قطر الكانة، وأصغر بعد)" : "15Φ"}، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
   pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });
   if (planArea.y0 > AREA.y0) notesAndLevels(pen, sideX, box.yTop, sideW);
   else notesAndLevels(pen, x, y - 12, W);
@@ -1472,11 +1472,11 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
       for (const p of pts) pen.circle(p, r0, "STEEL", true);
       // cross-ties (columnDetailing.ts): of the bars between the corners on a face, every other one is held across
       // the section to the bar opposite — on the long faces and on the short ones
-      for (const q of crossTieAt(along)) {
+      for (const q of crossTieAt(along, { side: tt, dia: l.bars.dia })) {
         const yy = cy - h / 2 + c + (q * (h - 2 * c)) / (along - 1);
         pen.line({ x: cx - w / 2 + c, y: yy }, { x: cx + w / 2 - c, y: yy }, "STEEL");
       }
-      for (const q of crossTieAt(across)) {
+      for (const q of crossTieAt(across, { side: bb, dia: l.bars.dia })) {
         const xx = cx - w / 2 + c + (q * (w - 2 * c)) / (across - 1);
         pen.line({ x: xx, y: cy - h / 2 + c }, { x: xx, y: cy + h / 2 - c }, "STEEL");
       }
@@ -2526,7 +2526,7 @@ function columnNotes(inputs: DesignInputs): Note[] {
     ...materialNotes(inputs, gradeOf(inputs)),
     { en: `Clear cover to column ties ${BEAM_COVER} mm.`, ar: `الغطاء الخرساني لكانات الأعمدة ${BEAM_COVER} مم.` },
     { en: `Starter bars and laps not less than ${lap}Φ, staggered.`, ar: `قضبان انتظار الأعمدة والوصلات لا تقل عن ${lap} مرة قطر السيخ، وبالتبادل.` },
-    { en: "Tie spacing not more than 15Φ of the main bars nor 20 cm; ties continue through beams and slabs.", ar: "المسافة بين الكانات لا تزيد عن 15 مرة قطر السيخ الرئيسي ولا عن 20 سم، وتستمر الكانات داخل الكمرات والبلاطات." },
+    { en: `Tie spacing not more than ${tieSpacingRule().en} nor 20 cm; ties continue through beams and slabs.`, ar: `المسافة بين الكانات لا تزيد عن ${tieSpacingRule().ar} ولا عن 20 سم، وتستمر الكانات داخل الكمرات والبلاطات.` },
     { en: "Every main bar is held by a tie corner or a cross tie.", ar: "يُربط كل سيخ رئيسي بركن كانة أو برباط عرضي." },
     { en: "Columns are set out from the axes with the dimensions under each (cm): X a+b — its two faces from its axis, measured along the numbered direction of the sheet's width; Y a+b — its lower and upper faces from the other axis.", ar: "يتم توقيع الأعمدة من المحاور بالأبعاد المكتوبة تحت كل عمود (سم): X أ+ب — بُعد وجهيه عن محوره في اتجاه عرض اللوحة؛ Y أ+ب — بُعد وجهه السفلي ثم العلوي عن المحور الآخر." },
     { en: "Where a column's section reduces in the upper floors it reduces equally about its axes (its centre stays). If a face must stay fixed — a column on the façade — the engineer fixes that face before construction and checks the column for the offset.", ar: "حيث يصغر قطاع العمود في الأدوار العليا يصغر بالتساوي حول محاوره (مركزه ثابت). وإذا لزم ثبات وجه — عمود على الواجهة — يحدد المهندس الوجه الثابت قبل التنفيذ ويراجع العمود على الترحيل." },

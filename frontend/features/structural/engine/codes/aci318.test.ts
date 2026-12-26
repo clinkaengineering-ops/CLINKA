@@ -36,9 +36,9 @@ describe("SBC 304 / ACI 318 by hand (fc' 28 MPa, fy 420 MPa)", () => {
     expect(aci(() => A.punchingQcup(28, 400, 400, 4, 200, 4 * 600))).toBeCloseTo(0.75 * 0.33 * Math.sqrt(28), 6);
   });
 
-  it("load combinations: 1.2 D + 1.6 L, never below 1.4 D", () => {
-    expect(aci(() => A.gravityUltimate(5, 2))).toBeCloseTo(9.2, 9);
-    expect(aci(() => A.gravityUltimate(5, 0))).toBeCloseTo(7, 9);
+  it("load combinations of ASCE 7: 1.2 D + 1.6 L, never below 1.4 D (SBC 301's own: saudiCode.test.ts)", () => {
+    expect(A.withCode("US", () => A.gravityUltimate(5, 2))).toBeCloseTo(9.2, 9);
+    expect(A.withCode("US", () => A.gravityUltimate(5, 0))).toBeCloseTo(7, 9);
   });
 
   it("minimum steel: beams max(0.25 √fc', 1.4)/fy b d, slabs 0.0018 b h", () => {

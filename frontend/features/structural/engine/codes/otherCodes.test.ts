@@ -49,18 +49,20 @@ describe("P-110: the bars are laid out inside the cover of the project's own cod
 describe("P-111: 1.4 D, where the live load is under an eighth of the dead load", () => {
   it("P-111: a slab, by hand: 1.4 D governs with a live load of 0.5, 1.2 D + 1.6 L with 2", () => {
     const slab = villa(SA).layout.slabs[0];
-    const wu = (p: "EG" | "SA", live: number) => A.withCode(p, () => designSlab({ ...slab, wallLoad: 0 }, 150, { ...TEST_INPUTS, floorCover: 1.5, liveLoad: live }).wu);
-    expect(wu("SA", 0.5)).toBeCloseTo(1.4 * (0.15 * 24 + 1.5), 6);
-    expect(wu("SA", 2)).toBeCloseTo(1.2 * (0.15 * 24 + 1.5) + 1.6 * 2, 6);
+    const wu = (p: "EG" | "SA" | "US", live: number) => A.withCode(p, () => designSlab({ ...slab, wallLoad: 0 }, 150, { ...TEST_INPUTS, floorCover: 1.5, liveLoad: live }).wu);
+    expect(wu("US", 0.5)).toBeCloseTo(1.4 * (0.15 * 24 + 1.5), 6);
+    expect(wu("US", 2)).toBeCloseTo(1.2 * (0.15 * 24 + 1.5) + 1.6 * 2, 6);
+    // SBC 301-CR-18 Eq. 2-1 has 1.4 D in its live load combination already
+    expect(wu("SA", 0.5)).toBeCloseTo(1.4 * (0.15 * 24 + 1.5) + 1.7 * 0.5, 6);
     expect(wu("EG", 0.5)).toBeCloseTo(1.4 * (0.15 * 25 + 1.5) + 1.6 * 0.5, 6);
   });
 
   it("the whole load of a member decides, not each part of it", () => {
-    A.withCode("SA", () => {
+    A.withCode("US", () => {
       expect(A.governing(1.2 * 100 + 1.6 * 10, 1.6 * 10)).toBeCloseTo(140, 9); // 136 < 140
       expect(A.governing(1.2 * 100 + 1.6 * 20, 1.6 * 20)).toBeCloseTo(152, 9);
     });
-    for (const p of ["EG", "UK"] as const) A.withCode(p, () => expect(A.governing(123.456, 7)).toBe(123.456));
+    for (const p of ["EG", "UK", "SA"] as const) A.withCode(p, () => expect(A.governing(123.456, 7)).toBeCloseTo(123.456, 12));
   });
 
   it("a beam with a wall and no slab load, by hand: 1.4 (own web + wall); a tie beam, all dead load, too", () => {
@@ -118,7 +120,8 @@ describe("P-112: whose rule each calculation is", () => {
       const rules = r.records!.map((x) => x.rule);
       expect(rules.filter((x) => x.startsWith("ECP")), inputs.profile).toEqual([]);
       for (const x of rules) expect(ruleById(x), x).toBeDefined();
-      for (const k of ["serviceability.deflection", "walls.basement", "basement.uplift", "roof.room"]) {
+      // the Saudi and American projects have their own rules now (saudiCode.test.ts), but for the loads of the roof room
+      for (const k of inputs.profile === "UK" ? ["serviceability.deflection", "walls.basement", "basement.uplift", "roof.room"] : ["roof.room"]) {
         const rule = ruleById(rules.find((x) => x === `METHOD.${k}`)!)!;
         expect(rule?.method, k).toBe("egyptian");
       }
@@ -131,7 +134,7 @@ describe("P-112: whose rule each calculation is", () => {
       const html = buildCalcReport(r, inputs, { project: "x", date: "-" }, { warnings: [], assumptions: [] }, lang);
       expect(html).toContain(METHOD_LABEL.egyptian[lang].replace(/'/g, "&#39;"));
       expect(html).toContain(mixedCodeNote(inputs.profile)![lang].replace(/'/g, "&#39;"));
-      expect(r.warnings.some((w) => w.startsWith("code-mixed:"))).toBe(true);
+      expect(r.warnings.some((w) => w.startsWith(inputs.profile === "UK" ? "code-mixed:" : "code-preliminary:"))).toBe(true);
     }
   });
 

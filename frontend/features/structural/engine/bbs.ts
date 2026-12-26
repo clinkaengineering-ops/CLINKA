@@ -192,7 +192,7 @@ function barScheduleImpl(
       add({ element: "column", mark, bar: "tie", dia: tie.dia, shape: "stirrup", perMember: sets, members, length: perim, dims: `${l.b - 2 * BEAM_COVER}×${l.t - 2 * BEAM_COVER}` });
       // cross-ties: in every tie set, across the short side (bars of the long faces) and across the long side
       const bb = Math.min(l.b, l.t), tt = Math.max(l.b, l.t);
-      const lay = columnBarLayout(l.bars.count, bb, tt), ct = crossTies(lay.along, lay.across);
+      const lay = columnBarLayout(l.bars.count, bb, tt), ct = crossTies(lay.along, lay.across, { long: tt, short: bb, dia: l.bars.dia });
       const ctLen = (side: number) => (side - 2 * BEAM_COVER) / 1000 + (2 * HOOK * tie.dia) / 1000;
       if (ct.long) add({ element: "column", mark, bar: "cross-tie", dia: tie.dia, shape: "hooked", perMember: ct.long * sets, members, length: ctLen(bb) });
       if (ct.short) add({ element: "column", mark, bar: "cross-tie", dia: tie.dia, shape: "hooked", perMember: ct.short * sets, members, length: ctLen(tt) });

@@ -16,11 +16,46 @@ export type CodeFamily = "ECP" | "ACI" | "EC";
 export const familyOf = (profile?: ProfileId): CodeFamily => (profile === "SA" || profile === "US" ? "ACI" : profile === "UK" ? "EC" : "ECP");
 
 // ---- values that do not depend on the code family (platform data, practice) ----
-export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, SPAN_DEPTH, SEISMIC_AXIAL, DEFLECTION, GRAVITY_MOMENT, EFFECTIVE_HEIGHT_BRACED, EFFECTIVE_HEIGHT_FLEXIBLE, minEccentricity } = ECP;
-/** additional moment of a long braced column, from the limit of the code in force (15 ECP, 10 ACI, 6 EC2) */
-export const slenderMoment = (pu: number, lambda: number, side: number) => ECP.slenderMoment(pu, lambda, side, SHORT_COLUMN_LIMIT);
-/** least live load of a stair, kN/m²: ASCE 7 / SBC 301 ask 4.8 except inside houses */
-export const stairLiveMin = (building: string, floors: number) => (family === "ACI" && building !== "villa" && !(building === "residential" && floors <= 2) ? 4.8 : ECP.STAIR.liveMin);
+export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, SPAN_DEPTH, DEFLECTION, GRAVITY_MOMENT, minEccentricity } = ECP;
+
+// ---- rules the Saudi and American codes have of their own; the Egyptian and British projects take the Egyptian one ----
+/** effective height ÷ height of a column held at both ends (ACI 318 6.6.4.4.3: k = 1) */
+export const effectiveHeight = (flexible: boolean) => (family === "ACI" || flexible ? ECP.EFFECTIVE_HEIGHT_FLEXIBLE : ECP.EFFECTIVE_HEIGHT_BRACED);
+/** the design moment of a column (kN·m) bending its side `side`, from its first-order moment `m`: what its slenderness adds is in it */
+export const columnMoment = (pu: number, height: number, side: number, width: number, m: number, fc: number, flexible: boolean) =>
+  family === "ACI"
+    ? ACI.magnifiedMoment(pu, height, side, width, m, fc)
+    : m + ECP.slenderMoment(pu, (effectiveHeight(flexible) * height) / side, side, SHORT_COLUMN_LIMIT);
+/** shares of the gravity Pu that come with the earthquake or the wind: the most and the least */
+export const seismicAxial = (): { high: number; low: number } => (family !== "ACI" ? ECP.SEISMIC_AXIAL : profileId === "SA" ? ACI.SEISMIC_AXIAL_SBC : ACI.SEISMIC_AXIAL_ASCE);
+/** spacing of a column's ties, mm, to the 25 mm under: the code's, and never more than 20 cm (practice) */
+export const columnTieSpacing = (bar: number, side: number) =>
+  Math.floor(Math.min(200, family === "ACI" ? ACI.tieSpacing(bar, TIE_DIA, side) : Math.min(15 * bar, side)) / 25) * 25;
+/** the same said on the sheets */
+export const tieSpacingRule = () => (family === "ACI" ? { en: `16Φ of the main bars, 48Φ of the tie, the column's least side`, ar: "16 مرة قطر السيخ الرئيسي و48 مرة قطر الكانة وأصغر بعد للعمود" } : { en: "15Φ of the main bars", ar: "15 مرة قطر السيخ الرئيسي" });
+/** clear distance past which every bar of a column's face is held, mm; Infinity: every other one is enough */
+export const unheldClear = () => (family === "ACI" ? ACI.UNHELD_CLEAR : Infinity);
+/** least live load of a stair, kN/m² */
+export const stairLiveMin = (building: string, floors: number) => {
+  if (family !== "ACI") return ECP.STAIR.liveMin;
+  const t = profileId === "SA" ? ACI.STAIR_LIVE_SBC : ACI.STAIR_LIVE_ASCE;
+  return building === "villa" || (building === "residential" && floors <= 2) ? t.house : t.other;
+};
+/** span ÷ least thickness of a stair's waist and of a balcony */
+export const stairSpanDepth = (fy: number) => (family === "ACI" ? ACI.slabSpanDepth(fy) : ECP.STAIR.spanDepth);
+export const balconySpanDepth = (fy: number) => (family === "ACI" ? ACI.cantileverSpanDepth(fy) : ECP.CANTILEVER.spanDepth);
+/** live load of a balcony beside a floor of live load `served`, kN/m² */
+export const balconyLive = (served: number) => (family === "ACI" ? ACI.balconyLive(served) : Math.max(served, ECP.CANTILEVER.liveMin));
+/** earth pressure at rest ÷ the soil's weight, on a basement wall held by the floors */
+export const earthCoefficient = (clay: boolean) => (family === "ACI" ? (clay ? ACI.LATERAL_EARTH.clay : ACI.LATERAL_EARTH.granular) / ECP.BASEMENT.soilUnit : ECP.BASEMENT.K0);
+/** permanent weight ÷ water uplift, at least */
+export const upliftSafety = () => (family === "ACI" ? ACI.UPLIFT_FS : ECP.UPLIFT.fs);
+/** span ÷ the deflection allowed: `after` — what is compared is only what comes after the partitions are built (ACI 318 Table 24.2.2), not the whole */
+export const deflectionLimits = (brittle: boolean) =>
+  family === "ACI" ? { after: true, total: brittle ? ACI.DEFLECTION.brittle : ACI.DEFLECTION.other, live: ACI.DEFLECTION.live as number } : { after: false, total: ECP.DEFLECTION.limit as number, live: ECP.DEFLECTION.liveLimit as number };
+/** effective inertia of a cracked section under a service moment: Branson, and in the American profile ACI 318-19's */
+export const effectiveInertia = (ig: number, icr: number, mcr: number, ma: number) =>
+  profileId === "US" ? ACI.effectiveInertia19(ig, icr, mcr, ma) : Math.min(ig, icr + (ig - icr) * Math.min(1, (mcr / ma) ** 3));
 
 // ---- the code family's values (live bindings) ----
 export let family: CodeFamily = "ECP";
@@ -139,7 +174,7 @@ export const factoredSum = (dead: number, live: number) => DEAD_FACTOR * dead + 
  * an eighth of the dead load. The other codes have no such combination: their sum comes back untouched.
  */
 export const governing = (sum: number, livePart: number) =>
-  family === "ACI" ? Math.max(sum, (ACI.DEAD_ALONE_FACTOR / ACI.DEAD_FACTOR) * (sum - livePart)) : sum;
+  family === "ACI" ? Math.max(sum, (ACI.DEAD_ALONE_FACTOR / DEAD_FACTOR) * (sum - livePart)) : sum;
 /** mm from the face of a beam or a column to the centre of its bars: cover, tie, half a bar (50 with a cover of 25) */
 export const barCentre = () => BEAM_COVER + 25;
 
@@ -153,6 +188,14 @@ export function setCodeFamily(f: CodeFamily) {
 function applyProfile(profile: ProfileId | undefined) {
   setCodeFamily(familyOf(profile));
   profileId = profile ?? "EG";
+  // the Saudi loads code has gravity factors of its own (SBC 301-CR-18 Eq. 2-1): 1.4 D + 1.7 L
+  if (profileId === "SA") {
+    DEAD_FACTOR = ACI.DEAD_FACTOR_SBC;
+    LIVE_FACTOR = ACI.LIVE_FACTOR_SBC;
+    PATTERN_UNLOADED_DEAD = 1 / ACI.DEAD_FACTOR_SBC;
+    WORKING_DIVISOR = 1.48; // (1.4 × 5 + 1.7 × 2) / 7
+    gravityUltimate = ACI.gravityUltimateSbc;
+  }
   // the American profile is ACI 318-19: the size effect on shear without stirrups and on punching
   if (profileId === "US") {
     shearQcu = ACI.shearQcu19;

@@ -1,4 +1,5 @@
 // Detailing of columns that is by rule — in ONE place, so that the detail sheets and the bar schedule agree.
+import { barCentre, unheldClear } from "./codes/active";
 
 /**
  * The ties of one storey of a column. At both ends of the storey — above the slab and under the beams, where the
@@ -37,9 +38,14 @@ export function extraBars(upper: { count: number }, below: { count: number } | n
  * other one — starting with the first — is held by a cross-tie to the bar opposite, so that no bar is more than one
  * bar away from a held bar. `along` and `across` are the bars on each long and each short face, corners included.
  */
-export function crossTies(along: number, across: number): { long: number; short: number } {
-  const n = (bars: number) => Math.max(0, Math.ceil((bars - 2) / 2));
-  return { long: n(along), short: n(across) };
+export function crossTies(along: number, across: number, faces?: { long: number; short: number; dia: number }): { long: number; short: number } {
+  return { long: crossTieAt(along, faces && { side: faces.long, dia: faces.dia }).length, short: crossTieAt(across, faces && { side: faces.short, dia: faces.dia }).length };
 }
-/** which of the bars on a face (0 … bars − 1) carry a cross-tie */
-export const crossTieAt = (bars: number): number[] => Array.from({ length: Math.max(0, bars - 2) }, (_, k) => k + 1).filter((q) => q % 2 === 1);
+/**
+ * Which of the bars on a face (0 … bars − 1) carry a cross-tie. With the face's length and the bars' diameter (mm):
+ * all of them where the bars stand farther apart than the code lets one go unheld (ACI 318 25.7.2.3: 150 mm clear).
+ */
+export const crossTieAt = (bars: number, face?: { side: number; dia: number }): number[] => {
+  const all = !!face && bars > 2 && (face.side - 2 * barCentre()) / (bars - 1) - face.dia > unheldClear();
+  return Array.from({ length: Math.max(0, bars - 2) }, (_, k) => k + 1).filter((q) => all || q % 2 === 1);
+};

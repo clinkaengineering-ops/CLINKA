@@ -10,7 +10,7 @@ import { webDepth } from "./beamSelf";
 import { buildingHeight } from "./storeys";
 import type { DesignInputs, DesignResult, Layout } from "./types";
 import { shearCapacity } from "./stirrups";
-import { BEAM_COVER, COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
+import { BEAM_COVER, COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, deflectionLimits, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
 import { roofRoomLoads } from "./roofRoom";
 import { specialElements } from "./special/link";
 import { realFloors } from "./floorSet";
@@ -182,6 +182,9 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   // without a deflection calculation. Beyond them the design's own deflection
   // calculation must say it is fine — else an engineer looks.
   let slenderBeams = 0, deflFail = 0;
+  // the limit of the project's code: L/250 on the whole, or L/480 under walls and L/240 elsewhere on what comes after them
+  const [walled, plain] = [deflectionLimits(true).total, deflectionLimits(false).total];
+  const sag = (L: string) => (walled === plain ? `${L}/${plain}` : `${L}/${walled} – ${L}/${plain}`);
   for (const f of floorsAll) {
    const cont = new Map(f.layout.beams.map((b) => [b.id, Number(b.contStart) + Number(b.contEnd)]));
    for (const b of f.design.beams) {
@@ -192,10 +195,10 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   }
   add(
     "beams-deflection",
-    "Beams: stiff enough (span/depth, deflection ≤ L/250)",
-    "الكمرات: جساءة كافية (البحر/العمق، والترخيم ≤ البحر/250)",
+    `Beams: stiff enough (span/depth, deflection ≤ ${sag("L")})`,
+    `الكمرات: جساءة كافية (البحر/العمق، والترخيم ≤ ${sag("البحر")})`,
     deflFail ? "review" : "pass",
-    `${allBeams.length} beams, beyond span/depth ${slenderBeams} (checked by calculation), deflection over L/250 ${deflFail}`,
+    `${allBeams.length} beams, beyond span/depth ${slenderBeams} (checked by calculation), deflection over ${sag("L")} ${deflFail}`,
   );
 
   // 3. Columns: axial capacity and steel ratio limits.

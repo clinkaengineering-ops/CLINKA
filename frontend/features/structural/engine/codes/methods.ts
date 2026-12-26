@@ -1,6 +1,6 @@
 // What the platform calculates in a Saudi, American or British project by something other than a clause of that
 // project's code: its own methods (statics, frame and plate analysis), and the Egyptian code's rules where the
-// project's own are not written yet. They used to be recorded under the Egyptian code's name with no word of why.
+// project's own are not written yet — the British projects; the Saudi and American ones have theirs (aci318.ts: OWN_ROWS). They used to be recorded under the Egyptian code's name with no word of why.
 // Nothing here is a value: the values are where they were (ecp203.ts), and this file says whose they are.
 import { ECP203_RULES } from "./ecp203";
 import type { RuleInfo } from "./types";
@@ -57,6 +57,22 @@ const CONCRETE: Record<Exclude<ProfileId, "EG">, string> = { SA: "SBC 304", US: 
 export function mixedCodeLines(profile?: ProfileId): T[] {
   if (!profile || profile === "EG") return [];
   const code = CONCRETE[profile];
+  if (profile !== "UK")
+    return [
+      {
+        en: `Preliminary design to ${code}: the sections, the loads and the methods follow the project's codes.`,
+        ar: `تصميم مبدئي وفق ${code}: القطاعات والأحمال وطرق الحساب بأكواد المشروع.`,
+      },
+      profile === "SA"
+        ? {
+            en: "The concrete figures are those of ACI 318-19 under the section numbers SBC 304 refers to: to be compared with SBC 304-CR before approval. Not covered: the special frames of seismic category D.",
+            ar: "أرقام بنود الخرسانة مأخوذة من ACI 318-19 تحت أرقام البنود التي يحيل إليها SBC 304، وتجب مطابقتها مع SBC 304-CR قبل الاعتماد. غير مشمول: تفاصيل الإطارات الخاصة في فئة التصميم الزلزالي D.",
+          }
+        : {
+            en: "To be checked against the codes in force at the site before approval. Not covered: the special frames of seismic category D.",
+            ar: "تجب مراجعته على الأكواد السارية في الموقع قبل الاعتماد. غير مشمول: تفاصيل الإطارات الخاصة في فئة التصميم الزلزالي D.",
+          },
+    ];
   return [
     {
       en: `Preliminary design to ${code}: the concrete sections and the loads follow the project's codes.`,

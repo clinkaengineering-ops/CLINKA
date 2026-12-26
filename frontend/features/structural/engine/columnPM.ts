@@ -3,7 +3,7 @@
 // the bars go all round the section, so those on the side faces work too, but
 // with a shorter arm than the ones on the two bending faces.
 
-import { barCentre, COLUMN_MIN_STEEL, SEISMIC_AXIAL, blockDepthRatio, columnAxial, columnFyd, columnStressBlock } from "./codes/active";
+import { barCentre, COLUMN_MIN_STEEL, seismicAxial, blockDepthRatio, columnAxial, columnFyd, columnStressBlock } from "./codes/active";
 const ES = 200_000; // N/mm²
 const EPS_CU = 0.003;
 const SIDE_LAYERS = 6;
@@ -88,11 +88,12 @@ export function pmSteel(width: number, depth: number, fcu: number, fy: number, c
 /**
  * Steel for a column with an earthquake moment in each direction. The moment
  * about the strong axis and the one about the weak axis are checked on their
- * own (uniaxial); the seismic combination uses 0.75·Pu (1.12D + αL) and
- * 0.55·Pu (0.9D) with the moment.
+ * own (uniaxial); the seismic combination uses the most and the least axial load
+ * that come with it: 0.75·Pu (1.12D + αL) and 0.55·Pu (0.9D) in ECP, the other codes' in seismicAxial().
  */
 export function columnSteelWithMoments(b: number, t: number, pu: number, mStrong: number, mWeak: number, fcu: number, fy: number): number | null {
-  const cases = (m: number) => [{ pu: SEISMIC_AXIAL.high * pu, mu: m }, { pu: SEISMIC_AXIAL.low * pu, mu: m }];
+  const share = seismicAxial();
+  const cases = (m: number) => [{ pu: share.high * pu, mu: m }, { pu: share.low * pu, mu: m }];
   const small = Math.min(b, t), big = Math.max(b, t);
   const s1 = pmSteel(small, big, fcu, fy, cases(mStrong));
   const s2 = pmSteel(big, small, fcu, fy, cases(mWeak));

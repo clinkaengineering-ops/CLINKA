@@ -9,7 +9,10 @@
 //   immediate deflection  δ = 5 w L⁴ / (384 Ec Ie) − (M1 + M2) L² / (16 Ec Ie)
 //   long term             sustained part (D + 0.25 L) × 2 more for creep and shrinkage
 //   limit                 total ≤ L / 250
-import { DEFLECTION, RUPTURE_FACTOR, concreteE, family } from "./codes/active";
+//
+// Those are the Egyptian code's. A Saudi or American project is held to ACI 318 Table 24.2.2 instead (codes/aci318.ts):
+// what comes after the partitions are built ≤ L / 480 under walls and L / 240 elsewhere, the live load alone ≤ L / 360.
+import { DEFLECTION, RUPTURE_FACTOR, concreteE, deflectionLimits, effectiveInertia, family } from "./codes/active";
 
 export { DEFLECTION };
 
@@ -38,10 +41,12 @@ export interface DeflectionInput {
   fcu: number;
   /** a T-section (a hourdi rib with its topping): flange width and thickness, mm */
   flange?: { bf: number; hf: number };
+  /** walls or partitions that crack stand on it */
+  brittle?: boolean;
 }
 
 export interface DeflectionResult {
-  /** total long-term deflection, mm */
+  /** the deflection held to the limit, mm: the whole long-term one (ECP), or what comes after the partitions (ACI 318, SBC 304) */
   total: number;
   /** allowed, mm */
   allowed: number;
@@ -83,7 +88,7 @@ export function beamDeflection(p: DeflectionInput): DeflectionResult {
   const deflect = (w: number, m1: number, m2: number) => {
     // mid-span service moment decides how cracked the beam is
     const ma = Math.max(1e-6, (w * L * L) / 8 - (m1 + m2) / 2);
-    const Ie = Math.min(Ig, Icr + (Ig - Icr) * Math.min(1, (Mcr / ma) ** 3));
+    const Ie = effectiveInertia(Ig, Icr, Mcr, ma);
     const EI = (Ec * Ie) / 1e9; // kN·m²
     const delta = (5 * w * L ** 4) / (384 * EI) - ((m1 + m2) * L * L) / (16 * EI); // m
     return { delta: Math.max(0, delta) * 1000, ie: Ie / Ig };
@@ -93,13 +98,14 @@ export function beamDeflection(p: DeflectionInput): DeflectionResult {
   const ws = p.wd + DEFLECTION.sustainedLive * p.wl;
   const k = wAll > 0 ? ws / wAll : 0;
   const sustained = deflect(ws, p.m1 * k, p.m2 * k);
-  const total = all.delta + DEFLECTION.creep * sustained.delta;
-  const allowed = p.L / DEFLECTION.limit;
+  const limits = deflectionLimits(!!p.brittle);
   // immediate deflection from the live load alone (walls and partitions): ≤ L/360
   const kd = wAll > 0 ? p.wd / wAll : 0;
   const live = Math.max(0, all.delta - deflect(p.wd, p.m1 * kd, p.m2 * kd).delta);
-  const liveAllowed = p.L / DEFLECTION.liveLimit;
-  const ok = total <= allowed + 1e-9 && live <= liveAllowed + 1e-9;
+  const liveAllowed = p.L / limits.live;
   const afterWalls = DEFLECTION.creep * sustained.delta + live;
+  const total = limits.after ? afterWalls : all.delta + DEFLECTION.creep * sustained.delta;
+  const allowed = p.L / limits.total;
+  const ok = total <= allowed + 1e-9 && live <= liveAllowed + 1e-9;
   return { total, allowed, live, liveAllowed, ok, ieRatio: all.ie, afterWalls };
 }

@@ -464,7 +464,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       const fixedEnd = ((wd + slabLive) * L * L) / 12;
       const endM = n > 1 ? Math.min(fixedEnd, (mNeg * (wd + slabLive)) / wu) : 0;
       // the middle spans of a continuous run are held at both ends, the end spans at one: the end span governs
-      const defl = beamDeflection({ b: b0, h, d, as: bottom.area, L: span, wd, wl: slabLive, m1: endM, m2: 0, fcu: inputs.fcu });
+      const defl = beamDeflection({ b: b0, h, d, as: bottom.area, L: span, wd, wl: slabLive, m1: endM, m2: 0, fcu: inputs.fcu, brittle: r.thickness > 0 });
       res = {
         b0, h, wu: Math.round(wu * 10) / 10, mPos: Math.round(mPos * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, vu: Math.round(vu * 10) / 10,
         bottom, top, stirrups, ok: true, slab: Math.round(trib * 10) / 10,

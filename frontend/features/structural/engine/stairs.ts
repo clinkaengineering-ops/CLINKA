@@ -18,7 +18,7 @@
 //     read: both are listed now, for the engineer to see and decide.
 import type { BarSet, DesignInputs, ParsedDrawing, Pt } from "./types";
 import { designLandingBeam } from "./landingBeam";
-import { CONCRETE_UNIT, STAIR, stairLiveMin, gravityUltimate, slabMinSteel } from "./codes/active";
+import { CONCRETE_UNIT, STAIR, family, stairLiveMin, stairSpanDepth, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 import { storeyHeights } from "./storeys";
 
@@ -72,7 +72,7 @@ export function designStair(s: Stair, inputs: DesignInputs): StairDesign {
   // may be half of a dog-leg or a straight stair)
   if (s.flights.length > 1 && (riser > STAIR.riserMax || riser < STAIR.riserMin)) notes.push("stair-riser");
   const slope = Math.hypot(riser, f.going) / f.going; // 1 / cos θ
-  const t = Math.max(STAIR.minThickness, Math.ceil(span / STAIR.spanDepth / 10) * 10);
+  const t = Math.max(STAIR.minThickness, Math.ceil(span / stairSpanDepth(inputs.fy) / 10) * 10);
   const dead = (t / 1000) * CONCRETE_UNIT * slope + (riser / 2000) * CONCRETE_UNIT + inputs.floorCover;
   const live = Math.max(inputs.liveLoad, stairLiveMin(inputs.buildingType, inputs.floors));
   const wu = gravityUltimate(dead, live);
@@ -83,7 +83,8 @@ export function designStair(s: Stair, inputs: DesignInputs): StairDesign {
   const as = flexureSteel(mu, 1000, d, inputs.fcu, inputs.fy);
   if (as === null) notes.push("stair-thicken");
   const main = slabBars(Math.max(as ?? asMin * 3, asMin));
-  const distribution = slabBars(Math.max(0.2 * main.area, asMin * 0.5));
+  // (ACI 318 7.6.4.1: the shrinkage steel, whole, across a one-way slab)
+  const distribution = slabBars(Math.max(0.2 * main.area, family === "ACI" ? asMin : asMin * 0.5));
   const top = slabBars(Math.max(0.5 * main.area, asMin));
   // the landing beam spans across the stair: its flights side by side and the well between them
   const across = Math.max(f.width, f.dir === "X" ? s.max.y - s.min.y : s.max.x - s.min.x);

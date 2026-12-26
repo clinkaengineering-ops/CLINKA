@@ -3,7 +3,7 @@
 // water tanks, usually set on that room's slab. All of it reaches the columns
 // around the stair core, which carry it down with the roof load.
 import type { DesignInputs, Layout, Pt } from "./types";
-import { ROOF_ROOM } from "./codes/active";
+import { LIVE_FACTOR, ROOF_ROOM } from "./codes/active";
 
 export interface RoofRoomInputs {
   /** a stair / lift room built over the core */
@@ -65,7 +65,7 @@ export function roofRoomLoads(layout: Layout, inputs: DesignInputs): RoofRoomLoa
   }
   const lx = (max.x - min.x) / 1000, ly = (max.y - min.y) / 1000;
   const area = lx * ly;
-  const D = 1.4, L = 1.6;
+  const D = 1.4, L = Math.max(1.6, LIVE_FACTOR); // (1.7 in the Saudi loads code)
   let room = 0;
   if (r.stairRoom) {
     const walls = 2 * (lx + ly) * ROOF_ROOM.height * (inputs.wallUnitWeight * ROOF_ROOM.wallThickness + ROOF_ROOM.plaster);

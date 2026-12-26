@@ -4,7 +4,7 @@
 import { ECP201_RULES } from "./ecp201";
 import { ECP203_RULES } from "./ecp203";
 import { ASSUMPTIONS } from "./assumptions";
-import { ACI318_RULES, SBC304_RULES } from "./aci318";
+import { ACI318_RULES, ACI_OWN_RULES, SBC304_RULES, SBC_OWN_RULES } from "./aci318";
 import { ASCE7_RULES, SBC301_RULES } from "./sbc301";
 import { EN1992_RULES } from "./en1992";
 import { EN1998_RULES } from "./en1998";
@@ -107,6 +107,8 @@ export const ALL_RULES: RuleInfo[] = [
   ...Object.values(SBC301_RULES),
   ...Object.values(ACI318_RULES),
   ...Object.values(ASCE7_RULES),
+  ...Object.values(SBC_OWN_RULES),
+  ...Object.values(ACI_OWN_RULES),
   ...Object.values(EN1992_RULES),
   ...Object.values(EN1998_RULES),
   ...Object.values(METHOD_RULES),

@@ -17,8 +17,8 @@
 import { webDepth } from "./beamSelf";
 import type { BeamDesign, Column, DesignInputs, Layout } from "./types";
 import {
-  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, EFFECTIVE_HEIGHT_BRACED, EFFECTIVE_HEIGHT_FLEXIBLE, GRAVITY_MOMENT, LIVE_FACTOR, SHORT_COLUMN_LIMIT, governing,
-  columnAxial, minEccentricity, slenderMoment,
+  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, effectiveHeight, columnMoment, GRAVITY_MOMENT, LIVE_FACTOR, SHORT_COLUMN_LIMIT, governing,
+  columnAxial, minEccentricity,
 } from "./codes/active";
 import { pmCapacity, sideShare } from "./columnPM";
 
@@ -155,9 +155,7 @@ export function gravityMoments(layout: Layout, beams: BeamDesign[], t: number, i
  * Effective height over the side (braced column, both ends framed). With
  * flexible beams (hidden beams, flat slab) He = Ho, ECP 203-2025 Eq. 6-33.
  */
-export const slenderness = (height: number, side: number, flexible = false) => ((flexible ? EFFECTIVE_HEIGHT_FLEXIBLE : EFFECTIVE_HEIGHT_BRACED) * height) / side;
-/** Additional moment of a long braced column, kN·m. */
-export const additionalMoment = (pu: number, height: number, side: number, flexible = false) => slenderMoment(pu, slenderness(height, side, flexible), side);
+export const slenderness = (height: number, side: number, flexible = false) => (effectiveHeight(flexible) * height) / side;
 /** Floors framed by flexible beams: the columns' effective height is the full height. */
 export const flexibleFraming = (inputs: DesignInputs) => inputs.system === "flat" || inputs.system === "hourdi" || inputs.system === "hidden" || inputs.system === "auto";
 
@@ -230,8 +228,8 @@ export function gravityColumnSteel(
   let worst: ColumnMomentDemand | null = null;
   for (const [dx, dy] of ways) {
     const flex = flexibleFraming(inputs);
-    const mX = (gm?.mX ?? 0) * share + additionalMoment(pu, H, dx, flex);
-    const mY = (gm?.mY ?? 0) * share + additionalMoment(pu, H, dy, flex);
+    const mX = columnMoment(pu, H, dx, dy, (gm?.mX ?? 0) * share, inputs.fcu, flex);
+    const mY = columnMoment(pu, H, dy, dx, (gm?.mY ?? 0) * share, inputs.fcu, flex);
     const slender = slenderness(H, Math.min(dx, dy), flex) > SHORT_COLUMN_LIMIT;
     const covered = momentCovered(dx, dy, pu, mX, mY);
     const steel = covered ? 0 : biaxialSteel(dx, dy, pu, mX, mY, inputs.fcu, inputs.fy);

@@ -44,7 +44,7 @@ import { validateDesign } from "./validation";
 import { check3d } from "./buildingModel";
 import { columnLevels } from "./levels";
 import { shearDepth, beamStirrups, mostStirrups, parseStirrups, stirrupLabel, stirrupLegs } from "./stirrups";
-import { BASEMENT, BEAM_COVER, TIE_DIA, codeNames, family, governing, gravityUltimate, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, slabMinSteel, withCode, concreteE } from "./codes/active";
+import { BASEMENT, BEAM_COVER, TIE_DIA, codeNames, family, governing, gravityUltimate, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, seismicAxial, columnTieSpacing, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, slabMinSteel, withCode, concreteE } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
 const MAX_DRIFT_ENLARGE = 300;
@@ -404,7 +404,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const endM = (m: number) => Math.min(fixedEnd, (m * wS) / Math.max(1e-9, wu));
       const m1 = f ? endM(f.mNegStart * s) : bm.contStart ? endM(mNeg) : 0;
       const m2 = f ? endM(f.mNegEnd * s) : bm.contEnd ? endM(mNeg) : 0;
-      const defl = beamDeflection({ b, h, d, as: bottom.area, L: bm.length, wd: wdS, wl: wlS, m1, m2, fcu: inputs.fcu });
+      const defl = beamDeflection({ b, h, d, as: bottom.area, L: bm.length, wd: wdS, wl: wlS, m1, m2, fcu: inputs.fcu, brittle: bm.carriesWall });
       const candidate: BeamDesign = {
         id: bm.id,
         type: "",
@@ -597,7 +597,6 @@ export function designColumns(
     const as = Math.max(asReq, COLUMN_MIN_STEEL * ac);
     // (the old loop here stopped at 12 bars and kept 4Φ16 when more were needed)
     const bars = columnBars(as, b, tt);
-    const tieSpacing = Math.min(200, 15 * bars.dia, b);
     const notes: string[] = [];
     if (c.inRoom) notes.push("in-room");
     if (demand.steel === null || top === null) notes.push("gravity-moment-failed");
@@ -618,7 +617,7 @@ export function designColumns(
       axial: Math.round((pu / 1.1) * 10) / 10,
       tribArea: trib,
       bars,
-      ties: `Φ${TIE_DIA} @ ${Math.floor(tieSpacing / 25) * 25}`,
+      ties: `Φ${TIE_DIA} @ ${columnTieSpacing(bars.dia, b)}`,
       ok: demand.steel !== null && top !== null && bars.area >= as - 1e-6,
       notes,
       ...(tall !== undefined && tall > Hg ? { unbraced: Math.round(tall) } : {}),
@@ -800,7 +799,7 @@ export function standardizeColumns(columns: ColumnDesign[], maxTypes = 6) {
       c.b = g.b;
       c.t = g.t;
       c.bars = bars;
-      c.ties = `Φ${TIE_DIA} @ ${Math.floor(Math.min(200, 15 * bars.dia, g.b) / 25) * 25}`;
+      c.ties = `Φ${TIE_DIA} @ ${columnTieSpacing(bars.dia, g.b)}`;
       c.type = `C${k + 1}`;
     }
   });
@@ -819,7 +818,7 @@ export function withGravity(
 ): { strong: number; weak: number } {
   const g = c.gravity;
   if (!g) return m;
-  const gx = SEISMIC_AXIAL.high * g.dX * ratio, gy = SEISMIC_AXIAL.high * g.dY * ratio;
+  const share = seismicAxial().high, gx = share * g.dX * ratio, gy = share * g.dY * ratio;
   const a = col?.arch;
   if (c.b === c.t) return { strong: m.strong + Math.max(gx, gy), weak: m.weak + Math.max(gx, gy) };
   if (a && a.w !== a.h) return a.w > a.h ? { strong: m.strong + gx, weak: m.weak + gy } : { strong: m.strong + gy, weak: m.weak + gx };
@@ -1121,7 +1120,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   if (stairs.some((s) => s.notes.includes("stair-landing-beam"))) warnings.push("stair-landing-beam");
   if (cantilevers.some((c) => !c.ok)) warnings.push("cantilever-thicken");
   // what is still by the Egyptian code's rules in a project of another code: said (codes/methods.ts)
-  if (family !== "ECP") warnings.push(`code-mixed:${codeNames().concrete}`);
+  if (family !== "ECP") warnings.push(`${family === "ACI" ? "code-preliminary" : "code-mixed"}:${codeNames().concrete}`);
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);

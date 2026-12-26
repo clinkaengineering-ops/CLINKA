@@ -5,8 +5,8 @@
 import type { DesignInputs, DesignResult } from "../types";
 import type { CalcRecord } from "./types";
 import { ECP203_RULES } from "./ecp203";
-import { BEAM_COVER, CANTILEVER, STAIR, columnAxial, concreteE, family, fyd, lapDiameters, profileId, shearQmax, stressBlock, withCode } from "./active";
-import { ACI318_RULES, SBC304_RULES } from "./aci318";
+import { BEAM_COVER, STAIR, balconySpanDepth, upliftSafety, columnAxial, concreteE, family, fyd, lapDiameters, profileId, shearQmax, stressBlock, withCode } from "./active";
+import { ACI318_RULES, ACI_OWN_RULES, SBC304_RULES, SBC_OWN_RULES, type OwnKey } from "./aci318";
 import { ASCE7_RULES, SBC301_RULES } from "./sbc301";
 import { EN1992_RULES } from "./en1992";
 import { EN1998_RULES } from "./en1998";
@@ -18,7 +18,11 @@ type AciKey = keyof typeof ACI318_RULES;
 /** the rule of the code in force: SBC 304, ACI 318 or EN 1992 where it has its own, else the platform's method rule */
 const pick = (ecp: { id: string }, aci: AciKey) => (family !== "ECP" ? concreteRules()[aci].id : ecp.id);
 /** a calculation the project's code has no rule for here: said as what it is, never under the Egyptian code's name alone (methods.ts) */
-const method = (k: MethodKey) => (family === "ECP" ? ECP203_RULES[k] : METHOD_RULES[k]).id;
+const method = (k: MethodKey) => {
+  if (family === "ECP") return ECP203_RULES[k].id;
+  const own = family === "ACI" ? (profileId === "US" ? ACI_OWN_RULES : SBC_OWN_RULES) : null;
+  return own && k in own ? own[k as OwnKey].id : METHOD_RULES[k].id;
+};
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 import { builtFloors } from "../floorSet";
@@ -232,7 +236,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       rule: method("deflection"),
       subject: { en: `beam ${b.type} (${b.id})${b.hidden ? ", hidden" : ""} — ${f.title.en}`, ar: `الكمرة ${b.type} (${b.id})${b.hidden ? "، مخفية" : ""} — ${f.title.ar}` },
       inputs: { b: b.b, h: b.h, L: b.length, bottom: b.bottom.label },
-      output: { "δ (mm)": dfl.total, "L/250 (mm)": dfl.allowed },
+      output: { "δ (mm)": dfl.total, [`L/${dfl.allowed > 0 ? Math.round(b.length / dfl.allowed / 10) * 10 : 250} (mm)`]: dfl.allowed },
       check: { demand: dfl.total, capacity: dfl.allowed, unit: "mm", ok: dfl.ok },
     });
   }
@@ -255,7 +259,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       subject: { en: `balcony ${c.id} on beam ${c.beamId}`, ar: `البلكونة ${c.id} على الكمرة ${c.beamId}` },
       inputs: { L: c.projection, t: c.t, wu: c.wu, parapet: c.parapet },
       output: { Mu: c.mu, top: c.top.label, bottom: c.bottom.label, "beam load (kN/m)": c.beamLoad },
-      check: { demand: c.projection / c.t, capacity: CANTILEVER.spanDepth, unit: "L/t", ok: c.ok && c.projection / c.t <= CANTILEVER.spanDepth + 1e-9 },
+      check: { demand: c.projection / c.t, capacity: r2(balconySpanDepth(inputs.fy)), unit: "L/t", ok: c.ok && c.projection / c.t <= balconySpanDepth(inputs.fy) + 1e-9 },
     });
   }
 
@@ -276,7 +280,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
         subject: { en: "water uplift under the basement", ar: "ضغط المياه تحت البدروم" },
         inputs: { "head m": u.head, "area m²": u.area, "floor t": u.floorT, "span m": u.span },
         output: { "uplift kN": u.uplift, "weight kN": u.weight, "safety factor": u.fs, "w net": u.wNet, top: u.top.label, bottom: u.bottom.label },
-        check: { demand: Math.round(1.1 * u.uplift), capacity: u.weight, unit: "kN", ok: u.ok },
+        check: { demand: Math.round(upliftSafety() * u.uplift), capacity: u.weight, unit: "kN", ok: u.ok },
       });
   }
 

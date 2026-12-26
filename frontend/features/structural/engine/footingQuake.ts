@@ -11,7 +11,7 @@
 //     lasts seconds. Both are to be confirmed by the soil report;
 //   · at least half the footing stays pressed on the soil.
 import type { DesignInputs, DesignResult } from "./types";
-import { CONCRETE_UNIT, SEISMIC_AXIAL, WORKING_DIVISOR } from "./codes/active";
+import { CONCRETE_UNIT, WORKING_DIVISOR, seismicAxial } from "./codes/active";
 import { storeyHeights } from "./storeys";
 
 /** the allowable soil pressure under a load that lasts seconds ÷ the one under permanent loads */
@@ -67,7 +67,7 @@ export function soilWithQuake(f: { L: number; B: number; h: number }, pu: number
   const grow = 1 + (2 * h) / Math.max(1, a.storey);
   const mL = (a.mL * grow) / QUAKE_WORKING, mB = (a.mB * grow) / QUAKE_WORKING, n = a.n / QUAKE_WORKING;
   const most = 1.1 * pWork + n;
-  const least = (SEISMIC_AXIAL.low * pu) / QUAKE_WORKING - n + 0.9 * CONCRETE_UNIT * L * B * h;
+  const least = (seismicAxial().low * pu) / QUAKE_WORKING - n + 0.9 * CONCRETE_UNIT * L * B * h;
   const limit = TEMPORARY_SOIL * allowable;
   let worst: FootingQuake = { q: 0, limit, contact: 1, ok: true, side: "L" };
   for (const N of [most, least])
@@ -103,6 +103,6 @@ export function punchingWithMoment(V: number, M: number, c1: number, c2: number,
 }
 
 /** the gravity load present with the earthquake, ultimate */
-export const quakeAxial = (pu: number, a: FootAction) => SEISMIC_AXIAL.high * pu + a.n;
+export const quakeAxial = (pu: number, a: FootAction) => seismicAxial().high * pu + a.n;
 /** service load of an ultimate one */
 export const working = (pu: number) => pu / WORKING_DIVISOR;

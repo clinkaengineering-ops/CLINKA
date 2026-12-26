@@ -8,7 +8,7 @@ import { PREFERRED_MAX_STEEL, gravityColumnSteel } from "./gravityMoments";
 import { floorSequence } from "./floorDesign";
 import { storeyHeights } from "./storeys";
 import { PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
-import { TIE_DIA, columnAreaFor, columnAxialSteel, withCode } from "./codes/active";
+import { columnTieSpacing, TIE_DIA, columnAreaFor, columnAxialSteel, withCode } from "./codes/active";
 
 export interface ColumnLevel {
   fromFloor: number; // 1 = lowest floor
@@ -158,7 +158,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
       }
       // the lowest storeys are the design's own columns: never less than its steel (the plan tags show it)
       if (gr.start === 1 && bars.area < base[0].bars.area) bars = base[0].bars;
-      const ties = `Φ${TIE_DIA} @ ${Math.floor(Math.min(200, 15 * bars.dia, b) / 25) * 25}`;
+      const ties = `Φ${TIE_DIA} @ ${columnTieSpacing(bars.dia, b)}`;
       // every type gets the same floor ranges so the schedule lines up
       below = { fromFloor: gr.start, toFloor: gr.end, b, t, bars, ties };
       row.levels.push(below);

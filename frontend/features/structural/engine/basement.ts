@@ -9,7 +9,7 @@
 //   triangle p (at the base):  M_base = pH²/15,  M_span = 0.0298 pH²,  V_base = 0.4 pH
 //   uniform q:                 M_base = qH²/8,   M_span = 9qH²/128,   V_base = 5qH/8
 import type { BarSet, DesignInputs, Layout } from "./types";
-import { BASEMENT, UPLIFT, shearQcu, slabMinSteel } from "./codes/active";
+import { BASEMENT, UPLIFT, earthCoefficient, upliftSafety, shearQcu, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 import { isPerimeterBeam } from "./systems";
 
@@ -46,10 +46,11 @@ export function designRetainingWall(b: BasementInputs, inputs: DesignInputs, per
   const H = b.height / 1000; // m
   const f = BASEMENT.factor;
   // pressure at the base: soil (submerged under water) + water, and the surcharge
-  const soil = BASEMENT.K0 * (b.water ? BASEMENT.soilSubmerged : BASEMENT.soilUnit) * H;
+  const K = earthCoefficient(inputs.soilSource === "clay");
+  const soil = K * (b.water ? BASEMENT.soilSubmerged : BASEMENT.soilUnit) * H;
   const water = b.water ? BASEMENT.waterUnit * H : 0;
   const pBase = f * (soil + water);
-  const qSur = f * BASEMENT.K0 * BASEMENT.surcharge;
+  const qSur = f * K * BASEMENT.surcharge;
   const mBase = (pBase * H * H) / 15 + (qSur * H * H) / 8;
   const mSpan = 0.0298 * pBase * H * H + (9 * qSur * H * H) / 128;
   const vBase = 0.4 * pBase * H + (5 * qSur * H) / 8;
@@ -121,12 +122,12 @@ export function checkUplift(
   const A = layout.slabs.reduce((s, p) => s + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
   if (A <= 0) return null;
   const H = b.height / 1000;
-  const gw = BASEMENT.waterUnit, gc = UPLIFT.concreteUnit;
+  const gw = BASEMENT.waterUnit, gc = UPLIFT.concreteUnit, fs = upliftSafety();
   // weight without the floor: the storeys' concrete, the basement walls, finishes on every floor
   const walls = concrete.wall.perimeter * H * (concrete.wall.t / 1000);
   const w0 = gc * (concrete.floors + walls) + inputs.floorCover * A * (inputs.floors + 1);
   // smallest floor thickness for W ≥ fs·U:  w0 + gc·A·t ≥ fs·gw·(H + t)·A
-  const tNeed = (UPLIFT.fs * gw * H * A - w0) / ((gc - UPLIFT.fs * gw) * A); // m
+  const tNeed = (fs * gw * H * A - w0) / ((gc - fs * gw) * A); // m
   let t = Math.max(UPLIFT.minFloor, Math.ceil((tNeed * 1000) / 50) * 50);
   const needsAnchors = t > UPLIFT.maxFloor;
   if (needsAnchors) t = UPLIFT.maxFloor;
@@ -148,7 +149,7 @@ export function checkUplift(
     const uplift = gw * head * A;
     return {
       head: round(head), area: round(A), uplift: Math.round(uplift), weight: Math.round(weight),
-      fs: Math.round((weight / uplift) * 100) / 100, ok: !needsAnchors && weight >= UPLIFT.fs * uplift - 1,
+      fs: Math.round((weight / uplift) * 100) / 100, ok: !needsAnchors && weight >= fs * uplift - 1,
       floorT: t, wNet: round(wNet), span: round(span), top: steel, bottom: steel, needsAnchors,
     };
   }

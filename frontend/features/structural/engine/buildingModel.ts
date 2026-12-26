@@ -678,7 +678,7 @@ const ratio = (d: number, m: number) => (m > 1e-6 ? Math.round((d / m) * 1000) /
 /**
  * The lateral combinations for the beams of a building held by frames alone, both ways and both signs:
  * ECP 201: 1.12 D + αL ± S and 0.8 (1.4 D + 1.6 L ± 1.6 W); ACI 318 / ASCE 7: (1.2 + 0.2 SDS) D + L ± E,
- * (0.9 − 0.2 SDS) D ± E and 1.2 D + L ± W; EN 1990: D + 0.3 L ± E and 1.35 D + 1.05 L ± 1.5 W.
+ * (0.9 − 0.2 SDS) D ± E, 1.2 D + L ± W and 0.9 D ± W; EN 1990: D + 0.3 L ± E and 1.35 D + 1.05 L ± 1.5 W.
  * The earthquake is multiplied by the second-order factor when the storeys' stability asked for one, and comes with
  * the torque of its accidental eccentricity, either way.
  */
@@ -697,7 +697,7 @@ export function lateralCombos(design: DesignResult): Partial<Record<Pattern, num
       else { add(1.12, 0.5, { [p]: f, [tq]: turn * f }); add(0.9, 0, { [p]: f, [tq]: turn * f }); }
     }
     for (const p of ["WX", "WY"] as const) {
-      if (family === "ACI") add(1.2, 1, { [p]: sign * WIND_FACTOR });
+      if (family === "ACI") { add(1.2, 1, { [p]: sign * WIND_FACTOR }); add(0.9, 0, { [p]: sign * WIND_FACTOR }); }
       else if (family === "EC") add(1.35, 1.05, { [p]: sign * WIND_FACTOR });
       else add(0.8 * 1.4, 0.8 * 1.6, { [p]: sign * WIND_FACTOR });
     }

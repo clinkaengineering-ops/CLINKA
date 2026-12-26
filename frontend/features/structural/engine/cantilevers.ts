@@ -7,7 +7,7 @@
 // beam, which carries it (and its moment goes into the floor slab behind).
 import type { BarSet, DesignInputs, Layout, ParsedDrawing, Pt } from "./types";
 import { pointInPolygon } from "./polygon";
-import { CANTILEVER, CONCRETE_UNIT, DEAD_FACTOR, gravityUltimate, slabMinSteel } from "./codes/active";
+import { CANTILEVER, CONCRETE_UNIT, balconyLive, balconySpanDepth, DEAD_FACTOR, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 
 export interface Cantilever {
@@ -156,8 +156,8 @@ export function balconyBacked(c: Cantilever, layout: Layout): boolean {
 
 export function designCantilever(c: Cantilever, floorT: number, inputs: DesignInputs): CantileverDesign {
   const L = c.projection / 1000;
-  const t = Math.max(floorT, CANTILEVER.minThickness, Math.ceil(c.projection / CANTILEVER.spanDepth / 10) * 10);
-  const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover, Math.max(inputs.liveLoad, CANTILEVER.liveMin));
+  const t = Math.max(floorT, CANTILEVER.minThickness, Math.ceil(c.projection / balconySpanDepth(inputs.fy) / 10) * 10);
+  const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover, balconyLive(inputs.liveLoad));
   const parapet = DEAD_FACTOR * CANTILEVER.parapetThickness * CANTILEVER.parapetHeight * inputs.wallUnitWeight; // kN/m
   const mu = (wu * L * L) / 2 + parapet * L;
   const d = t - inputs.cover - 6;
