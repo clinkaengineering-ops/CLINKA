@@ -151,8 +151,9 @@ export function checkModelsAgree(layout: Layout, design: DesignResult, model: Bu
   if (design.stairs?.length) outside.push(`stairs ${design.stairs.length}: designed, not in the analysis model, ${solids.some((s) => s.kind === "stair") ? "shown in 3-D in their place" : "not drawn in 3-D"}`);
   if (design.basement) outside.push("basement walls: designed and on their sheet, not in the analysis model, not drawn in 3-D");
   if (layout.openings?.length) {
-    const at = new Set(layout.openings.map((o) => `${Math.round((o.at.x - o.w / 2) / 10)}:${Math.round((o.at.y - o.h / 2) / 10)}`));
-    const cut = new Set(solids.filter((s) => s.kind === "slab" && own.includes(s.storey)).flatMap((s) => (s.holes ?? []).map((h) => `${Math.round(h[0].x * 100)}:${Math.round(h[0].y * 100)}`)).filter((k) => at.has(k))).size;
+    // cut by a hole of its own, or inside a stair's well
+    const holes = solids.filter((s) => s.kind === "slab" && own.includes(s.storey)).flatMap((s) => (s.holes ?? []).map((h) => ({ x0: Math.min(...h.map((q) => q.x)) * 1000 - 20, x1: Math.max(...h.map((q) => q.x)) * 1000 + 20, y0: Math.min(...h.map((q) => q.y)) * 1000 - 20, y1: Math.max(...h.map((q) => q.y)) * 1000 + 20 })));
+    const cut = layout.openings.filter((o) => holes.some((h) => o.at.x - o.w / 2 >= h.x0 && o.at.x + o.w / 2 <= h.x1 && o.at.y - o.h / 2 >= h.y0 && o.at.y + o.h / 2 <= h.y1)).length;
     if (cut < layout.openings.length) outside.push(`openings ${layout.openings.length}: ${cut} cut through the 3-D slabs, ${layout.openings.length - cut} not (they cross a panel's edge)`);
   }
   return { items, counts, ok: counts.missing === 0, outside };

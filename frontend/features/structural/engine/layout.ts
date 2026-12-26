@@ -156,6 +156,8 @@ export interface LayoutOptions {
   archColumns?: ArchColumn[];
   /** all wall lines, incl. slanted/curved ones, to tell inside from outside */
   edges?: Segment[];
+  /** columns moved off the straight axes into the walls, and the beams that follow them (planFit.ts) */
+  settled?: import("./planFit").Settled;
   /** the architect's axes (mm): grid lines start from them when there are no columns */
   archAxes?: { x: number[]; y: number[] };
   /** sloped and curved walls (centre lines, mm): they get no axis, their weight goes on the slab under them */
@@ -913,6 +915,17 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     else beamY[a][b] = cellIn(a - 1, b) || cellIn(a, b);
   }
 
+  // a column was moved out of its row's line into a wall: the beam that ran to it runs on its new line (planFit.ts)
+  for (const k of opts.settled?.links ?? []) {
+    const near = (arr: number[], v: number) => arr.reduce((b, p, q) => (Math.abs(p - v) < Math.abs(arr[b] - v) ? q : b), 0);
+    const [across, along] = k.axis === "X" ? [ys, xs] : [xs, ys], a = near(across, k.at), lo = near(along, k.from), hi = near(along, k.to);
+    if (Math.abs(across[a] - k.at) > ARCH_SNAP) continue;
+    for (let b = lo; b < hi; b++) {
+      if (k.axis === "X") beamX[a][b] = cellIn(b, a - 1) || cellIn(b, a);
+      else beamY[a][b] = cellIn(a - 1, b) || cellIn(a, b);
+    }
+  }
+
   holdEnds(); // …and the ends of the beams dividing large panels
 
   // The engineer's word is final: beams added or taken away edge by edge
@@ -1077,6 +1090,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     }
   }
   if (slabs.length === 0) warnings.push("no-slabs");
+  if (opts.settled) warnings.push(`columns-settled:${opts.settled.moved}`);
   // Brick walls standing inside a panel, away from its beams, load the slab itself:
   // their length clipped to the panel less 20 cm from its edges, at a storey's height
   const inset = 200;
@@ -1122,5 +1136,5 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
 
   // the floor area inside the walls within the grid's extent, by the raster: what the panels' areas are checked against
   const insideArea = om && heard ? Math.round(om.insideShare({ x: xs[0], y: ys[0] }, { x: xs[nx - 1], y: ys[ny - 1] }) * (xs[nx - 1] - xs[0]) * (ys[ny - 1] - ys[0]) / 1e4) / 100 : undefined;
-  return { grid, inside, columns, beams, slabs, warnings, ...(opts.guests?.x.length || opts.guests?.y.length ? { guests: opts.guests } : {}), ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(opts.freeSlabs?.length ? { freeSlabs: opts.freeSlabs, forcedCells } : {}), ...(strips.length ? { outsideStrips: strips } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
+  return { grid, inside, columns, beams, slabs, warnings, ...(opts.settled ? { settled: opts.settled } : {}), ...(opts.guests?.x.length || opts.guests?.y.length ? { guests: opts.guests } : {}), ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(opts.freeSlabs?.length ? { freeSlabs: opts.freeSlabs, forcedCells } : {}), ...(strips.length ? { outsideStrips: strips } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
 }

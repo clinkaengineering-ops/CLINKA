@@ -44,6 +44,8 @@ export const ISSUE_CAUSES: Record<IssueKind, Cause> = {
 
 /** the quality system's own checks, and by the first word of its id any check of geometryCheck.ts or validation.ts */
 export const CHECK_CAUSES: Record<string, Cause> = {
+  "plan-fit": c("layout", "B", LOAD, ["stand the columns in the walls, stop the slab at the façade and the beam at the opening's edge", "نقل الأعمدة إلى داخل الحوائط، وإيقاف البلاطة عند الواجهة والكمرة عند حد الفتحة"]),
+  "stair-well": c("solids", "B", PAPER, ["open the slab where the stair climbs, or put the stair in its place", "تفريغ البلاطة فوق السلم، أو ضبط مكان السلم"]),
   "floor-covered": c("layout", "C", LOAD, ["add the missing slab, or say that it is a yard or a fence", "إضافة البلاطة الناقصة، أو تأكيد أن المكان فناء أو سور"]),
   "in-plan": c("planCheck", "C", DATA, ["choose the floor plan's sheet", "اختيار لوحة المسقط الصحيحة"]),
   "in-scale": c("dxfParser", "C", DATA, ["give one known length", "إدخال طول معروف واحد"]),

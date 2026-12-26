@@ -83,6 +83,7 @@ import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
 import { isSpecialFloor } from "../engine/typicalFloor";
 import { autoColumns, axisColumns, completeArchitectColumns } from "../engine/autoColumns";
+import { settledColumns } from "../engine/planFit";
 import { lessFence } from "../engine/fence";
 import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, type FloorSource } from "../engine/floorEdits";
 import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
@@ -651,6 +652,11 @@ export function StructuralAssistantPage() {
     [loaded, architectCols, inputs.maxSpan],
   );
   const holesToFill = architectCols && loaded ? completed.length - loaded.archColumns.length : 0;
+  // straight axes that leave a column in a corridor or a slab past the façade: those columns go into the walls (planFit.ts)
+  const settled = useMemo(
+    () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes: loaded.axes ?? undefined }, loaded.openings) : null),
+    [loaded, stage, architectCols, colMode, inputs],
+  );
   const baseOpts = useMemo(
     () =>
       loaded
@@ -661,13 +667,14 @@ export function StructuralAssistantPage() {
                 : loaded.archColumns
               : colMode !== "axes" && wallColumns.length >= 4
                 ? wallColumns
-                : undefined,
+                : settled?.archColumns,
+            ...(settled ? { settled: settled.settled } : {}),
             edges: loaded.edges,
             offAxisWalls: loaded.offAxis, steps: loaded.steps,
             archAxes: loaded.axes ?? undefined,
           }
         : {},
-    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed],
+    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled],
   );
   const auto = useMemo<Layout | null>(
     () => (loaded && stage === "result" ? finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, baseOpts), loaded, inputs) : null),

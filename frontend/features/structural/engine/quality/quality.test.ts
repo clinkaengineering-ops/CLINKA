@@ -48,6 +48,8 @@ const inSet = (s: object): QualityContext => ({ ...sound, set: { ...set, ...s } 
 const bareFloor = (share: number): QualityContext => ({ ...sound, design: { ...design, geometry: { ...design.geometry!, items: design.geometry!.items.map((i) => (i.id === "slab-gaps" ? { ...i, share } : i)) } } });
 const BROKEN: Record<string, QualityContext> = {
   "floor-covered": bareFloor(0.4),
+  "plan-fit": { ...sound, layout: { ...withColumns, openings: [{ at: { x: (layout.beams[0].a.x + layout.beams[0].b.x) / 2, y: (layout.beams[0].a.y + layout.beams[0].b.y) / 2 }, w: 1500, h: 1500 }] } },
+  "stair-well": { ...sound, solids: [...solids.filter((s) => s.kind !== "stair"), ...solids.filter((s) => s.kind === "slab" && s.storey === 0).slice(0, 1).map((s) => ({ ...s, kind: "stair" as const, label: "ST9 150 mm", sx: 2, sy: 3, poly: undefined, holes: undefined }))] },
   "in-plan": { ...sound, doubt: "elevation" },
   "in-scale": { ...sound, read: { ...sound.read!, doors: [{ r: 90 }, { r: 90 }, { r: 80 }] } },
   "rec-walls": { ...sound, read: { ...sound.read!, walls: loaded.walls.map((w) => ({ ...w, a: { x: w.a.x + 230, y: w.a.y + 310 }, b: { x: w.b.x + 230, y: w.b.y + 310 } })) } },
@@ -83,6 +85,14 @@ describe("the independent checks", () => {
   it.each(RULES.map((r) => r.id))("%s finds the fault it is there for", (id) => {
     expect(BROKEN[id], `no broken building for ${id}`).toBeDefined();
     expect(["fail", "review"]).toContain(of(BROKEN[id], id));
+  });
+
+  it("P-137: an L-shaped panel that goes round a stair does not cover it; the same panel with its corner filled does", () => {
+    const slab = solids.find((s) => s.kind === "slab" && s.storey === 0)!;
+    const L = { ...slab, cx: 5, cy: 5, sx: 10, sy: 10, holes: undefined, poly: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 4, y: 10 }, { x: 4, y: 5 }, { x: 0, y: 5 }] };
+    const step = { ...slab, kind: "stair" as const, label: "ST9 150 mm", cx: 2, cy: 7.5, sx: 3.5, sy: 4.5, poly: undefined, holes: undefined };
+    expect(of({ ...sound, solids: [L, step] }, "stair-well")).toBe("pass");
+    expect(of({ ...sound, solids: [{ ...L, poly: undefined }, step] }, "stair-well")).toBe("review");
   });
 
   it("P-113: a large part of the floor under no slab stops the geometry gate until the engineer says it is meant", () => {

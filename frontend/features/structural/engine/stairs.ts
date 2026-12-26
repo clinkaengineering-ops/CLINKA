@@ -16,7 +16,8 @@
 //   · steps up to an entrance (fewer than eight treads) were dropped without a
 //     word, and so was anything on the stairs layer the platform could not
 //     read: both are listed now, for the engineer to see and decide.
-import type { BarSet, DesignInputs, ParsedDrawing, Pt } from "./types";
+import { outsideMap } from "./outside";
+import type { BarSet, DesignInputs, ParsedDrawing, Pt, Segment } from "./types";
 import { designLandingBeam } from "./landingBeam";
 import { CONCRETE_UNIT, STAIR, family, stairLiveMin, stairSpanDepth, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
@@ -434,7 +435,9 @@ function groupFlights(d: ParsedDrawing): { stairs: Stair[]; steps: Steps[] } {
       continue;
     }
     // the landing beyond the steps: about one flight width at each end along the walking direction
-    const f0 = group[0], land = f0.width;
+    // — but a stair whose flights turn has its landings at the corners between them, inside its own rectangle: with
+    // more, its well ran on into the rooms beside it (P-139)
+    const f0 = group[0], turns = group.some((f) => f.angle === undefined && f.dir !== f0.dir) && group.every((f) => f.angle === undefined), land = turns ? 0 : f0.width;
     const skew = group.find((f) => f.angle !== undefined);
     stairs.push({
       id: `ST${stairs.length + 1}`,
@@ -466,6 +469,43 @@ export function climbingStairs(stairs: Stair[], storey: number): { stairs: Stair
     steps.push({ id: `STE${steps.length + 1}`, treads: f.treads, going: f.going, width: f.width, min: f.min, max: f.max, ...(f.angle !== undefined ? { angle: f.angle } : {}), entrance: f.dir });
   }
   return { stairs: up, steps };
+}
+
+/**
+ * A stair's box takes a landing a flight wide beyond both ends of its steps, whether the plan has the room or not: past
+ * the building's edge there is none (P-137: a stair drawn a metre out of the façade). The landing stops at that edge,
+ * and the steps themselves are never cut. A landing in a bay the walls build out past the last axis keeps its room.
+ */
+export function stairsWithin(stairs: Stair[], layout: { grid: { x: { pos: number }[]; y: { pos: number }[] }; inside: boolean[][]; floorLines?: Segment[] }): Stair[] {
+  const outline = layout.floorLines?.length ? outsideMap(layout.floorLines) : null;
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
+  const cell = (v: number, axis: number[]) => { for (let k = 0; k + 1 < axis.length; k++) if (v >= axis[k] && v <= axis[k + 1]) return k; return -1; };
+  return stairs.map((s) => {
+    const X = s.flights[0].dir === "X", along = X ? xs : ys;
+    const i0 = cell((s.min.x + s.max.x) / 2, xs), j0 = cell((s.min.y + s.max.y) / 2, ys);
+    if (i0 < 0 || j0 < 0 || !layout.inside[i0]?.[j0]) return s;
+    const isIn = (k: number) => k >= 0 && k + 1 < along.length && !!(X ? layout.inside[k]?.[j0] : layout.inside[i0]?.[k]);
+    let a = X ? i0 : j0, b = a + 1;
+    while (isIn(a - 1)) a--;
+    while (isIn(b)) b++;
+    const f0 = Math.min(...s.flights.map((f) => (X ? f.min.x : f.min.y))), f1 = Math.max(...s.flights.map((f) => (X ? f.max.x : f.max.y)));
+    const cross = X ? (s.min.y + s.max.y) / 2 : (s.min.x + s.max.x) / 2;
+    /** as far as the walls go on from an axis, towards the box's end */
+    const bay = (from: number, to: number) => {
+      let at = from;
+      const step = to > from ? 100 : -100;
+      while (outline && Math.abs(to - at) > 1) {
+        const next = Math.abs(to - at) < 100 ? to : at + step;
+        if (!outline.inside(X ? { x: next, y: cross } : { x: cross, y: next })) break;
+        at = next;
+      }
+      return at;
+    };
+    const s0 = X ? s.min.x : s.min.y, s1 = X ? s.max.x : s.max.y;
+    const lo = Math.max(s0, Math.min(f0, s0 < along[a] ? bay(along[a], s0) : along[a])), hi = Math.min(s1, Math.max(f1, s1 > along[b] ? bay(along[b], s1) : along[b]));
+    if (lo === (X ? s.min.x : s.min.y) && hi === (X ? s.max.x : s.max.y)) return s;
+    return { ...s, min: X ? { x: lo, y: s.min.y } : { x: s.min.x, y: lo }, max: X ? { x: hi, y: s.max.y } : { x: s.max.x, y: hi } };
+  });
 }
 
 /**

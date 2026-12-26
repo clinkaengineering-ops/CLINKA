@@ -280,6 +280,8 @@ export interface Layout {
   warnings: string[];
   /** elevator shafts / light wells: openings in the slab ("shaft": an elevator with core walls; "well": a light well or service opening) */
   openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well"; /** drawn by the engineer (freeElements.ts) */ uid?: string }[];
+  /** the columns were moved off the straight axes into the walls (planFit.ts) */
+  settled?: import("./planFit").Settled;
   /** stairs found on the architect's plan */
   stairs?: Stair[];
   /** round stairs inside the building (a hole is left for each) and minarets found on the plan (specialElements.ts) */

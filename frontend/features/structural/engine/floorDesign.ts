@@ -19,7 +19,8 @@ import { applySlabCuts } from "./slabCuts";
 import { markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
 import { findShafts } from "./archColumns";
-import { climbingStairs, findStairs, findSteps } from "./stairs";
+import { climbingStairs, findStairs, findSteps, stairsWithin } from "./stairs";
+import { boxOpening, openCorners } from "./planFit";
 import { storeyHeights } from "./storeys";
 import { findRoundStairs, roundStairOpenings } from "./specialElements";
 import { findCantilevers, findProjections } from "./cantilevers";
@@ -272,19 +273,21 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
     walls = [...walls, ...more.under.walls.filter((w) => at(mid(w)) && !walls.some((v) => v.orientation === w.orientation && Math.hypot(mid(v).x - mid(w).x, mid(v).y - mid(w).y) < 300))];
   }
   const free = more.edits?.free;
-  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also, ...(more.cells ? { cells: more.cells } : {}),
+  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), ...(design.settled ? { settled: design.settled } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also, ...(more.cells ? { cells: more.cells } : {}),
     // the engineer's edits of this floor (floorEdits.ts)
     ...(more.edits?.beams && Object.keys(more.edits.beams).length ? { beamOverrides: more.edits.beams } : {}),
     ...(free?.beams?.length ? { freeBeams: free.beams } : {}),
     ...(free?.removedSloped?.length ? { skipSloped: free.removedSloped } : {}),
     ...(free?.slabs?.length ? { freeSlabs: free.slabs } : {}),
   });
-  const openings = applyFreeOpenings([...findShafts(d), ...roundStairOpenings(findRoundStairs(d)), ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
+  const ownStairs = climbingStairs(findStairs(d), Math.min(...storeyHeights(inputs))).stairs;
+  const corners = openCorners(base, check.walls, d.segments, [...findShafts(d), ...ownStairs.map(boxOpening)]);
+  const openings = applyFreeOpenings([...findShafts(d), ...roundStairOpenings(findRoundStairs(d)), ...corners, ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
   // its balconies, and where it stands out past the building's last axis: a slab carried beyond the façade beam
   const balconies = findCantilevers(d, base);
   const cantilevers = [...balconies, ...findProjections(check.walls, base, inputs.floorHeight, balconies)].map((c, k) => ({ ...c, id: `K${k + 1}` }));
   const edged = applySlabEdges(
-    removeVoidPanels(markWetPanels({ ...base, openings, ...(design.minarets?.length ? { minarets: design.minarets } : {}), stairs: climbingStairs(findStairs(d), Math.min(...storeyHeights(inputs))).stairs, cantilevers }, roomNames(d))),
+    removeVoidPanels(markWetPanels({ ...base, ...(corners.length ? { warnings: [...base.warnings, `open-corner:${corners.length}`] } : {}), openings, ...(design.minarets?.length ? { minarets: design.minarets } : {}), stairs: stairsWithin(ownStairs, base), cantilevers }, roomNames(d))),
     offAxis, edges, inputs, walls, more.edits?.beams,
   );
   const cutOut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged;

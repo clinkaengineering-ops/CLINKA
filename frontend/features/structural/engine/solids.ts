@@ -86,6 +86,50 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
 }
 
 /**
+ * A stair whose flights turn (three flights round a well, a quarter turn): the flights in the order one walks them, each
+ * climbing from its corner to the next, and a landing in the corner two of them meet at (P-139).
+ */
+function turningStair(s: Stair, flights: Stair["flights"], rise: number, w: number, z0: number, storey: number, label: string): Solid[] {
+  type F = (typeof flights)[number];
+  const mid = (f: F) => ({ x: (f.min.x + f.max.x) / 2, y: (f.min.y + f.max.y) / 2 });
+  const gap = (p: F, q: F) => Math.max(0, q.min.x - p.max.x, p.min.x - q.max.x) + Math.max(0, q.min.y - p.max.y, p.min.y - q.max.y);
+  // start from the flight with the fewest flights turning off it, then always the nearest that turns
+  const turnsOff = (f: F) => flights.filter((q) => q !== f && q.dir !== f.dir).length;
+  const walk: F[] = [], left = [...flights].sort((p, q) => turnsOff(p) - turnsOff(q));
+  walk.push(left.shift()!);
+  while (left.length) {
+    const from = walk[walk.length - 1];
+    left.sort((p, q) => Number(p.dir === from.dir) - Number(q.dir === from.dir) || gap(from, p) - gap(from, q));
+    walk.push(left.shift()!);
+  }
+  const cornerOf = (p: F, q: F) => {
+    if (p.dir === q.dir) return null;
+    const x = p.dir === "Y" ? p : q, y = p.dir === "X" ? p : q; // the flight along Y gives the corner its width, the one along X its depth
+    return { x0: x.min.x, x1: x.max.x, y0: y.min.y, y1: y.max.y };
+  };
+  const out: Solid[] = [];
+  let z = z0;
+  walk.forEach((f, i) => {
+    const X = f.dir === "X", next = walk[i + 1] && cornerOf(f, walk[i + 1]), prev = i > 0 ? cornerOf(walk[i - 1], f) : null;
+    const at = (c: { x0: number; x1: number; y0: number; y1: number }) => (X ? (c.x0 + c.x1) / 2 : (c.y0 + c.y1) / 2), own = X ? mid(f).x : mid(f).y;
+    const up = next ? at(next) > own : prev ? at(prev) < own : true;
+    const a = (X ? f.min.x : f.min.y) / 1000, len = (X ? f.max.x - f.min.x : f.max.y - f.min.y) / 1000, going = len / f.treads;
+    const c = (X ? mid(f).y : mid(f).x) / 1000, wide = (X ? f.max.y - f.min.y : f.max.x - f.min.x) / 1000, sz = rise + w;
+    for (let k = 0; k < f.treads; k++) {
+      const along = up ? a + (k + 0.5) * going : a + len - (k + 0.5) * going, top = z + (k + 1) * rise;
+      out.push({ kind: "stair", cx: X ? along : c, cy: X ? c : along, cz: top - sz / 2, sx: X ? going : wide, sy: X ? wide : going, sz, rot: 0, storey, label });
+    }
+    z += (f.treads + 1) * rise;
+    // (kept within the stair's own rectangle)
+    if (next) {
+      const x0 = Math.max(next.x0, s.min.x) / 1000, x1 = Math.min(next.x1, s.max.x) / 1000, y0 = Math.max(next.y0, s.min.y) / 1000, y1 = Math.min(next.y1, s.max.y) / 1000;
+      if (x1 - x0 > 0.3 && y1 - y0 > 0.3) out.push({ kind: "stair", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: z - w / 2, sx: x1 - x0, sy: y1 - y0, sz: w, rot: 0, storey, label });
+    }
+  });
+  return out;
+}
+
+/**
  * The steps of a stair from z0 to z1, metres: each a box as deep as its riser and the waist under it, the flights one
  * after the other, with the landing between them. The drawing gives the flights' places and treads; which end of the
  * first flight is the foot is not read from it, so this SHOWS the stair in its place — the stair sheet is its design.
@@ -97,6 +141,7 @@ export function stairSolids(s: Stair, waist: number, z0: number, z1: number, sto
   const out: Solid[] = [];
   const dir = fl[0].dir;
   const lo = (f: (typeof fl)[number]) => (f.dir === "X" ? f.min.x : f.min.y), hi = (f: (typeof fl)[number]) => (f.dir === "X" ? f.max.x : f.max.y);
+  if (fl.some((f) => f.dir !== dir)) return turningStair(s, fl, rise, w, z0, storey, `${s.id} ${waist} mm`);
   const boxLo = dir === "X" ? s.min.x : s.min.y, boxHi = dir === "X" ? s.max.x : s.max.y;
   // the landing is where the stair's box runs furthest past the flights: the first flight climbs towards it
   const before = Math.min(...fl.map(lo)) - boxLo, after = boxHi - Math.max(...fl.map(hi));
@@ -175,11 +220,21 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
         if (o.w > 50 && o.h > 50 && c.every((q) => pointInPolygon(q, outline))) holes.push(c.map((q) => ({ x: q.x / 1000, y: q.y / 1000 })));
       }
       // the well a stair climbs through: the part of it inside a panel that is its box
-      if (detail && outline === boxMm)
+      if (detail)
         for (const { stair: s } of detail.stairs(st)) {
           const E = 20, a = Math.max(s.min.x, p.panel.min.x + E), b = Math.min(s.max.x, p.panel.max.x - E), c = Math.max(s.min.y, p.panel.min.y + E), d = Math.min(s.max.y, p.panel.max.y - E);
-          const over = holes.some((h) => { const hx = h.map((q) => q.x * 1000), hy = h.map((q) => q.y * 1000); return Math.min(...hx) < b && Math.max(...hx) > a && Math.min(...hy) < d && Math.max(...hy) > c; });
-          if (b - a > 300 && d - c > 300 && !over) holes.push([{ x: a, y: c }, { x: b, y: c }, { x: b, y: d }, { x: a, y: d }].map((q) => ({ x: q.x / 1000, y: q.y / 1000 })));
+          if (b - a <= 300 || d - c <= 300) continue;
+          if (outline !== boxMm && ![{ x: a, y: c }, { x: b, y: c }, { x: b, y: d }, { x: a, y: d }].every((q) => pointInPolygon(q, outline))) continue;
+          // an opening in the stair's eye (its lift) is part of the well (P-137: it stood in the well's way, and no floor
+          // had one); one that only overlaps it keeps its own place, and the well is the largest part beside it
+          let well = { a, b, c, d };
+          for (let k = holes.length - 1; k >= 0; k--) {
+            const hx = holes[k].map((q) => q.x * 1000), hy = holes[k].map((q) => q.y * 1000), h = { a: Math.min(...hx), b: Math.max(...hx), c: Math.min(...hy), d: Math.max(...hy) };
+            if (h.a >= well.b || h.b <= well.a || h.c >= well.d || h.d <= well.c) continue;
+            if (h.a >= well.a - 1 && h.b <= well.b + 1 && h.c >= well.c - 1 && h.d <= well.d + 1) { holes.splice(k, 1); continue; }
+            well = [{ ...well, b: h.a - E }, { ...well, a: h.b + E }, { ...well, d: h.c - E }, { ...well, c: h.d + E }].sort((p, q) => Math.max(0, q.b - q.a) * Math.max(0, q.d - q.c) - Math.max(0, p.b - p.a) * Math.max(0, p.d - p.c))[0];
+          }
+          if (well.b - well.a > 300 && well.d - well.c > 300) holes.push([{ x: well.a, y: well.c }, { x: well.b, y: well.c }, { x: well.b, y: well.d }, { x: well.a, y: well.d }].map((q) => ({ x: q.x / 1000, y: q.y / 1000 })));
         }
     }
     const shaped = outline !== boxMm || holes.length > 0;

@@ -5,12 +5,15 @@
 // foundations, the bar schedule against the design, and the sheets themselves. Each check here has its own arithmetic.
 // The strengths of the materials come from the code in force (they are the code's, not the designer's); the functions
 // that sized the members are never called.
+import { outsideMap } from "../outside";
+import { pointInPolygon } from "../polygon";
 import { ANOMALY } from "../anomalies";
 import { barsOutsideConcrete, type DrawingSet } from "../drawings";
 import type { BarSchedule } from "../bbs";
 import { BEAM_COVER, TIE_DIA, barCentre, columnFyd, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
 import { designFloorIsBuilt, realFloors } from "../floorSet";
 import { load, onGround } from "../footings";
+import { planFit } from "../planFit";
 import type { Solid } from "../solids";
 import type { DesignInputs, DesignResult, Layout, ParsedDrawing, Pt, Wall } from "../types";
 import type { CheckVerdict, GateId, QualityCheck } from "./types";
@@ -134,6 +137,53 @@ export const RULES: Rule[] = [
     },
   },
   // ── the file ──
+  {
+    // where the platform placed the columns itself: do they, their beams and the slab's edge fit the architect's plan?
+    id: "plan-fit", gate: "geometry", title: { en: "The columns, beams and slab edges fit the architect's plan", ar: "الأعمدة والكمرات وحدود البلاطة منطبقة على مسقط المعماري" },
+    run: (c) => {
+      if (!c.read) return notRun("no plan was read");
+      if (c.read.archColumns.length >= 4) return { verdict: "pass", detail: "the columns are the architect's own" };
+      const own = c.layout.settled ? { ...c.layout, columns: c.layout.columns.map((k) => ({ ...k, arch: undefined })) } : c.layout;
+      const f = planFit(own, c.read.walls), beams = new Map(c.layout.beams.map((b) => [b.id, b]));
+      const across = f.across.length ? [`beams across an opening: ${list(f.across)}`] : [];
+      const beyond = f.beyond.length ? [`slab edges past the façade's wall: ${list(f.beyond.map((b) => `${b.id} by ${b.by} mm`))}`] : [];
+      const off = f.off.length ? [`columns in no wall: ${list(f.off)}`] : [];
+      const at = [...f.across, ...f.beyond.map((b) => b.id)].map((id) => beams.get(id)!).map((b) => ({ x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 }));
+      if (across.length || beyond.length) return { verdict: "review", detail: [...across, ...beyond, ...off].join("; "), elements: [...f.across, ...f.beyond.map((b) => b.id), ...f.off], at };
+      return off.length ? { verdict: "warn", detail: off[0], elements: f.off } : { verdict: "pass", detail: `${c.layout.columns.length} columns in the walls` };
+    },
+  },
+  {
+    // the stair as the building has it: within the floor it serves, and with a hole in the slab it climbs through
+    id: "stair-well", gate: "geometry", title: { en: "Every stair is inside the building and has its well in the slabs", ar: "كل سلم داخل المبنى وله بئر مفتوحة في البلاطات" },
+    run: (c) => {
+      if (!c.solids) return notRun("the 3-D building was not made");
+      const box = (s: Solid) => ({ x0: s.cx - s.sx / 2, x1: s.cx + s.sx / 2, y0: s.cy - s.sy / 2, y1: s.cy + s.sy / 2 });
+      const stairs = new Map<string, { id: string; storey: number; x0: number; x1: number; y0: number; y1: number }>();
+      for (const s of c.solids) {
+        if (s.kind !== "stair" || /entrance/.test(s.label)) continue;
+        const id = s.label.split(" ")[0], k = `${id}@${s.storey}`, b = box(s), o = stairs.get(k);
+        stairs.set(k, o ? { ...o, x0: Math.min(o.x0, b.x0), x1: Math.max(o.x1, b.x1), y0: Math.min(o.y0, b.y0), y1: Math.max(o.y1, b.y1) } : { id, storey: s.storey, ...b });
+      }
+      if (!stairs.size) return { verdict: "pass", detail: "no stair between floors" };
+      const out = new Set<string>(), shut = new Set<string>(), outline = c.layout.floorLines?.length ? outsideMap(c.layout.floorLines) : null;
+      for (const s of stairs.values()) {
+        const slabs = c.solids.filter((q) => q.kind === "slab" && q.storey === s.storey), area = (s.x1 - s.x0) * (s.y1 - s.y0);
+        if (!slabs.length || area <= 0) continue;
+        const bs = slabs.map(box), ext = { x0: Math.min(...bs.map((b) => b.x0)), x1: Math.max(...bs.map((b) => b.x1)), y0: Math.min(...bs.map((b) => b.y0)), y1: Math.max(...bs.map((b) => b.y1)) };
+        // (a bay the walls build out for it, past the slabs, is the building too)
+        const within = !!outline && [s.x0 + 0.3, s.x1 - 0.3].every((x) => [s.y0 + 0.3, s.y1 - 0.3].every((y) => outline.inside({ x: x * 1000, y: y * 1000 })));
+        if (!within && (s.x0 < ext.x0 - 0.3 || s.x1 > ext.x1 + 0.3 || s.y0 < ext.y0 - 0.3 || s.y1 > ext.y1 + 0.3)) out.add(s.id);
+        // the slab's own shape, not its box: an L-shaped panel goes round a stair without covering it
+        const N = 12, covered = (p: { x: number; y: number }) => slabs.some((q, i) => (q.poly ? pointInPolygon(p, q.poly) : p.x > bs[i].x0 && p.x < bs[i].x1 && p.y > bs[i].y0 && p.y < bs[i].y1) && !(q.holes ?? []).some((h) => pointInPolygon(p, h)));
+        let under = 0;
+        for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (covered({ x: s.x0 + ((i + 0.5) / N) * (s.x1 - s.x0), y: s.y0 + ((j + 0.5) / N) * (s.y1 - s.y0) })) under++;
+        if (under > 0.5 * N * N) shut.add(s.id);
+      }
+      if (!out.size && !shut.size) return { verdict: "pass", detail: `${new Set([...stairs.values()].map((s) => s.id)).size} stairs` };
+      return { verdict: "review", detail: [out.size ? `past the building's edge: ${list([...out])}` : "", shut.size ? `no well in the slab: ${list([...shut])}` : ""].filter(Boolean).join("; "), elements: [...out, ...shut] };
+    },
+  },
   {
     id: "in-plan", gate: "input", title: { en: "The drawing is an architect's floor plan", ar: "اللوحة مسقط معماري" },
     run: (c) => !c.read ? notRun("no drawing") : c.doubt ? { verdict: "review", detail: c.doubt } : { verdict: "pass", detail: `${c.read.drawing.segments.length} lines` },
