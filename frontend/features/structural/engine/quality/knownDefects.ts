@@ -29,10 +29,12 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   fixed("P-011", "buildingModel", "8a3b582", "A planted column's load did not reach the ground", "the analysis stood it on nothing", "transferPath.test.ts", "the model has no column under the beam"),
   fixed("P-012", "footings", "405c5bd", "Raft steel wrong by a rule of thumb", "one coefficient on the largest span, for every strip", "raftSprings.test.ts", "OpenSees: a regular raft of 5 × 4.6 m bays"),
   fixed("P-013", "buildingModel", "edf9ece", "One loose beam stopped the whole 3-D analysis", "the model could not be solved with a mechanism in it", "buildingModel.test.ts", "a beam resting on nothing is left out of the 3-D model, and the rest is analysed"),
-  open("P-101", "layout", "The automatic layout leaves beam ends with nothing under them", "beams follow walls to where the wall stops, and no support is made there: the engineer decides"),
+  fixed("P-101", "layout", "4956597", "The automatic layout left beam ends with nothing under them", "beams followed walls to where the wall stopped, and floor corners without a column were left", "beamEnds.test.ts", "a beam under a wall that stops inside the floor is run on to the next beam"),
   open("P-102", "buildingModel", "Live load is on every span at once in the 3-D analysis", "no pattern loading"),
   open("P-103", "frame3d", "Deep beams come out a little too stiff", "shear deformation is not in the 3-D frame"),
   open("P-104", "footings", "Combined footings take the resultant at their centre", "eccentricity along the footing is not solved"),
   open("P-105", "drawings", "Transfer beams have no detail on the sheets", "designed as preliminary only"),
   open("P-106", "buildingModel", "Shear walls are not in the 3-D frame", "their share is worked out apart"),
+  open("P-107", "floorDesign", "A corner of an upper floor with its own plan can hang where the building has no column below", "a column there must start at the foundations: the engineer decides"),
+  open("P-108", "slopedBeams", "A beam under a sloped wall can end on nothing", "its supports are looked for only among what is already there: the engineer adds the column"),
 ];
