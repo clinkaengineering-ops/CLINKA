@@ -52,6 +52,10 @@ import { EditorWorkspace, type EditorFloor, type EditorStart } from "./EditorWor
 import { RecentProjects } from "./RecentProjects";
 import { loadProject, projectId, projectToRestore, saveDrawing, saveState, setOpenProject, setRestoring } from "./projectStore";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
+import { QualityPanel } from "./QualityPanel";
+import type { QualityContext } from "../engine/quality/independent";
+import { qualityCsv } from "../engine/quality/reportCsv";
+import { runQuality } from "../engine/quality/run";
 import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
@@ -85,7 +89,7 @@ import { finishLayout, layoutWithEdits, readPlan, type Loaded } from "../engine/
 
 type Stage = "upload" | "scan" | "sheet" | "inputs" | "result";
 /** the parts of the result under the plan */
-const RESULT_TABS = ["review", "tables", "found", "floors", "view3d", "out"] as const;
+const RESULT_TABS = ["review", "quality", "tables", "found", "floors", "view3d", "out"] as const;
 
 interface RawFile {
   name: string;
@@ -1229,7 +1233,19 @@ export function StructuralAssistantPage() {
   const modelNow = useMemo(() => ({}), [loaded, edits, inputs]); // eslint-disable-line react-hooks/exhaustive-deps
   const [reviewedModel, setReviewedModel] = useState<object | null>(null);
   const [approvedModel, setApprovedModel] = useState<object | null>(null);
-  const checkFails = (design?.geometry?.counts.fail ?? 0) + (design?.validation?.counts.fail ?? 0);
+  // the quality system's own failed checks, once it has looked at the design (QualityPanel.tsx)
+  const [heldFails, setHeldFails] = useState(0);
+  const listFails = (design?.geometry?.counts.fail ?? 0) + (design?.validation?.counts.fail ?? 0);
+  const checkFails = listFails + heldFails;
+  // how many questions on the reading were open when the design was asked for (they are only counted on that step)
+  const [openAsks, setOpenAsks] = useState<number | undefined>(undefined);
+  useEffect(() => { if (stage === "inputs" && plain) setOpenAsks(readingOpen); }, [stage, plain, readingOpen]);
+  const approvedNow = approvedModel === modelNow;
+  const qualityCtx = useMemo<QualityContext | null>(() => (layout && design && loaded ? {
+    layout, design, inputs, set: drawingSet, bbs,
+    read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? loaded.archColumns : [], traced: !!scan },
+    openAsks, openNotices, doubt: doubt && !planAck ? "not like a floor plan" : null, stale: pending || redesigning, approved: approvedNow,
+  } : null), [layout, design, inputs, drawingSet, bbs, loaded, architectCols, scan, openAsks, openNotices, doubt, planAck, pending, redesigning, approvedNow]);
   const review: ReviewState = {
     done: reviewedModel === modelNow,
     approved: approvedModel === modelNow,
@@ -1252,7 +1268,7 @@ export function StructuralAssistantPage() {
   const openEditor = (at: EditorStart | null) => { setEditorAt(at); setTool("pick"); setEditorOpen(true); };
   /** the editor, on this element of the plan */
   const showInEditor = (id: string) => { openEditorFloor(""); openEditor({ panel: "notices", id }); };
-  const checkOpen = checkFails + (design?.geometry?.counts.review ?? 0) + (design?.validation?.counts.review ?? 0);
+  const checkOpen = listFails + (design?.geometry?.counts.review ?? 0) + (design?.validation?.counts.review ?? 0);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
 
@@ -1321,6 +1337,7 @@ export function StructuralAssistantPage() {
       // the columns storey by storey, then every floor's own beams and slabs, in one file
     const csv = [{ name: `${baseName}-schedules.csv`, text: layout ? buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang) : "" }];
       if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design)) });
+      if (qualityCtx) csv.push({ name: `${baseName}-quality-report.csv`, text: qualityCsv(runQuality(qualityCtx), (k) => tOut(k), outLang) });
       const blob = await buildPackage({
         set: drawingSet,
         lang: outLang,
@@ -2292,7 +2309,7 @@ export function StructuralAssistantPage() {
                 state={review}
                 onDone={setReviewed}
                 onApprove={setApproved}
-                onGo={(why) => { if (why === "notices") showNotices(); else if (why === "ends") openEditor({ panel: "issues" }); else openTab("review", "st-results"); }}
+                onGo={(why) => { if (why === "notices") showNotices(); else if (why === "ends") openEditor({ panel: "issues" }); else openTab(listFails ? "review" : "quality", "st-results"); }}
               />
               {notices.length > 0 && <div id="st-notices" className="scroll-mt-24 px-3 pb-3"><NoticeList notices={notices} onGo={showInEditor} /></div>}
             </div>
@@ -2370,10 +2387,29 @@ export function StructuralAssistantPage() {
               >
                 {t(`st.tab.${k}`)}
                 {k === "review" && checkOpen > 0 && <span className="ms-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-bold text-slate-950">{checkOpen}</span>}
+                {k === "quality" && heldFails > 0 && <span className="ms-1.5 rounded-full bg-rose-600 px-1.5 text-xs font-bold text-white">{heldFails}</span>}
                 {k === "out" && blocked && <span className="ms-1.5" title={t("st.anom.blocked")}>🔒</span>}
               </button>
             ))}
           </nav>
+
+          <div className={cn(resultTab !== "quality" && "hidden")}>
+            {qualityCtx && (
+              <QualityPanel
+                ctx={qualityCtx}
+                sample={sampleLoaded}
+                projectOf={fileId}
+                name={loaded?.name ?? ""}
+                edits={edits}
+                inputs={inputs}
+                onHeld={setHeldFails}
+                onGo={(floor, id) => { openEditorFloor(floor > 0 ? String(floor) : ""); openEditor({ panel: "issues", id }); }}
+                onRestore={(v) => { setEdits(v.edits); setInputs(v.inputs); }}
+                onCorrect={setEdits}
+                onExport={(json) => download(`${baseName}-quality.json`, json, "application/json")}
+              />
+            )}
+          </div>
 
           <div className={cn("space-y-5", resultTab !== "review" && "hidden")}>
             <Card className="p-5">
