@@ -8,6 +8,8 @@ const button = (page: Page, name: string | RegExp) => page.locator("main").getBy
 /** the columns on the plan, each once, by its label (its title: "C1 (C5) — …") */
 const columns = (page: Page) => page.locator("main svg g:has(> title)").filter({ has: page.locator("title", { hasText: /^\S+ \(C\d+\) — / }) });
 const count = (page: Page) => columns(page).count();
+/** the screen shown while designing covers the plan a moment longer than the design takes */
+const uncovered = (page: Page) => expect(page.locator('[role="status"].fixed')).toHaveCount(0, { timeout: 30_000 });
 
 async function design(page: Page) {
   await page.goto("/ar/structural");
@@ -25,6 +27,7 @@ test("a plan is opened, designed, edited, undone, and is as it was left after th
   page.on("pageerror", (e) => errors.push(e.message));
   await design(page);
   await expect.poll(() => count(page), { timeout: 30_000 }).toBeGreaterThan(10);
+  await uncovered(page);
   const all = await count(page);
 
   // take a column out: it goes, and it alone
@@ -53,6 +56,7 @@ test("a plan is opened, designed, edited, undone, and is as it was left after th
   }, { timeout: 40_000 }).toBe(all - 1);
 
   // the automatic proposal is one click away, and gives all of them back
+  await uncovered(again);
   await button(again, "الرجوع للمقترح الأصلي").click();
   await expect.poll(() => count(again), { timeout: 12_000 }).toBe(all);
   expect(errors).toEqual([]);

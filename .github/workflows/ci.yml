@@ -41,6 +41,34 @@ jobs:
           if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base="origin/master"; fi
           node scripts/regression-guard.mjs "$base"
 
+  structural-tests:
+    name: Structural Engine Tests (part ${{ matrix.part }} of 3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 with npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run the structural engine's tests, defects and accepted results
+        run: npm run test:structural -- --shard=${{ matrix.part }}/3
+
   structural-e2e:
     name: Structural Assistant (End-to-End)
     runs-on: ubuntu-latest
@@ -158,7 +186,7 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Run frontend unit and component tests with coverage
-        run: npm run test:coverage
+        run: npx vitest run --coverage --exclude "**/features/structural/**"
 
       - name: Build Next.js production bundle
         run: npm run build
@@ -258,7 +286,7 @@ jobs:
 
   deploy:
     name: Coolify Continuous Deployment
-    needs: [regression-guard, backend, frontend, backend-integration, structural-e2e]
+    needs: [regression-guard, backend, frontend, structural-tests, backend-integration, structural-e2e]
     runs-on: ubuntu-latest
     if: (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && github.event_name == 'push'
     timeout-minutes: 10
