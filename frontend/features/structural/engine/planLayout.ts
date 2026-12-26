@@ -6,7 +6,7 @@ import { findArchColumns, findShafts, type ArchColumn } from "./archColumns";
 import { removeVoidPanels } from "./openings";
 import { findAxes } from "./axes";
 import { boxOpening, openCorners } from "./planFit";
-import { climbingStairs, findStairs, findSteps, findUnreadStairs, splitOutsideStairs, stairsWithin, type Stair, type Steps, type UnreadStair } from "./stairs";
+import { climbingStairs, findStairs, findSteps, findUnreadStairs, groundRise, splitOutsideStairs, stairsWithin, type Stair, type Steps, type UnreadStair } from "./stairs";
 import { findDomes, findMinarets, findRoundStairs, roundStairOpenings, type RoundStair } from "./specialElements";
 import { findCantilevers } from "./cantilevers";
 import { applySlabEdges } from "./slabEdges";
@@ -94,7 +94,8 @@ export function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?:
   const minarets = findMinarets(ld.drawing, ld.roundStairs ?? [], inputs.buildingType === "assembly");
   const domes = findDomes(ld.drawing, inputs.buildingType === "assembly");
   const corners = openCorners(l, ld.walls, ld.drawing.segments, [...ld.openings, ...st.inside.map(boxOpening)]);
-  const warnings = [...l.warnings, ...(corners.length ? [`open-corner:${corners.length}`] : []), ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(domes.length ? [`domes:${domes.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(steps.length ? [`steps-found:${steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
+  const raised = groundRise({ stairs: st.inside, steps }, inputs);
+  const warnings = [...l.warnings, ...(raised ? [`ground-raised:${(raised.rise / 1000).toFixed(2)}`] : []), ...(corners.length ? [`open-corner:${corners.length}`] : []), ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(domes.length ? [`domes:${domes.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(steps.length ? [`steps-found:${steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round), ...corners], free), roundStairs: round, minarets, ...(domes.length ? { domes } : {}), stairs: stairsWithin(st.inside, l), steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)

@@ -47,6 +47,8 @@ export interface StairDesign {
   wl: number;
   /** the beam at the landing that carries the flights' far end (landingBeam.ts) */
   landingBeam: import("./landingBeam").LandingBeamDesign;
+  /** risers of the flight designed, where the plan shows both its ends (flightRisers); absent: one more than its tread lines */
+  flightRisers?: number;
   /** the floor beam and the columns near its two ends (stairSupports.ts); null: not known from this plan */
   supports?: import("./stairSupports").StairSupports | null;
 }
@@ -63,7 +65,8 @@ export function designStair(s: Stair, inputs: DesignInputs): StairDesign {
   const run = f.treads * f.going; // horizontal length of the steps, mm
   const landing = f.width; // the landing beyond the flight, about one flight width
   const span = run + landing;
-  const totalRisers = s.flights.length > 1 ? s.flights.reduce((a, x) => a + x.treads + 1, 0) : 2 * (f.treads + 1);
+  const each = flightRisers(s), known = bothEndsDrawn(s);
+  const totalRisers = s.flights.length > 1 ? each.reduce((a, n) => a + n, 0) : 2 * (f.treads + 1);
   // the steps drawn climb one storey: the typical one, unless they only suit another (a taller ground storey's stair)
   const fits = (h: number) => h / totalRisers <= STAIR.riserMax && h / totalRisers >= STAIR.riserMin;
   const storey = s.flights.length > 1 ? [inputs.floorHeight, ...storeyHeights(inputs)].find(fits) ?? inputs.floorHeight : inputs.floorHeight;
@@ -95,7 +98,39 @@ export function designStair(s: Stair, inputs: DesignInputs): StairDesign {
     id: s.id, span: Math.round(span), t, risers: totalRisers, riser: Math.round(riser), storey, going: f.going, width: f.width,
     wu: Math.round(wu * 100) / 100, mu: Math.round(mu * 10) / 10, main, distribution, top, ok: as !== null, notes,
     wd: Math.round(dead * 100) / 100, wl: Math.round(live * 100) / 100, landingBeam,
+    ...(known ? { flightRisers: each[s.flights.indexOf(f)] } : {}),
   };
+}
+
+/**
+ * Where a stair's flights turn, each flight's last line lies on the side of the next one: it IS the landing's edge, and
+ * the first line is the first riser. Every line drawn is then a riser (P-142).
+ */
+function bothEndsDrawn(s: Stair): boolean {
+  const near = (a: number, b: number) => Math.abs(a - b) <= 60;
+  return s.flights.length > 1 && s.flights.every((f) => f.angle === undefined && s.flights.some((q) => q.dir !== f.dir && q.angle === undefined
+    && (f.dir === "X" ? near(f.max.x, q.min.x) || near(f.min.x, q.max.x) : near(f.max.y, q.min.y) || near(f.min.y, q.max.y))));
+}
+/** The risers of each flight: the goings between its two ends and one, where the plan shows both ends; else one more than its tread lines. */
+export function flightRisers(s: Stair): number[] {
+  const known = bothEndsDrawn(s);
+  return s.flights.map((f) => (known ? Math.max(2, Math.round((f.dir === "X" ? f.max.x - f.min.x : f.max.y - f.min.y) / f.going) + 1) : f.treads + 1));
+}
+
+/** an entrance's riser, mm: lower than this is a ramp's, higher nobody builds */
+const ENTRANCE_RISER = { min: 100, max: 190 };
+/**
+ * How far the ground floor stands above the foot of the entrance's steps, mm (P-143). A stair drawn alike on every floor
+ * climbs the typical storey; where the ground storey given is taller than its risers can climb, and what is left over is
+ * just what the entrance's steps climb, the ground storey was measured from the street. Null: nothing to say so.
+ */
+export function groundRise(l: { stairs?: Stair[]; steps?: Steps[] }, inputs: DesignInputs): { rise: number; riser: number; risers: number } | null {
+  const steps = (l.steps ?? []).filter((s) => s.entrance), stair = (l.stairs ?? []).find((s) => s.flights.length > 1);
+  if (inputs.basement || steps.length !== 1 || !stair) return null;
+  const n = flightRisers(stair).reduce((a, v) => a + v, 0), ground = storeyHeights(inputs)[0], rise = ground - inputs.floorHeight, riser = rise / steps[0].treads;
+  const own = inputs.floorHeight / n;
+  if (own < STAIR.riserMin || own > STAIR.riserMax || ground / n <= STAIR.riserMax || riser < ENTRANCE_RISER.min || riser > ENTRANCE_RISER.max) return null;
+  return { rise, riser, risers: steps[0].treads };
 }
 
 export interface Flight {
@@ -459,7 +494,7 @@ const RISER_CLIMBED = 220;
  * storey, and this one would need risers nobody climbs. They stay as steps: on the ground, told, not designed.
  */
 export function climbingStairs(stairs: Stair[], storey: number): { stairs: Stair[]; steps: Steps[] } {
-  const risers = (s: Stair) => s.flights.reduce((a, f) => a + f.treads + 1, 0);
+  const risers = (s: Stair) => flightRisers(s).reduce((a, n) => a + n, 0);
   const climbs = (s: Stair) => storey / risers(s) <= RISER_CLIMBED;
   if (!stairs.some((s) => s.flights.length > 1 && climbs(s))) return { stairs, steps: [] };
   const up: Stair[] = [], steps: Steps[] = [];

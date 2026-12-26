@@ -21,6 +21,7 @@ import { barsAcross, FOOTING_COVER, starterBars } from "./foundationDetailing";
 import { mixedCodeLines } from "./codes/methods";
 import { TEMPORARY_SOIL } from "./footingQuake";
 import { FOOT_ON } from "./stairSupports";
+import { groundRise } from "./stairs";
 import { crossTieAt, tieZones, extraBars } from "./columnDetailing";
 import { storeyHeights as storeyHeightsOf } from "./storeys";
 import { barSchedule } from "./bbs";
@@ -2007,7 +2008,7 @@ function stairTypes(design: DesignResult) {
   });
 }
 const STAIRS_PER_SHEET = 2;
-function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, page = 0, pages = 1): DrawingSheet {
+function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, page = 0, pages = 1, raised: ReturnType<typeof groundRise> = null): DrawingSheet {
   const pen = new Pen();
   const part = pages > 1 ? ` (${page + 1}/${pages})` : "";
   const title = { en: `STAIR DETAILS${part}`, ar: `تفاصيل السلالم${part}` };
@@ -2032,8 +2033,9 @@ function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   const k = 1 / sc;
   shown.forEach((s, idx) => {
     const name = `ST${first + idx + 1}`;
-    const treads = Math.max(1, Math.round((s.span - s.width) / s.going));
-    const run = treads * s.going * k, landing = (s.span - treads * s.going) * k;
+    // (a flight whose two ends the plan shows is drawn as it is: its span is taken one going longer, on the safe side)
+    const treads = s.flightRisers ? s.flightRisers - 1 : Math.max(1, Math.round((s.span - s.width) / s.going));
+    const run = treads * s.going * k, landing = s.flightRisers ? s.width * k : (s.span - treads * s.going) * k;
     const rise = (treads + 1) * s.riser * k;
     const t = s.t * k;
     const beam = 250 * k, beamH = 500 * k;
@@ -2160,6 +2162,7 @@ function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   const notes = [
     v("Flight and landing act as one waist slab simply supported between the floor beam and the landing beam (wL²/8, on the safe side).", "الشاحط والبسطة بلاطة واحدة بسيطة الارتكاز بين كمرة الدور وكمرة البسطة (wL²/8 في جانب الأمان)."),
     v(`The risers are taken for a storey ${((types[0].storey ?? inputs.floorHeight) / 1000).toFixed(2)} m high: a storey of another height needs its own number of steps, on the architect's drawing.`, `القوائم محسوبة على دور ارتفاعه ${((types[0].storey ?? inputs.floorHeight) / 1000).toFixed(2)} م: الدور الذي يختلف ارتفاعه يلزمه عدد درجات خاص به على رسم المعماري.`),
+    ...(raised ? [v(`Ground floor taken ${(raised.rise / 1000).toFixed(2)} m above the foot of the entrance's steps (${raised.risers} risers of ${Math.round(raised.riser)} mm): the stair is drawn alike on every floor and climbs ${(inputs.floorHeight / 1000).toFixed(2)} m. No level is read from the plan: confirm with the architect. Walls holding the fill between the two levels are not designed here.`, `أُخذ منسوب الدور الأرضي أعلى من بداية درج المدخل بمقدار ${(raised.rise / 1000).toFixed(2)} م (${raised.risers} قوائم × ${Math.round(raised.riser)} مم)، لأن السلم مرسوم بالشكل نفسه في كل الأدوار ويصعد ${(inputs.floorHeight / 1000).toFixed(2)} م. لم يُقرأ منسوب من المسقط: يؤكَّد مع المعماري. والحوائط الساندة للردم بين المنسوبين غير مصممة هنا.`)] : []),
     v("At the knee the bottom bars of the flight and of the landing cross and continue a development length — never bend one bar around the inner corner.", "عند الكسرة يتقاطع التسليح السفلي للشاحط والبسطة ويمتد كلٌّ منهما طول تماسك — ويُمنع ثني السيخ حول الركن الداخلي."),
     v(`Steps cast with the waist; live load ${stairLiveMin(inputs.buildingType, inputs.floors)} kN/m² at least.`, `تُصبّ الدرجات مع البلاطة؛ الحمل الحي ${stairLiveMin(inputs.buildingType, inputs.floors)} كن/م² على الأقل.`),
     v("The landing beam spans across the stair and carries half of each flight's load (taken over its whole length, on the safe side). Its two ends stand at mid-height of the storey: see the supports below.", "كمرة البسطة تمتد بعرض السلم وتحمل نصف حمل كل قلبة (مأخوذاً على طولها كله في جانب الأمان). ويرتكز طرفاها عند منتصف ارتفاع الدور: انظر الركائز أدناه."),
@@ -3250,7 +3253,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   if (design.stairs?.length) {
     // a section for every stair type: two a sheet
     const sPages = Math.max(1, Math.ceil(stairTypes(design).length / STAIRS_PER_SHEET));
-    for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, design, inputs, next(), p, sPages));
+    for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, design, inputs, next(), p, sPages, groundRise(layout, inputs)));
   }
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
   // a section through the structure, and the quantities of the whole building
