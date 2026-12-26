@@ -198,6 +198,22 @@ describe("local upload HTTP flow", () => {
     expect(oversizedBody.message).toMatch(/too large/i);
   });
 
+  it.each(["a[b][c][d]", "items[4294967294]"])(
+    "refuses a field name built to block the server: %s",
+    async (name) => {
+      const form = new FormData();
+      form.append(name, "x");
+      form.append("file", new Blob([new Uint8Array(PNG_1X1)], { type: "image/png" }), "a.png");
+      const res = await fetch(`${origin}/upload/image`, {
+        method: "POST",
+        body: form,
+        headers: { connection: "close" },
+      });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { message: string }).message).toMatch(/field name/i);
+    },
+  );
+
   it("does not serve files outside the upload root", async () => {
     const leaked = await fetch(`${origin}/uploads/images/../../package.json`, {
       headers: { connection: "close" },

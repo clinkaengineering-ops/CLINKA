@@ -541,6 +541,17 @@ export interface UploadMiddlewareOptions {
   allowedExtensions?: ReadonlySet<string>;
 }
 
+/**
+ * Field names like `a[b][c]` or `a[4294967294]` make multer build huge objects
+ * and block the server (GHSA-72gw-mp4g-v24j, GHSA-535w-7cp7-47q4). Updating
+ * multer is not enough: these limits are off unless set. No form of the site
+ * uses brackets in a field name.
+ */
+export const FIELD_NAME_LIMITS = {
+  fieldNestingDepth: 1,
+  fieldArrayIndexLimit: 100,
+};
+
 export function createUploadMiddleware(
   category: UploadCategory,
   options: UploadMiddlewareOptions,
@@ -548,6 +559,7 @@ export function createUploadMiddleware(
   return multer({
     storage: createCloudinaryUpload(category),
     limits: {
+      ...FIELD_NAME_LIMITS,
       fileSize: options.maxFileSize,
       ...(options.maxFiles !== undefined ? { files: options.maxFiles } : {}),
     },

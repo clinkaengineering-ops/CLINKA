@@ -22,6 +22,7 @@ import cloudinary from "../config/cloudinary";
 import {
   UploadCategory,
   BLOCKED_FILE_EXTENSIONS,
+  FIELD_NAME_LIMITS,
   isAllowedUpload,
   resolveStoredExtension,
 } from "../config/upload";
@@ -97,6 +98,7 @@ const engineerUpload = multer({
   storage,
   fileFilter,
   limits: {
+    ...FIELD_NAME_LIMITS,
     fileSize: 10 * 1024 * 1024, // 10 MB per file
   },
 });
