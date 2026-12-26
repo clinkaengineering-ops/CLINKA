@@ -93,6 +93,17 @@ jobs:
       - name: Build the site
         run: npm run build
 
+      # The live site runs .next/standalone (frontend/Dockerfile), not `next start`:
+      # if sharp's native library is missing there, images are sent full size, silently.
+      - name: The build the server runs shrinks images
+        run: |
+          cp -r public .next/standalone/public
+          (cd .next/standalone && HOSTNAME=127.0.0.1 PORT=3005 node server.js > ../../standalone.log 2>&1) &
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:3005/ar && break; sleep 1; done
+          type=$(curl -s -o /dev/null -w '%{content_type}' -H 'Accept: image/webp' 'http://127.0.0.1:3005/_next/image?url=%2Fbrand%2Fmark.png&w=256&q=75')
+          echo "image answered as: $type"
+          test "$type" = "image/webp" || { tail -n 40 standalone.log; exit 1; }
+
       - name: Install the browser
         run: npx playwright install --with-deps chromium
 

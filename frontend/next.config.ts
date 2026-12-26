@@ -17,6 +17,12 @@ const uploadPatterns = collectUploadImagePatterns({
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // sharp 0.35 moved its files, and the tracer that fills .next/standalone no
+  // longer finds its native library (libvips). Without it the server answers
+  // with the original, full-size image and says nothing. Checked in ci.yml.
+  outputFileTracingIncludes: {
+    "/**": ["./node_modules/@img/sharp-*/lib/**/*"],
+  },
   // Dev/proxy buffers the request body (default 10MB). Engineer register can be
   // 1 document + 10 portfolio images; deliverables allow 10 × 25MB.
   experimental: {
