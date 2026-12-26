@@ -124,6 +124,23 @@ export function alignByWallLines(upper: Wall[], lower: Wall[], take = 4): { dx: 
 /** Below this share of matching walls the plans could not be lined up with confidence. */
 const MIN_OVERLAP = 0.3;
 
+/** The shift that lays the lower plan over the upper one by their walls; null when it cannot be told (`also`: shifts to try besides). */
+export function alignOutlines(upper: Wall[], lower: Wall[], also: { dx: number; dy: number }[] = []): { dx: number; dy: number; score: number } | null {
+  const a = wallsBox(upper), b = wallsBox(lower);
+  const cands = [
+    { dx: a.min.x - b.min.x, dy: a.min.y - b.min.y },
+    { dx: a.max.x - b.max.x, dy: a.max.y - b.max.y },
+    { dx: a.min.x - b.min.x, dy: a.max.y - b.max.y },
+    { dx: a.max.x - b.max.x, dy: a.min.y - b.min.y },
+    { dx: (a.min.x + a.max.x - b.min.x - b.max.x) / 2, dy: (a.min.y + a.max.y - b.min.y - b.max.y) / 2 },
+    ...also,
+    // and the shifts that put the most wall lines on each other
+    ...alignByWallLines(upper, lower),
+  ].map((c) => ({ ...c, score: wallOverlap(upper, lower, c.dx, c.dy) }));
+  const best = cands.sort((p, q) => q.score - p.score)[0];
+  return best.score < MIN_OVERLAP ? null : best; // cannot tell how the two plans sit: say so, do not guess
+}
+
 export function checkGroundFloor(ground: ParsedDrawing, layout: Layout, typicalWalls: Wall[]): GroundCheck | null {
   const gWalls0 = detectWalls(ground);
   if (gWalls0.length < 3 || !layout.columns.length) return null;
@@ -137,19 +154,8 @@ export function checkGroundFloor(ground: ParsedDrawing, layout: Layout, typicalW
   } else {
     // no columns to go by: try lining up the outlines (each corner, the centre,
     // and the column vote) and keep the shift where most walls meet
-    const a = wallsBox(typicalWalls), b = wallsBox(gWalls0);
-    const cands = [
-      { dx: a.min.x - b.min.x, dy: a.min.y - b.min.y },
-      { dx: a.max.x - b.max.x, dy: a.max.y - b.max.y },
-      { dx: a.min.x - b.min.x, dy: a.max.y - b.max.y },
-      { dx: a.max.x - b.max.x, dy: a.min.y - b.min.y },
-      { dx: (a.min.x + a.max.x - b.min.x - b.max.x) / 2, dy: (a.min.y + a.max.y - b.min.y - b.max.y) / 2 },
-      ...(byCols ? [{ dx: byCols.dx, dy: byCols.dy }] : []),
-      // and the shifts that put the most wall lines on each other
-      ...alignByWallLines(typicalWalls, gWalls0),
-    ].map((c) => ({ ...c, score: wallOverlap(typicalWalls, gWalls0, c.dx, c.dy) }));
-    const best = cands.sort((p, q) => q.score - p.score)[0];
-    if (best.score < MIN_OVERLAP) return null; // cannot tell how the two plans sit: say so, do not guess
+    const best = alignOutlines(typicalWalls, gWalls0, byCols ? [{ dx: byCols.dx, dy: byCols.dy }] : []);
+    if (!best) return null;
     ({ dx, dy } = best);
     method = "outline";
     matched = 0;

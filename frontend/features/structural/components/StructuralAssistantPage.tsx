@@ -13,6 +13,7 @@ import { resolveApiBaseUrl } from "@/lib/apiBaseUrl";
 import { detectWalls, outlineEdges } from "../engine/walls";
 import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
 import { cropToSheet, findSheets, plansApart, type Sheet, sheetOfArea } from "../engine/sheets";
+import { pickDesignFloor } from "../engine/groundFirst";
 import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { GroundCheckPanel } from "./GroundCheckPanel";
 import { AreaPicker } from "./AreaPicker";
@@ -424,7 +425,7 @@ export function StructuralAssistantPage() {
     setHallSlab({});
     setPlanFloor("");
     setRefPick(null);
-    setPendingPick(pickTypicalFloor(drawing, sheets));
+    setPendingPick(pickDesignFloor(drawing, sheets));
     setLoaded(null);
     setError(null);
     setStage("sheet");

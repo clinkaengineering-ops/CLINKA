@@ -2017,6 +2017,7 @@
   "st.auto.why.typical-title": "Its title says it is the typical floor, the best floor to lay the columns out on. The other plans are each designed from their own plan.",
   "st.auto.why.only-plan": "It is the only plan in the file; the rest are elevations, sections or tables.",
   "st.auto.why.upper-floor": "No sheet is titled “typical”, so an upper floor was taken for the columns as it is usually like the typical one. Make sure it suits, or change it in the project sheets.",
+  "st.auto.why.ground-line": "The upper floors stand out past the ground floor, so the columns start from the ground floor's plan and reach the foundations; what stands out is designed as a cantilever. Each floor is designed from its own plan. You can choose another floor in the project sheets.",
   "st.auto.why.most-walls": "No sheet is titled “typical”, so the plan with most walls was taken for the columns. Make sure it suits, or change it in the project sheets.",
   "st.warn.column-gravity-moment": "Edge and corner columns are designed for axial load + beam moments (corner columns biaxial) — they need more steel than interior ones, check the column schedule",
   "st.warn.column-gravity-failed": "Some edge or corner columns cannot carry axial load + beam moments even after enlarging — enlarge them by hand or bring the columns closer",

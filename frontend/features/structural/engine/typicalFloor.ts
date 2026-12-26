@@ -10,7 +10,8 @@ import { sheetReading } from "./sheetReading";
 import { floorOfTitle, LEVEL_LINE_TITLE, levelMarks, roleFromTitle } from "./buildingFloors";
 import type { ParsedDrawing } from "./types";
 
-export type PickReason = "typical-title" | "upper-floor" | "most-walls" | "only-plan";
+/** ground-line: the upper floors stand out past the ground floor (groundFirst.ts) */
+export type PickReason = "typical-title" | "upper-floor" | "most-walls" | "only-plan" | "ground-line";
 
 export interface TypicalPick {
   sheet: Sheet;
