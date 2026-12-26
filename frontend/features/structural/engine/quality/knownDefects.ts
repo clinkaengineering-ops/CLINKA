@@ -36,5 +36,11 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   open("P-105", "drawings", "Transfer beams have no detail on the sheets", "designed as preliminary only"),
   open("P-106", "buildingModel", "Shear walls are not in the 3-D frame", "their share is worked out apart"),
   open("P-107", "floorDesign", "A corner of an upper floor with its own plan can hang where the building has no column below", "a column there must start at the foundations: the engineer decides"),
-  open("P-108", "slopedBeams", "A beam under a sloped wall can end on nothing", "its supports are looked for only among what is already there: the engineer adds the column"),
+  fixed("P-108", "slopedBeams", "@@", "A beam under a sloped wall could end on nothing", "it stopped where its wall stops; its supports were looked for only among what was already there", "slopedEnds.test.ts", "run on along the wall's own line to the next beam"),
+  fixed("P-113", "quality", "@@", "A design with a large part of its floor under no slab was not stopped", "the geometry check only asks for a look, since the walls may be a fence's", "quality/quality.test.ts", "P-113: a large part of the floor under no slab stops the geometry gate until the engineer says it is meant"),
+  open("P-120", "slopedEnds", "Two sloped walls that meet, or one at the slab's edge, still leave a beam end on nothing", "no support in reach along the wall's line: a column is the engineer's to add"),
+  open("P-109", "design", "Columns under transfer beams get their last check by the Egyptian code in every project", "that check runs outside the project's code"),
+  open("P-114", "layout", "Curved halls and wings in another direction get no slabs", "one grid of two directions at right angles"),
+  open("P-115", "unread", "A sloped pipe or arrow can be read as a wall", "two parallel lines a wall's thickness apart are enough"),
+  open("P-116", "planCheck", "A sheet of details can be designed as a floor plan", "walls and doors enough pass for a plan"),
 ];

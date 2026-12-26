@@ -5,6 +5,7 @@
 // foundations, the bar schedule against the design, and the sheets themselves. Each check here has its own arithmetic.
 // The strengths of the materials come from the code in force (they are the code's, not the designer's); the functions
 // that sized the members are never called.
+import { ANOMALY } from "../anomalies";
 import { barsOutsideConcrete, type DrawingSet } from "../drawings";
 import type { BarSchedule } from "../bbs";
 import { columnFyd, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
@@ -32,6 +33,8 @@ export interface QualityContext {
   /** what the engineer still has to answer about the reading, and about unusual results */
   openAsks?: number;
   openNotices?: number;
+  /** the engineer said that the large part of the floor under no slab is meant (a yard, a terrace) */
+  bareFloorMeant?: boolean;
   /** the drawing looks like something other than an architect's plan */
   doubt?: string | null;
   /** edits were made after this design: everything below is of the model before them */
@@ -116,6 +119,19 @@ const textsOf = (set: DrawingSet) => set.sheets.flatMap((s) => (s.items as AnyIt
 const has3d = "no 3-D analysis of this design";
 
 export const RULES: Rule[] = [
+  // ── the floor ──
+  {
+    // geometryCheck.ts only asks for a look, because the walls it is measured against may be a fence's. A large part of
+    // the floor without a slab still must not go out as a design until the engineer has said which it is.
+    id: "floor-covered", gate: "geometry", title: { en: "No large part of the floor is left without a slab", ar: "لا جزء كبير من الدور بلا بلاطة" },
+    run: (c) => {
+      const item = c.design.geometry?.items.find((i) => i.id === "slab-gaps");
+      if (!item || item.share === undefined) return notRun("the floor inside the walls is not known");
+      const detail = `${pct(item.share)} of the floor under no slab (asked beyond ${pct(ANOMALY.maxBareFloor)})`;
+      if (item.share <= ANOMALY.maxBareFloor) return { verdict: "pass", detail };
+      return c.bareFloorMeant ? { verdict: "review", detail: `${detail}; the engineer said it is meant`, at: item.at } : { verdict: "fail", detail, at: item.at };
+    },
+  },
   // ── the file ──
   {
     id: "in-plan", gate: "input", title: { en: "The drawing is an architect's floor plan", ar: "اللوحة مسقط معماري" },

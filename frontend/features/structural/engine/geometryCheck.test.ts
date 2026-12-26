@@ -92,6 +92,7 @@ describe("slabs", () => {
     expect(of(half, "slab-gaps").status).toBe("review");
     expect(Number(/= ([\d.]+)%/.exec(of(half, "slab-gaps").detail)![1])).toBeGreaterThan(40);
     expect(half.ok).toBe(true);
+    expect(of(half, "slab-gaps").share).toBeGreaterThan(0.4); // what the engineer is asked about (anomalies.ts)
     expect(of(half, "slab-gaps").at.length).toBeGreaterThan(0);
     expect(of(half, "slab-gaps").at.every((p) => p.x > 6000)).toBe(true);
     const strip = checkGeometry(model([slab("S1", A), slab("S2", P(6, 0, 11, 0, 11, 6, 6, 6))], floor)); // a metre missing along one side

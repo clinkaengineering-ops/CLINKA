@@ -23,7 +23,7 @@ import { floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type Oth
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
 import { noSlabBeside, webDepth } from "./beamSelf";
-import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid } from "./slopedBeams";
+import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid, slopedWallsOnSlab } from "./slopedBeams";
 import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, flexibleFraming, gravityColumnSteel, gravityMoments, slenderness } from "./gravityMoments";
@@ -1123,6 +1123,9 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // sloped walls standing beside the building (a minaret's base): not this floor's, no beam — said
   const detached = layout.slopedWalls?.length ? detachedSlopedWalls(layout, layout.slopedWalls) : [];
   if (detached.length) warnings.push(`sloped-detached:${detached.length}`);
+  // short sloped walls in the middle of a slab, with no support near: on the slab, without a beam — said
+  const onSlab = layout.slopedWalls?.length ? slopedWallsOnSlab(layout, inputs, layout.slopedWalls) : [];
+  if (onSlab.length) warnings.push(`sloped-on-slab:${onSlab.length}`);
   // the engineer's own beams: listed, and what they do not carry said (the slab is not divided by them)
   if (drawnBeams.length) warnings.push(`free-beams:${drawnBeams.map((b) => b.id).join("، ")}`);
   if (slopedBeams.length) {

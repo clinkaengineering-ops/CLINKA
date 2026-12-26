@@ -31,6 +31,12 @@ describe("anomalies: the platform stops on results no engineer would believe", (
     expect(ANOMALY.maxSlabSpan).toBeLessThan(12);
   });
 
+  it("P-113: a third of the floor under no slab asks the engineer; a porch does not", () => {
+    const bare = (share: number) => ({ ...design, geometry: { ...design.geometry!, items: [...design.geometry!.items.filter((i) => i.id !== "slab-gaps"), { id: "slab-gaps", title: { en: "", ar: "" }, status: "review" as const, detail: "", elements: [], at: [], share }] } });
+    expect(findAnomalies(layout, bare(0.33), TEST_INPUTS)).toEqual([{ kind: "floor-bare", ids: [], value: 33 }]);
+    expect(findAnomalies(layout, bare(0.12), TEST_INPUTS)).toEqual([]);
+  });
+
   it("too few columns for the floor is flagged", () => {
     const two = { ...design, columns: design.columns.slice(0, 2) };
     expect(findAnomalies(layout, two, TEST_INPUTS).some((x) => x.kind === "few-columns")).toBe(true);

@@ -1210,7 +1210,8 @@ export function StructuralAssistantPage() {
   useEffect(() => setPlantedAck(false), [plantedKey]);
   const notices: Notice[] = [
     ...anomalies.map((a): Notice => {
-      const key = `${a.kind}:${a.ids.join(",")}`;
+      // (a floor that loses much more of its slab is a new question)
+      const key = `${a.kind}:${a.kind === "floor-bare" ? Math.floor(a.value / 10) : a.ids.join(",")}`;
       return {
         key,
         title: t(`st.nt.${a.kind}`, { v: a.kind === "column-huge" ? columnSizeOf(a.value) : String(a.value) }),
@@ -1228,6 +1229,8 @@ export function StructuralAssistantPage() {
   ];
   const openNotices = notices.filter((n) => !n.acked).length;
   const blocked = openNotices > 0;
+  /** he said that the large part of the floor under no slab is a yard or a fence's */
+  const bareFloorMeant = notices.some((n) => n.key.startsWith("floor-bare:") && n.acked);
   // The review states (ReviewStrip.tsx). "Reviewed" and "approved" are the engineer's word about the model AS IT IS:
   // this token changes with every edit, every change of the design data and every new drawing, and his word with it.
   const modelNow = useMemo(() => ({}), [loaded, edits, inputs]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1244,8 +1247,8 @@ export function StructuralAssistantPage() {
   const qualityCtx = useMemo<QualityContext | null>(() => (layout && design && loaded ? {
     layout, design, inputs, set: drawingSet, bbs,
     read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? loaded.archColumns : [], traced: !!scan },
-    openAsks, openNotices, doubt: doubt && !planAck ? "not like a floor plan" : null, stale: pending || redesigning, approved: approvedNow,
-  } : null), [layout, design, inputs, drawingSet, bbs, loaded, architectCols, scan, openAsks, openNotices, doubt, planAck, pending, redesigning, approvedNow]);
+    openAsks, openNotices, bareFloorMeant, doubt: doubt && !planAck ? "not like a floor plan" : null, stale: pending || redesigning, approved: approvedNow,
+  } : null), [layout, design, inputs, drawingSet, bbs, loaded, architectCols, scan, openAsks, openNotices, bareFloorMeant, doubt, planAck, pending, redesigning, approvedNow]);
   const review: ReviewState = {
     done: reviewedModel === modelNow,
     approved: approvedModel === modelNow,

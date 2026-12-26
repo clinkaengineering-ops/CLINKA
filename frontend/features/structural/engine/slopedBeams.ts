@@ -6,7 +6,8 @@
 //
 //  · the sloped wall pieces are joined into runs (same line, gaps of doors closed);
 //  · each run's beam rests, at its ends, on the column there, else on the grid
-//    beam it meets, else on a column that has to be added (said to the engineer);
+//    beam it meets; one that would end on nothing is run on to the next support, or
+//    cut back to its last (slopedEnds.ts), else a column has to be added (said to the engineer);
 //    a run longer than the allowed span gets supports in between;
 //  · the beam carries the wall on it and its own weight. The slab is designed
 //    spanning between the grid's beams, so no slab load is put on it;
@@ -30,8 +31,9 @@ import type { FreeBeam } from "./freeElements";
 import { pointInPolygon } from "./polygon";
 import { slopedKey } from "./freeElements";
 import { hangerStirrups } from "./landingBeam";
+import { holdSlopedEnds } from "./slopedEnds";
 
-export interface SlopedRun { a: Pt; b: Pt; thickness: number; length: number }
+export interface SlopedRun { a: Pt; b: Pt; thickness: number; length: number; /** the wall's own run, where the beam was run on or cut back to a support (slopedEnds.ts) */ wall?: { a: Pt; b: Pt } }
 
 export interface SlopedSupport {
   at: Pt;
@@ -77,6 +79,8 @@ export interface SlopedBeamDesign {
   /** grid beams that end on this one: where, which, and their ultimate reaction, kN */
   carries?: { at: Pt; ref: string; P: number }[];
   ok: boolean;
+  /** the wall's own run, where the beam does not end with it (slopedEnds.ts): the beam is known by it (slopedKey) */
+  wall?: { a: Pt; b: Pt };
   /** drawn by the engineer (freeElements.ts), not found under a wall: the key it was drawn with */
   freeUid?: string;
   /** its section was fixed by the engineer: checked as given, never enlarged */
@@ -332,26 +336,42 @@ export function detachedSlopedWalls(layout: Layout, walls: OffAxisWall[]): Slope
   return beamRuns(layout, walls).filter((r) => r.length >= MIN_RUN && !touchesFloor(layout, r));
 }
 
-function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[], free: FreeBeam[]): SlopedBeamDesign[] {
-  const out: SlopedBeamDesign[] = [];
-  if (!layout.slabs.length) return out;
+/** a grid beam that ends on a sloped beam there loads it, and does not hold it */
+const restsOn = (bm: Layout["beams"][number], r: { a: Pt; b: Pt }) => (["a", "b"] as const).find((e) => bm.onSloped?.[e] === "rests" && distToSeg(bm[e], r.a, r.b) <= 150);
+
+/** the walls that get a beam on this floor, each beam with its ends on supports where there are any; and those that get none and stand on the slab */
+function heldRuns(layout: Layout, inputs: DesignInputs, walls: OffAxisWall[]): { runs: SlopedRun[]; onSlab: SlopedRun[] } {
+  if (!layout.slabs.length) return { runs: [], onSlab: [] };
   // the building's box, a little wider: a run outside it is not this floor's
   const x0 = Math.min(...layout.slabs.map((p) => p.min.x)) - 600, x1 = Math.max(...layout.slabs.map((p) => p.max.x)) + 600;
   const y0 = Math.min(...layout.slabs.map((p) => p.min.y)) - 600, y1 = Math.max(...layout.slabs.map((p) => p.max.y)) + 600;
-  const gx = layout.grid.x.map((g) => g.pos), gy = layout.grid.y.map((g) => g.pos);
   const inBox = (p: Pt) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
-  const wallRuns: (SlopedRun & { free?: FreeBeam })[] = beamRuns(layout, walls)
+  const out = new Set(layout.skipSloped ?? []); // taken out by the engineer: it holds nothing
+  const all = beamRuns(layout, walls)
     .filter((r) => r.length >= MIN_RUN && inBox(r.a) && inBox(r.b) && touchesFloor(layout, r))
+    // a beam of the grid already runs under it, between columns moved onto the wall (layout.ts): no second beam
+    .filter((r) => layout.beams.filter((bm) => bm.skew && bm.carriesWall && distToSeg(bm.a, r.a, r.b) <= 300 && distToSeg(bm.b, r.a, r.b) <= 300).reduce((s, bm) => s + bm.length, 0) < 0.6 * r.length)
     .sort((p, q) => q.length - p.length);
+  const kept = all.filter((r) => !out.has(slopedKey(r))), gone = all.filter((r) => out.has(slopedKey(r)));
+  const held = holdSlopedEnds(layout, kept, { holds: (bm) => !kept.some((r) => restsOn(bm, r)), maxSpan: inputs.maxSpan, columnReach: COLUMN_REACH, beamReach: BEAM_REACH, minRun: MIN_RUN });
+  const place = new Map(all.map((r, i) => [slopedKey(r), i])); // the names (SB1, SB2 …) go by the walls, whatever became of the beams
+  return { runs: [...held.runs, ...gone].sort((p, q) => place.get(slopedKey(p))! - place.get(slopedKey(q))!), onSlab: held.onSlab };
+}
+
+/** Sloped walls inside the floor with no beam of their own: short, with no support near. They stand on the slab, which carries them. */
+export const slopedWallsOnSlab = (layout: Layout, inputs: DesignInputs, walls: OffAxisWall[]): SlopedRun[] => heldRuns(layout, inputs, walls).onSlab;
+
+function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxisWall[], free: FreeBeam[]): SlopedBeamDesign[] {
+  const out: SlopedBeamDesign[] = [];
+  if (!layout.slabs.length) return out;
+  const gx = layout.grid.x.map((g) => g.pos), gy = layout.grid.y.map((g) => g.pos);
+  const wallRuns: (SlopedRun & { free?: FreeBeam })[] = heldRuns(layout, inputs, walls).runs;
   // the beams the engineer drew: each exactly as drawn — not joined, not dropped for being short or outside
   const drawn: (SlopedRun & { free?: FreeBeam })[] = free
     .map((f) => ({ a: f.a, b: f.b, thickness: f.wall ?? 0, length: dist(f.a, f.b), free: f }))
     .filter((r) => r.length >= 300);
   const runs = [...wallRuns, ...drawn];
   for (const r of runs) {
-    // a beam of the grid already runs under it, between columns moved onto the wall (layout.ts): no second beam
-    const under = layout.beams.filter((bm) => bm.skew && bm.carriesWall && distToSeg(bm.a, r.a, r.b) <= 300 && distToSeg(bm.b, r.a, r.b) <= 300);
-    if (!r.free && under.reduce((s, bm) => s + bm.length, 0) >= 0.6 * r.length) continue;
     // where it can rest along its way: the two ends, every column standing on its
     // line and every grid beam it crosses; a stretch still longer than the
     // allowed span is divided equally
@@ -363,7 +383,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
       if (Math.abs((c.at.x - r.a.x) * -uy + (c.at.y - r.a.y) * ux) <= 400) addStop(s);
     }
     // a grid beam whose end RESTS on this one loads it, and does not hold it
-    const resting = (bm: Layout["beams"][number]) => (["a", "b"] as const).find((e) => bm.onSloped?.[e] === "rests" && distToSeg(bm[e], r.a, r.b) <= 150);
+    const resting = (bm: Layout["beams"][number]) => restsOn(bm, r);
     const carries: NonNullable<SlopedBeamDesign["carries"]> = [];
     for (const bm of layout.beams) {
       const end = resting(bm);
@@ -478,7 +498,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     }
     let angle = (Math.atan2(r.b.y - r.a.y, r.b.x - r.a.x) * 180) / Math.PI;
     if (angle < 0) angle += 180;
-    out.push({ id: `SB${out.length + 1}`, a: r.a, b: r.b, length: Math.round(r.length), span: Math.round(span), spans: n, angle: Math.round(angle), ...res, supports, ...(carries.length ? { carries } : {}), ...drawnAs });
+    out.push({ id: `SB${out.length + 1}`, a: r.a, b: r.b, length: Math.round(r.length), span: Math.round(span), spans: n, angle: Math.round(angle), ...res, supports, ...(carries.length ? { carries } : {}), ...(r.wall ? { wall: r.wall } : {}), ...drawnAs });
   }
   // sloped beams that meet: the later one shares the support the earlier has there,
   // or rests on the earlier beam itself

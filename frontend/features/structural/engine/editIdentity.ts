@@ -12,7 +12,7 @@ import { beamUid, columnUid, openingKey, slabUid, slopedKey } from "./freeElemen
 export type SelKind = "column" | "beam" | "slab" | "sloped" | "opening" | "cut" | "fslab";
 export interface Sel { kind: SelKind; id: string; uid?: string }
 /** the beams off the grid, as far as a selection needs them */
-export interface SlopedRef { id: string; a: Pt; b: Pt; freeUid?: string }
+export interface SlopedRef { id: string; a: Pt; b: Pt; wall?: { a: Pt; b: Pt }; freeUid?: string }
 
 const slopedUid = (b: SlopedRef) => b.freeUid ?? slopedKey(b);
 

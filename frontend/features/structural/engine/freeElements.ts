@@ -77,9 +77,9 @@ export interface FreeElements {
 
 export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length || f?.openings?.length || f?.removedOpenings?.length || f?.removedSloped?.length || f?.cuts?.length || f?.slabs?.length);
 
-/** the key of a beam under a sloped wall: its two ends, to the centimetre (the wall's run does not change with edits elsewhere) */
-export const slopedKey = (b: { a: Pt; b: Pt }): string => {
-  const c = (v: number) => Math.round(v / 10);
+/** the key of a beam under a sloped wall: the two ends of the WALL's run, to the centimetre (it does not change with edits elsewhere; the beam's own ends do, slopedEnds.ts) */
+export const slopedKey = (beam: { a: Pt; b: Pt; wall?: { a: Pt; b: Pt } }): string => {
+  const c = (v: number) => Math.round(v / 10), b = beam.wall ?? beam;
   const [p, q] = b.a.x < b.b.x || (b.a.x === b.b.x && b.a.y <= b.b.y) ? [b.a, b.b] : [b.b, b.a];
   return `sb:${c(p.x)},${c(p.y)}-${c(q.x)},${c(q.y)}`;
 };

@@ -51,9 +51,10 @@ describe("beams under sloped walls", () => {
     const at = (s: number) => ({ x: 1000 + s * k, y: 1000 + s * k });
     const L = floor([col("C1", 1000, 1000), col("C2", at(3000).x, at(3000).y)], [beam("B3", { x: 0, y: at(6000).y }, { x: 20000, y: at(6000).y })]);
     const [bm] = designSlopedBeams(L, 150, inputs, [piece(1000, 1000, 9000)]);
-    expect(bm.spans).toBe(3);
+    // (its last 3 m, past the grid beam, have nothing to reach: that part of the wall stands on the slab, slopedEnds.ts)
+    expect(bm.spans).toBe(2);
     expect(bm.span).toBeCloseTo(3000, 0);
-    expect(bm.supports.map((s) => s.kind)).toEqual(["column", "column", "beam", "new"]);
+    expect(bm.supports.map((s) => s.kind)).toEqual(["column", "column", "beam"]);
     expect(bm.mNeg).toBeGreaterThan(0);
   });
 
@@ -74,7 +75,7 @@ describe("beams under sloped walls", () => {
     // a T: the short one ends on the middle of the long one
     const mid = { x: 5000 + 2000 * k, y: 5000 + 2000 * k };
     const stem = { a: mid, b: { x: mid.x + 2500 * k, y: mid.y - 2500 * k }, thickness: 250 };
-    const [, s2] = designSlopedBeams(floor(), 150, inputs, [a, stem]);
+    const [, s2] = designSlopedBeams(floor([col("C9", stem.b.x, stem.b.y)]), 150, inputs, [a, stem]);
     expect(s2.supports.some((s) => s.kind === "sloped")).toBe(true);
   });
 

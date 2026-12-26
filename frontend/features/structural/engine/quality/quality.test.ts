@@ -45,7 +45,9 @@ const in3d = (m: object): QualityContext => ({ ...sound, design: { ...design, mo
 const inSet = (s: object): QualityContext => ({ ...sound, set: { ...set, ...s } });
 
 /** for every check: the building with the one fault it is there to find */
+const bareFloor = (share: number): QualityContext => ({ ...sound, design: { ...design, geometry: { ...design.geometry!, items: design.geometry!.items.map((i) => (i.id === "slab-gaps" ? { ...i, share } : i)) } } });
 const BROKEN: Record<string, QualityContext> = {
+  "floor-covered": bareFloor(0.4),
   "in-plan": { ...sound, doubt: "elevation" },
   "in-scale": { ...sound, read: { ...sound.read!, doors: [{ r: 90 }, { r: 90 }, { r: 80 }] } },
   "rec-walls": { ...sound, read: { ...sound.read!, walls: loaded.walls.map((w) => ({ ...w, a: { x: w.a.x + 230, y: w.a.y + 310 }, b: { x: w.b.x + 230, y: w.b.y + 310 } })) } },
@@ -81,6 +83,13 @@ describe("the independent checks", () => {
   it.each(RULES.map((r) => r.id))("%s finds the fault it is there for", (id) => {
     expect(BROKEN[id], `no broken building for ${id}`).toBeDefined();
     expect(["fail", "review"]).toContain(of(BROKEN[id], id));
+  });
+
+  it("P-113: a large part of the floor under no slab stops the geometry gate until the engineer says it is meant", () => {
+    expect(of(bareFloor(0.4), "floor-covered")).toBe("fail");
+    expect(of({ ...bareFloor(0.4), bareFloorMeant: true }, "floor-covered")).toBe("review"); // his word: still there to be seen
+    expect(of(bareFloor(0.12), "floor-covered")).toBe("pass"); // a porch, steps, a parapet: the geometry check's own review
+    expect(runQuality(bareFloor(0.4)).report.gates.find((g) => g.id === "geometry")!.status).toBe("blocked");
   });
 
   it("with nothing to look at, a check says it was not made: never a pass", () => {

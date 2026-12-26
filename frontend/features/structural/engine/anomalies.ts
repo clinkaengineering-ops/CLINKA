@@ -17,6 +17,7 @@ export type AnomalyKind =
   | "few-columns" // far more floor per column than any building of this kind
   | "many-columns" // far more columns than the floor needs: several buildings read as one, a wrong scale, lines taken for walls
   | "column-trib" // one column carrying a huge area
+  | "floor-bare" // a large part of the floor inside the walls has no slab: a part of the building missed, or a yard taken for floor
   | "column-huge" // a column far bigger than the building's height explains
   | "beam-huge"; // a beam deeper or wider than ordinary floors ever need
 
@@ -43,6 +44,11 @@ export const ANOMALY = {
   minAreaPerColumn: 6,
   /** more columns than any single building the platform designs has */
   maxColumns: 400,
+  /**
+   * share of the floor inside the walls under no slab. On Drawing 2, below this it is mostly porches, steps and
+   * parapets; above it a wing or a curved hall left out — or a garden's wall, which only the engineer can tell.
+   */
+  maxBareFloor: 0.2,
   /** one column's floor area, m² per floor */
   maxTribArea: 55,
   /** column section per storey it carries, m² (a 12-storey tower: ~0.04) */
@@ -53,6 +59,9 @@ export const ANOMALY = {
   maxBeamDepth: 1100,
   maxBeamWidth: 900,
 } as const;
+
+/** the share of the floor inside the walls under no slab (geometryCheck.ts), 0 when it could not be measured */
+export const bareFloor = (design: Pick<DesignResult, "geometry">): number => design.geometry?.items.find((i) => i.id === "slab-gaps")?.share ?? 0;
 
 export function findAnomalies(layout: Layout, design: DesignResult, inputs: DesignInputs): Anomaly[] {
   const out: Anomaly[] = [];
@@ -75,6 +84,8 @@ export function findAnomalies(layout: Layout, design: DesignResult, inputs: Desi
   const archShare = layout.columns.length ? layout.columns.filter((c) => c.arch).length / layout.columns.length : 0;
   if (design.columns.length > ANOMALY.maxColumns || (archShare < 0.5 && design.columns.length >= 12 && area > 0 && area / design.columns.length < ANOMALY.minAreaPerColumn))
     out.push({ kind: "many-columns", ids: [], value: design.columns.length });
+  const bare = bareFloor(design);
+  if (bare > ANOMALY.maxBareFloor) out.push({ kind: "floor-bare", ids: [], value: Math.round(bare * 100) });
   const bigTrib = design.columns.filter((c) => c.tribArea > ANOMALY.maxTribArea);
   if (bigTrib.length) out.push({ kind: "column-trib", ids: bigTrib.map((c) => c.id).slice(0, 12), value: Math.round(Math.max(...bigTrib.map((c) => c.tribArea))) });
   // a column the architect drew that big (a wall-column, 50 × 200) is the architect's

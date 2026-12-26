@@ -55,6 +55,8 @@ export interface GeometryItem {
   at: Pt[];
   /** what the engineer can do about it */
   fix?: { en: string; ar: string };
+  /** slab-gaps: the share of the floor under no slab, 0…1 */
+  share?: number;
 }
 
 export interface GeometryReport {
@@ -213,6 +215,7 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
       [], gapAt,
       { en: "Look at the marked places: add an axis so the area becomes a slab, or mark it as an opening if it is one", ar: "راجع الأماكن المحددة: أضف محوراً لتصبح المساحة بلاطة، أو عرّفها كفتحة إن كانت فتحة" },
     );
+    items[items.length - 1].share = gapShare; // (a large one waits for the engineer's word: anomalies.ts)
     add(
       "slab-inside-floor", "The slabs lie inside the floor's boundary", "البلاطات داخل حدود الدور",
       verdict(outShare),
