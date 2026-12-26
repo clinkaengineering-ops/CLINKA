@@ -8,6 +8,7 @@ import { ACI318_RULES, SBC304_RULES } from "./aci318";
 import { ASCE7_RULES, SBC301_RULES } from "./sbc301";
 import { EN1992_RULES } from "./en1992";
 import { EN1998_RULES } from "./en1998";
+import { METHOD_RULES } from "./methods";
 import type { CodeId, RuleInfo, RuleStatus } from "./types";
 
 export * from "./types";
@@ -108,6 +109,7 @@ export const ALL_RULES: RuleInfo[] = [
   ...Object.values(ASCE7_RULES),
   ...Object.values(EN1992_RULES),
   ...Object.values(EN1998_RULES),
+  ...Object.values(METHOD_RULES),
 ];
 export const ALL_ASSUMPTIONS = Object.values(ASSUMPTIONS);
 

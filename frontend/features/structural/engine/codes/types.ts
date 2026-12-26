@@ -8,7 +8,7 @@
 //  • the engine never invents a code value — if a rule is missing, it stops.
 
 /** A code family + edition the platform can design with. */
-export type CodeId = "ECP 203" | "ECP 201" | "SBC 304" | "SBC 301" | "ACI 318" | "ASCE 7" | "EN 1992-1-1" | "EN 1991" | "EN 1998-1";
+export type CodeId = "ECP 203" | "ECP 201" | "SBC 304" | "SBC 301" | "ACI 318" | "ASCE 7" | "EN 1992-1-1" | "EN 1991" | "EN 1998-1" | "CLINKA";
 
 /**
  * How far a rule has been checked:
@@ -34,6 +34,8 @@ export interface RuleInfo {
   /** the equation or value as written, for reports */
   equation: string;
   status: RuleStatus;
+  /** not a clause of the project's code: the platform's own method, or the Egyptian code's rule used in its place (methods.ts) */
+  method?: "platform" | "egyptian";
   /** why the rule is as it is: assumptions, simplifications, what is still to verify */
   note?: { en: string; ar: string };
 }

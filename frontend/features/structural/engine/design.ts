@@ -44,7 +44,7 @@ import { validateDesign } from "./validation";
 import { check3d } from "./buildingModel";
 import { columnLevels } from "./levels";
 import { shearDepth, beamStirrups, mostStirrups, parseStirrups, stirrupLabel, stirrupLegs } from "./stirrups";
-import { BASEMENT, BEAM_COVER, TIE_DIA, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, slabMinSteel, withCode, concreteE } from "./codes/active";
+import { BASEMENT, BEAM_COVER, TIE_DIA, codeNames, family, governing, gravityUltimate, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, SEISMIC_AXIAL, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, slabMinSteel, withCode, concreteE } from "./codes/active";
 
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
 const MAX_DRIFT_ENLARGE = 300;
@@ -111,7 +111,7 @@ export function slabBars(asPerM: number): BarSet {
 
 /** Beam bars: smallest bar that fits (max two layers). */
 export function beamBars(as: number, b: number): BarSet {
-  const clear = b - 2 * 25 - 2 * 8;
+  const clear = b - 2 * BEAM_COVER - 2 * TIE_DIA; // the cover and the stirrup of the code in force
   for (const dia of [12, 16, 18, 20, 22, 25]) {
     const n = Math.max(2, Math.ceil(as / area(dia)));
     const gap = Math.max(25, dia);
@@ -161,7 +161,7 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
   const [cl1, cl2] = shortIsX ? [p.cont.bottom, p.cont.top] : [p.cont.left, p.cont.right];
   // brick walls standing inside the panel (not on its beams): their weight spread over it
   const partition = p.wallLoad ? p.wallLoad / ((wx / 1000) * (wy / 1000)) : 0;
-  const wu = DEAD_FACTOR * ((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partition) + LIVE_FACTOR * inputs.liveLoad; // kN/m²
+  const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partition, inputs.liveLoad); // kN/m²
   const d = t - inputs.cover - 6;
   const asMin = slabMinSteel(inputs.fy, 1000, d, t, inputs.fcu);
   const notes: string[] = [];
@@ -369,7 +369,8 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const wall = bm.carriesWall
         ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((opts.wallHeight ?? inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
         : 0;
-      const wu = slabLoad + self + wall;
+      const wlU = slabLoad * liveShare, sum = slabLoad + self + wall; // factored: the live part, and all of it
+      const wu = governing(sum, wlU);
       // frame analysis when there is one (scaled by this size's own weight),
       // else the code coefficients
       const f = opts.forces?.get(bm.id);
@@ -398,8 +399,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       // Deflection under service loads (long term ≤ L/250): too much → the next
       // size (deeper, or wider for hidden beams). The end restraint is the
       // analysis' support moment, never more than a fully fixed end.
-      const wlU = slabLoad * liveShare;
-      const wdS = (wu - wlU) / DEAD_FACTOR, wlS = wlU / LIVE_FACTOR, wS = wdS + wlS;
+      const wdS = (sum - wlU) / DEAD_FACTOR, wlS = wlU / LIVE_FACTOR, wS = wdS + wlS;
       const fixedEnd = (wS * L * L) / 12;
       const endM = (m: number) => Math.min(fixedEnd, (m * wS) / Math.max(1e-9, wu));
       const m1 = f ? endM(f.mNegStart * s) : bm.contStart ? endM(mNeg) : 0;
@@ -517,7 +517,8 @@ export function designColumns(
   return layout.columns.map((c, ci) => {
     const trib = tribOf[ci];
     const beamLoad = beamLoadOf[ci];
-    const perFloor = trib * wuSlab + beamLoad;
+    const floorSum = trib * wuSlab + beamLoad, floorLive = trib * LIVE_FACTOR * inputs.liveLoad;
+    const perFloor = governing(floorSum, floorLive);
     // Column moments of the typical and the top storey: from the frame analysis
     // when there is one, else the floor moment of the coefficients shared ½ / all.
     const fm = frame?.get(c.id);
@@ -536,8 +537,12 @@ export function designColumns(
     // every storey at its own height (storeys.ts); the tallest one decides the slenderness
     const Hg = tallestStorey(inputs) > inputs.floorHeight || storeyHeightsGiven(inputs) ? tallestStorey(inputs) : inputs.groundHeight ?? inputs.floorHeight;
     const lastStorey = storeyHeights(inputs)[n - 1];
-    const colSelf = (bb: number, tv: number) =>
-      DEAD_FACTOR * (bb / 1000) * (tv / 1000) * ((buildingHeight(inputs) + (floors.extraHeight ?? 0)) / 1000) * CONCRETE_UNIT;
+    // (its own weight is dead load too: at the dead-alone factor, less what the floors' live load already has over it)
+    const spare = (n > 1 && roofPer !== undefined ? n - 1 : n) * Math.max(0, floorSum - governing(floorSum - floorLive, 0));
+    const colSelf = (bb: number, tv: number) => {
+      const own = DEAD_FACTOR * (bb / 1000) * (tv / 1000) * ((buildingHeight(inputs) + (floors.extraHeight ?? 0)) / 1000) * CONCRETE_UNIT;
+      return own + Math.max(0, governing(own, 0) - own - spare);
+    };
     const puFor = (bb: number, tv: number) => 1.1 * (floorsLoad + colSelf(bb, tv));
     // the lowest storey's height decides its slenderness — or, for a column that passes a floor unheld (a hall open to
     // the floor below), the storeys together: nothing holds it at the gallery's level
@@ -821,6 +826,15 @@ export function withGravity(
   return { strong: m.strong + Math.max(gx, gy), weak: m.weak + Math.max(gx, gy) };
 }
 
+/**
+ * The columns that hold a transfer beam and do not carry what it gives them, even at 4 % steel — by the project's own
+ * code (the check stood outside it, and was made by the Egyptian code in every project).
+ */
+export function failedUnderTransfers(columns: ColumnDesign[], inputs: DesignInputs): string[] {
+  return withCode(inputs.profile, () =>
+    columns.filter((c) => c.transferM && columnSteelWithMoments(c.b, c.t, Math.max(c.pu, c.transferM.n), c.transferM.strong, c.transferM.weak, inputs.fcu, inputs.fy) === null).map((c) => c.id));
+}
+
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
 export function designStructure(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}) : DesignResult {
   const r = withCode(inputs.profile, () => designStructureImpl(layout, inputs, building));
@@ -841,7 +855,7 @@ export function designStructure(layout: Layout, inputs: DesignInputs, building: 
     if (same) break;
   }
   const bad = transfers.filter((t) => !t.ok);
-  const weak = whole.columns.filter((c) => c.transferM && columnSteelWithMoments(c.b, c.t, Math.max(c.pu, c.transferM.n), c.transferM.strong, c.transferM.weak, inputs.fcu, inputs.fy) === null).map((c) => c.id);
+  const weak = failedUnderTransfers(whole.columns, inputs);
   return {
     ...whole,
     ...(weak.length ? { columns: whole.columns.map((c) => (weak.includes(c.id) ? { ...c, ok: false } : c)) } : {}),
@@ -1106,6 +1120,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     if (twist.length) warnings.push(`balcony-torsion:${twist.join("، ")}`); }
   if (stairs.some((s) => s.notes.includes("stair-landing-beam"))) warnings.push("stair-landing-beam");
   if (cantilevers.some((c) => !c.ok)) warnings.push("cantilever-thicken");
+  // what is still by the Egyptian code's rules in a project of another code: said (codes/methods.ts)
+  if (family !== "ECP") warnings.push(`code-mixed:${codeNames().concrete}`);
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
   for (const why of lateral.reasons) warnings.push(`lateral-${why}`);
   for (const w of lateral.warnings) warnings.push(`lateral-${w}`);

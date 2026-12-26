@@ -17,7 +17,7 @@
 import { webDepth } from "./beamSelf";
 import type { BeamDesign, Column, DesignInputs, Layout } from "./types";
 import {
-  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, EFFECTIVE_HEIGHT_BRACED, EFFECTIVE_HEIGHT_FLEXIBLE, GRAVITY_MOMENT, LIVE_FACTOR, SHORT_COLUMN_LIMIT,
+  CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, EFFECTIVE_HEIGHT_BRACED, EFFECTIVE_HEIGHT_FLEXIBLE, GRAVITY_MOMENT, LIVE_FACTOR, SHORT_COLUMN_LIMIT, governing,
   columnAxial, minEccentricity, slenderMoment,
 } from "./codes/active";
 import { pmCapacity, sideShare } from "./columnPM";
@@ -132,7 +132,8 @@ export function gravityMoments(layout: Layout, beams: BeamDesign[], t: number, i
         if (!o) return null;
         const L = Math.abs(pos(o) - pos(c)) / 1000;
         const line = dir === "X" ? c.yi : c.xi;
-        const w = wuSlab * stripWidth(c, o, dir) + lineLoad(dir, line, dir === "X" ? c.xi : c.yi, dir === "X" ? o.xi : o.yi);
+        const strip = stripWidth(c, o, dir);
+        const w = governing(wuSlab * strip + lineLoad(dir, line, dir === "X" ? c.xi : c.yi, dir === "X" ? o.xi : o.yi), LIVE_FACTOR * inputs.liveLoad * strip);
         return { w, L };
       });
       const [a, b] = spans;

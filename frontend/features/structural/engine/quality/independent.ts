@@ -8,7 +8,7 @@
 import { ANOMALY } from "../anomalies";
 import { barsOutsideConcrete, type DrawingSet } from "../drawings";
 import type { BarSchedule } from "../bbs";
-import { columnFyd, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
+import { BEAM_COVER, TIE_DIA, barCentre, columnFyd, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
 import { load, onGround } from "../footings";
 import type { Solid } from "../solids";
 import type { DesignInputs, DesignResult, Layout, ParsedDrawing, Pt, Wall } from "../types";
@@ -91,7 +91,7 @@ export function drawnShare(walls: Wall[], segments: { a: Pt; b: Pt }[]): number[
  * into strips and the depth in compression moved until the forces balance; its bars stand round its sides one by one.
  */
 export function fibreMoment(width: number, depth: number, bars: { count: number; area: number }, fcu: number, fy: number, pu: number): number | null {
-  const EDGE = 50, STRIPS = 60, fc = columnStressBlock(fcu), fs = columnFyd(fy);
+  const EDGE = barCentre(), STRIPS = 60, fc = columnStressBlock(fcu), fs = columnFyd(fy);
   const n = Math.max(4, bars.count), one = bars.area / n;
   const ys: number[] = [EDGE, EDGE, depth - EDGE, depth - EDGE];
   const side = Math.floor(((n - 4) / 2) * ((depth - 2 * EDGE) / Math.max(1, width + depth - 4 * EDGE)));
@@ -284,7 +284,8 @@ export const RULES: Rule[] = [
     run: (c) => {
       if (!c.set || c.set.piles) return notRun("no footings or raft");
       const total = onGround(c.layout, c.design).design.columns.reduce((s, k) => s + load(k), 0);
-      const given = c.set.raft ? c.set.raft.qAverage * c.set.raft.area : c.set.footings.reduce((s, f) => s + f.pWork, 0), k = total / (given || 1);
+      // (a raft's pressure has its own weight in it, a tenth of the columns' load: taken off, the columns are compared with the columns)
+      const given = c.set.raft ? (c.set.raft.qAverage * c.set.raft.area) / 1.1 : c.set.footings.reduce((s, f) => s + f.pWork, 0), k = total / (given || 1);
       return { verdict: k >= 1.2 && k <= 1.65 ? "pass" : "fail", detail: `ultimate ${Math.round(total)} kN / working ${Math.round(given)} kN = ${Math.round(k * 100) / 100} (1.2–1.65)` };
     },
   },
@@ -310,7 +311,7 @@ export const RULES: Rule[] = [
   {
     id: "rf-fits", gate: "reinforcement", title: { en: "The bottom bars fit in their beams (two layers at most)", ar: "عرض الكمرات يتسع لحديدها السفلي (طبقتان على الأكثر)" },
     run: (c) => {
-      const bad = c.design.beams.filter((b) => { const gap = Math.max(25, b.bottom.dia); return 2 * Math.floor((b.b - 2 * (25 + 8) + gap) / (b.bottom.dia + gap)) < b.bottom.count; });
+      const bad = c.design.beams.filter((b) => { const gap = Math.max(25, b.bottom.dia); return 2 * Math.floor((b.b - 2 * (BEAM_COVER + TIE_DIA) + gap) / (b.bottom.dia + gap)) < b.bottom.count; });
       return { verdict: bad.length ? "review" : "pass", detail: `${c.design.beams.length} beams, ${bad.length} too crowded${bad.length ? `: ${list([...new Set(bad.map((b) => `${b.type} ${b.b}×${b.h} ${b.bottom.label}`))], 4)}` : ""}`, elements: bad.map((b) => b.id) };
     },
   },

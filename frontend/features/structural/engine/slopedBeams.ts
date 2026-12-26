@@ -22,7 +22,7 @@ import { noSlabBeside, webDepth } from "./beamSelf";
 import type { BarSet, DesignInputs, Layout, Pt } from "./types";
 import type { OffAxisWall } from "./unread";
 import { beamStirrups } from "./stirrups";
-import { BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, shearQmax, withCode } from "./codes/active";
+import { BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, governing, gravityUltimate, shearQmax, withCode } from "./codes/active";
 import { beamBars, flexureSteel } from "./design";
 import { beamDeflection } from "./deflection";
 import { clippedLength } from "./layout";
@@ -438,7 +438,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     // (a drawn beam so long that even its first depth is beyond 1.2 m is tried at 1.2 m, so that it is listed and not skipped)
     for (let h = fixedH ?? Math.min(r.free ? 1200 : Infinity, Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50))); h <= (fixedH ?? 1200); h += 50) {
       const wd = wallKn(h) + (b0 / 1000) * (webDepth({ h, bare }, slabT) / 1000) * CONCRETE_UNIT + slabDead + restDead; // service, kN/m
-      const wu = DEAD_FACTOR * wd + LIVE_FACTOR * slabLive;
+      const wu = gravityUltimate(wd, slabLive);
       const mPos = (wu * L * L) / div, mNeg = n > 1 ? (wu * L * L) / 10 : 0;
       const vu = ((wu * L) / 2) * (n > 1 ? 1.15 : 1);
       tried = { b0, h, wu: Math.round(wu * 10) / 10, mPos: Math.round(mPos * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, vu: Math.round(vu * 10) / 10 };
@@ -527,7 +527,7 @@ function endReaction(layout: Layout, bm: Layout["beams"][number], slabT: number,
   const slab = DEAD_FACTOR * ((slabT / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
   const h = Math.max(PRACTICE_MIN_BEAM_DEPTH, bm.length / 10);
   const line = DEAD_FACTOR * (0.25 * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + (bm.carriesWall ? (bm.wallThickness / 1000) * (Math.max(0, inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight : 0));
-  return Math.round(((slab * strip + line) * L) / 2);
+  return Math.round((governing(slab * strip + line, LIVE_FACTOR * inputs.liveLoad * strip) * L) / 2);
 }
 
 function crossing(a: Pt, b: Pt, c: Pt, d: Pt): number | null {

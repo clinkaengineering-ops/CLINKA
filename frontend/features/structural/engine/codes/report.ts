@@ -5,6 +5,7 @@
 import { checkStatus } from "../checkStatus";
 import type { DesignInputs, DesignResult } from "../types";
 import { withCode } from "./active";
+import { METHOD_LABEL, mixedCodeNote } from "./methods";
 import { ALL_ASSUMPTIONS, PROFILES, ruleById, verificationSummary } from "./index";
 import type { CalcRecord, RuleInfo, RuleStatus } from "./types";
 import { editionLabel, unitsText, validationDetail } from "../validationText";
@@ -65,6 +66,12 @@ function kv(o: Record<string, number | string>) {
     .join(" ");
 }
 
+/** the code, edition and clause of a rule — or, for a method, that it is not a clause of the project's code */
+function reference(rule: RuleInfo, lang: Lang) {
+  if (rule.method) return esc(L(lang, METHOD_LABEL[rule.method]));
+  return `${esc(rule.ref.code)} — ${esc(editionLabel(rule.ref.edition, lang))} — ${lang === "ar" ? "البند" : "clause"}: ${esc(rule.ref.clause ?? (lang === "ar" ? "لم يُحدد بعد" : "not yet recorded"))}`;
+}
+
 function recordRow(rec: CalcRecord, lang: Lang, n: number) {
   const rule = ruleById(rec.rule);
   const verdict = rec.check
@@ -74,7 +81,7 @@ function recordRow(rec: CalcRecord, lang: Lang, n: number) {
     <td class="num">${n}</td>
     <td>${esc(L(lang, rec.subject))}</td>
     <td>${rule ? esc(L(lang, rule.title)) : esc(rec.rule)}<div class="eq" dir="ltr">${rule ? esc(rule.equation) : ""}</div>
-      <div class="ref">${rule ? `${esc(rule.ref.code)} — ${esc(editionLabel(rule.ref.edition, lang))} — ${lang === "ar" ? "البند" : "clause"}: ${esc(rule.ref.clause ?? (lang === "ar" ? "لم يُحدد بعد" : "not yet recorded"))}` : ""}</div></td>
+      <div class="ref">${rule ? reference(rule, lang) : ""}</div></td>
     <td dir="ltr" class="vals">${kv(rec.inputs)}</td>
     <td dir="ltr" class="vals">${kv(rec.output)}</td>
     <td dir="ltr">${verdict}</td>
@@ -92,6 +99,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
   const used = [...new Set(records.map((r) => r.rule))].map((id) => ruleById(id)).filter(Boolean) as RuleInfo[];
   const failed = records.filter((r) => r.check && !r.check.ok);
   const Lat = design.lateral;
+  const mixed = mixedCodeNote(inputs.profile);
   const tr = (en: string, ar: string) => (lang === "ar" ? ar : en);
 
   const basisRows: [string, string][] = [
@@ -101,7 +109,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
     [tr("Floors × floor height", "عدد الأدوار × ارتفاع الدور"), `${inputs.floors} × ${inputs.floorHeight / 1000} m`],
     [tr("Concrete / steel", "الخرسانة / الحديد"), `fcu = ${inputs.fcu} N/mm² (${profile?.concreteStrength ?? "cube"}) ; fy = ${inputs.fy} N/mm²`],
     [tr("Soil", "التربة"), `${inputs.soilSource ?? "—"} ; ${(inputs.soilBearing / 100).toFixed(2)} kg/cm²${inputs.soilBearingFromReport ? tr(" (soil report)", " (من تقرير التربة)") : tr(" (typical value)", " (قيمة معتادة)")}`],
-    [tr("Seismic zone / soil class", "منطقة الزلازل / تصنيف التربة"), Lat ? `${Lat.zone} (ag = ${Lat.ag}g) / ${Lat.soil}` : String(inputs.seismicZone ?? "—")],
+    [tr("Seismic zone / soil class", "منطقة الزلازل / تصنيف التربة"), Lat ? `${Lat.zone} (ag = ${Math.round(Lat.ag * 1000) / 1000}g) / ${Lat.soil}` : String(inputs.seismicZone ?? "—")],
     [tr("Basic wind speed", "سرعة الرياح الأساسية"), `${inputs.windSpeed ?? 33} m/s`],
     [tr("Live load / finishes", "الحمل الحي / التشطيبات"), `${inputs.liveLoad} / ${inputs.floorCover} kN/m²`],
   ];
@@ -156,6 +164,8 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
     "مسودة للمراجعة — غير صالحة للتنفيذ. أعدّها المساعد الإنشائي في منصة كلينكا، ويجب مراجعتها واستكمالها واعتمادها من مهندس إنشائي مقيد بالنقابة.",
   )}</div>
   <div class="banner" style="${cs.status === "fail" ? "border:2px solid #b91c1c;color:#b91c1c;font-weight:bold" : cs.status === "pass" ? "" : "border:1.5px solid #b45309;color:#92400e"}">${esc(L(lang, cs.line))} — ${esc(L(lang, cs.note))} (${tr("pass", "سليم")} ${cs.counts.pass} · ${tr("review", "للمراجعة")} ${cs.counts.review} · ${tr("fail", "غير سليم")} ${cs.counts.fail}). <b>${esc(L(lang, cs.notApproval))}</b>.${cs.failed.length ? `<br>${tr("Failed", "غير السليم")}: ${cs.failed.map((f) => esc(L(lang, f))).join(" · ")}` : ""}</div>
+
+  ${mixed ? `<div class="banner" style="border:1.5px solid #b45309;color:#92400e">${esc(L(lang, mixed))}</div>` : ""}
 
   <h2>1. ${tr("Summary", "الملخص")}</h2>
   <ul>
@@ -227,7 +237,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
     <tbody>${used
       .map(
         (r) => `<tr><td>${esc(L(lang, r.title))}<div class="eq" dir="ltr">${esc(r.equation)}</div>${r.note ? `<div class="muted">${esc(L(lang, r.note))}</div>` : ""}</td>
-        <td dir="ltr">${esc(r.ref.code)} — ${esc(editionLabel(r.ref.edition, lang))} — ${esc(r.ref.clause ?? "—")}</td>
+        <td dir="${r.method ? "auto" : "ltr"}">${r.method ? reference(r, lang) : `${esc(r.ref.code)} — ${esc(editionLabel(r.ref.edition, lang))} — ${esc(r.ref.clause ?? "—")}`}</td>
         <td class="${r.status === "draft" ? "bad" : "ok"}">${esc(L(lang, STATUS[r.status]))}</td></tr>`,
       )
       .join("")}</tbody>

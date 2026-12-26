@@ -13,7 +13,7 @@
 // stirrups the carrying beam needs for its own shear.
 import type { BarSet, DesignInputs } from "./types";
 import { beamStirrups, stirrupGrade } from "./stirrups";
-import { BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, shearQmax, stirrupFyd } from "./codes/active";
+import { BEAM_COVER, CONCRETE_UNIT, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, gravityUltimate, shearQmax, stirrupFyd } from "./codes/active";
 import { beamBars, flexureSteel } from "./design";
 import { beamDeflection } from "./deflection";
 
@@ -45,7 +45,7 @@ export function designLandingBeam(slab: { span: number; wd: number; wl: number }
   let last: LandingBeamDesign | null = null;
   for (let h = Math.max(500, up(across / 10, 50)); h <= 1000; h += 50) {
     const wd = slab.wd * half + (b / 1000) * (h / 1000) * CONCRETE_UNIT, wl = slab.wl * half; // service, kN/m
-    const wu = DEAD_FACTOR * wd + LIVE_FACTOR * wl;
+    const wu = gravityUltimate(wd, wl);
     const mu = (wu * L * L) / 8, vu = (wu * L) / 2;
     const d = h - BEAM_COVER - 8 - 10;
     const as = flexureSteel(mu, b, d, inputs.fcu, inputs.fy);

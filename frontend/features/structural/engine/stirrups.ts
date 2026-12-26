@@ -8,7 +8,7 @@
 //  · never further apart than 200 mm, nor half the depth where the stirrups carry shear.
 // A section whose stirrups would be closer than 10 cm with Φ12 is NOT given weaker ones: `null` says "a bigger
 // section", and the caller takes the next size. (The rule before kept 5Φ8/m' there and called the beam safe.)
-import { family, shearQcuCracked, stirrupFyd } from "./codes/active";
+import { barCentre, family, shearQcuCracked, stirrupFyd } from "./codes/active";
 
 const area = (d: number) => (Math.PI * d * d) / 4;
 /** yield of the stirrup steel the notes ask for, N/mm² */
@@ -38,10 +38,11 @@ export const stirrupArea = (label: string) => {
 };
 
 /**
- * The depth a beam's shear is taken on: 50 mm less than its height — Φ12 stirrups with Φ25 bars leave no more (the
- * calculation records check it there; the design took 43 mm, and gave stirrups 2–3 % short of its own check).
+ * The depth a beam's shear is taken on: 50 mm less than its height under a cover of 25 — Φ12 stirrups with Φ25 bars
+ * leave no more (the calculation records check it there; the design took 43 mm, and gave stirrups 2–3 % short of its
+ * own check) — and 65 mm less under the 40 mm cover of ACI 318 / SBC 304.
  */
-export const shearDepth = (h: number) => h - 50;
+export const shearDepth = (h: number) => h - barCentre();
 
 /**
  * Stirrups for a shear stress qu (N/mm²) in a beam b × d (mm); null when the section needs them closer than 10 cm.

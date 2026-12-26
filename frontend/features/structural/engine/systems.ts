@@ -24,7 +24,7 @@ import {
   standardizeBeams,
   standardizeColumns,
 } from "./design";
-import { CONCRETE_UNIT, LIVE_FACTOR, SPAN_DEPTH, family, gravityUltimate, punchingQcup, ribShearQcu, slabMinSteel } from "./codes/active";
+import { CONCRETE_UNIT, LIVE_FACTOR, SPAN_DEPTH, family, factoredSum, gravityUltimate, punchingQcup, ribShearQcu, slabMinSteel } from "./codes/active";
 import { PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
 
 const BLOCK_UNIT = 8; // kN/m³, hollow cement/clay blocks
@@ -141,7 +141,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
   // the frames carry the floor's average wall load too
   const floorArea = layout.slabs.reduce((s2, p) => s2 + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
   const avgPartition = floorArea > 0 ? layout.slabs.reduce((s2, p) => s2 + (p.wallLoad ?? 0), 0) / floorArea : 0;
-  const wu = gravityUltimate(self + inputs.floorCover + avgPartition, inputs.liveLoad);
+  const wu = factoredSum(self + inputs.floorCover + avgPartition, inputs.liveLoad); // for the beams and columns: they look at 1.4 D on their whole load
   const d = t - 30;
   const qcu = ribShearQcu(inputs.fcu, d); // ribs: 10 % more than beams
 
@@ -230,7 +230,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
   // beams: dropped on the façades, hidden (slab depth) inside
   const hidden = (bm: Beam) => !isPerimeterBeam(layout, bm);
   // beams: each panel adds its own walls (designBeams); columns: the floor average
-  const framed = designByFrames(layout, t, inputs, { wuSlab: gravityUltimate(self + inputs.floorCover, inputs.liveLoad), hidden }, wu, floors);
+  const framed = designByFrames(layout, t, inputs, { wuSlab: factoredSum(self + inputs.floorCover, inputs.liveLoad), hidden }, wu, floors);
   const { beams, columns } = framed;
   warnings.push(...framed.warnings);
   standardizeColumns(columns);
@@ -281,6 +281,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
     .reduce((s, bm) => s + (bm.wallThickness / 1000) * Math.max(0, inputs.floorHeight / 1000 - t / 1000) * (bm.length / 1000) * inputs.wallUnitWeight, 0);
   const partitions = area > 0 ? wallsOnSlab / area : 0; // kN/m²
   const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions, inputs.liveLoad);
+  const wuSum = factoredSum((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions, inputs.liveLoad); // the beams and columns look at 1.4 D on their whole load
   const d = t - 30;
 
   const fits = (m: number) => flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) !== null;
@@ -289,14 +290,14 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
   // Equivalent frames: the slab strip on every column line (half the panels
   // either side wide) with the columns above and below, solved like the beam
   // lines of the other systems. Edge beams carry their own loads (designed apart).
-  const beams0 = designBeams(flat, t, inputs, { wuSlab: wu, wallHeight: floors.wallHeight });
-  let columns = designColumns(flat, beams0, t, inputs, wu, undefined, floors);
+  const beams0 = designBeams(flat, t, inputs, { wuSlab: wuSum, wallHeight: floors.wallHeight });
+  let columns = designColumns(flat, beams0, t, inputs, wuSum, undefined, floors);
   const { stripLayout, stripDesigns } = slabStrips(layout, t, wu, inputs);
   let analysis: ReturnType<typeof analyzeGravityFrames> | null = null;
   try {
     for (let pass = 0; pass < 2; pass++) {
       analysis = analyzeGravityFrames(stripLayout, stripDesigns, columns, t, inputs, { equivalentColumns: true });
-      columns = designColumns(flat, beams0, t, inputs, wu, analysis.columns, floors);
+      columns = designColumns(flat, beams0, t, inputs, wuSum, analysis.columns, floors);
     }
   } catch (e) {
     if (!(e instanceof FrameError)) throw e;
@@ -522,7 +523,7 @@ export function designMixed(layout: Layout, inputs: DesignInputs, floors: FloorO
   };
   const wuOf = new Map(layout.slabs.map((p) => {
     const sd = byId.get(p.id)!;
-    return [p.id, gravityUltimate(slabSelf(p, sd) + inputs.floorCover + partitionLoad(p), inputs.liveLoad)];
+    return [p.id, factoredSum(slabSelf(p, sd) + inputs.floorCover + partitionLoad(p), inputs.liveLoad)]; // (1.4 D: looked at on the beam's and the column's whole load)
   }));
   const area = (p: SlabPanel) => ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000);
   const total = layout.slabs.reduce((s, p) => s + area(p), 0);

@@ -5,21 +5,24 @@
 import type { DesignInputs, DesignResult } from "../types";
 import type { CalcRecord } from "./types";
 import { ECP203_RULES } from "./ecp203";
-import { CANTILEVER, STAIR, columnAxial, concreteE, family, fyd, lapDiameters, profileId, shearQmax, stressBlock, withCode } from "./active";
+import { BEAM_COVER, CANTILEVER, STAIR, columnAxial, concreteE, family, fyd, lapDiameters, profileId, shearQmax, stressBlock, withCode } from "./active";
 import { ACI318_RULES, SBC304_RULES } from "./aci318";
 import { ASCE7_RULES, SBC301_RULES } from "./sbc301";
 import { EN1992_RULES } from "./en1992";
 import { EN1998_RULES } from "./en1998";
+import { METHOD_RULES, type MethodKey } from "./methods";
 
 const concreteRules = () => (profileId === "US" ? ACI318_RULES : profileId === "UK" ? EN1992_RULES : SBC304_RULES);
 const loadRules = () => (profileId === "US" ? ASCE7_RULES : SBC301_RULES);
 type AciKey = keyof typeof ACI318_RULES;
 /** the rule of the code in force: SBC 304, ACI 318 or EN 1992 where it has its own, else the platform's method rule */
-const pick = (ecp: { id: string }, aci?: AciKey) => (family !== "ECP" && aci ? concreteRules()[aci].id : ecp.id);
+const pick = (ecp: { id: string }, aci: AciKey) => (family !== "ECP" ? concreteRules()[aci].id : ecp.id);
+/** a calculation the project's code has no rule for here: said as what it is, never under the Egyptian code's name alone (methods.ts) */
+const method = (k: MethodKey) => (family === "ECP" ? ECP203_RULES[k] : METHOD_RULES[k]).id;
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 import { builtFloors } from "../floorSet";
-import { shearCapacity } from "../stirrups";
+import { shearCapacity, shearDepth } from "../stirrups";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -55,7 +58,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   if (design.analysis) {
     const framed = design.beams.filter((b) => b.analysis === "frame");
     out.push({
-      rule: ECP203_RULES.frameAnalysis.id,
+      rule: method("frameAnalysis"),
       subject: { en: "typical floor", ar: "الدور المتكرر" },
       inputs: { E: Math.round(concreteE(inputs.fcu)), H: inputs.floorHeight, frames: design.analysis.frames },
       output: {
@@ -72,7 +75,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   if (m3) {
     const a = m3.after, b = m3.before;
     out.push({
-      rule: ECP203_RULES.analysis3d.id,
+      rule: method("analysis3d"),
       subject: { en: "whole building", ar: "المبنى كله" },
       inputs: { DOF: m3.dof, storeys: inputs.floors, "drift X": m3.drift.x, "drift Y": m3.drift.y },
       output: {
@@ -90,7 +93,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   const sb = m3?.stability;
   if (sb) {
     out.push({
-      rule: ECP203_RULES.equilibrium.id,
+      rule: method("equilibrium"),
       subject: { en: "3-D analysis: load patterns and storeys", ar: "التحليل ثلاثي الأبعاد: حالات التحميل والأدوار" },
       inputs: { patterns: sb.patterns.length, storeys: sb.storeys.length },
       output: { ...Object.fromEntries(sb.patterns.map((p) => [`${p.pattern} reacted/applied`, p.ratio])), "storeys axial/loads (worst off 1)": r4(sb.worstStorey) },
@@ -129,7 +132,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     // within the minimum eccentricity the axial formula is the check (record shows 0)
     const use = momentCovered(dx, dy, c.pu, g.dX, g.dY) ? 0 : biaxialUse(dx, dy, c.bars.area, c.pu, g.dX, g.dY, inputs.fcu, inputs.fy);
     out.push({
-      rule: ECP203_RULES.columnGravityMoment.id,
+      rule: method("columnGravityMoment"),
       subject: {
         en: `column ${c.type} (${c.id}), ${g.position}, lowest floor`,
         ar: `العمود ${c.type} (${c.id})، ${g.position === "corner" ? "ركن" : "طرف"}، أسفل دور`,
@@ -143,7 +146,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   // Beams: shear stress against the code maximum
   const qmax = shearQmax(inputs.fcu);
   for (const f of floors) for (const b of worstOfType(f.beams, (k) => k.vu)) {
-    const d = b.h - 50;
+    const d = shearDepth(b.h);
     const qu = (b.vu * 1000) / (b.b * d);
     out.push({
       rule: pick(ECP203_RULES.shearQmax, "shear"),
@@ -170,7 +173,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     const k = stressBlock(inputs.fcu), fy = fyd(inputs.fy);
     const mCap = (as: number, bw: number, d: number) => { const a = (as * fy) / (k * bw); return a >= d ? 0 : (as * fy * (d - a / 2)) / 1e6; };
     for (const f of floors) for (const b of worstOfType(f.beams.filter((x) => x.ok), (x) => Math.max(x.mPos, x.mNeg))) {
-      const d = b.h - 43;
+      const d = b.h - BEAM_COVER - 18;
       const sag = mCap(b.bottom.area, b.b, d), hog = mCap(b.top.area, b.b, d);
       const use = Math.max(b.mPos / Math.max(1e-9, sag), b.mNeg > 0 ? b.mNeg / Math.max(1e-9, hog) : 0);
       out.push({
@@ -193,7 +196,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       const capA = mCap(s.bottomShort.area, d), capB = mCap(s.bottomLong.area, d - 10), capTop = mCap(s.top.area, d);
       const use = Math.max(Math.max(p.mX, p.mY) / Math.max(1e-9, Math.max(capA, capB)), Math.min(p.mX, p.mY) / Math.max(1e-9, Math.min(capA, capB)), p.mNeg > 0 ? p.mNeg / Math.max(1e-9, capTop) : 0);
       out.push({
-        rule: ECP203_RULES.plateAnalysis.id,
+        rule: method("plateAnalysis"),
         subject: { en: `slab ${s.id} (${p.shape}) — ${f.title.en}`, ar: `البلاطة ${s.id} (${p.shape}) — ${f.title.ar}` },
         inputs: { "area m²": s.area ?? 0, t: s.thickness, wu: r2(s.wu), triangles: p.triangles, "reactions/load": p.equilibrium, wells: p.wells, "continuity known": p.continuityKnown ? "yes" : "no" },
         output: { "Mx*": p.mX, "My*": p.mY, "M− edge": p.mNeg, "elastic w mm": p.wElastic, bottom: `${s.bottomShort.label} / ${s.bottomLong.label}`, top: s.top.label },
@@ -204,9 +207,9 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
 
   // Transfer beams under planted columns: a preliminary size by statics
   for (const tb of design.transfers ?? []) {
-    const d = tb.h - 47, qu = tb.ok ? (tb.vu * 1000) / (tb.b0 * d) : 0;
+    const d = tb.h - BEAM_COVER - 22, qu = tb.ok ? (tb.vu * 1000) / (tb.b0 * d) : 0;
     out.push({
-      rule: ECP203_RULES.transferBeam.id,
+      rule: method("transferBeam"),
       subject: { en: `transfer beam ${tb.id} under column ${tb.column}${tb.cantilever ? " (cantilever)" : ""}`, ar: `كمرة التحويل ${tb.id} تحت العمود ${tb.column}${tb.cantilever ? " (كابولي)" : ""}` },
       inputs: { "P kN": tb.P, "w kN/m": tb.wu, "span mm": tb.span, "a mm": tb.at, supports: tb.supports.filter(Boolean).join(" ") || "none" },
       output: tb.ok ? { b: tb.b0, h: tb.h, "M kN·m": tb.mu, "V kN": tb.vu, bottom: tb.bottom.label, top: tb.top.label, stirrups: tb.stirrups, deep: tb.deep ? "yes: strut and tie" : "no" } : { result: tb.why ?? "no section" },
@@ -226,7 +229,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   for (const f of floors) for (const b of worstOfType(f.beams.filter((q) => q.deflection), (k) => k.deflection!.total / Math.max(1e-9, k.deflection!.allowed))) {
     const dfl = b.deflection!;
     out.push({
-      rule: ECP203_RULES.deflection.id,
+      rule: method("deflection"),
       subject: { en: `beam ${b.type} (${b.id})${b.hidden ? ", hidden" : ""} — ${f.title.en}`, ar: `الكمرة ${b.type} (${b.id})${b.hidden ? "، مخفية" : ""} — ${f.title.ar}` },
       inputs: { b: b.b, h: b.h, L: b.length, bottom: b.bottom.label },
       output: { "δ (mm)": dfl.total, "L/250 (mm)": dfl.allowed },
@@ -237,7 +240,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   // Stairs: the waist slab of each stair
   for (const s of design.stairs ?? []) {
     out.push({
-      rule: ECP203_RULES.stair.id,
+      rule: method("stair"),
       subject: { en: `stair ${s.id}`, ar: `السلم ${s.id}` },
       inputs: { span: s.span, t: s.t, risers: s.risers, riser: s.riser, going: s.going, wu: s.wu },
       output: { Mu: s.mu, main: s.main.label, distribution: s.distribution.label, top: s.top.label },
@@ -248,7 +251,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   // Balconies: cantilever slabs
   for (const f of floors) for (const c of f.cantilevers) {
     out.push({
-      rule: ECP203_RULES.cantilever.id,
+      rule: method("cantilever"),
       subject: { en: `balcony ${c.id} on beam ${c.beamId}`, ar: `البلكونة ${c.id} على الكمرة ${c.beamId}` },
       inputs: { L: c.projection, t: c.t, wu: c.wu, parapet: c.parapet },
       output: { Mu: c.mu, top: c.top.label, bottom: c.bottom.label, "beam load (kN/m)": c.beamLoad },
@@ -260,7 +263,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   if (design.basement) {
     const w = design.basement.wall;
     out.push({
-      rule: ECP203_RULES.retainingWall.id,
+      rule: method("retainingWall"),
       subject: { en: "basement retaining wall", ar: "الجدار الساند للقبو" },
       inputs: { H: w.H, t: w.t, "p base": w.pBase, surcharge: w.qSur },
       output: { "M base": w.mBase, "M span": w.mSpan, "V base": w.vBase, outside: w.outside.label, inside: w.inside.label },
@@ -269,7 +272,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     const u = design.basement.uplift;
     if (u)
       out.push({
-        rule: ECP203_RULES.uplift.id,
+        rule: method("uplift"),
         subject: { en: "water uplift under the basement", ar: "ضغط المياه تحت البدروم" },
         inputs: { "head m": u.head, "area m²": u.area, "floor t": u.floorT, "span m": u.span },
         output: { "uplift kN": u.uplift, "weight kN": u.weight, "safety factor": u.fs, "w net": u.wNet, top: u.top.label, bottom: u.bottom.label },
@@ -282,7 +285,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   if (rr) {
     const cols = Object.keys(rr.perColumn);
     out.push({
-      rule: ECP203_RULES.roofRoom.id,
+      rule: method("roofRoom"),
       subject: { en: "stair room and tanks on the roof", ar: "غرفة السلم والخزانات على السطح" },
       inputs: { "core m": `${((rr.max.x - rr.min.x) / 1000).toFixed(1)}×${((rr.max.y - rr.min.y) / 1000).toFixed(1)}`, from: rr.source },
       output: { "room kN": rr.room, "tanks kN": rr.tanks, columns: cols.join(" "), "each kN": cols.length ? rr.perColumn[cols[0]] : 0 },

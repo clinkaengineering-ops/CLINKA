@@ -131,6 +131,18 @@ function apply(s: CodeSet) {
   concreteE = s.concreteE; beamMinSteel = s.beamMinSteel; slabMinSteel = s.slabMinSteel; beamFloorSteel = s.beamFloorSteel; lapDiameters = s.lapDiameters; BEAM_TOP_SHARE = s.BEAM_TOP_SHARE;
 }
 
+/** factored dead + live, before the dead-alone combination is looked at (for loads that are added up before it is: `governing`) */
+export const factoredSum = (dead: number, live: number) => DEAD_FACTOR * dead + LIVE_FACTOR * live;
+/**
+ * The ultimate load a member is designed for, from its whole factored sum (DEAD_FACTOR·D + LIVE_FACTOR·L) and the
+ * factored live part of it: ACI 318 / SBC 304 also ask for 1.4 D alone, which governs where the live load is under
+ * an eighth of the dead load. The other codes have no such combination: their sum comes back untouched.
+ */
+export const governing = (sum: number, livePart: number) =>
+  family === "ACI" ? Math.max(sum, (ACI.DEAD_ALONE_FACTOR / ACI.DEAD_FACTOR) * (sum - livePart)) : sum;
+/** mm from the face of a beam or a column to the centre of its bars: cover, tie, half a bar (50 with a cover of 25) */
+export const barCentre = () => BEAM_COVER + 25;
+
 /** Switch every engine file to a code family. */
 export function setCodeFamily(f: CodeFamily) {
   apply(f === "ACI" ? ACI_SET : f === "EC" ? EC_SET : ECP_SET);

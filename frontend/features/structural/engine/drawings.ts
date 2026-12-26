@@ -12,12 +12,13 @@ import { designFootings, designRaft, onGround, PC_PROJECTION, PC_THICKNESS, type
 import { beamSchedule } from "./schedules";
 import { verificationSummary } from "./codes";
 import { checkDesignInputs } from "./codes/basis";
-import { BEAM_COVER, TIE_BEAM, stairLiveMin, codeNames, family, lapDiameters as codeLap, withCode } from "./codes/active";
+import { BEAM_COVER, TIE_BEAM, TIE_DIA, stairLiveMin, codeNames, family, lapDiameters as codeLap, withCode } from "./codes/active";
 import { designTieBeams, type TieBeamDesign } from "./tieBeams";
 import { pointInPolygon } from "./polygon";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { edgeTops } from "./slabDetailing";
 import { barsAcross, FOOTING_COVER, starterBars } from "./foundationDetailing";
+import { mixedCodeLines } from "./codes/methods";
 import { TEMPORARY_SOIL } from "./footingQuake";
 import { FOOT_ON } from "./stairSupports";
 import { crossTieAt, tieZones, extraBars } from "./columnDetailing";
@@ -2830,7 +2831,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
       pen.rect(sx, sy - bh, bw, bh, "BEAM");
       pen.solidRect(sx - 10, sy - slabT, bw + 20, slabT);
       pen.solidRect(sx, sy - bh, bw, bh);
-      const c2 = 30 / cs;
+      const c2 = (BEAM_COVER + 5) / cs;
       pen.rect(sx + c2, sy - bh + c2, bw - 2 * c2, bh - 2 * c2, "STEEL");
       // more than two legs: the inner stirrups, evenly across the width
       const legs = parseStirrups(b.stirrups)?.legs ?? 2, gap = (bw - 2 * c2) / Math.max(1, legs - 1);
@@ -2842,14 +2843,14 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
           pen.circle({ x: xx, y: yy }, r, "STEEL", true);
         }
       };
-      const perLayer = Math.min(b.bottom.count, Math.max(2, Math.floor((b.b - 66) / (b.bottom.dia + 25)) + 1));
+      const perLayer = Math.min(b.bottom.count, Math.max(2, Math.floor((b.b - 2 * (BEAM_COVER + TIE_DIA)) / (b.bottom.dia + 25)) + 1));
       dot(perLayer, sy - bh + c2 + 1.2, b.bottom.dia);
       if (b.bottom.count > perLayer) dot(b.bottom.count - perLayer, sy - bh + c2 + 4, b.bottom.dia);
       // top: the hangers everywhere, plus the extra bars at the support
       // at the support: the two hangers and every top bar the design asks for, in as many layers as they need
       if (which === "A") {
         const all = BEAM_HANGERS.count + b.top.count;
-        const perTop = Math.max(2, Math.floor((b.b - 66) / (b.top.dia + 25)) + 1);
+        const perTop = Math.max(2, Math.floor((b.b - 2 * (BEAM_COVER + TIE_DIA)) / (b.top.dia + 25)) + 1);
         dot(Math.min(all, perTop), sy - c2 - 1.2, b.top.dia);
         if (all > perTop) dot(Math.min(all - perTop, perTop), sy - c2 - 4, b.top.dia);
       } else dot(BEAM_HANGERS.count, sy - c2 - 1.2, BEAM_HANGERS.dia);
@@ -2923,6 +2924,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
       : design.lateral
       ? { en: "Design to ECP 203 (limit states); earthquake and wind to ECP 201 by the equivalent static method — see the lateral loads sheet for what it covers.", ar: "التصميم وفق الكود المصري ECP 203 (حالات الحدود)، والزلازل والرياح وفق ECP 201 بطريقة القوى الاستاتيكية المكافئة — راجع لوحة الأحمال الأفقية لما يشمله الحساب." }
       : { en: "Design to ECP 203 (limit states) for gravity loads only. Lateral loads (seismic ECP 201, wind) are NOT checked.", ar: "التصميم وفق الكود المصري ECP 203 (حالات الحدود) للأحمال الرأسية فقط. لم تُراجَع الأحمال الأفقية (الزلازل ECP 201 والرياح)." },
+    ...mixedCodeLines(inputs.profile),
     { en: "Check axes, dimensions and levels against the architectural drawings before construction.", ar: "تُراجع المحاور والأبعاد والمناسيب مع اللوحات المعمارية قبل البدء في التنفيذ." },
     { en: "Cure concrete with water for at least 7 days after casting.", ar: "تُعالج الخرسانة بالرش بالماء لمدة لا تقل عن 7 أيام بعد الصب." },
   ];

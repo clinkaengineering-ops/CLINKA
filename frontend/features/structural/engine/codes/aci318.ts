@@ -55,7 +55,9 @@ export const cMaxRatio = () => 0.375;
 export const fyd = (fy: number) => PHI_FLEX * fy;
 export const DEAD_FACTOR = 1.2;
 export const LIVE_FACTOR = 1.6;
-export const gravityUltimate = (dead: number, live: number) => Math.max(1.4 * dead, DEAD_FACTOR * dead + LIVE_FACTOR * live);
+/** U = 1.4 D, the dead load alone */
+export const DEAD_ALONE_FACTOR = 1.4;
+export const gravityUltimate = (dead: number, live: number) => Math.max(DEAD_ALONE_FACTOR * dead, DEAD_FACTOR * dead + LIVE_FACTOR * live);
 /** 1.2 D + 1.0 W + L: strength-level wind (ASCE 7 / SBC 301) */
 export const WIND_FACTOR = 1.0;
 export const shearQcu = (fc: number) => PHI_SHEAR * 0.17 * Math.sqrt(fc);

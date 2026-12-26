@@ -1865,6 +1865,7 @@
   "st.warn.column-in-room": "Columns standing in open space, not in a wall, at: {id} — check with the architect",
   "st.warn.column-near-door": "Columns close to door openings at: {id}",
   "st.warn.thick-slab": "The slab is thick — consider more columns or beams to shorten spans",
+  "st.warn.code-mixed": "The design to {id} is preliminary: the concrete sections and the loads follow this code, but column slenderness and ties, columns with earthquake, long-term deflection, stairs, balconies, basement walls and water uplift follow the Egyptian code's method. The engineer checks them against the project's code before approval.",
   "st.warn.beam-failed": "Some beams span too far — add a column in between",
   "st.warn.slab-failed": "Some slabs need a thicker section",
   "st.warn.edge-without-column": "Beam ends with no column or beam under them at: {id} — they act as cantilevers, which this tool does not design; review them",

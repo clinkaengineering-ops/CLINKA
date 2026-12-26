@@ -3,10 +3,9 @@
 // the bars go all round the section, so those on the side faces work too, but
 // with a shorter arm than the ones on the two bending faces.
 
-import { COLUMN_MIN_STEEL, SEISMIC_AXIAL, blockDepthRatio, columnAxial, columnFyd, columnStressBlock } from "./codes/active";
+import { barCentre, COLUMN_MIN_STEEL, SEISMIC_AXIAL, blockDepthRatio, columnAxial, columnFyd, columnStressBlock } from "./codes/active";
 const ES = 200_000; // N/mm²
 const EPS_CU = 0.003;
-const EDGE = 50; // mm, centre of the bars from the face
 const SIDE_LAYERS = 6;
 const BAR16 = (Math.PI * 16 * 16) / 4;
 
@@ -26,6 +25,7 @@ function section(c: number, b: number, t: number, as: number, fcu: number, fy: n
   const a = Math.min(blockDepthRatio(fcu) * c, t);
   const cc = columnStressBlock(fcu) * a * b; // N
   const fyd = columnFyd(fy);
+  const EDGE = barCentre(); // mm, centre of the bars from the face, by the cover of the code in force
   const d = t - EDGE;
   const stress = (eps: number) => Math.max(-fyd, Math.min(fyd, ES * eps));
   const fsc = stress((EPS_CU * (c - EDGE)) / c); // compression face bars (+ = compression)
