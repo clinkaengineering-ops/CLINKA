@@ -13,7 +13,7 @@
 import type { ArchColumn } from "./archColumns";
 import { CANTILEVER } from "./codes/active";
 import type { Cantilever } from "./cantilevers";
-import { cornerYards, type CornerYard } from "./planFit";
+import { cornerYards, yardNames, type CornerYard } from "./planFit";
 import type { Column, Layout, ParsedDrawing, Pt, Wall } from "./types";
 
 export interface PocketCorner {
@@ -37,9 +37,9 @@ export const MAX_STOREYS_ON_BEAM = 6;
 const near = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) < 5;
 
 /** The pockets of an upper floor, laid out on the building's axes; `design`: the ground floor, whole in that corner. */
-export function pocketCorners(design: Layout, upper: Layout, walls: Wall[], drawing: Pick<ParsedDrawing, "segments">): PocketCorner[] {
+export function pocketCorners(design: Layout, upper: Layout, walls: Wall[], drawing: Pick<ParsedDrawing, "segments"> & Partial<Pick<ParsedDrawing, "texts">>): PocketCorner[] {
   const out: PocketCorner[] = [];
-  for (const y of cornerYards(upper, walls, drawing.segments)) {
+  for (const y of cornerYards(upper, walls, drawing.segments, [], yardNames({ texts: drawing.texts ?? [] }))) {
     if (!wholeBelow(design, y.hole)) continue;
     const p = pocketAlong(design, walls, y, "X") ?? pocketAlong(design, walls, y, "Y");
     if (p) out.push(p);

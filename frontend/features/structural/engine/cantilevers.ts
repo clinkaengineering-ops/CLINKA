@@ -122,6 +122,8 @@ export function findCantilevers(d: ParsedDrawing, layout: Layout): Cantilever[] 
 const RUN_GAP = 3000;
 /** a floor standing out less than this is a wall drawn off its line, mm */
 const MIN_STAND_OUT = 400;
+/** a strip beside a balcony narrower than this is the wall between the two, mm */
+const MIN_BESIDE = 300;
 /**
  * Where an upper floor stands out past the floor under it — a metre over the street, with its balconies in it. The
  * building's axes are the lower floor's, so all that lay beyond the last one was cut away (P-132). Read from the
@@ -170,7 +172,13 @@ export function findProjections(walls: Wall[], layout: Layout, storey: number, k
         projection: Math.round(r.off), length: Math.round(hi - lo), projects: true, wall: { t: r.t, h: storey },
       };
     }
-    if (best && !known.some((c) => c.beamId === best!.beamId && c.side === best!.side)) out.push(best);
+    if (!best) continue;
+    // beside a balcony on the same beam: what the balcony does not cover (P-150: all of it was dropped)
+    const { min, max } = best;
+    let parts: [number, number][] = [[along(min), along(max)]];
+    for (const c of known) if (c.beamId === best.beamId && c.side === best.side)
+      parts = parts.flatMap(([a, b]): [number, number][] => [[a, Math.min(b, along(c.min))], [Math.max(a, along(c.max)), b]]).filter(([a, b]) => b - a >= MIN_BESIDE);
+    for (const [a, b] of parts) out.push({ ...best, min: X ? { x: a, y: min.y } : { x: min.x, y: a }, max: X ? { x: b, y: max.y } : { x: max.x, y: b }, length: Math.round(b - a) });
   }
   return out;
 }

@@ -665,7 +665,7 @@ export function StructuralAssistantPage() {
     [loaded, stage, architectCols, colMode, inputs],
   );
   // a project the engineer had edited before that was done keeps its columns, and is told (P-140)
-  const oldPlacing = onOldPlacing(edits);
+  const oldPlacing = onOldPlacing(edits, canSettle?.settled.since);
   const settled = oldPlacing ? null : canSettle, keptPlaces = oldPlacing ? canSettle?.settled.moved : undefined;
   // What every sheet of the file is (the platform's reading, corrected by the engineer).
   const sheetInfos = useMemo(() => (raw && raw.sheets.length >= 1 ? classifySheets(raw.drawing, raw.sheets) : []), [raw]);

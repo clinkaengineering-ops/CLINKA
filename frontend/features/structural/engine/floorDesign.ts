@@ -21,7 +21,7 @@ import { markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
 import { findShafts } from "./archColumns";
 import { climbingStairs, findStairs, findSteps, stairsWithin } from "./stairs";
-import { boxOpening, openCorners } from "./planFit";
+import { boxOpening, openCorners, yardNames } from "./planFit";
 import { storeyHeights } from "./storeys";
 import { findRoundStairs, roundStairOpenings } from "./specialElements";
 import { findCantilevers, findProjections } from "./cantilevers";
@@ -288,7 +288,7 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
     ...(free?.slabs?.length ? { freeSlabs: free.slabs } : {}),
   });
   const ownStairs = climbingStairs(findStairs(d), Math.min(...storeyHeights(inputs))).stairs;
-  const yards = openCorners(base, check.walls, d.segments, [...findShafts(d), ...ownStairs.map(boxOpening)]);
+  const yards = openCorners(base, check.walls, d.segments, [...findShafts(d), ...ownStairs.map(boxOpening)], yardNames(d));
   const corners = more.closeYards ? yards.filter((o) => !wholeBelow(design, o)) : yards;
   const openings = applyFreeOpenings([...findShafts(d), ...roundStairOpenings(findRoundStairs(d)), ...corners, ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
   // its balconies, and where it stands out past the building's last axis: a slab carried beyond the façade beam

@@ -8,7 +8,8 @@
 import { wallNodes } from "./autoColumns";
 import type { ArchColumn } from "./archColumns";
 import { proposeLayout, type LayoutOptions } from "./layout";
-import type { Beam, DesignInputs, Layout, Pt, Wall } from "./types";
+import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
+import type { Beam, DesignInputs, Layout, ParsedDrawing, Pt, Wall } from "./types";
 import { cubicleWalls, distToWall, type Door } from "./walls";
 
 type Void = { at: Pt; w: number; h: number };
@@ -98,6 +99,8 @@ export function bareColumns(l: Pick<Layout, "columns" | "beams">): Pt[] {
 /** Columns moved into the walls: how many, and the beams that must follow them onto their new lines, mm. */
 export interface Settled {
   moved: number;
+  /** 3: found only by keeping back the columns of a beam too long; a project edited before that was done stays as it was (edits.ts) */
+  since?: 3;
   links: { axis: "X" | "Y"; at: number; from: number; to: number }[];
 }
 
@@ -106,17 +109,21 @@ export interface Settled {
  * plan as it is, or moving them does not make it fit better. Only for a plan with no columns of its own.
  */
 export function settledColumns(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, voids: Void[]): { archColumns: ArchColumn[]; settled: Settled } | null {
-  // a column whose move would leave it with no beam stays where the axes put it, and the others are moved round it
+  // a column whose move would leave it with no beam, or a beam too long, stays where the axes put it, and the others are
+  // moved round it (P-149: one long beam in a garage undid every move, those at the façade with it)
   const stay = new Set<string>();
-  for (let k = 0; k < 4; k++) {
+  let long = false;
+  for (let k = 0; k < 6; k++) {
     const r = settle(walls, doors, inputs, opts, voids, stay);
-    if (!r || !("bare" in r)) return r;
+    if (!r) return null;
+    if (!("bare" in r)) return long || k > 3 ? { ...r, settled: { ...r.settled, since: 3 } } : r;
+    if (r.long) long = true;
     r.bare.forEach((id) => stay.add(id));
   }
   return null;
 }
 
-function settle(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, voids: Void[], stay: Set<string>): { archColumns: ArchColumn[]; settled: Settled } | { bare: string[] } | null {
+function settle(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, voids: Void[], stay: Set<string>): { archColumns: ArchColumn[]; settled: Settled } | { bare: string[]; long?: boolean } | null {
   if (opts.archColumns?.length || opts.gridX || opts.gridY || inputs.buildingType === "assembly") return null;
   const l = proposeLayout(walls, doors, inputs, opts);
   if (l.columns.length < 4) return null;
@@ -186,12 +193,19 @@ function settle(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: Layout
   // where the floor ends is still read from the walls
   if (l.floorLines && !next.floorLines) return null;
   const now = planFit({ ...next, columns: next.columns.map((c) => ({ ...c, arch: undefined })) }, walls, voids);
-  const longest = (q: Layout) => Math.max(0, ...q.beams.map((b) => b.length));
+  const longest = (q: Layout) => Math.max(0, ...q.beams.map((b) => b.length)), most = Math.max(longest(l), inputs.maxSpan * 1.1) + 1;
   // the floor may only lose what stood outside the façade
   const outside = was.beyond.reduce((s, b) => s + (b.by * l.beams.find((q) => q.id === b.id)!.length) / 1e6, 0);
   const better = faults(now) < faults(was) && now.off.length <= was.off.length && now.across.length <= was.across.length && now.beyond.length <= was.beyond.length
-    && areaOf(next) >= 0.98 * (areaOf(l) - outside) && longest(next) <= Math.max(longest(l), inputs.maxSpan * 1.1) + 1 && loose(next) <= loose(l) && next.columns.length <= l.columns.length + 2;
-  return better ? { archColumns, settled } : null;
+    && areaOf(next) >= 0.98 * (areaOf(l) - outside) && loose(next) <= loose(l) && next.columns.length <= l.columns.length + 2;
+  if (!better) return null;
+  if (longest(next) <= most) return { archColumns, settled };
+  // the moved columns that stood under the beams now too long
+  const back = l.columns.filter((c) => placed.get(c.id) !== c.at && next.beams.some((b) => {
+    const [lo, hi] = spanOf(b), [u, v] = b.axis === "X" ? [c.at.x, c.at.y] : [c.at.y, c.at.x];
+    return b.length > most && Math.abs(v - lineOf(b)) <= IN_WALL && u > lo + 200 && u < hi - 200;
+  })).map((c) => c.id);
+  return back.length ? { bare: back, long: true } : null;
 }
 
 /** mm: an open corner's sides */
@@ -200,15 +214,25 @@ const COURT = { min: 500, max: 2500 };
  * A corner of the building left open to the sky: a yard set into the façade (P-136). At an outer corner of the floor,
  * two walls close a small rectangle off from the rooms and nothing is drawn on the two façades beside it — where an
  * open balcony has its parapet or railing. The slab stops at those walls; the façades' beams run on as a frame.
+ * Where the architect named the place a yard, a line drawn there is the plot's, not a railing (P-151; `named`: yardNames).
  */
-export function openCorners(l: Layout, walls: Wall[], lines: { a: Pt; b: Pt }[], known: Void[] = []): (Void & { kind: "well" })[] {
-  return cornerYards(l, walls, lines, known).map((y) => ({ ...y.hole, kind: "well" }));
+export function openCorners(l: Layout, walls: Wall[], lines: { a: Pt; b: Pt }[], known: Void[] = [], named: Pt[] = []): (Void & { kind: "well" })[] {
+  return cornerYards(l, walls, lines, known, named).map((y) => ({ ...y.hole, kind: "well" }));
+}
+
+const YARD_NAME = /فناء|مكشوف|سماوي|\b(court)?yard\b|open to (the )?sky/i;
+/** mm: a yard's name written outside the building, with a leader to it, is at most this far from it */
+const NAME_REACH = 2500;
+/** where the plan names a yard open to the sky */
+export function yardNames(d: Pick<ParsedDrawing, "texts">): Pt[] {
+  const kc = fileUsesKeyCodedArabic(d.texts);
+  return d.texts.filter((x) => YARD_NAME.test(decodeArabic(x.text, kc))).map((x) => x.at);
 }
 
 /** a yard in the building's corner: the corner's crossing, the way the building lies from it, and the two walls that close it */
 export interface CornerYard { i: number; j: number; sx: 1 | -1; sy: 1 | -1; v: Wall; h: Wall; hole: Void }
 
-export function cornerYards(l: Layout, walls: Wall[], lines: { a: Pt; b: Pt }[], known: Void[] = []): CornerYard[] {
+export function cornerYards(l: Layout, walls: Wall[], lines: { a: Pt; b: Pt }[], known: Void[] = [], named: Pt[] = []): CornerYard[] {
   const xs = l.grid.x.map((g) => g.pos), ys = l.grid.y.map((g) => g.pos), out: CornerYard[] = [];
   const cell = (i: number, j: number) => !!l.inside[i]?.[j];
   const range = (w: Wall): [number, number] => (w.orientation === "H" ? [Math.min(w.a.x, w.b.x), Math.max(w.a.x, w.b.x)] : [Math.min(w.a.y, w.b.y), Math.max(w.a.y, w.b.y)]);
@@ -237,7 +261,12 @@ export function cornerYards(l: Layout, walls: Wall[], lines: { a: Pt; b: Pt }[],
         if (b < COURT.min || b > COURT.max) continue;
         const [v0, v1] = range(v), [h0, h1] = range(h), T = 250;
         if (Math.min(y, y + sy * b) < v0 - T || Math.max(y, y + sy * b) > v1 + T || Math.min(x, x + sx * a) < h0 - T || Math.max(x, x + sx * a) > h1 + T) continue;
-        if (drawn(true, y, Math.min(x, x + sx * a), Math.max(x, x + sx * a) - 0) > 0.35 || drawn(false, x, Math.min(y, y + sy * b), Math.max(y, y + sy * b)) > 0.35) continue;
+        const railed = drawn(true, y, Math.min(x, x + sx * a), Math.max(x, x + sx * a)) > 0.35 || drawn(false, x, Math.min(y, y + sy * b), Math.max(y, y + sy * b)) > 0.35;
+        // (its name is in it, or outside the building beside it: in a room it is another place's)
+        if (railed && !named.some((p) => {
+          const u = (p.x - x) * sx, w = (p.y - y) * sy;
+          return ((u < a && w < b) || u < 0 || w < 0) && Math.hypot(Math.max(0, -u, u - a), Math.max(0, -w, w - b)) <= NAME_REACH;
+        })) continue;
         // from the façade beams' faces to the walls' faces
         const x0 = x + sx * 125, x1 = x + sx * (a - v.thickness / 2), y0 = y + sy * 125, y1 = y + sy * (b - h.thickness / 2);
         const q = { at: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
