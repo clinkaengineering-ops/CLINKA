@@ -10,7 +10,12 @@ const MAP: Record<string, string> = {
   P: "ح", F: "ب", O: "خ", U: "ع", J: "ت", A: "ذ", W: "ص", Y: "إ", T: "لإ", N: "آ",
   // seen in the dataset: "[}<G klh~{" = جدول نماذج, "Hg[<IVD" = الجوهري
   "}": "د", "<": "و", "~": "ذ", V: "ر", I: "ه", R: "ق", Q: "ض", X: "أ", "`": "ذ",
+  // the letters these fonts keep above the keyboard's codes, each read on a real sheet: "ljÊVV" = متكرر,
+  // "HVqå" = ارضي, "'–hL" = طعام, "Hgy'hî" = الغطاء, "hgld.hkd¨" = الميزانين, "hb,°" = الاول
+  Ê: "ك", å: "ي", "–": "ع", î: "ء", "¨": "ن", "°": "ل",
 };
+/** the same letters written as codes (%%229 is å): in key-coded text they are read as the letter itself */
+const CODED: Record<string, string> = { "%%202": "Ê", "%%229": "å", "%%150": "–", "%%238": "î", "%%168": "¨", "%%176": "°" };
 
 /** Looks like key-coded Arabic: "ال" (Hg) or Arabic-only key codes inside a word. */
 export function looksKeyCoded(s: string): boolean {
@@ -36,7 +41,7 @@ export function decodeArabic(s: string, fileIsKeyCoded = false): string {
   const clean = s
     .replace(/\\{2,}|_{2,}/g, "")
     .replace(/%%[cC]|è/g, "Φ")
-    .replace(/%%229/g, "ي")
+    .replace(/%%(?:202|229|150|238|168|176)/g, (c) => (arabicLetters ? MAP[CODED[c]] : CODED[c]))
     // "ا%%146فقي" = الأفقي
     .replace(/%%146/g, arabicLetters ? "لأ" : "B")
     // %%230 / %%231 are key codes too: in key-coded text as their key letters (T = لإ,
@@ -49,12 +54,18 @@ export function decodeArabic(s: string, fileIsKeyCoded = false): string {
   }
   // a lone backslash between key-coded letters is the same spacing trick as a run of them ("js\gdP")
   const bare = clean.replace(/\\/g, "");
-  const wordy = /^[A-Za-z\],':;[{}<~>./ ]+$/.test(bare.trim()) && /[a-z]{2}/.test(bare);
-  if (!looksKeyCoded(bare) && !(fileIsKeyCoded && wordy)) return clean;
+  // Ê or å beside a Latin letter is one of these fonts' own letters, whatever else the word holds ("HVqå")
+  const own = /[A-Za-z][Êå]|[Êå][A-Za-z]/.test(bare);
+  const wordy = /^[A-Za-z\],':;[{}<~>./ Êå–î¨°]+$/.test(bare.trim()) && (own || /[a-z]{2}/.test(bare));
+  if (!looksKeyCoded(bare) && !(fileIsKeyCoded && (wordy || own))) return /%%229/.test(s) ? clean.replace(/å/g, "ي") : clean;
   // "T" is the key of the ligature لإ ("hTkahzdm" = الإنشائية), but at the END of a word these fonts draw the
   // final ف with it ("srT" = سقف, read on an office's own sheets as "سقلإ"): no Arabic word ends in لإ
-  const KEY = /[A-Za-z\],':;[{}<~]/;
-  const out = [...bare].map((c, i, all) => (c === "T" && i > 0 && KEY.test(all[i - 1]) && !(i + 1 < all.length && KEY.test(all[i + 1])) ? "ف" : MAP[c] ?? c));
+  const KEY = /[A-Za-z\],':;[{}<~Êå–î¨°]/;
+  // a dash or a degree sign that touches no letter is itself ("5 – 8", "45°")
+  const stray = (c: string, i: number, all: string[]) => /[–°¨]/.test(c) && !(i > 0 && KEY.test(all[i - 1])) && !(i + 1 < all.length && KEY.test(all[i + 1]));
+  // å after an alef and before another letter is the ligature لأ ("Håtr" = الأفق, "HåulhG" = الأعمال); elsewhere ي
+  const alef = (c: string, i: number, all: string[]) => c === "å" && /[Hh]/.test(all[i - 1] ?? "") && KEY.test(all[i + 1] ?? "");
+  const out = [...bare].map((c, i, all) => (alef(c, i, all) ? "لأ" : stray(c, i, all) ? c : c === "T" && i > 0 && KEY.test(all[i - 1]) && !(i + 1 < all.length && KEY.test(all[i + 1])) ? "ف" : MAP[c] ?? c));
   return out.join("");
 }
 

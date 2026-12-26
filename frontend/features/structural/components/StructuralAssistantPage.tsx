@@ -12,7 +12,7 @@ import { parseDxf, DxfError, decodeDxfBytes, isXrefOnly } from "../engine/dxfPar
 import { resolveApiBaseUrl } from "@/lib/apiBaseUrl";
 import { detectWalls, outlineEdges } from "../engine/walls";
 import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
-import { cropToSheet, findSheets, type Sheet, sheetOfArea } from "../engine/sheets";
+import { cropToSheet, findSheets, plansApart, type Sheet, sheetOfArea } from "../engine/sheets";
 import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { GroundCheckPanel } from "./GroundCheckPanel";
 import { AreaPicker } from "./AreaPicker";
@@ -181,6 +181,8 @@ interface StateRecord {
   project: string;
   engineer: string;
   planAck: boolean;
+  /** the engineer said the drawing's separate parts are one building (absent in projects saved before the question) */
+  oneBuilding?: boolean;
   autoPick: Pick<TypicalPick, "reason" | "confident"> | null;
   groundSheet: number | null;
   reviewTab: string;
@@ -290,6 +292,7 @@ export function StructuralAssistantPage() {
   /** the drawing that was being designed before the engineer boxed an area (to go back to it) */
   /** the engineer confirmed that a doubtful drawing (elevation / section?) is a floor plan */
   const [planAck, setPlanAck] = useState(false);
+  const [oneBuilding, setOneBuilding] = useState(false);
   /** what the engineer said each layer holds (by layer name), and the plan as the file has it before that */
   const [layerRoles, setLayerRoles] = useState<Record<string, LayerRole>>({});
   const rolesRef = useRef<Record<string, LayerRole>>({});
@@ -383,6 +386,7 @@ export function StructuralAssistantPage() {
     setFuture([]);
     setError(null);
     setPlanAck(false);
+    setOneBuilding(false);
     setStage("inputs");
   };
 
@@ -955,7 +959,22 @@ export function StructuralAssistantPage() {
   const floorsAsk = ownFloors.length > 0 && inputs.floors < ownFloors.length + 1
     ? { names: ownFloors.map((f) => f.title).join("، "), should: ownFloors.length + 1, onSet: () => setInputs((s) => ({ ...s, floors: ownFloors.length + 1 })) }
     : null;
-  const readingOpen = reviewFloors.reduce((n, f) => n + groupAsks(f.review.asks).filter((g) => g.marks.some((m) => answers[f.key]?.[m.id] === undefined)).length, floorsAsk ? 1 : 0);
+  // a drawing taken as ONE plan whose parts stand apart (a ground floor and a typical one side by side): never "read
+  // clearly" before the engineer says which it is
+  const apart = useMemo(() => {
+    if (raw || scan || !base || !loaded) return [];
+    const named = findSheets(base.whole);
+    if (named.length > 1) return named;
+    return plansApart(base.whole).map((b, i) => sheetOfArea(base.whole, { min: b.lo, max: b.hi }, i));
+  }, [raw, scan, base, loaded]);
+  const plansAsk = apart.length > 1 && !oneBuilding ? apart.length : 0;
+  const answerPlans = (separate: boolean) => {
+    if (!separate || !base) { setOneBuilding(true); return; }
+    openProjectSheets(base.name, base.whole, apart);
+    // parts nothing names are floor plans because the engineer has just said so; he names or changes them there
+    if (apart.every((x) => x.manual)) setRoleOverride(Object.fromEntries(apart.map((_, i) => [i, "plan" as SheetRole])));
+  };
+  const readingOpen = reviewFloors.reduce((n, f) => n + groupAsks(f.review.asks).filter((g) => g.marks.some((m) => answers[f.key]?.[m.id] === undefined)).length, (floorsAsk ? 1 : 0) + (plansAsk ? 1 : 0));
 
   // ---- the AI's reading of the sheets: what each one is
   const sheetRoleOfKind = (k: AiSheetKind): SheetRole => (k === "plan" || k === "elevation" || k === "section" ? k : "other");
@@ -1125,12 +1144,12 @@ export function StructuralAssistantPage() {
       const id = fileId(), now = Date.now();
       saveState(
         { id, name: raw?.name ?? base?.name ?? scan!.name, sheet: loaded?.sheetTitle ?? "", project: project.trim(), savedAt: now },
-        { stage, edits, inputs, roleOverride, refPick, answers, answersKey: answersOf.current, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, autoPick, groundSheet, reviewTab } satisfies StateRecord,
+        { stage, edits, inputs, roleOverride, refPick, answers, answersKey: answersOf.current, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, autoPick, groundSheet, reviewTab } satisfies StateRecord,
       ).then(() => { setOpenProject(id); setSavedAt(now); }, () => setSavedAt("failed"));
     }, 400);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw, base, scan, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, autoPick, groundSheet, reviewTab, sampleLoaded]);
+  }, [raw, base, scan, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, autoPick, groundSheet, reviewTab, sampleLoaded]);
   const openSaved = async (id: string) => {
     setRestoringState(true);
     setRestoring(true);
@@ -1158,7 +1177,7 @@ export function StructuralAssistantPage() {
     const again = d.loaded ? savedEdits(editsKey(id, d.plain?.key ?? "0")) ?? v.edits : NO_EDITS;
     setEditsRaw(again); setHistory([]); setFuture([]);
     setInputs(v.inputs); setRoleOverride(v.roleOverride); setRefPick(v.refPick); setAnswers(v.answers); setLayerRoles(v.layerRoles); setHallSlab(v.hallSlab); setFloorCounts(v.floorCounts); setPlanFloor(v.planFloor);
-    setUseArch(v.useArch); setColMode(v.colMode); setFillHoles(v.fillHoles); setProject(v.project); setEngineer(v.engineer); setPlanAck(v.planAck); setAutoPick(v.autoPick); setGroundSheet(v.groundSheet); setReviewTab(v.reviewTab);
+    setUseArch(v.useArch); setColMode(v.colMode); setFillHoles(v.fillHoles); setProject(v.project); setEngineer(v.engineer); setPlanAck(v.planAck); setOneBuilding(v.oneBuilding ?? false); setAutoPick(v.autoPick); setGroundSheet(v.groundSheet); setReviewTab(v.reviewTab);
     if (v.stage === "result") setDesigning(true);
     // let the overlay paint before the calculation holds the page
     window.setTimeout(() => {
@@ -2017,7 +2036,7 @@ export function StructuralAssistantPage() {
               {t("st.leveled", { a: loaded?.drawing.leveledBy ?? 0 })}
             </p>
           )}
-          <ReadingReview floors={reviewFloors} active={reviewTab} onActive={setReviewTab} answers={answers} onAnswer={answerReading} floorsAsk={floorsAsk} />
+          <ReadingReview floors={reviewFloors} active={reviewTab} onActive={setReviewTab} answers={answers} onAnswer={answerReading} floorsAsk={floorsAsk} plansAsk={plansAsk} onPlans={answerPlans} />
           {loaded && wings.length > 0 && (
             <div role="status" className="mt-5 rounded-xl border border-violet-300 bg-violet-50 p-4 text-sm text-violet-950 dark:border-violet-700/60 dark:bg-violet-500/10 dark:text-violet-100">
               <p className="font-semibold">{t("st.wings.title", { n: wings.length })}</p>

@@ -101,6 +101,13 @@ function cut(boxes: Box[], minGap: number, depth: number, out: Box[][]) {
 const PLAN_TITLE = /مسقط|(?<![\u0600-\u06FF])(?:ال|لل|بال)?دور(?![\u0600-\u06FF])|بدروم|سطح|تسليح|اساسات|أساسات|قواعد|اعمدة|أعمدة|كمرات|plan|floor|level|basement|roof|foundation/i;
 /** a title naming one floor plan */
 const ONE_PLAN = /مسقط|plan/i;
+/** a floor's name standing alone under its plan, as many offices title it: "أرضي", "متكرر", "الأول" */
+const FLOOR_NAME = /^(?:ال)?(?:[أا]رض[يى]|متكرر|نموذج[يى]|[أا]ول|ثان[يى]|ثالث|رابع|خامس|بدروم|ميزانين)$|^(?:ground|typical|first|second|third|mezzanine|basement)$/i;
+/** a floor's name is a title only when written larger than the drawing's ordinary texts: "أرضي" is a note's word too */
+const titleHeight = (texts: { height: number }[]) => {
+  const h = texts.map((t) => t.height).sort((a, b) => a - b);
+  return 2 * (h[h.length >> 1] ?? 0);
+};
 /** lines that tie neighbouring plans together without being part of either */
 const CONNECTOR_LAYER = /(^|[-_ .])(cen|center|axis|axes|grid|dim|dims|dimension|border|frame)([-_ .]|$)|محاور|ابعاد|أبعاد/i;
 
@@ -119,8 +126,8 @@ function splitSideBySidePlans(
 ): (Box & { n: number })[] {
   const w = s.hi.x - s.lo.x, h = s.hi.y - s.lo.y;
   const inBox = (p: Pt, b: Box, pad = 0) => p.x >= b.lo.x - pad && p.x <= b.hi.x + pad && p.y >= b.lo.y - pad && p.y <= b.hi.y + pad;
-  const titles = texts.filter((t) => t.text.length <= 60 && ONE_PLAN.test(t.text) && inBox(t.at, s, 0.1 * Math.max(w, h)));
-  if (titles.length < 2) return [s];
+  const large = titleHeight(texts);
+  const titles = texts.filter((t) => t.text.length <= 60 && (ONE_PLAN.test(t.text) || (FLOOR_NAME.test(t.text) && t.height >= large)) && inBox(t.at, s, 0.1 * Math.max(w, h)));
   const longest = 0.35 * Math.max(w, h);
   const boxes: Box[] = d.segments
     .filter((g) => inBox(g.a, s) && inBox(g.b, s) && !CONNECTOR_LAYER.test(g.layer) && Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y) < longest)
@@ -132,7 +139,13 @@ function splitSideBySidePlans(
   // the titles must land on different parts: each title belongs to the nearest part
   const dist = (p: Pt, b: Box) => Math.hypot(Math.max(b.lo.x - p.x, 0, p.x - b.hi.x), Math.max(b.lo.y - p.y, 0, p.y - b.hi.y));
   const owners = new Set(titles.map((t) => big.reduce((k, b, i) => (dist(t.at, b) < dist(t.at, big[k]) ? i : k), 0)));
-  if (owners.size < 2) return [s];
+  // a sheet's title block repeats its title ("المسقط الأفقي للدور المتكرر"): small beside the plan, it is no second plan
+  const area = (b: Box) => (b.hi.x - b.lo.x) * (b.hi.y - b.lo.y), most = Math.max(...big.map(area));
+  // the two copies are often typed differently ("الأفقي", "لأفقي"): alefs, lams and spacing are not compared
+  const plainTitle = (t: string) => t.replace(/ى/g, "ي").replace(/[اأإآل]|[^\u0621-\u064Aa-z0-9]/gi, "").toLowerCase();
+  const share = new Set(titles.map((t) => plainTitle(t.text))).size < 2 ? LIKE_SIZE : PLAN_SHARE;
+  const block = (b: Box) => Math.max(b.hi.x - b.lo.x, b.hi.y - b.lo.y) < TITLE_BLOCK && area(b) < share * most;
+  if ([...owners].filter((k) => !block(big[k])).length < 2 && !samePlanTwice(d, big)) return [s];
   // grow each part back with every non-connector line nearest to it (long outer
   // walls were left out of the cut but belong to their plan)
   const grown = big.map((b) => ({ lo: { ...b.lo }, hi: { ...b.hi }, n: 0 }));
@@ -157,9 +170,94 @@ function splitSideBySidePlans(
 }
 
 // Two plans side by side with only one titled (project 11) are NOT split by
-// the walls alone: inside one building the stair core leaves empty bands as
+// the gap alone: inside one building the stair core leaves empty bands as
 // wide as the gap between two plans (2 m on the dataset), so a cut by walls
-// halves real buildings. The engineer picks the area instead.
+// halves real buildings. They are split when the same walls stand in both,
+// moved by one distance; otherwise the engineer is asked (`plansApart`).
+
+/** a line long enough to be a wall's face, on a layer that is not axes, dimensions or a border */
+const wallish = (g: Segment) => !CONNECTOR_LAYER.test(g.layer) && Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y) >= 500;
+/** a part this much smaller than the largest one is a title block or a detail, not another plan */
+const PLAN_SHARE = 0.15;
+/** and no title block is larger than this on the drawing (mm): 10 cm of paper at 1:100 */
+const TITLE_BLOCK = 10_000;
+/** floors of one building are of like size: only then is the engineer asked about parts nothing names */
+const LIKE_SIZE = 0.4;
+/** plans of different floors stand at least this far apart (mm); like units closer than that may be one building */
+const PLANS_GAP = 2000;
+/** this share of the smaller plan's lines found again in the other one, moved by one distance */
+const SAME_SHARE = 0.4;
+
+/** as large as a floor and with doors in it: an elevation, a detail or a schedule has none */
+function asFloor(d: ParsedDrawing, p: Box): boolean {
+  return Math.min(p.hi.x - p.lo.x, p.hi.y - p.lo.y) >= 6000
+    && d.arcs.filter((a) => a.r >= 500 && a.r <= 1500 && a.c.x >= p.lo.x && a.c.x <= p.hi.x && a.c.y >= p.lo.y && a.c.y <= p.hi.y).length >= 2;
+}
+
+/**
+ * Do two parts stand apart: an empty band of PLANS_GAP between them that no wall runs across? The parts were cut
+ * without the drawing's long lines, so the outer walls are looked for here: they narrow the band, or tie the two into
+ * one building.
+ */
+function standApart(d: ParsedDrawing, a: Box, b: Box): boolean {
+  const side = a.hi.x < b.lo.x || b.hi.x < a.lo.x;
+  const [p, q] = (side ? a.lo.x < b.lo.x : a.lo.y < b.lo.y) ? [a, b] : [b, a];
+  const from = side ? p.hi.x : p.hi.y, to = side ? q.lo.x : q.lo.y;
+  const lo = side ? Math.max(p.lo.y, q.lo.y) : Math.max(p.lo.x, q.lo.x), hi = side ? Math.min(p.hi.y, q.hi.y) : Math.min(p.hi.x, q.hi.x);
+  const edge = Math.max(300, 0.1 * (hi - lo));
+  // what stands in the band, as stretches across it
+  const across = d.segments.filter(wallish).flatMap((g) => {
+    const [u1, u2, v1, v2] = side ? [g.a.x, g.b.x, g.a.y, g.b.y] : [g.a.y, g.b.y, g.a.x, g.b.x];
+    // a border far above or below both plans is not theirs
+    if (Math.max(v1, v2) < lo - edge || Math.min(v1, v2) > hi + edge) return [];
+    const s = Math.max(from, Math.min(u1, u2)), e = Math.min(to, Math.max(u1, u2));
+    return e >= s ? [[s, e]] : [];
+  }).sort((x, y) => x[0] - y[0]);
+  let at = from, widest = 0;
+  for (const [s, e] of across) { widest = Math.max(widest, s - at); at = Math.max(at, e); }
+  return Math.max(widest, to - at) >= PLANS_GAP;
+}
+
+/** Two parts of one sheet that are the same plan drawn twice (ground and typical): the walls of one stand in the other, all moved by one distance. */
+function samePlanTwice(d: ParsedDrawing, parts: Box[]): boolean {
+  const inside = (g: Segment, b: Box) => [g.a, g.b].every((p) => p.x >= b.lo.x - 1 && p.x <= b.hi.x + 1 && p.y >= b.lo.y - 1 && p.y <= b.hi.y + 1);
+  const lines = parts.map((b) => d.segments.filter((g) => wallish(g) && inside(g, b)).map((g) => {
+    const fwd = g.a.x < g.b.x - 1 || (Math.abs(g.a.x - g.b.x) <= 1 && g.a.y < g.b.y), [p, q] = fwd ? [g.a, g.b] : [g.b, g.a];
+    return { p, dx: q.x - p.x, dy: q.y - p.y, len: Math.hypot(q.x - p.x, q.y - p.y) };
+  }));
+  return parts.some((a, i) => parts.some((b, k) => {
+    if (k <= i || !asFloor(d, a) || !asFloor(d, b) || !standApart(d, a, b)) return false;
+    const [A, B] = [lines[i], lines[k]], sum = (l: typeof A) => l.reduce((n, g) => n + g.len, 0), least = Math.min(sum(A), sum(B));
+    if (A.length < 12 || B.length < 12) return false;
+    const by = new Map<string, typeof B>();
+    for (const g of B) { const key = `${Math.round(g.dx / 20)}|${Math.round(g.dy / 20)}`; by.set(key, [...(by.get(key) ?? []), g]); }
+    const votes = new Map<string, number>();
+    for (const g of A) {
+      const seen = new Set<string>();
+      for (const m of by.get(`${Math.round(g.dx / 20)}|${Math.round(g.dy / 20)}`) ?? []) {
+        const key = `${Math.round((m.p.x - g.p.x) / 50)}|${Math.round((m.p.y - g.p.y) / 50)}`;
+        if (!seen.has(key)) { seen.add(key); votes.set(key, (votes.get(key) ?? 0) + g.len); }
+      }
+    }
+    return Math.max(0, ...votes.values()) >= SAME_SHARE * least;
+  }));
+}
+
+/**
+ * The parts of ONE sheet that may be plans of their own: each as large as a floor and with doors in it, an empty band
+ * between them and no wall running across it. Nothing says they are two plans (no titles, not the same walls), so the
+ * sheet is not split: the engineer is asked. Empty when there is nothing to ask.
+ */
+export function plansApart(d: ParsedDrawing): Box[] {
+  const b = d.bounds, size = Math.max(b.max.x - b.min.x, b.max.y - b.min.y), parts: Box[][] = [];
+  cut(d.segments.filter((g) => !CONNECTOR_LAYER.test(g.layer) && Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y) < 0.35 * size)
+    .map((g) => ({ lo: { x: Math.min(g.a.x, g.b.x), y: Math.min(g.a.y, g.b.y) }, hi: { x: Math.max(g.a.x, g.b.x), y: Math.max(g.a.y, g.b.y) } })),
+  Math.max(0.02 * size, PLANS_GAP), 0, parts);
+  const area = (p: Box) => (p.hi.x - p.lo.x) * (p.hi.y - p.lo.y);
+  const like = parts.map(bbox).filter((p) => asFloor(d, p)), most = Math.max(0, ...like.map(area));
+  const floors = like.filter((p) => area(p) >= LIKE_SIZE * most);
+  return floors.length >= 2 && floors.every((p, i) => floors.every((q, k) => k <= i || standApart(d, p, q))) ? floors : [];
+}
 
 export function findSheets(d: ParsedDrawing): Sheet[] {
   const boxes: Box[] = d.segments.map((s) => ({
@@ -181,6 +279,7 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
   const minSegs = Math.max(30, boxes.length * 0.01);
   const keyCoded = fileUsesKeyCodedArabic(d.texts);
   const texts = d.texts.map((t) => ({ ...t, text: decodeArabic(t.text, keyCoded).trim() })).filter((t) => t.text);
+  const large = titleHeight(texts);
 
   // A file whose drawings are scattered far apart (a Saudi office file spans
   // 3 km of model space) sets the gap so wide that framed sheets 8 m apart stay
@@ -248,7 +347,7 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
       texts
         // a line that adds floors up ("أرضي + دور علوي + دور متكرر") is the title block's description of the
         // BUILDING, the same on every sheet: never the sheet's own title
-        .filter((t) => (inside(t.at) || inBand(t.at)) && t.text.length <= 60 && PLAN_TITLE.test(t.text) && !t.text.includes("+"))
+        .filter((t) => (inside(t.at) || inBand(t.at)) && t.text.length <= 60 && (PLAN_TITLE.test(t.text) || (FLOOR_NAME.test(t.text) && t.height >= large)) && !t.text.includes("+"))
         .sort((a, b) => b.height - a.height || Number(inside(b.at)) - Number(inside(a.at)))[0]?.text ?? "";
     const doors = doorish.filter((a) => inside(a.c)).length;
     return { id, min: s.lo, max: s.hi, title, segments: s.n, plan: doors >= 2 || /مسقط|plan/i.test(title) };

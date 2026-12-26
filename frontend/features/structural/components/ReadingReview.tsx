@@ -35,7 +35,7 @@ export function groupAsks(asks: Ask[]): { key: string; ask: Ask; marks: Mark[] }
  * What the platform read, coloured on the plan, and beside it the few things it is not sure of — before the design.
  * Any wall, column or void can be clicked and taken out. Nothing is blocked: what is not answered is designed as read.
  */
-export function ReadingReview({ floors, active, onActive, answers, onAnswer, floorsAsk }: {
+export function ReadingReview({ floors, active, onActive, answers, onAnswer, floorsAsk, plansAsk = 0, onPlans }: {
   floors: ReviewFloor[];
   active: string;
   onActive: (key: string) => void;
@@ -43,6 +43,9 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
   onAnswer: (key: string, next: Answers) => void;
   /** the file has more floors than the number entered: what it should be, and the button that sets it */
   floorsAsk?: { names: string; should: number; onSet: () => void } | null;
+  /** parts of the drawing far enough apart to be plans of their own: is it one building, or a plan for each? */
+  plansAsk?: number;
+  onPlans?: (separate: boolean) => void;
 }) {
   const { t } = useI18n();
   const svgRef = useRef<SVGSVGElement>(null);
@@ -157,8 +160,8 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
           <h3 className="font-bold">{t("st.chk.title")}</h3>
           <p className="text-xs text-slate-500">{t("st.chk.hint")}</p>
         </div>
-        <span role="status" className={cn("rounded-full px-3 py-1 text-xs font-semibold", open || floorsAsk ? "bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100" : "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-100")}>
-          {open || floorsAsk ? t("st.chk.open", { n: open + (floorsAsk ? 1 : 0) }) : t("st.chk.clear")}
+        <span role="status" className={cn("rounded-full px-3 py-1 text-xs font-semibold", open || floorsAsk || plansAsk ? "bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100" : "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-100")}>
+          {open || floorsAsk || plansAsk ? t("st.chk.open", { n: open + (floorsAsk ? 1 : 0) + (plansAsk ? 1 : 0) }) : t("st.chk.clear")}
         </span>
       </div>
 
@@ -227,6 +230,16 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
               </div>
             </div>
           )}
+          {plansAsk > 0 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+              <p className="font-semibold">{t("st.chk.plans.q", { n: plansAsk })}</p>
+              <p className="mt-1 text-xs opacity-80">{t("st.chk.plans.why")}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => onPlans?.(true)}>{t("st.chk.plans.split")}</Button>
+                <Button size="sm" variant="secondary" onClick={() => onPlans?.(false)}>{t("st.chk.plans.one")}</Button>
+              </div>
+            </div>
+          )}
           {floorsAsk && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
               <p className="font-semibold">{t("st.chk.floors.q", { names: floorsAsk.names, n: floorsAsk.should })}</p>
@@ -247,7 +260,7 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
               </div>
             );
           })}
-          {!groups.length && !floorsAsk && <p className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-emerald-950 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-100">{t("st.chk.none")}</p>}
+          {!groups.length && !floorsAsk && !plansAsk && <p className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-emerald-950 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-100">{t("st.chk.none")}</p>}
           {out.length > 0 && (
             <p className="text-xs text-slate-600 dark:text-slate-300">
               {t("st.chk.outN", { n: out.length })}{" "}
