@@ -20,10 +20,10 @@
   },
   "dependencies": {
     "@next/third-parties": "^16.2.6",
-    "axios": "^1.16.1",
+    "axios": "^1.22.0",
     "clinka": "file:..",
     "clsx": "^2.1.1",
-    "js-cookie": "^3.0.5",
+    "js-cookie": "^3.0.8",
     "lucide-react": "^1.24.0",
     "next": "^16.2.6",
     "pdfjs-dist": "^4.10.38",
@@ -32,7 +32,7 @@
     "socket.io-client": "^4.8.3",
     "tailwind-merge": "^3.6.0",
     "three": "^0.170.0",
-    "zod": "^4.4.3",
+    "zod": "^4.6.7",
     "zustand": "^5.0.13"
   },
   "devDependencies": {
