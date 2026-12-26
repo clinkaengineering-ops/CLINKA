@@ -232,7 +232,10 @@ export function findSheets(d: ParsedDrawing): Sheet[] {
     // top-to-bottom, then left-to-right, like reading the sheets
     .sort((a, b) => b.hi.y - a.hi.y || a.lo.x - b.lo.x);
   const doorish = d.arcs.filter((a) => a.r >= 500 && a.r <= 1500);
-  return kept.map((s, id) => {
+  // a building's overall dimension beside its plan, its digits plotted as dozens of strokes: a line, not a sheet
+  const strip = (s: { lo: Pt; hi: Pt }) => { const w = s.hi.x - s.lo.x, h = s.hi.y - s.lo.y; return Math.min(w, h) < 1200 && Math.max(w, h) > 10 * Math.min(w, h); };
+  const sheets = kept.some((s) => !strip(s)) ? kept.filter((s) => !strip(s)) : kept;
+  return sheets.map((s, id) => {
     const inside = (p: Pt) => p.x >= s.lo.x && p.x <= s.hi.x && p.y >= s.lo.y && p.y <= s.hi.y;
     // just under the sheet where plan titles usually go — and within its width,
     // so two plans side by side never take each other's title

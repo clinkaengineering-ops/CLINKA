@@ -18,10 +18,19 @@ export interface ProjectMeta {
   /** ms */
   savedAt: number;
 }
+import type { ParsedDrawing } from "../engine/types";
+
 interface Row { id: string; v: number; data: unknown }
 
 /** a project is its file: the name, and how many lines the drawing has (a file changed since is another one) */
 export const projectId = (name: string, lines: number) => `${name}:${lines}`;
+/**
+ * The same PDF read at another scale has the same name and as many lines, but nothing in it is where it was: what was
+ * said or edited at the one must not land on the other. A drawing's size tells them apart. (A PDF saved before its layers
+ * were read keeps its old name: all of it is on the layer "PDF".)
+ */
+export const sizeMark = (name: string, d: Pick<ParsedDrawing, "layers" | "bounds"> | undefined): string =>
+  d && /\.pdf\b/i.test(name) && d.layers.some((l) => l !== "PDF" && l !== "PDF-TEXT") ? `@${Math.round((d.bounds.max.x - d.bounds.min.x) / 10)}` : "";
 /** the projects beyond those kept, oldest first — never the one that is open */
 export const beyondKept = (list: ProjectMeta[], open: string, keep = KEEP): ProjectMeta[] =>
   [...list].sort((a, b) => a.savedAt - b.savedAt).filter((p) => p.id !== open).slice(0, Math.max(0, list.length - keep));

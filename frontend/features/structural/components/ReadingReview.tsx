@@ -4,8 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
-import type { Answers, Ask, Mark, ReadingReview as Review } from "../engine/readingReview";
-import type { ParsedDrawing } from "../engine/types";
+import { addedWall, type Answers, type Ask, type Mark, type ReadingReview as Review } from "../engine/readingReview";
+import type { ParsedDrawing, Pt } from "../engine/types";
+import { wallAt } from "../engine/walls";
 
 type View = { x: number; y: number; w: number; h: number };
 export interface ReviewFloor { key: string; title: string; drawing: ParsedDrawing; review: Review }
@@ -48,6 +49,8 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
   const floor = floors.find((f) => f.key === active) ?? floors[0];
   const mine = useMemo(() => (floor ? answers[floor.key] ?? {} : {}), [answers, floor]);
   const [picked, setPicked] = useState<string | null>(null);
+  /** putting in a wall that was not read: waiting for a click; from: no wall is drawn there, so its other end is waited for */
+  const [adding, setAdding] = useState<{ from: Pt | null } | null>(null);
   const groups = useMemo(() => (floor ? groupAsks(floor.review.asks) : []), [floor]);
   const asked = useMemo(() => new Set(floor?.review.asks.map((a) => a.mark.id) ?? []), [floor]);
 
@@ -99,13 +102,31 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
   if (!floor) return null;
   const say = (marks: Mark[], is: boolean | null) => {
     const next = { ...mine };
-    for (const m of marks) { if (is === null) delete next[m.id]; else next[m.id] = { mark: m, is }; }
+    for (const m of marks) { if (is === null) delete next[m.id]; else next[m.id] = { mark: m, is, ...(m.id.startsWith("add-") ? { added: true } : {}) }; }
     onAnswer(floor.key, next);
   };
   const open = groups.filter((g) => g.marks.some((m) => mine[m.id] === undefined)).length;
-  const out = Object.values(mine).filter((a) => !a.is);
-  const pick = floor.review.marks.find((m) => m.id === picked) ?? null;
-  const count = (k: Mark["kind"]) => floor.review.marks.filter((m) => m.kind === k && mine[m.id]?.is !== false).length;
+  const out = Object.values(mine).filter((a) => !a.is && !a.added);
+  const added = Object.values(mine).filter((a) => a.added && a.is).map((a) => a.mark);
+  const pick = [...floor.review.marks, ...added].find((m) => m.id === picked) ?? null;
+  const putAt = (e: { clientX: number; clientY: number }) => {
+    const m = svgRef.current?.getScreenCTM();
+    if (!adding || !m || drag.current?.moved) return;
+    const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()), p = { x: q.x, y: -q.y };
+    if (!adding.from) {
+      const w = wallAt(floor.drawing, p, Math.max(150, 8 / m.a));
+      if (!w) return setAdding({ from: p });
+      say([addedWall(w)], true);
+      return;
+    }
+    // no wall is drawn there: between the two clicks, straight when nearly so, as thick as most of the walls read
+    const f = adding.from, dx = Math.abs(p.x - f.x), dy = Math.abs(p.y - f.y), b = dy < 0.1 * dx ? { x: p.x, y: f.y } : dx < 0.1 * dy ? { x: f.x, y: p.y } : p;
+    if (Math.hypot(b.x - f.x, b.y - f.y) < 300) return;
+    const ts = floor.review.marks.flatMap((k) => (k.kind === "wall" && k.shape.t === "line" ? [k.shape.w] : [])).sort((x, y) => x - y);
+    say([addedWall({ a: f, b, thickness: ts[ts.length >> 1] ?? 200 })], true);
+    setAdding({ from: null });
+  };
+  const count = (k: Mark["kind"]) => (k === "wall" ? added.length : 0) + floor.review.marks.filter((m) => m.kind === k && mine[m.id]?.is !== false).length;
   const size = (m: Mark) => (m.shape.t === "line" ? `${(Math.hypot(m.shape.b.x - m.shape.a.x, m.shape.b.y - m.shape.a.y) / 1000).toFixed(1)} m` : m.shape.t === "circle" ? `Ø ${((2 * m.shape.r1) / 1000).toFixed(1)} m` : `${(m.shape.w / 1000).toFixed(2)} × ${(m.shape.h / 1000).toFixed(2)} m`);
 
   const draw = (m: Mark) => {
@@ -119,7 +140,7 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
           {m.kind === "void" && <path d={`M${s.at.x - s.w / 2} ${-s.at.y - s.h / 2}l${s.w} ${s.h}M${s.at.x + s.w / 2} ${-s.at.y - s.h / 2}l${-s.w} ${s.h}`} fill="none" {...common} strokeWidth={1.5} />}
         </g>;
     return (
-      <g key={m.id} className="cursor-pointer" onClick={() => { if (!drag.current?.moved) setPicked(on ? null : m.id); }}>
+      <g key={m.id} className="cursor-pointer" onClick={() => { if (!adding && !drag.current?.moved) setPicked(on ? null : m.id); }}>
         {/* a wide invisible line, easy to hit */}
         {s.t === "line" && <line x1={s.a.x} y1={-s.a.y} x2={s.b.x} y2={-s.b.y} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />}
         {shape}
@@ -160,7 +181,8 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
             <Button size="sm" variant="secondary" aria-label={t("st.area.zoomIn")} onClick={() => zoom(0.6, view.x + view.w / 2, view.y + view.h / 2)}>＋</Button>
             <Button size="sm" variant="secondary" aria-label={t("st.area.zoomOut")} disabled={view === whole} onClick={() => zoom(1 / 0.6, view.x + view.w / 2, view.y + view.h / 2)}>－</Button>
             <Button size="sm" variant="ghost" disabled={view === whole} onClick={() => show(null)}>{t("st.area.zoomAll")}</Button>
-            <span>{t("st.chk.click")}</span>
+            <Button size="sm" variant={adding ? "primary" : "secondary"} aria-pressed={!!adding} onClick={() => { setAdding(adding ? null : { from: null }); setPicked(null); }}>{t(adding ? "st.chk.addEnd" : "st.chk.add")}</Button>
+            <span role={adding ? "status" : undefined} className={adding ? "font-semibold text-brand-teal" : undefined}>{t(adding ? (adding.from ? "st.chk.addTo" : "st.chk.addAt") : "st.chk.click")}</span>
           </div>
           <svg
             ref={svgRef}
@@ -169,6 +191,8 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
             className="h-[52vh] min-h-[340px] w-full touch-pan-y select-none rounded-lg border border-slate-200 bg-white dark:border-slate-800"
             viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
             preserveAspectRatio="xMidYMid meet"
+            onClick={putAt}
+            style={adding ? { cursor: "crosshair" } : undefined}
             onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, view, moved: false }; }}
             onPointerMove={(e) => {
               const d = drag.current, m = svgRef.current?.getScreenCTM();
@@ -180,7 +204,8 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
             }}
           >
             <path d={back} stroke="#cbd5e1" strokeWidth={0.7} fill="none" vectorEffect="non-scaling-stroke" />
-            {[...floor.review.marks].sort((a, b) => rank(a) - rank(b)).map(draw)}
+            {adding?.from && <circle cx={adding.from.x} cy={-adding.from.y} r={view.w / 120} fill={COLOR.wall} />}
+            {[...floor.review.marks, ...added, ...floor.review.asks.flatMap((a) => (a.reason === "missed" && mine[a.mark.id] === undefined ? [a.mark] : []))].sort((a, b) => rank(a) - rank(b)).map(draw)}
           </svg>
           <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
             {([["wall", COLOR.wall], ["partition", COLOR.partition], ["sloped", COLOR.sloped], ["column", COLOR.column], ["void", COLOR.void]] as const).map(([k, c]) => (
@@ -198,7 +223,7 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
               <div className="mt-2 flex flex-wrap gap-2">
                 {mine[pick.id]?.is === false
                   ? <Button size="sm" variant="secondary" onClick={() => say([pick], null)}>{t("st.chk.back")}</Button>
-                  : <Button size="sm" variant="secondary" onClick={() => say([pick], false)}>{t(`st.chk.not.${pick.kind}`)}</Button>}
+                  : <Button size="sm" variant="secondary" onClick={() => say([pick], pick.id.startsWith("add-") && !asked.has(pick.id) ? null : false)}>{t(`st.chk.not.${pick.kind}`)}</Button>}
               </div>
             </div>
           )}

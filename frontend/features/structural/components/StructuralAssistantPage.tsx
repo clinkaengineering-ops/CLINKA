@@ -33,6 +33,7 @@ import { FoundationCard } from "./FoundationCard";
 import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
 import { ReadingReview, groupAsks, type ReviewFloor } from "./ReadingReview";
+import { PdfSize } from "./PdfSize";
 import { applyAnswers, reviewReading, type Answers } from "../engine/readingReview";
 import { SlopedBeamsCard } from "./SlopedBeamsCard";
 import { levelDrawing } from "../engine/level";
@@ -50,7 +51,7 @@ import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { newUid, type FreeBeam, type FreeColumn } from "../engine/freeElements";
 import { EditorWorkspace, type EditorFloor, type EditorStart } from "./EditorWorkspace";
 import { RecentProjects } from "./RecentProjects";
-import { loadProject, projectId, projectToRestore, saveDrawing, saveState, setOpenProject, setRestoring } from "./projectStore";
+import { loadProject, projectId, sizeMark, projectToRestore, saveDrawing, saveState, setOpenProject, setRestoring } from "./projectStore";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { QualityPanel } from "./QualityPanel";
 import type { QualityContext } from "../engine/quality/independent";
@@ -123,6 +124,12 @@ const savedEdits = (key: string, old?: string): Edits | null => {
 
 const UNIT_NAMES: Record<number, string> = { 1: "mm", 10: "cm", 1000: "m", 25.4: "in", 304.8: "ft" };
 
+/** how far the walls read reach, mm, over their outer faces */
+const sizeOf = (walls: Wall[]) => {
+  if (!walls.length) return { w: 0, h: 0 };
+  const x = walls.flatMap((q) => { const e = q.orientation === "V" ? q.thickness / 2 : 0; return [q.a.x - e, q.a.x + e, q.b.x - e, q.b.x + e]; }), y = walls.flatMap((q) => { const e = q.orientation === "H" ? q.thickness / 2 : 0; return [q.a.y - e, q.a.y + e, q.b.y - e, q.b.y + e]; });
+  return { w: Math.max(...x) - Math.min(...x), h: Math.max(...y) - Math.min(...y) };
+};
 /** where the engineer's answers about the reading of one file are kept in this browser */
 const answersKey = (name: string, lines: number) => `clinka.st.reading:${name}:${lines}`;
 
@@ -353,7 +360,7 @@ export function StructuralAssistantPage() {
     setAutoPick(auto ? { reason: auto.reason, confident: auto.confident } : null);
     // what the engineer said of this file's reading the last time comes back
     const key = place ?? (plain && loaded?.name === name ? plain.key : "0");
-    answersOf.current = answersKey(name, (raw?.drawing ?? whole).segments.length);
+    answersOf.current = answersKey(name + sizeMark(name, raw?.drawing ?? whole), (raw?.drawing ?? whole).segments.length);
     let said: Record<string, Answers> = {};
     try { said = JSON.parse(localStorage.getItem(answersOf.current) ?? "{}") as Record<string, Answers>; } catch { /* storage blocked or bad data */ }
     let plan = readPlan(name, sheetTitle, applyAnswers(drawing, said[key]));
@@ -465,7 +472,11 @@ export function StructuralAssistantPage() {
   };
   /** The engineer corrects the PDF's scale: read it again at that scale. */
   /** the file, as a project of this browser */
-  const fileId = () => scan ? `${scan.name}:scan${scan.hash}` : projectId(raw?.name ?? base?.name ?? "", (raw ? rawOrigRef.current ?? raw.drawing : base?.whole)?.segments.length ?? 0);
+  const fileId = () => {
+    if (scan) return `${scan.name}:scan${scan.hash}`;
+    const name = raw?.name ?? base?.name ?? "", d = raw ? rawOrigRef.current ?? raw.drawing : base?.whole;
+    return projectId(name + sizeMark(name, d), d?.segments.length ?? 0);
+  };
   const setPdfScale = (scale: number) => {
     if (!pdf) return;
     setPdf({ ...pdf, scale, how: "user", sure: true });
@@ -569,8 +580,9 @@ export function StructuralAssistantPage() {
         }
       }
       // files of one project are plotted at one scale: a file with no clue of its
-      // own takes the scale the sure files agree on
-      const sure = [...new Set(out.filter((x) => x.pdf?.sure).map((x) => x.pdf!.scale))];
+      // own takes the scale the sure files agree on (not one found by its dimension lines: that sheet was printed to
+      // fit its page, and so was every other, each to its own)
+      const sure = [...new Set(out.filter((x) => x.pdf?.sure && x.pdf.how !== "spans").map((x) => x.pdf!.scale))];
       if (sure.length === 1) {
         for (const x of out) {
           if (x.pdf && !x.pdf.sure && x.pdf.scale !== sure[0]) {
@@ -586,6 +598,7 @@ export function StructuralAssistantPage() {
       setBusy(false);
     }
   };
+  const fileSizes = useMemo(() => (files ?? []).map((x) => (x.pdf ? sizeOf(detectWalls(x.drawing)) : { w: 0, h: 0 })), [files]);
   /** The engineer corrects one PDF's scale among several files. */
   const setFileScale = (i: number, scale: number) => {
     if (!files) return;
@@ -1912,7 +1925,7 @@ export function StructuralAssistantPage() {
               )}
               {pdfScaleOpen && <span className="mb-2 mt-1 block text-xs text-slate-500">{t("st.pdf.hint")}</span>}
               {pdfScaleOpen && <span className="flex flex-wrap gap-2">
-                {[20, 25, 50, 75, 100, 125, 200].map((s) => (
+                {[...new Set([20, 25, 50, 75, 100, 125, 200, pdf.scale])].sort((a, b) => a - b).map((s) => (
                   <button
                     key={s}
                     type="button"
@@ -1928,6 +1941,7 @@ export function StructuralAssistantPage() {
                   </button>
                 ))}
               </span>}
+              <PdfSize scale={pdf.scale} {...sizeOf(loaded.walls)} onScale={setPdfScale} />
             </div>
           )}
 
@@ -1961,13 +1975,14 @@ export function StructuralAssistantPage() {
                         value={x.pdf.scale}
                         onChange={(e) => setFileScale(i, Number(e.target.value))}
                       >
-                        {[20, 25, 50, 75, 100, 125, 150, 200, 250].map((s) => (
+                        {[...new Set([20, 25, 50, 75, 100, 125, 150, 200, 250, x.pdf.scale])].sort((a, b) => a - b).map((s) => (
                           <option key={s} value={s}>
                             1:{s}
                           </option>
                         ))}
                       </select>
                     )}
+                    {x.pdf && <PdfSize scale={x.pdf.scale} {...fileSizes[i]} onScale={(s) => setFileScale(i, s)} />}
                   </li>
                 ))}
               </ul>

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { beyondKept, projectId, projectToRestore, setOpenProject, setRestoring, type ProjectMeta } from "./projectStore";
+import { beyondKept, projectId, projectToRestore, setOpenProject, setRestoring, sizeMark, type ProjectMeta } from "./projectStore";
 
 const p = (id: string, savedAt: number): ProjectMeta => ({ id, name: id, sheet: "", project: "", savedAt });
 
@@ -15,6 +15,13 @@ describe("the projects kept in the browser", () => {
 
   it("a file changed since is another project", () => {
     expect(projectId("m.dxf", 10)).not.toBe(projectId("m.dxf", 11));
+  });
+
+  it("a PDF read at another scale keeps its answers apart; a DXF, and a PDF saved before its layers were read, keep their name", () => {
+    const d = (w: number, layers: string[]) => ({ layers, bounds: { min: { x: 0, y: 0 }, max: { x: w, y: 9000 } } });
+    expect(sizeMark("a.pdf", d(10000, ["0", "win"]))).not.toBe(sizeMark("a.pdf", d(8600, ["0", "win"])));
+    expect(sizeMark("a.pdf + b.pdf", d(8600, ["PDF", "PDF-TEXT"]))).toBe("");
+    expect(sizeMark("m.dxf", d(8600, ["0"]))).toBe("");
   });
 
   it("a refresh comes back to the project that was open", () => {

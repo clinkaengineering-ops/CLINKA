@@ -3,7 +3,7 @@
 // On a drawing whose layers tell nothing apart these pair up like walls — the double border of the sheet, an axis
 // with whatever runs beside it. They are known by their geometry alone, each by a sign a wall never has: a frame
 // encloses all that is drawn, nothing comes near its inner side, and it holds axes or a written panel; an axis runs into the middle of a circle.
-import type { ParsedDrawing, Segment } from "./types";
+import type { ParsedDrawing, Pt, Segment } from "./types";
 
 /** an axis' bubble is drawn this large (mm, radius) */
 const BUBBLE = [80, 1500];
@@ -149,4 +149,83 @@ export function frameLines(d: ParsedDrawing): Set<Segment> {
   if (written < PANEL_TEXTS && bubbleAxes(d, d.segments).size < AXIS_ROW) return none;
   if (written >= PANEL_TEXTS) for (const s of d.segments) if (within(s)) drop.add(s);
   return drop;
+}
+
+/** a dimension's tick or arrowhead is no longer than this on site, mm */
+const MARK_MAX = 450, MARK_MIN = 30;
+/** a dimension line is at least this long, mm: a shorter one pairs up with nothing */
+const DIM_MIN = 300;
+
+/**
+ * Dimension lines drawn as plain lines — a dimension that was exploded, or every dimension of a PDF — with their marks.
+ * Beside a wall such a line pairs up with the wall's face into a wall that is not there. What tells it from a face: at
+ * BOTH ends it carries a mark — a tick that crosses it with its middle on it (upright or slanting), or an arrowhead,
+ * two short lines from the end back along it, one on each side. The lines that meet a wall's face at its ends start
+ * from it: they lie to one side. A wall that ends in the middle of a column's side is crossed there as well — but the
+ * side goes on into the column's other sides, and a tick's own ends are free. (Without that, 187 m of real walls went
+ * from one of the 51 office projects.) never: lines that are not to be asked — those on a layer named for the walls.
+ */
+export function dimensionLines(segs: Segment[], never?: (s: Segment) => boolean): Set<Segment> {
+  return new Set(dimensionRuns(segs, never).flatMap((q) => [q.line, ...q.marks]));
+}
+
+/** every such dimension: its line, its marks, and what it measures — from tick to tick (a plotted line may stop short of them) */
+export function dimensionRuns(segs: Segment[], never: (s: Segment) => boolean = () => false): { line: Segment; marks: Segment[]; span: number }[] {
+  const cell = 500, grid = new Map<string, Segment[]>();
+  const len = (s: Segment) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+  const at = (x: number, y: number) => `${Math.floor(x / cell)}:${Math.floor(y / cell)}`;
+  const longs: Segment[] = [];
+  for (const s of segs) {
+    const l = len(s);
+    if (l >= DIM_MIN && !never(s)) longs.push(s);
+    if (l < MARK_MIN || l > MARK_MAX) continue;
+    const k = at((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2), g = grid.get(k);
+    if (g) g.push(s);
+    else grid.set(k, [s]);
+  }
+  const out: { line: Segment; marks: Segment[]; span: number }[] = [];
+  if (!grid.size) return out;
+  // where the lines of each layer end, to tell a tick (its ends free) from the side of something drawn on its own layer
+  const step = 10, ends = new Map<string, number>(), key = (layer: string, i: number, j: number) => `${i}:${j}:${layer}`;
+  for (const s of segs) for (const p of [s.a, s.b]) { const k = key(s.layer, Math.round(p.x / step), Math.round(p.y / step)); ends.set(k, (ends.get(k) ?? 0) + 1); }
+  const free = (p: Pt, layer: string) => {
+    const i = Math.round(p.x / step), j = Math.round(p.y / step);
+    let n = 0;
+    for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) n += ends.get(key(layer, i + u, j + v)) ?? 0;
+    return n <= 1;
+  };
+  /** the marks at the end `e` of a line that comes to it in the direction u; none: it is no dimension's end */
+  const marks = (line: Segment, e: Pt, ux: number, uy: number): Segment[] => {
+    const cx = Math.floor(e.x / cell), cy = Math.floor(e.y / cell);
+    const ticks: Segment[] = [], left: Segment[] = [], right: Segment[] = [];
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const q of grid.get(`${cx + i}:${cy + j}`) ?? []) {
+      if (q === line) continue;
+      const l = len(q), mx = (q.a.x + q.b.x) / 2 - e.x, my = (q.a.y + q.b.y) / 2 - e.y;
+      const qx = (q.b.x - q.a.x) / l, qy = (q.b.y - q.a.y) / l, sin = Math.abs(qx * uy - qy * ux);
+      const along = mx * ux + my * uy, off = Math.abs(mx * uy - my * ux);
+      // a tick: across the line, its middle on it, at its end or just past it (a line may stop short of its tick)
+      if (sin > 0.5 && off <= 0.12 * l && Math.abs(along) <= 0.5 * l && free(q.a, q.layer) && free(q.b, q.layer)) { ticks.push(q); continue; }
+      // one side of an arrowhead: from the end back along the line, 5–25° off it
+      const near = Math.hypot(q.a.x - e.x, q.a.y - e.y) <= Math.hypot(q.b.x - e.x, q.b.y - e.y) ? [q.a, q.b] : [q.b, q.a];
+      if (Math.hypot(near[0].x - e.x, near[0].y - e.y) > 0.1 * l || sin < 0.08 || sin > 0.43) continue;
+      const fx = near[1].x - e.x, fy = near[1].y - e.y;
+      if (fx * ux + fy * uy >= 0) continue;
+      (fx * uy - fy * ux > 0 ? left : right).push(q);
+    }
+    return ticks.length ? ticks : left.length && right.length ? [...left, ...right] : [];
+  };
+  for (const s of longs) {
+    const l = len(s), ux = (s.b.x - s.a.x) / l, uy = (s.b.y - s.a.y) / l;
+    const m1 = marks(s, s.a, -ux, -uy);
+    if (!m1.length) continue;
+    const m2 = marks(s, s.b, ux, uy);
+    if (!m2.length) continue;
+    // the tick square to the line stands where the measuring ends
+    const past = (m: Segment[], e: Pt, x: number, y: number) => {
+      const q = m.map((t) => ({ sin: Math.abs((t.b.x - t.a.x) * y - (t.b.y - t.a.y) * x) / len(t), along: ((t.a.x + t.b.x) / 2 - e.x) * x + ((t.a.y + t.b.y) / 2 - e.y) * y })).filter((t) => t.sin > 0.5);
+      return q.length ? q.reduce((u, t) => (Math.abs(t.along) < Math.abs(u.along) ? t : u)).along : 0;
+    };
+    out.push({ line: s, marks: [...m1, ...m2], span: l + past(m1, s.a, -ux, -uy) + past(m2, s.b, ux, uy) });
+  }
+  return out;
 }

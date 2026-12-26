@@ -10,6 +10,7 @@
 // in tests.
 
 import { parseDxf } from "./dxfParser";
+import { dimensionRuns } from "./paperLines";
 import { findStairs } from "./stairs";
 
 export interface PdfPathOps {
@@ -17,15 +18,24 @@ export interface PdfPathOps {
   save: number; restore: number; transform: number; constructPath: number;
   moveTo: number; lineTo: number; curveTo: number; curveTo2: number; curveTo3: number; closePath: number; rectangle: number;
   paintFormXObjectBegin: number; paintFormXObjectEnd: number; paintImageXObject: number;
+  /** what says which layer and which pen a line was drawn with */
+  beginMarkedContent?: number; beginMarkedContentProps?: number; endMarkedContent?: number;
+  setLineWidth?: number; setStrokeRGBColor?: number; setFillRGBColor?: number;
+  stroke?: number; closeStroke?: number; fill?: number; eoFill?: number;
+  fillStroke?: number; eoFillStroke?: number; closeFillStroke?: number; closeEOFillStroke?: number; endPath?: number;
 }
+
+/** a layer of the CAD file kept in the PDF (an optional content group), by its id in the file */
+export type PdfLayers = (id: string) => { name: string; visible: boolean } | null;
 
 type M = [number, number, number, number, number, number];
 type P = { x: number; y: number };
 
 export interface PdfPage {
   /** paper millimetres, y up */
-  lines: { a: P; b: P }[];
-  arcs: { c: P; r: number; start: number; end: number }[];
+  /** layer: the CAD layer the line was plotted from; where the file keeps none, its pen (colour and width) */
+  lines: { a: P; b: P; layer?: string }[];
+  arcs: { c: P; r: number; start: number; end: number; layer?: string }[];
   texts: { at: P; h: number; text: string }[];
   width: number;
   height: number;
@@ -76,7 +86,28 @@ export function bezierArc(p0: P, p1: P, p2: P, p3: P): { c: P; r: number; start:
   return { c: { x: ux, y: uy }, r, start: norm(a0), end: norm(a1) };
 }
 
-/** Geometry of one page, in paper millimetres. */
+/** the layers of an open PDF, from pdf.js's optional content configuration */
+export function pdfLayers(config: unknown): PdfLayers {
+  const c = config as { getGroup?: (id: string) => { name?: string } | null; isVisible?: (g: { type: string; id: string }) => boolean } | null;
+  return (id) => {
+    const g = c?.getGroup?.(id);
+    return g?.name ? { name: g.name, visible: c?.isVisible?.({ type: "OCG", id }) !== false } : null;
+  };
+}
+
+const hex = (c: unknown): string => {
+  // pdf.js gives "#rrggbb", or the three numbers (an array, or an object with keys 0 1 2)
+  if (typeof c === "string") return c.replace("#", "");
+  const v = c && typeof c === "object" ? Object.values(c as Record<string, number>) : [];
+  return v.slice(0, 3).map((q) => Math.round(Number(q)).toString(16).padStart(2, "0")).join("");
+};
+
+/**
+ * Geometry of one page, in paper millimetres.
+ *
+ * A PDF plotted from a CAD program says more of a line than where it is: the layer it was on, or at least its pen.
+ * Read without that, a wall, a car and a stair are all alike, and the walls have to be guessed from the lines alone.
+ */
 export async function readPdfPage(
   page: {
     getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[] }>;
@@ -84,6 +115,7 @@ export async function readPdfPage(
     getViewport(o: { scale: number }): { width: number; height: number };
   },
   OPS: PdfPathOps,
+  layers?: PdfLayers,
 ): Promise<PdfPage> {
   const vp = page.getViewport({ scale: 1 });
   const ops = await page.getOperatorList();
@@ -92,11 +124,29 @@ export async function readPdfPage(
   let images = 0;
   let ctm: M = [1, 0, 0, 1, 0, 0];
   const stack: M[] = [];
+  let pen = { w: 1, stroke: "000000", fill: "000000" };
+  const pens: (typeof pen)[] = [];
+  /** the layer of every marked piece of the page the reader is inside; null: a mark that is no layer */
+  const marks: (ReturnType<PdfLayers>)[] = [];
+  let named = false;
+  const isPaint = new Set([OPS.stroke, OPS.closeStroke, OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke, OPS.endPath].filter((v) => v !== undefined));
+  const fills = new Set([OPS.fill, OPS.eoFill]);
+  /** the operator that paints the path at `i` (a clip may stand between them) */
+  const paintOf = (i: number) => { for (let k = i + 1; k <= i + 2 && k < ops.fnArray.length; k++) if (isPaint.has(ops.fnArray[k])) return ops.fnArray[k]; return undefined; };
   for (let i = 0; i < ops.fnArray.length; i++) {
     const fn = ops.fnArray[i];
     const args = ops.argsArray[i] as unknown[];
-    if (fn === OPS.save) stack.push(ctm);
-    else if (fn === OPS.restore) ctm = stack.pop() ?? ctm;
+    if (fn === undefined) continue;
+    if (fn === OPS.save) { stack.push(ctm); pens.push({ ...pen }); }
+    else if (fn === OPS.restore) { ctm = stack.pop() ?? ctm; pen = pens.pop() ?? pen; }
+    else if (fn === OPS.setLineWidth) pen.w = Number(args[0]);
+    else if (fn === OPS.setStrokeRGBColor) pen.stroke = hex(args.length > 1 ? args : args[0] ?? args);
+    else if (fn === OPS.setFillRGBColor) pen.fill = hex(args.length > 1 ? args : args[0] ?? args);
+    else if (fn === OPS.beginMarkedContent) marks.push(null);
+    else if (fn === OPS.beginMarkedContentProps) {
+      const p = args[1] as { type?: string; id?: string } | null;
+      marks.push(args[0] === "OC" && p?.type === "OCG" && p.id ? layers?.(p.id) ?? null : null);
+    } else if (fn === OPS.endMarkedContent) marks.pop();
     else if (fn === OPS.transform) ctm = mul(ctm, args as M);
     else if (fn === OPS.paintFormXObjectBegin) {
       stack.push(ctm);
@@ -105,6 +155,15 @@ export async function readPdfPage(
     } else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() ?? ctm;
     else if (fn === OPS.paintImageXObject) images++;
     else if (fn === OPS.constructPath) {
+      const paint = paintOf(i);
+      // a path that only clips is not drawn, and a layer that is off is not seen
+      if (paint !== undefined && paint === OPS.endPath) continue;
+      if (marks.some((m) => m && !m.visible)) continue;
+      const on = marks.filter((m) => m).at(-1);
+      if (on) named = true;
+      const width = pen.w * Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2])) * PT;
+      const layer = on ? on.name : `PDF-${paint !== undefined && fills.has(paint) ? `${pen.fill}-fill` : `${pen.stroke}-${width.toFixed(2)}`}`;
+      const from = lines.length, fromArc = arcs.length;
       const sub = args[0] as number[];
       const co = args[1] as number[];
       let k = 0;
@@ -159,6 +218,8 @@ export async function readPdfPage(
           cur = first = c[0];
         }
       }
+      for (let q = from; q < lines.length; q++) lines[q].layer = layer;
+      for (let q = fromArc; q < arcs.length; q++) arcs[q].layer = layer;
     }
   }
   const tc = await page.getTextContent();
@@ -168,6 +229,8 @@ export async function readPdfPage(
     const t = it.transform;
     texts.push({ at: { x: t[4] * PT, y: t[5] * PT }, h: Math.hypot(t[2], t[3]) * PT, text: it.str.trim() });
   }
+  // one pen for the whole page, or no names at all: nothing is told apart
+  if (!named && new Set([...lines, ...arcs].map((l) => l.layer)).size < 2) for (const l of [...lines, ...arcs]) delete l.layer;
   // drop zero-length pieces
   const kept = lines.filter((l) => Math.hypot(l.a.x - l.b.x, l.a.y - l.b.y) > 0.05);
   return { lines: kept, arcs: mergeArcs(arcs), texts: joinGlyphs(texts), width: vp.width * PT, height: vp.height * PT, images };
@@ -345,8 +408,8 @@ export function scaleFromDoors(pages: PdfPage[]): { scale: number; votes: number
 
 export interface PdfScale {
   scale: number;
-  /** where it came from: the dimensions, the title block, the stairs, the wall thickness; none: 1:100 assumed */
-  source: "title" | "dims" | "doors" | "stairs" | "walls" | "none";
+  /** where it came from: the dimensions, the lengths of the dimension lines, the title block, the stairs, the wall thickness; none: 1:100 assumed */
+  source: "title" | "dims" | "spans" | "doors" | "stairs" | "walls" | "none";
   /** two independent clues agree, or the sheet says it: no need to ask */
   sure: boolean;
 }
@@ -362,10 +425,14 @@ export function detectPdfScale(pages: PdfPage[]): PdfScale & { title: number | n
   const dims = scaleFromDimensions(pages);
   const walls = guessPdfScale(pages);
   if (dims) return { scale: dims.scale, source: "dims", sure: dims.votes >= 5 || dims.scale === title || dims.scale === walls, title };
+  // the lengths of the dimension lines, where their digits cannot be read: before the title, which a sheet printed to fit keeps
+  const byDoors = title ? null : scaleFromDoors(pages);
+  const spans = scaleFromSpans(pages, title ?? byDoors?.scale ?? walls ?? 100);
+  if (spans?.sure && !(title && Math.abs(spans.scale / title - 1) < 0.015)) return { scale: spans.scale, source: "spans", sure: true, title };
   if (title) return { scale: title, source: "title", sure: true, title };
   // the doors: their swings have a known size (sure when the wall thickness agrees, or many doors)
-  const doors = scaleFromDoors(pages);
-  if (doors) return { scale: doors.scale, source: "doors", sure: doors.votes >= 6 || doors.scale === walls, title };
+  const doors = byDoors;
+  if (doors) return { scale: doors.scale, source: "doors", sure: (doors.votes >= 6 || doors.scale === walls) && standsAt(pages, doors.scale), title };
   // the stairs only when nothing written says it (they need the plan read at every scale)
   const stairs = scaleFromStairs(pages);
   if (stairs) return { scale: stairs, source: "stairs", sure: true, title };
@@ -422,6 +489,55 @@ const SCALES = [20, 25, 50, 75, 100, 125, 150, 200, 250];
  * scale that makes it so (1:100 and 1:50 preferred), or null.
  */
 export function guessPdfScale(pages: PdfPage[]): number | null {
+  for (const g of commonGaps(pages)) {
+    const fits = SCALES.filter((s) => g * s >= 100 && g * s <= 300);
+    if (fits.includes(100)) return 100;
+    if (fits.includes(50)) return 50;
+    if (fits.length) return fits[0];
+  }
+  return null;
+}
+
+/** what walls are built to, mm */
+const THICK = [100, 120, 150, 200, 250];
+/** the commonest walls come out as walls are built. Doors come in many widths: alone they do not tell 1:100 from 1:86. */
+const standsAt = (pages: PdfPage[], scale: number) => { const g = commonGaps(pages).slice(0, 2); return !g.length || g.some((v) => THICK.some((t) => Math.abs(v * scale - t) <= 0.06 * t)); };
+
+/**
+ * The scale of a sheet whose dimensions cannot be read — their digits plotted as strokes — from what the dimension
+ * lines measure. A building is laid out in steps of 5 cm: at the true scale most of its dimensions come out on one, at
+ * any other they fall anywhere (one in five on a step by chance). Looked for round `near` only (a sheet printed "fit
+ * to page" is off its scale by a third at most), and only where the commonest wall comes out as walls are built.
+ * Four plans of one architect, each printed to fit: 1:86, 1:95, 1:86 and 1:93.5, all read as "1:100" by their doors.
+ */
+export function scaleFromSpans(pages: PdfPage[], near: number): { scale: number; sure: boolean } | null {
+  if (!pages.some((p) => p.lines.length)) return null;
+  const d = parseDxf(pdfToDxf(pages, near), { trustHeader: true });
+  const spans = dimensionRuns(d.segments).map((q) => q.span / near).filter((v) => v * near > 700);
+  const gaps = commonGaps(pages).slice(0, 2);
+  if (spans.length < 10 || !gaps.length) return null;
+  const at = (k: number) => {
+    let on = 0;
+    for (const v of spans) { const q = v * k, off = Math.abs(q - Math.round(q / 50) * 50); if (off < 5) on += 1 - off / 10; }
+    return on / spans.length;
+  };
+  const fits: { k: number; share: number }[] = [];
+  for (let k = near * 0.7; k <= near * 1.4; k *= 1.0004) if (gaps.some((g) => THICK.some((t) => Math.abs(g * k - t) <= 0.04 * t))) fits.push({ k, share: at(k) });
+  if (!fits.length) return null;
+  const best = fits.reduce((p, q) => (q.share > p.share ? q : p));
+  const next = Math.max(0, ...fits.filter((q) => Math.abs(q.k / best.k - 1) > 0.01).map((q) => q.share));
+  if (best.share < 0.4 || best.share < 1.15 * next) return null;
+  // finely, and the check: dimensions are written to the centimetre, so at the true scale nearly all of them fall on
+  // one — the odd ones too, which had no say in the choice. At any other scale about half do.
+  const cm = (k: number) => spans.reduce((t, v) => { const q = v * k; return t + Math.max(0, 1 - Math.abs(q - Math.round(q / 10) * 10) / 5); }, 0);
+  let fine = cm(best.k);
+  for (let k = best.k * 0.998, to = best.k * 1.002; k <= to; k *= 1.00002) { const c = cm(k); if (c > fine) { fine = c; best.k = k; } }
+  const whole = spans.filter((v) => { const q = v * best.k; return Math.abs(q - Math.round(q / 10) * 10) <= 2.5; }).length / spans.length;
+  return { scale: Math.round(best.k * 100) / 100, sure: whole >= 0.8 && spans.length >= 12 };
+}
+
+/** the commonest gaps between close parallel lines on the paper, mm, the commonest first */
+function commonGaps(pages: PdfPage[]): number[] {
   const gaps: number[] = [];
   for (const pg of pages) {
     for (const axis of ["h", "v"] as const) {
@@ -443,18 +559,11 @@ export function guessPdfScale(pages: PdfPage[]): number | null {
       }
     }
   }
-  if (gaps.length < 8) return null;
+  if (gaps.length < 8) return [];
   // the commonest gap (0.1 mm bins), not the median: hatching and furniture add noise
   const bins = new Map<number, number>();
   for (const g of gaps) bins.set(Math.round(g * 10), (bins.get(Math.round(g * 10)) ?? 0) + 1);
-  const top = [...bins].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([b]) => b / 10);
-  for (const g of top) {
-    const fits = SCALES.filter((s) => g * s >= 100 && g * s <= 300);
-    if (fits.includes(100)) return 100;
-    if (fits.includes(50)) return 50;
-    if (fits.length) return fits[0];
-  }
-  return null;
+  return [...bins].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([b]) => b / 10);
 }
 
 /** Pages → a DXF in millimetres at `scale` (pages side by side, 20 % apart). */
@@ -462,11 +571,12 @@ export function pdfToDxf(pages: PdfPage[], scale: number): string {
   const out: string[] = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"];
   const n = (v: number) => (Math.round(v * 1000) / 1000).toString();
   const ascii = (s: string) => s.replace(/[^\x20-\x7E]/g, (ch) => `\\U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`);
+  const on = (layer?: string) => (layer ? ascii(layer.replace(/[\r\n]+/g, " ").trim()) || "PDF" : "PDF");
   let dx = 0;
   for (const pg of pages) {
     const X = (x: number) => (x + dx) * scale, Y = (y: number) => y * scale;
-    for (const l of pg.lines) out.push("0", "LINE", "8", "PDF", "10", n(X(l.a.x)), "20", n(Y(l.a.y)), "11", n(X(l.b.x)), "21", n(Y(l.b.y)));
-    for (const a of pg.arcs) out.push("0", "ARC", "8", "PDF", "10", n(X(a.c.x)), "20", n(Y(a.c.y)), "40", n(a.r * scale), "50", n(a.start), "51", n(a.end));
+    for (const l of pg.lines) out.push("0", "LINE", "8", on(l.layer), "10", n(X(l.a.x)), "20", n(Y(l.a.y)), "11", n(X(l.b.x)), "21", n(Y(l.b.y)));
+    for (const a of pg.arcs) out.push("0", "ARC", "8", on(a.layer), "10", n(X(a.c.x)), "20", n(Y(a.c.y)), "40", n(a.r * scale), "50", n(a.start), "51", n(a.end));
     for (const t of pg.texts) out.push("0", "TEXT", "8", "PDF-TEXT", "10", n(X(t.at.x)), "20", n(Y(t.at.y)), "40", n(t.h * scale), "1", ascii(t.text));
     dx += pg.width * 1.2;
   }

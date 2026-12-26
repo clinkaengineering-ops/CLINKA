@@ -1,6 +1,6 @@
 // Finds walls (pairs of parallel lines) and doors (swing arcs) in a plan.
 import type { Arc, ParsedDrawing, Pt, Segment, Wall } from "./types";
-import { bubbleAxes, frameLines } from "./paperLines";
+import { bubbleAxes, dimensionLines, frameLines } from "./paperLines";
 
 const WALL_LAYER = /wall|wal|woll|mur|جدار|حائط|حوائط|a-wall|brick|block/i;
 const IGNORE_LAYER =
@@ -47,16 +47,32 @@ function classify(s: Segment): { axis: Axis; seg: AxSeg } | null {
  * passes it over, and a reader of something else — a stair's treads — still finds it.
  */
 export const NOT_WALL = "clinka-not-wall:";
+/** A wall the engineer added (readingReview.ts): its two faces, on a layer of this name. Read as a wall, whatever the rest is taken for. */
+export const SAID_WALL = "clinka-said-wall:";
+const isSaid = (s: Segment) => s.layer.startsWith(SAID_WALL);
+const PLAIN = new WeakMap<ParsedDrawing, { d: ParsedDrawing; said: Segment[] }>();
+/** the drawing as the readers of walls see it, and apart from it the walls the engineer added */
+function apart(d0: ParsedDrawing): { d: ParsedDrawing; said: Segment[] } {
+  const d = forWalls(d0);
+  let q = PLAIN.get(d);
+  if (!q) { const said = d.segments.filter(isSaid); q = said.length ? { d: { ...d, segments: d.segments.filter((s) => !isSaid(s)) }, said } : { d, said }; PLAIN.set(d, q); }
+  return q;
+}
 const WITHOUT = new WeakMap<ParsedDrawing, ParsedDrawing>();
 /** the drawing as the readers of walls see it (the same one when nothing was said) */
 export function forWalls(d: ParsedDrawing): ParsedDrawing {
   let q = WITHOUT.get(d);
-  if (!q) { q = d.segments.some((s) => s.layer.startsWith(NOT_WALL)) ? { ...d, segments: d.segments.filter((s) => !s.layer.startsWith(NOT_WALL)) } : d; WITHOUT.set(d, q); }
+  if (!q) {
+    const dims = wallReading.dimensionRule ? dimensionLines(d.segments, (s) => WALL_LAYER.test(s.layer)) : new Set<Segment>();
+    q = dims.size || d.segments.some((s) => s.layer.startsWith(NOT_WALL)) ? { ...d, segments: d.segments.filter((s) => !s.layer.startsWith(NOT_WALL) && (isSaid(s) || !dims.has(s))) } : d;
+    WITHOUT.set(d, q);
+    if (q !== d) WITHOUT.set(q, q);
+  }
   return q;
 }
 
 export function wallCandidateSegments(d0: ParsedDrawing): Segment[] {
-  const d = forWalls(d0);
+  const { d } = apart(d0);
   const byWallLayer = d.segments.filter((s) => WALL_LAYER.test(s.layer) && !/curtain/i.test(s.layer));
   // the engineer said which layers are the walls: those, and nothing else
   if (d.wallLayersSet && byWallLayer.length) return byWallLayer;
@@ -86,6 +102,8 @@ export function wallCandidateSegments(d0: ParsedDrawing): Segment[] {
 const BY_CONTENT = new WeakMap<ParsedDrawing, Segment[]>();
 /** a layer with this share of the best wall layer's paired length holds walls too */
 const WALL_LAYER_SHARE = 0.2;
+/** a layer nobody calls walls is still the walls when it holds this share of all the paired length */
+const MOST_OF_THE_PAIRS = 0.7;
 /** a layer completes the walls when this share of its own length pairs up with them */
 const COMPLETES = 0.4;
 /** for measuring against the reading as it was: off = every layer not left out by its name */
@@ -94,6 +112,10 @@ export const wallReading: {
   frameRule: boolean;
   /** the sheet's frame and the axes left out by their geometry where the layers tell nothing (paperLines.ts) */
   paperRule: boolean;
+  /** dimension lines drawn as plain lines left out by their ticks and arrowheads (paperLines.ts) */
+  dimensionRule: boolean;
+  /** the layer that holds nearly all the pairs is the walls, when no layer is sure to be */
+  mostRule: boolean;
   /** a wall whose inner face is broken by the walls that meet it is read along all its pieces (pairUp) */
   brokenFaces: boolean;
   completeNamed: boolean;
@@ -131,7 +153,7 @@ export const wallReading: {
   pairs: ((d: ParsedDrawing) => { line: Map<Segment, number>; pair: Map<Segment, Map<Segment, number>> }) | null;
   /** from: a pair is kept as a wall from this share of the votes */
   pair: { from: number };
-} = { byContent: true, frameRule: true, paperRule: true, brokenFaces: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 }, pairs: null, pair: { from: 0.6 } };
+} = { byContent: true, frameRule: true, paperRule: true, dimensionRule: true, mostRule: true, brokenFaces: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 }, pairs: null, pair: { from: 0.6 } };
 // (measured on 154 real plans with every layer merged into one, each read by a model that never saw it: 36 % of
 // the floors within 15 % of the walls read from the named layer, median 1.16 times; without the model 3 %, 2.5 times.
 // Sifting the layers picked by content as well cut the plans with many unnamed layers from 84 % to 61 %: left off.
@@ -316,6 +338,10 @@ function wallLayersByContent(d: ParsedDrawing, segs: Segment[], named?: Set<stri
   // beside named wall layers, a layer is measured against what they pair up together
   const best = named ? pairedLength(keep.filter((l) => named.has(l.name)).flatMap((l) => l.list)) : Math.max(0, ...keep.map((l) => l.paired));
   const walls = keep.filter((l) => named?.has(l.name) || (l.paired > 0 && (saysWall(l.name) || (l.paired >= WALL_LAYER_SHARE * best && mayBeWall(l.name)))));
+  // no layer sure to be walls, but one that holds nearly all the double lines of the drawing: those are its walls. (Read
+  // together with the rest, cars and windows came in and half the façade went out: a PDF with its walls on layer "0".)
+  const most = named || walls.length || !wallReading.mostRule ? undefined : keep.find((l) => l.paired >= MOST_OF_THE_PAIRS * total);
+  if (most) return most.list;
   if (!walls.length) return named ? segs : wallLinesOnly(d, segs);
   let picked = walls.flatMap((l) => l.list);
   // A wall with one face on one layer and the other on a second ("wall" and
@@ -355,8 +381,8 @@ const OPENING_LAYER = /^(d|w|dr|win)$|door|window|wind|glaz|glass|opening|باب
  * columns that interrupt them on the façades. Used to tell inside from outside.
  */
 export function outlineEdges(d0: ParsedDrawing): Segment[] {
-  const d = forWalls(d0);
-  const walls = wallCandidateSegments(d);
+  const { d, said } = apart(d0);
+  const walls = [...wallCandidateSegments(d), ...said];
   const openings = d.segments.filter((s) => OPENING_LAYER.test(s.layer));
   // Layers named only by numbers or letters ("2", "4", "H") say nothing about what
   // they hold — façade walls and windows are often there — so every drawn line
@@ -462,7 +488,7 @@ export function dropLadders(segs: AxSeg[]): AxSeg[] {
 }
 
 export function detectWalls(d0: ParsedDrawing): Wall[] {
-  const d = forWalls(d0);
+  const { d, said: added } = apart(d0);
   let h: AxSeg[] = [];
   let v: AxSeg[] = [];
   const segs = wallCandidateSegments(d);
@@ -477,13 +503,60 @@ export function detectWalls(d0: ParsedDrawing): Wall[] {
   const from = SIFTED.get(segs), said = from !== undefined && wallReading.pairs ? wallReading.pairs(d).pair : null;
   const ok = said ? (a: AxSeg, b: AxSeg) => (said.get(a.s!)?.get(b.s!) ?? 0) >= from! : undefined;
   const walls: Wall[] = [];
-  for (const w of merge(pairUp(h, ok))) {
+  const own = (axis: Axis) => added.flatMap((s) => { const k = classify(s); return k?.axis === axis ? [k.seg] : []; });
+  for (const w of merge([...pairUp(h, ok), ...pairUp(own("H"))])) {
     walls.push({ a: { x: w.lo, y: w.c }, b: { x: w.hi, y: w.c }, thickness: Math.round(w.t), orientation: "H" });
   }
-  for (const w of merge(pairUp(v, ok))) {
+  for (const w of merge([...pairUp(v, ok), ...pairUp(own("V"))])) {
     walls.push({ a: { x: w.c, y: w.lo }, b: { x: w.c, y: w.hi }, thickness: Math.round(w.t), orientation: "V" });
   }
   return walls;
+}
+
+const spanOf = (w: Wall) => (w.orientation === "H" ? { c: w.a.y, lo: Math.min(w.a.x, w.b.x), hi: Math.max(w.a.x, w.b.x) } : { c: w.a.x, lo: Math.min(w.a.y, w.b.y), hi: Math.max(w.a.y, w.b.y) });
+const wallFrom = (axis: Axis, w: { c: number; lo: number; hi: number; t: number }): Wall =>
+  axis === "H" ? { a: { x: w.lo, y: w.c }, b: { x: w.hi, y: w.c }, thickness: Math.round(w.t), orientation: "H" } : { a: { x: w.c, y: w.lo }, b: { x: w.c, y: w.hi }, thickness: Math.round(w.t), orientation: "V" };
+
+/**
+ * Double lines along the outside of the building, running from one wall read to another, that were not read as a wall:
+ * a side of the building may have been missed. Asked about, never added: a balcony's rail is drawn the same way. Only
+ * where no layer is named for the walls — a named one says itself where they are.
+ */
+export function missedOuterWalls(d0: ParsedDrawing, read: Wall[]): Wall[] {
+  const { d } = apart(d0);
+  if (d.segments.some((s) => WALL_LAYER.test(s.layer)) || read.length < 4) return [];
+  const segs = withoutPaper(d, d.segments.filter((s) => !IGNORE_LAYER.test(s.layer) && !OPENING_LAYER.test(s.layer)));
+  const out: Wall[] = [], spans = read.map((w) => ({ ...spanOf(w), axis: w.orientation as Axis }));
+  for (const axis of ["H", "V"] as const) {
+    const lines = dropLadders(segs.flatMap((s) => { const k = classify(s); return k?.axis === axis ? [k.seg] : []; }));
+    const beside = spans.filter((s) => s.axis === axis), across = spans.filter((s) => s.axis !== axis);
+    for (const w of merge(pairUp(lines))) {
+      const l = w.hi - w.lo, over = (s: { lo: number; hi: number }) => Math.min(s.hi, w.hi) - Math.max(s.lo, w.lo);
+      if (l < 1500 || w.t < 80) continue;
+      if (beside.some((s) => Math.abs(s.c - w.c) < 300 && over(s) > 0.3 * l)) continue;
+      const lower = beside.some((s) => s.c < w.c && over(s) > 0.3 * l), upper = beside.some((s) => s.c > w.c && over(s) > 0.3 * l);
+      if (lower === upper) continue; // walls on both sides: inside the building; on neither: apart from it
+      const meets = (e: number) => across.some((s) => Math.abs(s.c - e) < 400 && w.c > s.lo - 400 && w.c < s.hi + 400);
+      if (meets(w.lo) && meets(w.hi)) out.push(wallFrom(axis, w));
+    }
+  }
+  return out;
+}
+
+/** the wall drawn where the engineer pointed: the two parallel lines the point lies between (or beside), as far as both run. Null: none. */
+export function wallAt(d0: ParsedDrawing, p: Pt, near = 150): Wall | null {
+  const { d } = apart(d0);
+  let best: { w: Wall; gap: number } | null = null;
+  for (const axis of ["H", "V"] as const) {
+    const c = axis === "H" ? p.y : p.x, at = axis === "H" ? p.x : p.y;
+    const lines = d.segments.flatMap((s) => { const k = classify(s); return k?.axis === axis && Math.abs(k.seg.c - c) <= MAX_WALL + near ? [k.seg] : []; });
+    for (const w of merge(pairUp(lines))) {
+      const off = Math.max(0, Math.abs(w.c - c) - w.t / 2);
+      if (at < w.lo - near || at > w.hi + near || off > near) continue;
+      if (!best || off + w.t / 10 < best.gap) best = { w: wallFrom(axis, w), gap: off + w.t / 10 };
+    }
+  }
+  return best?.w ?? null;
 }
 
 const CUBICLES = new WeakMap<Wall[], Set<Wall>>();

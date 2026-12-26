@@ -6,7 +6,7 @@
 import { SLOPED_WALL_GAP, slopedRuns } from "./slopedBeams";
 import { MAX_WELL } from "./openings";
 import { roleFromName } from "./layerRoles";
-import { NOT_WALL, cubicleWalls, wallRuns } from "./walls";
+import { NOT_WALL, SAID_WALL, cubicleWalls, missedOuterWalls, wallRuns } from "./walls";
 import type { ArchColumn } from "./archColumns";
 import type { OffAxisWall } from "./unread";
 import type { ParsedDrawing, Pt, Segment, Wall } from "./types";
@@ -20,12 +20,12 @@ export type Shape =
 /** one thing the platform read, where it is */
 export interface Mark { id: string; kind: MarkKind; shape: Shape; /** a tread's stair: not a wall, and neither is any line beside it in there */ stair?: { min: Pt; max: Pt } }
 /** why it is asked about */
-export type AskReason = "treads" | "layer" | "loose" | "circle" | "hall" | "size";
+export type AskReason = "treads" | "layer" | "loose" | "circle" | "hall" | "size" | "missed";
 export interface Ask { mark: Mark; reason: AskReason; layer?: string }
 export interface ReadingReview { marks: Mark[]; asks: Ask[] }
 
 /** `is`: it is what the platform took it for. false: it is not, and its lines are taken out of the reading. */
-export interface Answer { mark: Mark; is: boolean }
+export interface Answer { mark: Mark; is: boolean; /** a wall that was not read: `is` true puts it in */ added?: boolean }
 export type Answers = Record<string, Answer>;
 
 const r = Math.round;
@@ -36,6 +36,11 @@ const toSeg = (p: Pt, a: Pt, b: Pt) => {
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 };
 const lineId = (kind: string, a: Pt, b: Pt) => { const [p, q] = a.x < b.x || (a.x === b.x && a.y <= b.y) ? [a, b] : [b, a]; return `${kind}:${r(p.x / 10)},${r(p.y / 10)}-${r(q.x / 10)},${r(q.y / 10)}`; };
+
+/** a wall that was not read, as an answer that puts it in: the one the engineer pointed at, or drew between two points */
+export function addedWall(w: { a: Pt; b: Pt; thickness: number }): Mark {
+  return { id: `add-${lineId("wall", w.a, w.b)}`, kind: "wall", shape: { t: "line", a: w.a, b: w.b, w: w.thickness } };
+}
 
 /** the part of segment s lying along the line shape, as [from, to] fractions of s — null when it does not */
 function alongShape(s: Segment, sh: { a: Pt; b: Pt; w: number }): [number, number] | null {
@@ -93,6 +98,9 @@ export function reviewReading(p: ReadPlan): ReadingReview {
     }
   }
 
+  // a side of the building that may have been missed: no mark of its own, for it was not read
+  for (const w of missedOuterWalls(p.drawing, p.walls)) asks.push({ mark: addedWall(w), reason: "missed" });
+
   // the layers this plan's straight walls are drawn on: a sloped line on another layer may be something else
   const share = new Map<string, number>();
   let total = 0;
@@ -129,13 +137,25 @@ export function reviewReading(p: ReadPlan): ReadingReview {
   return { marks, asks };
 }
 
+/** the two faces of a wall put in */
+function faces(m: Mark): Segment[] {
+  const s = m.shape;
+  if (s.t !== "line") return [];
+  const l = dist(s.a, s.b);
+  if (l < 1) return [];
+  const nx = (-(s.b.y - s.a.y) / l) * (s.w / 2), ny = ((s.b.x - s.a.x) / l) * (s.w / 2);
+  return [1, -1].map((k) => ({ a: { x: s.a.x + k * nx, y: s.a.y + k * ny }, b: { x: s.b.x + k * nx, y: s.b.y + k * ny }, layer: SAID_WALL }));
+}
+
 /**
  * The drawing as the answers leave it. What is not a column, a void or a round wall has its lines taken out; what is
  * not a wall is marked so (walls.ts: NOT_WALL) — it may be a stair's tread, and the stair is still to be found.
  * Nothing said: the same drawing.
  */
 export function applyAnswers(d: ParsedDrawing, answers: Answers | undefined): ParsedDrawing {
-  const no = Object.values(answers ?? {}).filter((a) => !a.is).map((a) => a.mark);
+  const no = Object.values(answers ?? {}).filter((a) => !a.is && !a.added).map((a) => a.mark);
+  const add = Object.values(answers ?? {}).filter((a) => a.is && a.added).flatMap((a) => faces(a.mark));
+  if (add.length) d = { ...d, segments: [...d.segments, ...add] };
   if (!no.length) return d;
   const lines: { a: Pt; b: Pt; w: number; gone?: boolean }[] = [], rings: { c: Pt; r0: number; r1: number }[] = [], boxes: { at: Pt; hx: number; hy: number }[] = [], stairs: { min: Pt; max: Pt; x: boolean }[] = [];
   for (const m of no) {
@@ -157,6 +177,7 @@ export function applyAnswers(d: ParsedDrawing, answers: Answers | undefined): Pa
   const onRing = (p: Pt) => rings.some((q) => { const v = dist(p, q.c); return v > q.r0 - 30 && v < q.r1 + 30; });
   const segments: Segment[] = [];
   for (const s of d.segments) {
+    if (s.layer === SAID_WALL) { segments.push(s); continue; }
     if ((inBox(s.a) && inBox(s.b)) || (onRing(s.a) && onRing(s.b))) continue;
     if (stairs.length && !s.layer.startsWith(NOT_WALL) && tread(s)) { segments.push({ ...s, layer: NOT_WALL + s.layer }); continue; }
     // a longer line that runs on past what is taken out keeps its rest
