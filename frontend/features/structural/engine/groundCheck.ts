@@ -10,6 +10,7 @@
 //      meet is the right one (else the outlines are lined up);
 //   2. for each column: on an architect's column, hidden in a wall, at a door,
 //      in open space (shop / lobby), or outside the ground floor.
+import { moveSymbols } from "./symbols";
 import type { Layout, ParsedDrawing, Pt, Wall } from "./types";
 import { findArchColumns } from "./archColumns";
 import { detectDoors, detectWalls, distToWall, outlineEdges, type Door } from "./walls";
@@ -48,6 +49,7 @@ export function shiftDrawing(d: ParsedDrawing, dx: number, dy: number): ParsedDr
     texts: d.texts.map((t) => ({ ...t, at: s(t.at) })),
     fills: d.fills?.map((f) => ({ ...f, pts: f.pts.map(s) })),
     ...(d.dims ? { dims: d.dims.map((m) => ({ ...m, a: s(m.a), b: s(m.b) })) } : {}),
+    ...(d.symbols ? { symbols: moveSymbols(d.symbols, s) } : {}),
     bounds: { min: s(d.bounds.min), max: s(d.bounds.max) },
   };
 }

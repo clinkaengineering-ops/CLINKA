@@ -2,6 +2,7 @@
 // sheets side by side. Splits the drawing into sheets by the empty gaps between
 // them, names each from its title text, and crops the drawing to one sheet.
 import { levelAngle, rotateDrawing } from "./level";
+import { symbolAt } from "./symbols";
 import type { ParsedDrawing, Pt, Segment } from "./types";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
@@ -459,6 +460,7 @@ export function cropToSheet(d: ParsedDrawing, s: Pick<Sheet, "min" | "max">): Pa
     texts: d.texts.filter((t) => inside(t.at)),
     fills: d.fills?.filter((f) => f.pts.every(inside)),
     ...(d.dims ? { dims: d.dims.filter((m) => inside(m.a) && inside(m.b)) } : {}),
+    ...(d.symbols ? { symbols: d.symbols.filter((m) => inside(symbolAt(m))) } : {}),
     bounds: { min: { ...s.min }, max: { ...s.max } },
   };
   // a plan drawn at an angle as a whole is turned onto the axes; the angle is found once a sheet

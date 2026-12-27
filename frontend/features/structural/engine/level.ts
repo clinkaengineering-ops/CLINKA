@@ -6,6 +6,7 @@
 // Turning it back by that angle makes its walls horizontal and vertical, and
 // the whole design then works as for any other plan. The sheets come out in
 // the turned position, and say by how much.
+import { moveSymbols } from "./symbols";
 import type { ParsedDrawing, Pt } from "./types";
 import { unreadGeometry } from "./unread";
 import { detectWalls } from "./walls";
@@ -62,6 +63,7 @@ export function rotateDrawing(d: ParsedDrawing, deg: number): ParsedDrawing {
     texts: d.texts.map((t) => ({ ...t, at: R(t.at) })),
     fills: d.fills?.map((f) => ({ ...f, pts: f.pts.map(R) })),
     ...(d.dims ? { dims: d.dims.map((m) => { const o = R({ x: 0, y: 0 }), v = R(m.dir); return { ...m, a: R(m.a), b: R(m.b), dir: { x: v.x - o.x, y: v.y - o.y } }; }) } : {}),
+    ...(d.symbols ? { symbols: moveSymbols(d.symbols, R) } : {}),
     bounds,
     leveledBy: deg,
   };

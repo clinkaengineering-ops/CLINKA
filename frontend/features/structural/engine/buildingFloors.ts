@@ -15,7 +15,7 @@
 import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
 import { sheetReading } from "./sheetReading";
 import { cropToSheet, type Sheet } from "./sheets";
-import { detectDoors, detectWalls, distToWall } from "./walls";
+import { detectDoors, detectWalls, distToWall, doorArcs } from "./walls";
 import { alignByColumns, alignByWallLines, checkGroundFloor, type GroundCheck, type GroundStatus } from "./groundCheck";
 import { findArchColumns } from "./archColumns";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
@@ -188,7 +188,7 @@ export function classifySheets(d: ParsedDrawing, sheets: Sheet[]): SheetInfo[] {
     const crop = cropToSheet(d, s);
     const counts = { walls: detectWalls(crop).length, doors: detectDoors(crop).length, levels: levelMarks(crop).length, rebar: rebarMarks(crop) };
     // the platform's own model reads the sheets whose titles do not say what they are
-    const model = sheetReading.judge && roleFromTitle(s.title) === null && crop.segments.length >= 30 ? sheetReading.judge(crop, counts) : null;
+    const model = sheetReading.judge && roleFromTitle(s.title) === null && crop.segments.length >= 30 ? sheetReading.judge(crop, { ...counts, doors: doorArcs(crop).length }) : null;
     return { i, title: s.title, ...counts, model };
   });
   // a floor has several doors: one arc on a structural sheet is not a door

@@ -660,10 +660,12 @@ export function StructuralAssistantPage() {
     [loaded, architectCols, inputs.maxSpan],
   );
   const holesToFill = architectCols && loaded ? completed.length - loaded.archColumns.length : 0;
+  // axes known by their bubbles alone: a project edited before they were read keeps the ones its edits were made on (P-154)
+  const keptAxes = !!loaded?.axes?.names && onOldPlacing(edits, 4), archAxes = keptAxes ? undefined : loaded?.axes ?? undefined;
   // straight axes that leave a column in a corridor or a slab past the façade: those columns go into the walls (planFit.ts)
   const canSettle = useMemo(
-    () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes: loaded.axes ?? undefined }, loaded.openings) : null),
-    [loaded, stage, architectCols, colMode, inputs],
+    () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes }, loaded.openings) : null),
+    [loaded, stage, architectCols, colMode, inputs, archAxes],
   );
   // a project the engineer had edited before that was done keeps its columns, and is told (P-140)
   const oldPlacing = onOldPlacing(edits, canSettle?.settled.since);
@@ -709,10 +711,10 @@ export function StructuralAssistantPage() {
             ...(settled ? { settled: settled.settled } : {}), ...(keptPlaces ? { keptPlaces } : {}),
             edges: loaded.edges,
             offAxisWalls: loaded.offAxis, steps: loaded.steps,
-            archAxes: loaded.axes ?? undefined,
+            archAxes, ...(keptAxes && !architectCols ? { keptAxes } : {}),
           }
         : {},
-    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces],
+    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces, archAxes, keptAxes],
   );
   // …with the balcony set into a corner of the floors above, when they all have one plan (pocketCorner.ts)
   const baseOpts = useMemo<LayoutOptions>(() => {
@@ -1911,6 +1913,7 @@ export function StructuralAssistantPage() {
                 doors: loaded.doors.length,
                 unit: UNIT_NAMES[loaded.drawing.unitScale] ?? `×${loaded.drawing.unitScale}`,
               })}{" "}
+              {!!loaded.windows && `${t("st.read.windows", { n: loaded.windows })} `}
               {loaded.drawing.unitSource === "guessed" && t("st.read.guessed")}
             </p>
           </div>

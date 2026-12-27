@@ -51,8 +51,18 @@ export interface ParsedDrawing {
   fills?: Fill[];
   /** the lengths the architect wrote (DIMENSION): his own word on how far things are apart */
   dims?: Dimension[];
+  /** doors, windows and columns the architect placed as named blocks (symbols.ts) */
+  symbols?: PlanSymbol[];
   /** full circles the engineer said are no wall (readingReview.ts): a dome's, still to be found as one */
   ceilingRings?: Arc[];
+}
+
+/** A symbol the architect named: one copy of a block called a door, a window or a column, and the box its lines fill. */
+export interface PlanSymbol {
+  kind: "door" | "window" | "column";
+  name: string;
+  min: Pt;
+  max: Pt;
 }
 
 /** A length dimension: from a to b, measured along `dir` (a unit vector). */

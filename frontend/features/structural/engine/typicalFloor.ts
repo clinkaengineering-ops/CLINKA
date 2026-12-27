@@ -3,7 +3,7 @@
 // itself instead of asking — and says why, so the engineer can change it.
 import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
 import { cropToSheet, type Sheet } from "./sheets";
-import { detectDoors, detectWalls } from "./walls";
+import { detectDoors, detectWalls, doorArcs } from "./walls";
 import { findArchColumns } from "./archColumns";
 import { findOpenings, MAX_WELL } from "./openings";
 import { sheetReading } from "./sheetReading";
@@ -66,7 +66,7 @@ export function pickTypicalFloor(d: ParsedDrawing, sheets: Sheet[]): TypicalPick
       const crop = cropToSheet(d, s);
       const counts = { walls: detectWalls(crop).length, doors: detectDoors(crop).length, rebar: rebarMarks(crop) };
       // what the platform's sheet model takes an untitled sheet for
-      const model = sheetReading.judge && roleFromTitle(s.title) === null && crop.segments.length >= 30 ? sheetReading.judge(crop, { ...counts, levels: levelMarks(crop).length }) : null;
+      const model = sheetReading.judge && roleFromTitle(s.title) === null && crop.segments.length >= 30 ? sheetReading.judge(crop, { ...counts, doors: doorArcs(crop).length, levels: levelMarks(crop).length }) : null;
       return { s, ...counts, columns: findArchColumns(crop).length, notPlan: !!model && model.role !== "plan" && model.sure >= 0.75, doubted: !!model && model.role !== "plan" && model.sure >= sheetReading.from, unlikely: !!model && model.role !== "plan" };
     })
     // A floor plan has walls to read — or, when its walls are drawn in a way the

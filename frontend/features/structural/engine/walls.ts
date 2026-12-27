@@ -613,16 +613,45 @@ export function wallRuns(walls: Wall[], maxGap = 1800): (Wall & { pieces: number
   return out;
 }
 
-/** Door swings: quarter arcs of a typical door leaf radius. */
+/** Quarter arcs of the size of a door's leaf: door swings, and whatever else is drawn so. */
+export const doorArcs = (d: ParsedDrawing): Arc[] =>
+  d.arcs.filter((a) => {
+    if (a.r < 500 || a.r > 1500) return false;
+    let sweep = (a.end - a.start) % 360;
+    if (sweep < 0) sweep += 360;
+    return sweep > 60 && sweep < 120;
+  });
+
+/** the architect's layer for his doors */
+const DOOR_LAYER = /^(d|dr|door|doors)$|door|باب|ابواب|أبواب/i;
+/** a leaf's line starts at the hinge and ends on the swing, give or take this (share of the radius, and mm) */
+const LEAF = { share: 0.12, mm: 40 };
+
+/**
+ * Door swings: a quarter arc with the leaf drawn from its centre to one of its ends, or an arc the architect called
+ * a door: on a layer or in a block of that name. An arc alone is a rounded corner, a tank, an arrow: 80 "doors" were read on a sheet that has none.
+ */
 export function detectDoors(d: ParsedDrawing): Door[] {
-  return d.arcs
-    .filter((a: Arc) => {
-      if (a.r < 500 || a.r > 1500) return false;
-      let sweep = (a.end - a.start) % 360;
-      if (sweep < 0) sweep += 360;
-      return sweep > 60 && sweep < 120;
-    })
-    .map((a) => ({ c: a.c, r: a.r }));
+  const arcs = doorArcs(d);
+  if (!arcs.length) return [];
+  const named = (d.symbols ?? []).filter((s) => s.kind === "door" && Math.max(s.max.x - s.min.x, s.max.y - s.min.y) <= 4000);
+  // the lines as long as a leaf, by where they start and end
+  const CELL = 300, key = (p: Pt) => `${Math.floor(p.x / CELL)},${Math.floor(p.y / CELL)}`, at = new Map<string, [Pt, Pt][]>();
+  const put = (p: Pt, q: Pt) => { const k = key(p), l = at.get(k); if (l) l.push([p, q]); else at.set(k, [[p, q]]); };
+  for (const s of d.segments) {
+    const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+    if (len >= 300 && len <= 1950) { put(s.a, s.b); put(s.b, s.a); }
+  }
+  const hasLeaf = (a: Arc) => {
+    const m = LEAF.share * a.r + LEAF.mm; // (at most 220 mm: within the cells beside)
+    const ends = [a.start, a.end].map((g) => ({ x: a.c.x + a.r * Math.cos((g * Math.PI) / 180), y: a.c.y + a.r * Math.sin((g * Math.PI) / 180) }));
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
+      for (const [p, q] of at.get(key({ x: a.c.x + i * CELL, y: a.c.y + j * CELL })) ?? [])
+        if (Math.hypot(p.x - a.c.x, p.y - a.c.y) <= m && ends.some((e) => Math.hypot(q.x - e.x, q.y - e.y) <= m)) return true;
+    return false;
+  };
+  const inDoor = (a: Arc) => named.some((s) => a.c.x >= s.min.x - 50 && a.c.x <= s.max.x + 50 && a.c.y >= s.min.y - 50 && a.c.y <= s.max.y + 50);
+  return arcs.filter((a) => DOOR_LAYER.test(a.layer) || hasLeaf(a) || inDoor(a)).map((a) => ({ c: a.c, r: a.r }));
 }
 
 /** Distance from a point to a wall's centreline segment. */

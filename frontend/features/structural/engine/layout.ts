@@ -161,7 +161,9 @@ export interface LayoutOptions {
   /** columns that would be moved into the walls but for the engineer's edits, made before that was done (P-140) */
   keptPlaces?: number;
   /** the architect's axes (mm): grid lines start from them when there are no columns */
-  archAxes?: { x: number[]; y: number[] };
+  archAxes?: { x: number[]; y: number[]; names?: { x: string[]; y: string[] } };
+  /** the architect's axes were read by their bubbles, and left out: the project was edited before they were (P-154) */
+  keptAxes?: boolean;
   /** sloped and curved walls (centre lines, mm): they get no axis, their weight goes on the slab under them */
   offAxisWalls?: { a: Pt; b: Pt; thickness: number }[];
   /** steps up to an entrance (stairs.ts): the landing in front of a door is no floor of the building */
@@ -1099,6 +1101,10 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   if (slabs.length === 0) warnings.push("no-slabs");
   if (opts.settled) warnings.push(`columns-settled:${opts.settled.moved}`);
   if (opts.keptPlaces) warnings.push(`columns-kept:${opts.keptPlaces}`);
+  // axes known by their bubbles alone decide where the columns stand: the engineer is told which were read
+  const read = !arch || opts.settled ? opts.archAxes : undefined;
+  if (read?.names) warnings.push(`axes-by-bubbles:${read.x.length} × ${read.y.length}${read.names.x.length && read.names.y.length ? ` (${read.names.x.join(" ")} / ${read.names.y.join(" ")})` : ""}`);
+  if (opts.keptAxes) warnings.push("axes-kept");
   // Brick walls standing inside a panel, away from its beams, load the slab itself:
   // their length clipped to the panel less 20 cm from its edges, at a storey's height
   const inset = 200;

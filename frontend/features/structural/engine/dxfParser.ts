@@ -5,7 +5,8 @@
 // Everything is converted to millimetres.
 import "./readingModel"; // the platform's own layer model: on wherever a drawing is read
 import { BEHIND, IDENTITY, apply, bowIn, bowPoints, bulgeBow, chain, corners, ellipsePoints, hatchOutlines, move, multiline, scale, splinePoints, sweepOf, turn, type Bow, type Corner, type Frame, type Pair } from "./dxfShapes";
-import type { Arc, Dimension, DrawingText, Fill, ParsedDrawing, Pt, Segment } from "./types";
+import { moveSymbols, symbolKind } from "./symbols";
+import type { Arc, Dimension, DrawingText, Fill, ParsedDrawing, PlanSymbol, Pt, Segment } from "./types";
 
 interface RawEntity {
   type: string;
@@ -276,6 +277,7 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
   const texts: DrawingText[] = [];
   const fills: Fill[] = [];
   const dims: Dimension[] = [];
+  const symbols: PlanSymbol[] = [];
   /** ellipses and splines as points: what becomes of them waits for the drawing's unit */
   const curves: { pts: Pt[]; layer: string; src: string }[] = [];
   const layers = new Set<string>();
@@ -388,8 +390,18 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
           const block = blocks.get(name);
           if (!block) break;
           const at = chain(own, move(num(e, 10), num(e, 20)), turn((num(e, 50) * Math.PI) / 180)), size = scale(num(e, 41, 1), num(e, 42, 1));
-          const nx = Math.max(1, num(e, 70, 1)), ny = Math.max(1, num(e, 71, 1)), before = segments.length;
-          for (let k = 0; k < Math.min(nx * ny, MAX_COPIES); k++) walk(block, chain(at, move((k % nx) * num(e, 44), Math.floor(k / nx) * num(e, 45)), size), depth + 1, layer);
+          const nx = Math.max(1, num(e, 70, 1)), ny = Math.max(1, num(e, 71, 1)), before = segments.length, kind = symbolKind(name);
+          for (let k = 0; k < Math.min(nx * ny, MAX_COPIES); k++) {
+            const lines = segments.length, bows = arcs.length;
+            walk(block, chain(at, move((k % nx) * num(e, 44), Math.floor(k / nx) * num(e, 45)), size), depth + 1, layer);
+            if (!kind) continue;
+            // what the architect called it, kept with the place its lines fill
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            const to = (p: Pt) => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); };
+            for (let n = lines; n < segments.length; n++) { to(segments[n].a); to(segments[n].b); }
+            for (let n = bows; n < arcs.length; n++) bowPoints(arcs[n], 6).forEach(to);
+            if (x1 >= x0) symbols.push({ kind, name, min: { x: x0, y: y0 }, max: { x: x1, y: y1 } });
+          }
           // "*X…" anonymous blocks are hatches saved the old way: their lines fill a region
           if (/^\*X/i.test(name) && segments.length > before) {
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -445,6 +457,7 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
     texts: texts.map((tx) => ({ ...tx, at: sc(tx.at), height: tx.height * k })),
     fills: fills.map((f) => ({ ...f, pts: f.pts.map(sc) })),
     ...(dims.length ? { dims: dims.map((m) => ({ ...m, a: sc(m.a), b: sc(m.b) })) } : {}),
+    ...(symbols.length ? { symbols: moveSymbols(symbols, sc) } : {}),
     layers: [...layers],
     unitScale: k,
     unitSource,

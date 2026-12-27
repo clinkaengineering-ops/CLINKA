@@ -7,7 +7,8 @@ import { markWetPanels } from "./systems";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 import { findArchColumns, findShafts, type ArchColumn } from "./archColumns";
 import { removeVoidPanels } from "./openings";
-import { findAxes } from "./axes";
+import { findAxes, type FoundAxes } from "./axes";
+import { namedWindows } from "./symbols";
 import { boxOpening, openCorners, yardNames } from "./planFit";
 import { climbingStairs, findStairs, findSteps, findUnreadStairs, groundRise, splitOutsideStairs, stairsWithin, type Stair, type Steps, type UnreadStair } from "./stairs";
 import { findDomes, findMinarets, findRoundStairs, roundStairOpenings, type RoundStair } from "./specialElements";
@@ -54,8 +55,10 @@ export interface Loaded {
   unreadStairs?: UnreadStair[];
   /** room names (decoded) — bathrooms and kitchens get solid lowered slabs */
   rooms: { at: { x: number; y: number }; text: string }[];
-  /** the architect's axes, when the plan has an axis layer */
-  axes: { x: number[]; y: number[] } | null;
+  /** the architect's axes: on a layer named for them, or known by their bubbles (then with their names) */
+  axes: FoundAxes | null;
+  /** how many windows the architect placed as blocks he named so (symbols.ts); absent when none */
+  windows?: number;
 }
 
 const onlyPart = (cols: ArchColumn[], walls: Wall[]) => cols.length >= 4 && columnsOfPartOnly(cols, walls);
@@ -66,7 +69,7 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
   const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
   const archColumns = findArchColumns(drawing);
   const read = { walls: detectWalls(drawing), edges: outlineEdges(drawing), offAxis: offAxisWalls(drawing) };
-  const plot = lessFence(read, archColumns.map((c) => c.at));
+  const plot = lessFence(read, archColumns.map((c) => c.at)), windows = namedWindows(drawing).length;
   return {
     name, sheetTitle, drawing,
     ...read,
@@ -78,6 +81,7 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
     stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),
     rooms: roomNames(drawing),
     axes: findAxes(drawing),
+    ...(windows ? { windows } : {}),
   };
 }
 /** Room names from the plan, decoded from old Arabic CAD fonts. */

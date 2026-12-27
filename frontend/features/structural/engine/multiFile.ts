@@ -2,6 +2,7 @@
 // DWG): each file becomes one sheet of a single drawing, side by side, titled
 // with the file's name, so the rest of the platform picks the typical floor
 // and the ground floor by their titles as it does for a multi-sheet file.
+import { moveSymbols } from "./symbols";
 import type { ParsedDrawing } from "./types";
 import type { Sheet } from "./sheets";
 
@@ -20,6 +21,7 @@ export function combineDrawings(items: { title: string; drawing: ParsedDrawing }
     for (const t of d.texts) out.texts.push({ ...t, at: P(t.at) });
     for (const f of d.fills ?? []) out.fills!.push({ ...f, pts: f.pts.map(P) });
     for (const m of d.dims ?? []) (out.dims ??= []).push({ ...m, a: P(m.a), b: P(m.b) });
+    if (d.symbols) out.symbols = [...(out.symbols ?? []), ...moveSymbols(d.symbols, P)];
     d.layers.forEach((l) => layers.add(l));
     sheets.push({ id: i, min: { x, y: 0 }, max: { x: x + w, y: h }, title, segments: d.segments.length, plan: true });
     minY = Math.min(minY, 0);

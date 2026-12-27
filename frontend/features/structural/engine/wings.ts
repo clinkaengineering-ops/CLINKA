@@ -22,6 +22,7 @@
 // model. Where they meet the engineer provides the joint or designs the
 // connection, and the lateral system of each block is checked on its own. The
 // platform says so wherever a block is designed.
+import { symbolAt } from "./symbols";
 import type { ParsedDrawing, Pt } from "./types";
 import { offAxisWalls } from "./unread";
 import { rotateDrawing } from "./level";
@@ -140,6 +141,7 @@ export function wingDrawing(d: ParsedDrawing, wing: Wing): ParsedDrawing {
     texts: turned.texts.filter((t) => inside(t.at)),
     fills: turned.fills?.filter((f) => f.pts.every(inside)),
     ...(turned.dims ? { dims: turned.dims.filter((m) => inside(m.a) && inside(m.b)) } : {}),
+    ...(turned.symbols ? { symbols: turned.symbols.filter((m) => inside(symbolAt(m))) } : {}),
     bounds: { min, max },
   };
 }
@@ -155,5 +157,6 @@ export function withoutWings(d: ParsedDrawing, wings: Wing[]): ParsedDrawing {
     texts: d.texts.filter((t) => !inWing(t.at)),
     fills: d.fills?.filter((f) => !f.pts.every(inWing)),
     ...(d.dims ? { dims: d.dims.filter((m) => !(inWing(m.a) && inWing(m.b))) } : {}),
+    ...(d.symbols ? { symbols: d.symbols.filter((m) => !inWing(symbolAt(m))) } : {}),
   };
 }
