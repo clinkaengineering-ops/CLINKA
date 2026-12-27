@@ -22,7 +22,7 @@ import { AreaPicker } from "./AreaPicker";
 import { ScanStep } from "./ScanStep";
 import { isPicture, loadPicture, loadScannedPage } from "./scanLoad";
 import { backdropOf, scanProjectKey, tracedDrawing, type ScanSource } from "../engine/scanTrace";
-import { findArchColumns, findShafts } from "../engine/archColumns";
+import { readCores } from "../engine/coreReading";
 import { findStairs, findSteps } from "../engine/stairs";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure, roofLayoutOf } from "../engine/design";
@@ -91,7 +91,7 @@ import type { LayoutOptions } from "../engine/layout";
 import { lessFence } from "../engine/fence";
 import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, type FloorSource } from "../engine/floorEdits";
 import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
-import { finishLayout, layoutWithEdits, optionsWithPockets, readPlan, type Loaded } from "../engine/planLayout";
+import { finishLayout, layoutWithEdits, optionsWithPockets, readPlan, withoutCores, type Loaded } from "../engine/planLayout";
 
 type Stage = "upload" | "scan" | "sheet" | "inputs" | "result";
 /** the parts of the result under the plan */
@@ -200,7 +200,7 @@ export function StructuralAssistantPage() {
   const [stage, setStage] = useState<Stage>("upload");
   /** progress of the one-click package (null when idle) */
   const [packing, setPacking] = useState<number | null>(null);
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [asLoaded, setLoaded] = useState<Loaded | null>(null);
   const [raw, setRaw] = useState<RawFile | null>(null);
   /** the floor the platform picked by itself from a file with many sheets */
   const [autoPick, setAutoPick] = useState<Pick<TypicalPick, "reason" | "confident"> | null>(null);
@@ -228,6 +228,8 @@ export function StructuralAssistantPage() {
   const stillMissing = missing.length ? checkDesignInputs(inputs).missing : missing;
   const assumptions = useMemo(() => checkDesignInputs(inputs).assumptions, [inputs]);
   const [edits, setEditsRaw] = useState<Edits>(NO_EDITS);
+  // a project edited before the bent concrete walls were read keeps the openings and columns it was edited on (P-169)
+  const oldCores = onOldPlacing(edits, 6), loaded = useMemo(() => (asLoaded?.cores && oldCores ? withoutCores(asLoaded) : asLoaded), [asLoaded, oldCores]);
   /** the automatic proposal of the moment, for the edits made on it */
   const autoRef = useRef<Layout | null>(null);
   // "help the platform learn": off unless the engineer ticks it (remembered on this device)
@@ -969,7 +971,7 @@ export function StructuralAssistantPage() {
   // the reading put to the engineer: the design plan, and every plan that differs from it — each as the file has it
   const reviewFloors = useMemo<ReviewFloor[]>(() => {
     if (!plain || stage !== "inputs") return [];
-    const of = (key: string, title: string, d: ParsedDrawing): ReviewFloor => ({ key, title, drawing: d, review: reviewReading({ drawing: d, walls: detectWalls(d), offAxis: offAxisWalls(d), archColumns: findArchColumns(d), openings: findShafts(d), stairs: [...findStairs(d), ...findSteps(d)] }) });
+    const of = (key: string, title: string, d: ParsedDrawing): ReviewFloor => ({ key, title, drawing: d, review: reviewReading({ drawing: d, walls: detectWalls(d), offAxis: offAxisWalls(d), ...readCores(d, findStairs(d)), stairs: [...findStairs(d), ...findSteps(d)] }) });
     const out = [of(plain.key, loadedTitle || t("st.auto.untitled"), plain.drawing)];
     if (raw && raw.sheets.length > 1)
       floors.forEach((f, i) => { if (f.sameAs === i && String(f.sheet) !== plain.key && f.sameAs !== floors[designFloor]?.sameAs) out.push(of(String(f.sheet), f.title || t("st.auto.untitled"), cropToSheet(raw.drawing, raw.sheets[f.sheet]))); });
@@ -1154,11 +1156,11 @@ export function StructuralAssistantPage() {
   useEffect(() => {
     if (stage === "upload" || sampleLoaded || (!raw && !base && !scan)) return;
     const id = window.setTimeout(() => {
-      saveDrawing(fileId(), { raw, base, loaded, plain, rawOrig: raw ? rawOrigRef.current : null, groundFile, files, pdf, pendingPick, scan } satisfies DrawingRecord).catch(() => setSavedAt("failed"));
+      saveDrawing(fileId(), { raw, base, loaded: asLoaded, plain, rawOrig: raw ? rawOrigRef.current : null, groundFile, files, pdf, pendingPick, scan } satisfies DrawingRecord).catch(() => setSavedAt("failed"));
     }, 1200);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw, base, loaded, plain, groundFile, files, pdf, pendingPick, scan, stage === "upload", sampleLoaded]);
+  }, [raw, base, asLoaded, plain, groundFile, files, pdf, pendingPick, scan, stage === "upload", sampleLoaded]);
   // everything else: written after every change (it is small)
   useEffect(() => {
     if (stage === "upload" || sampleLoaded || (!raw && !base && !scan)) return;
@@ -2193,7 +2195,7 @@ export function StructuralAssistantPage() {
                   // the engineer says it is no fence, or that it is one after all
                   const read = loaded.asRead!;
                   const plot = loaded.fence ? null : lessFence(read, loaded.archColumns.map((c) => c.at));
-                  setLoaded({ ...loaded, fence: undefined, ...read, ...(plot ?? {}) });
+                  setLoaded({ ...(asLoaded ?? loaded), fence: undefined, ...read, ...(plot ?? {}) });
                 }}
               />
               <span>

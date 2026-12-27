@@ -148,6 +148,8 @@ function planExtent(layout: Layout) {
   };
 }
 
+const boxOf = (c: { min: Pt; max: Pt }) => ({ at: { x: (c.min.x + c.max.x) / 2, y: (c.min.y + c.max.y) / 2 }, w: c.max.x - c.min.x, h: c.max.y - c.min.y });
+
 /** a shaft nearer than this to a slab is held by it: a wall's thickness and a little more, mm */
 const TIED = 600;
 
@@ -163,11 +165,24 @@ export function shaftTied(layout: Layout, o: { at: Pt; w: number; h: number }): 
   return layout.slabs.some((s) => near(s.min, s.max));
 }
 
-/** Core walls: the four sides of every elevator shaft (not of a light well) that the floor holds. */
+/**
+ * Core walls: the concrete walls drawn round the lifts and stairs, each leg with its own length and thickness; and where
+ * only the shaft is known (not a light well), its four sides, `t` thick. Those the floor holds alone.
+ */
 export function coreWalls(layout: Layout, t: number): Omit<WallDesign, "share" | "vu" | "mu" | "web" | "ends" | "endLength" | "ok" | "notes">[] {
   const walls: Omit<WallDesign, "share" | "vu" | "mu" | "web" | "ends" | "endLength" | "ok" | "notes">[] = [];
   let n = 0;
-  for (const o of (layout.openings ?? []).filter((q) => q.kind !== "well" && shaftTied(layout, q))) {
+  const cores = layout.cores ?? [];
+  for (const c of cores) {
+    if (!shaftTied(layout, boxOf(c))) continue;
+    for (const l of c.legs) {
+      const dir = Math.abs(l.b.x - l.a.x) >= Math.abs(l.b.y - l.a.y) ? "X" as const : "Y" as const, h = l.t / 2;
+      const [a, b] = dir === "X" ? [{ x: l.a.x + h, y: l.a.y }, { x: l.b.x - h, y: l.b.y }] : [{ x: l.a.x, y: l.a.y + h }, { x: l.b.x, y: l.b.y - h }];
+      walls.push({ id: `W${++n}`, a, b, dir, length: Math.round(Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y)), thickness: l.t });
+    }
+  }
+  const drawn = (o: { at: Pt }) => cores.some((c) => o.at.x > c.min.x && o.at.x < c.max.x && o.at.y > c.min.y && o.at.y < c.max.y);
+  for (const o of (layout.openings ?? []).filter((q) => q.kind !== "well" && !drawn(q) && shaftTied(layout, q))) {
     const x0 = o.at.x - o.w / 2 - t / 2, x1 = o.at.x + o.w / 2 + t / 2;
     const y0 = o.at.y - o.h / 2 - t / 2, y1 = o.at.y + o.h / 2 + t / 2;
     const push = (a: Pt, b: Pt, dir: "X" | "Y") =>
@@ -408,7 +423,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   } else {
     for (const t of [200, 250, 300, 350, 400]) {
       const base = coreWalls(layout, t);
-      const I = (w: (typeof base)[number]) => (t / 1000) * Math.pow(w.length / 1000, 3) / 12; // m⁴, in plane
+      const I = (w: (typeof base)[number]) => (w.thickness / 1000) * Math.pow(w.length / 1000, 3) / 12; // m⁴, in plane
       const sumIx = base.filter((w) => w.dir === "X").reduce((s, w) => s + I(w), 0);
       const sumIy = base.filter((w) => w.dir === "Y").reduce((s, w) => s + I(w), 0);
       // Walls and frames share the load by stiffness; the frames are later
@@ -421,9 +436,9 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
         const share = (I(w) / sumI) * wallPart[w.dir];
         const vu = share * (w.dir === "X" ? vX : vY);
         const mu = share * (w.dir === "X" ? mX : mY);
-        const nu = 0.9 * n * ((w.length / 1000) * (t / 1000) * h * CONCRETE_UNIT + (w.length / 1000) * 1.5 * 5);
-        const web = wallWeb(vu, w.length, t, inputs.fcu, inputs.fy);
-        const ends = wallEnds(mu, nu, w.length, t, inputs.fcu, inputs.fy);
+        const nu = 0.9 * n * ((w.length / 1000) * (w.thickness / 1000) * h * CONCRETE_UNIT + (w.length / 1000) * 1.5 * 5);
+        const web = wallWeb(vu, w.length, w.thickness, inputs.fcu, inputs.fy);
+        const ends = wallEnds(mu, nu, w.length, w.thickness, inputs.fcu, inputs.fy);
         const notes: string[] = [];
         if (!web.ok) notes.push("shear");
         if (!ends.ok) notes.push("flexure");
@@ -437,8 +452,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     // Torsion: centre of stiffness of walls AND columns (each group weighted by its
     // share of the lateral stiffness) vs the centre of the floor. The columns spread
     // over the plan resist torsion too — a small core alone would overstate it.
-    const t = walls[0]?.thickness ?? 250;
-    const I = (w: WallDesign) => (t / 1000) * Math.pow(w.length / 1000, 3) / 12;
+    const I = (w: WallDesign) => (w.thickness / 1000) * Math.pow(w.length / 1000, 3) / 12;
     const mid = (w: WallDesign) => ({ x: (w.a.x + w.b.x) / 2 / 1000, y: (w.a.y + w.b.y) / 2 / 1000 });
     const ys = walls.filter((w) => w.dir === "X"), xs = walls.filter((w) => w.dir === "Y");
     const wallCrY = ys.reduce((s, w) => s + I(w) * mid(w).y, 0) / Math.max(1e-9, ys.reduce((s, w) => s + I(w), 0));

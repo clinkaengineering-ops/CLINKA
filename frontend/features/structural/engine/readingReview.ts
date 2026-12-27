@@ -8,10 +8,11 @@ import { MAX_WELL } from "./openings";
 import { roleFromName } from "./layerRoles";
 import { NOT_WALL, SAID_WALL, cubicleWalls, missedOuterWalls, wallRuns } from "./walls";
 import type { ArchColumn } from "./archColumns";
+import type { CoreShape } from "./coreShapes";
 import type { OffAxisWall } from "./unread";
 import type { ParsedDrawing, Pt, Segment, Wall } from "./types";
 
-export type MarkKind = "wall" | "partition" | "sloped" | "circle" | "column" | "void";
+export type MarkKind = "wall" | "partition" | "sloped" | "circle" | "column" | "core" | "void";
 export type Shape =
   | { t: "line"; a: Pt; b: Pt; w: number }
   | { t: "circle"; c: Pt; r0: number; r1: number }
@@ -77,7 +78,7 @@ function roundWalls(d: ParsedDrawing, off: OffAxisWall[]): { c: Pt; r0: number; 
   return out;
 }
 
-export interface ReadPlan { drawing: ParsedDrawing; walls: Wall[]; offAxis: OffAxisWall[]; archColumns: ArchColumn[]; openings: { at: Pt; w: number; h: number }[]; /** the stairs and steps found: their boxes */ stairs?: { min: Pt; max: Pt }[] }
+export interface ReadPlan { drawing: ParsedDrawing; walls: Wall[]; offAxis: OffAxisWall[]; archColumns: ArchColumn[]; openings: { at: Pt; w: number; h: number }[]; cores?: CoreShape[]; /** the stairs and steps found: their boxes */ stairs?: { min: Pt; max: Pt }[] }
 
 /** What was read on the plan, and what is asked about it. */
 export function reviewReading(p: ReadPlan): ReadingReview {
@@ -129,6 +130,10 @@ export function reviewReading(p: ReadPlan): ReadingReview {
   for (const o of p.openings) {
     const m = add("void", `void:${r(o.at.x / 10)},${r(o.at.y / 10)}`, { t: "box", at: o.at, w: o.w, h: o.h });
     if (o.w > MAX_WELL && o.h > MAX_WELL) asks.push({ mark: m, reason: "hall" });
+  }
+  for (const l of (p.cores ?? []).flatMap((c) => c.legs)) {
+    const at = { x: (l.a.x + l.b.x) / 2, y: (l.a.y + l.b.y) / 2 }, X = Math.abs(l.b.x - l.a.x) >= Math.abs(l.b.y - l.a.y), len = dist(l.a, l.b);
+    add("core", `core:${r(at.x / 10)},${r(at.y / 10)}`, { t: "box", at, w: X ? len : l.t, h: X ? l.t : len });
   }
   for (const c of p.archColumns) {
     const m = add("column", `column:${r(c.at.x / 10)},${r(c.at.y / 10)}`, { t: "box", at: c.at, w: c.w, h: c.h, ...(c.angle ? { angle: c.angle } : {}) });

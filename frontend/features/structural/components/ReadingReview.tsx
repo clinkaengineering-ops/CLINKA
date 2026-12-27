@@ -12,7 +12,7 @@ import { brought, farOffset, nearBox } from "./farOrigin";
 type View = { x: number; y: number; w: number; h: number };
 export interface ReviewFloor { key: string; title: string; drawing: ParsedDrawing; review: Review }
 
-const COLOR: Record<Mark["kind"], string> = { wall: "#0d9488", partition: "#94a3b8", sloped: "#7c3aed", circle: "#7c3aed", column: "#2563eb", void: "#64748b" };
+const COLOR: Record<Mark["kind"], string> = { wall: "#0d9488", partition: "#94a3b8", sloped: "#7c3aed", circle: "#7c3aed", column: "#2563eb", core: "#1e3a8a", void: "#64748b" };
 const ASKED = "#d97706", OUT = "#dc2626";
 
 /** the box round a mark, y down */
@@ -215,7 +215,7 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
             </>, far)}
           </svg>
           <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-            {([["wall", COLOR.wall], ["partition", COLOR.partition], ["sloped", COLOR.sloped], ["column", COLOR.column], ["void", COLOR.void]] as const).map(([k, c]) => (
+            {([["wall", COLOR.wall], ["partition", COLOR.partition], ["sloped", COLOR.sloped], ["column", COLOR.column], ["core", COLOR.core], ["void", COLOR.void]] as const).map(([k, c]) => (
               <span key={k} className="flex items-center gap-1.5"><i className="inline-block h-2 w-4 rounded" style={{ background: c }} />{t(`st.chk.kind.${k}`)} ({count(k)})</span>
             ))}
             <span className="flex items-center gap-1.5"><i className="inline-block h-2 w-4 rounded" style={{ background: ASKED }} />{t("st.chk.lg.asked")}</span>

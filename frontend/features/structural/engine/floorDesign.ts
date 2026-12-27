@@ -20,6 +20,7 @@ import { applySlabCuts } from "./slabCuts";
 import { markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
 import { findShafts } from "./archColumns";
+import { readCores } from "./coreReading";
 import { climbingStairs, findStairs, findSteps, stairsWithin } from "./stairs";
 import { boxOpening, openCorners, yardNames } from "./planFit";
 import { storeyHeights } from "./storeys";
@@ -287,10 +288,12 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
     ...(free?.removedSloped?.length ? { skipSloped: free.removedSloped } : {}),
     ...(free?.slabs?.length ? { freeSlabs: free.slabs } : {}),
   });
+  // read the way the design floor was: its bent concrete walls are walls here too
+  const shafts = design.cores ? readCores(d, [...findStairs(d), ...findRoundStairs(d)]).openings : findShafts(d);
   const ownStairs = climbingStairs(findStairs(d), Math.min(...storeyHeights(inputs))).stairs;
-  const yards = openCorners(base, check.walls, d.segments, [...findShafts(d), ...ownStairs.map(boxOpening)], yardNames(d));
+  const yards = openCorners(base, check.walls, d.segments, [...shafts, ...ownStairs.map(boxOpening)], yardNames(d));
   const corners = more.closeYards ? yards.filter((o) => !wholeBelow(design, o)) : yards;
-  const openings = applyFreeOpenings([...findShafts(d), ...roundStairOpenings(findRoundStairs(d)), ...corners, ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
+  const openings = applyFreeOpenings([...shafts, ...roundStairOpenings(findRoundStairs(d)), ...corners, ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
   // its balconies, and where it stands out past the building's last axis: a slab carried beyond the façade beam
   const pockets = pocket ? pocketBalconies(design, base, inputs.floorHeight) : [];
   const balconies = [...pockets, ...findCantilevers(d, base).filter((c) => !pockets.some((p) => p.beamId === c.beamId && p.side === c.side))];

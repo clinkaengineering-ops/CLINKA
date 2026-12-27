@@ -9,7 +9,7 @@ import { pointInPolygon } from "./polygon";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 import type { FootingDesign, RaftDesign } from "./footings";
 
-export type SolidKind = "column" | "beam" | "slab" | "footing" | "stair" | "balcony";
+export type SolidKind = "column" | "beam" | "slab" | "footing" | "stair" | "balcony" | "core";
 
 /** A box, metres: centre, size along its own x / y / z, and its turn about the vertical axis (radians). */
 export interface Solid {
@@ -267,6 +267,13 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
       out.push({ kind: "balcony", cx: (c.min.x + c.max.x) / 2000, cy: (c.min.y + c.max.y) / 2000, cz: st.z - t / 2000, sx: (c.max.x - c.min.x) / 1000, sy: (c.max.y - c.min.y) / 1000, sz: t / 1000, rot: 0, storey, label: `${c.id} ${t} mm` });
   });
   if (detail && plan && gf >= 0) for (const s of detail.entrance) out.push(...entranceSolids(s, plan, model.storeys[gf].z - model.storeys[gf].height, detail.rise ? detail.rise.riser / 1000 : undefined).map((q) => ({ ...q, storey: gf })));
+  // the bent concrete walls round the lifts and stairs, from the foundations to the roof
+  for (const c of plan?.cores ?? []) for (const l of c.legs) {
+    const X = Math.abs(l.b.x - l.a.x) >= Math.abs(l.b.y - l.a.y), len = Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y) / 1000;
+    model.storeys.forEach((st, storey) => out.push({
+      kind: "core", cx: (l.a.x + l.b.x) / 2000, cy: (l.a.y + l.b.y) / 2000, cz: st.z - st.height / 2, sx: X ? len : l.t / 1000, sy: X ? l.t / 1000 : len, sz: st.height, rot: 0, storey, label: `${l.t / 10}×${Math.round(len * 100)}`,
+    }));
+  }
   // the foundations: their top at the columns' feet (z = 0)
   if (raft) {
     const x0 = raft.x0 / 1000, x1 = raft.x1 / 1000, y0 = raft.y0 / 1000, y1 = raft.y1 / 1000;

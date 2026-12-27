@@ -12,6 +12,8 @@ import { brought, farOffset, nearBox } from "./farOrigin";
 
 const TEAL = "#196481";
 const COPPER = "#c97a51";
+/** the concrete walls of the lifts and stairs */
+const INK_CORE = "#334155";
 
 interface View {
   x: number;
@@ -896,6 +898,16 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             ))}
           </g>
         )}
+
+        {/* the bent concrete walls round the lifts and stairs */}
+        {L.columns && layout.cores?.length ? (
+          <g fill={INK_CORE} pointerEvents="none">
+            {layout.cores.flatMap((c, i) => c.legs.map((l, k) => {
+              const X = Math.abs(l.b.x - l.a.x) >= Math.abs(l.b.y - l.a.y), len = Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y), w = X ? len : l.t, h = X ? l.t : len;
+              return <rect key={`core${i}-${k}`} x={(l.a.x + l.b.x) / 2 - w / 2} y={-(l.a.y + l.b.y) / 2 - h / 2} width={w} height={h} />;
+            }))}
+          </g>
+        ) : null}
 
         {/* columns */}
         {L.columns && layout.columns.map((c) => {

@@ -23,10 +23,11 @@ export interface LayoutEdits {
   /**
    * Which way of placing the columns the edits were made on: absent = the straight axes alone; 2 = with the columns out
    * of the walls moved into them (planFit.ts); 3 = also where a long beam keeps some of them back (P-149); 4 = from
-   * the architect's axes known by their bubbles too, where no layer is named for them (P-154); 5 = with an axis for every column the architect drew (P-162). Edits stay on
+   * the architect's axes known by their bubbles too, where no layer is named for them (P-154); 5 = with an axis for every column the architect drew (P-162); 6 = with
+   * the bent concrete walls read as walls (P-169). Edits stay on
    * the one they were made on (P-140).
    */
-  placing?: 2 | 3 | 4 | 5;
+  placing?: 2 | 3 | 4 | 5 | 6;
   /** edits of one slab only: "1" = the ceiling of the ground floor … n = the roof; "*" = every slab with a plan of its own */
   floors?: Record<string, LayoutEdits>;
   /** the highest slab a column carries, by the column's place "x,y": it stops there */
@@ -42,11 +43,11 @@ export function isEdited(e: LayoutEdits): boolean {
 /** An edit made: the first one takes the way the columns are placed now, the later ones keep the first one's. */
 export function onPlacing(before: LayoutEdits, after: LayoutEdits): LayoutEdits {
   if (!isEdited(after)) return after;
-  const placing = isEdited(before) ? before.placing : 5;
+  const placing = isEdited(before) ? before.placing : 6;
   return after.placing === placing ? after : { ...after, placing };
 }
 /** Edits made before columns were moved into the walls that way (`since`: Settled.since): that project's columns are left where they were. */
-export const onOldPlacing = (e: LayoutEdits, since: 2 | 3 | 4 | 5 = 2): boolean => isEdited(e) && (e.placing ?? 1) < since;
+export const onOldPlacing = (e: LayoutEdits, since: 2 | 3 | 4 | 5 | 6 = 2): boolean => isEdited(e) && (e.placing ?? 1) < since;
 
 /** Closest axes may be to each other, mm. */
 export const MIN_AXIS_GAP = 300;

@@ -31,8 +31,8 @@ interface Props {
 }
 
 /** concrete greys, a little different per element so the eye tells them apart */
-const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, footing: 0x8a867f, stair: 0xb8a98c, balcony: 0xd0cbbd };
-const KINDS: SolidKind[] = ["slab", "beam", "column", "footing", "stair", "balcony"];
+const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, footing: 0x8a867f, stair: 0xb8a98c, balcony: 0xd0cbbd, core: 0x8f8b84 };
+const KINDS: SolidKind[] = ["slab", "beam", "column", "footing", "stair", "balcony", "core"];
 
 /**
  * The whole building as concrete: every column, beam, slab and footing a solid
@@ -221,7 +221,7 @@ function Viewer({ layout, design, inputs, footings, raft, hot, onPick }: Props) 
         // the selected element, on the floors it is selected on, in the selection's colour
         const plain = new THREE.Color(1, 1, 1), lit = new THREE.Color(2.2, 1.25, 0.25);
         const select = (hot: Map<number, string> | undefined) => {
-          const isHot = (s: Solid) => s.kind !== "footing" && s.kind !== "stair" && s.kind !== "balcony" && hot?.get(s.storey + slab0) === refOf(s);
+          const isHot = (s: Solid) => s.kind !== "footing" && s.kind !== "stair" && s.kind !== "balcony" && s.kind !== "core" && hot?.get(s.storey + slab0) === refOf(s);
           for (const { mesh, items } of meshes.values()) {
             items.forEach((s, i) => mesh.setColorAt(i, isHot(s) ? lit : plain));
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
