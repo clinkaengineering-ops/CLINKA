@@ -69,6 +69,8 @@ export const CHECK_CAUSES: Record<string, Cause> = {
   "dr-members": c("drawings", "B", PAPER, ["a fault of the platform: report it", "خطأ في المنصة: يُبلَّغ عنه"]),
   "dr-bars": c("drawings", "B", PAPER, ["a fault of the platform: report it", "خطأ في المنصة: يُبلَّغ عنه"]),
   "dr-volume": c("solids", "B", PAPER, ["a fault of the platform: report it", "خطأ في المنصة: يُبلَّغ عنه"]),
+  calc: c("design", "B", STRENGTH, ["look at the members named in the calculation sheet", "مراجعة العناصر المذكورة في المذكرة الحسابية"]),
+  "calc-stair": c("stairs", "C", DATA, ["confirm the storey's height, or the number of steps drawn", "تأكيد ارتفاع الدور، أو عدد الدرجات المرسومة"]),
   geometry: c("layout", "B", LOAD, ["correct the element named", "تصحيح العنصر المذكور"]),
   validation: c("design", "B", STRENGTH, ["look at the members named", "مراجعة العناصر المذكورة"]),
 };

@@ -285,6 +285,34 @@ export function findShafts(d: ParsedDrawing): { at: Pt; w: number; h: number; ki
   return out;
 }
 
+/**
+ * The edge of a porch or a balcony on its own columns, drawn on their layer (P-177): with the columns taken away, a line
+ * is left whose end meets neither another line nor a column. A shaft's outline closes, on itself or from column to column.
+ */
+function openPorch(lines: Segment[]): boolean {
+  type Box = { min: Pt; max: Pt };
+  const inside = (p: Pt, c: Box, by: number) => p.x >= c.min.x - by && p.x <= c.max.x + by && p.y >= c.min.y - by && p.y <= c.max.y + by;
+  const same = (p: number, q: number) => Math.abs(p - q) <= 20, own: Box[] = [];
+  const boxes = lines.map((s) => ({ min: { x: Math.min(s.a.x, s.b.x), y: Math.min(s.a.y, s.b.y) }, max: { x: Math.max(s.a.x, s.b.x), y: Math.max(s.a.y, s.b.y) } }));
+  const upright = boxes.filter((b) => b.max.x - b.min.x <= 20);
+  // a column: two level lines one over the other, and an upright one at each end of them
+  const level = boxes.filter((b) => b.max.y - b.min.y <= 20 && b.max.x - b.min.x >= 150 && b.max.x - b.min.x <= 1500);
+  for (const lo of level) for (const hi of level) {
+    const h = hi.min.y - lo.min.y;
+    if (h < 150 || h > 1500 || !same(lo.min.x, hi.min.x) || !same(lo.max.x, hi.max.x)) continue;
+    const side = (x: number) => upright.some((u) => same(u.min.x, x) && same(u.min.y, lo.min.y) && same(u.max.y, hi.min.y));
+    if (side(lo.min.x) && side(lo.max.x) && !own.some((c) => same(c.min.x, lo.min.x) && same(c.min.y, lo.min.y))) own.push({ min: lo.min, max: hi.max });
+  }
+  if (own.length < 2) return false;
+  const rest = lines.filter((s) => !own.some((c) => inside(s.a, c, 20) && inside(s.b, c, 20)));
+  const ends = rest.flatMap((s, k) => [s.a, s.b].map((p) => ({ p, k })));
+  return ends.some(({ p, k }) => !own.some((c) => inside(p, c, 50)) && !rest.some((o, j) => j !== k && distToSegment(p, o) <= 50));
+}
+function distToSegment(p: Pt, s: Segment): number {
+  const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, L2 = dx * dx + dy * dy, u = L2 ? Math.max(0, Math.min(1, ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / L2)) : 0;
+  return Math.hypot(p.x - s.a.x - u * dx, p.y - s.a.y - u * dy);
+}
+
 function findColumnLayerShafts(d: ParsedDrawing): { at: Pt; w: number; h: number }[] {
   const layers = new Set(columnLayers(d));
   const segs = d.segments.filter((s) => layers.has(s.layer));
@@ -292,6 +320,7 @@ function findColumnLayerShafts(d: ParsedDrawing): { at: Pt; w: number; h: number
   const done = new Set<number>();
   segs.forEach((s, i) => {
     if (done.has(i)) return;
+    const before = new Set(done);
     // gather segments of a closed loop by bounding boxes touching this one
     const box = { x0: Math.min(s.a.x, s.b.x), y0: Math.min(s.a.y, s.b.y), x1: Math.max(s.a.x, s.b.x), y1: Math.max(s.a.y, s.b.y) };
     let grew = true;
@@ -308,7 +337,7 @@ function findColumnLayerShafts(d: ParsedDrawing): { at: Pt; w: number; h: number
       });
     }
     const w = box.x1 - box.x0, h = box.y1 - box.y0;
-    if (w > 1200 && h > 1200 && w < 6000 && h < 6000) out.push({ at: { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 }, w, h });
+    if (w > 1200 && h > 1200 && w < 6000 && h < 6000 && !openPorch(segs.filter((_, k) => done.has(k) && !before.has(k)))) out.push({ at: { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 }, w, h });
   });
   // the two faces of one shaft's wall, drawn as two boxes one round the other, are one shaft: its inner face
   const size = (o: { w: number; h: number }) => o.w * o.h;

@@ -75,7 +75,7 @@ function reference(rule: RuleInfo, lang: Lang) {
 function recordRow(rec: CalcRecord, lang: Lang, n: number) {
   const rule = ruleById(rec.rule);
   const verdict = rec.check
-    ? `<span class="${rec.check.ok ? "ok" : "bad"}">${rec.check.ok ? "✔" : "✘"} ${esc(rec.check.demand)} ${rec.check.ok ? "≤" : ">"} ${esc(rec.check.capacity)} ${esc(rec.check.unit)}</span>`
+    ? `<span class="${rec.check.ok ? "ok" : "bad"}">${rec.check.ok ? "✔" : "✘"} ${esc(rec.check.demand)} ${rec.check.least ? (rec.check.ok ? "≥" : "&lt;") : rec.check.ok ? "≤" : ">"} ${esc(rec.check.capacity)} ${esc(rec.check.unit)}</span>`
     : "—";
   return `<tr>
     <td class="num">${n}</td>

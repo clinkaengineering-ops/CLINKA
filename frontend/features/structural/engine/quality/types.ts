@@ -27,7 +27,7 @@ export interface QualityCheck {
   /** the slab's number, 0 the building */
   floor: number;
   /** who found it: the quality system's own arithmetic, or a check the platform already had */
-  by: "independent" | "geometry" | "validation" | "issues";
+  by: "independent" | "geometry" | "validation" | "issues" | "calc";
 }
 
 export interface GateReport {

@@ -182,6 +182,8 @@ interface Props {
   inputs: DesignInputs;
   setInputs: (f: (s: DesignInputs) => DesignInputs) => void;
   extra?: ReactNode; // project / engineer names
+  /** what the drawing says of the storey's height, under its field */
+  heightNote?: ReactNode;
 }
 
 /** ECP 201: design ground acceleration ag of each seismic zone, as a fraction of g */
@@ -192,7 +194,7 @@ const ZONE_AG: Record<string, string> = { "1": "0.10", "2": "0.125", "3": "0.15"
  * soil, seismic zone) starts empty and is marked "required"; secondary values
  * show the usual one and are listed as assumptions in the review.
  */
-export function DesignQuestions({ inputs, setInputs, extra }: Props) {
+export function DesignQuestions({ inputs, setInputs, extra, heightNote }: Props) {
   const { t, lang } = useI18n();
   const [advanced, setAdvanced] = useState(false);
   const set = <K extends keyof DesignInputs>(k: K, v: DesignInputs[K]) => setInputs((s) => ({ ...s, [k]: v }));
@@ -313,6 +315,7 @@ export function DesignQuestions({ inputs, setInputs, extra }: Props) {
             suffix={t("st.unit.m")}
           />
         </div>
+        {heightNote}
         <StoreyHeightsField inputs={inputs} setInputs={setInputs} />
         {!inputs.floorsConfirmed && (
           <button

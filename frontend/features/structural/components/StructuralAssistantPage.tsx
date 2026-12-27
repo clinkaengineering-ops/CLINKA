@@ -23,7 +23,7 @@ import { ScanStep } from "./ScanStep";
 import { isPicture, loadPicture, loadScannedPage } from "./scanLoad";
 import { backdropOf, scanProjectKey, tracedDrawing, type ScanSource } from "../engine/scanTrace";
 import { readCores } from "../engine/coreReading";
-import { findStairs, findSteps } from "../engine/stairs";
+import { climbingStairs, findStairs, findSteps } from "../engine/stairs";
 import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure, roofLayoutOf } from "../engine/design";
 import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine/codes/basis";
@@ -60,6 +60,9 @@ import { QualityPanel } from "./QualityPanel";
 import type { QualityContext } from "../engine/quality/independent";
 import { qualityCsv } from "../engine/quality/reportCsv";
 import { runQuality } from "../engine/quality/run";
+import { storeyFromStairs } from "../engine/stairStorey";
+import { storeyHeights } from "../engine/storeys";
+import { StairStoreyNote } from "./StairStoreyNote";
 import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
@@ -780,6 +783,9 @@ export function StructuralAssistantPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [raw, roleKey],
   );
+  /** the steps drawn ask for another storey height: offered beside the height's question and with the remarks */
+  const stairHint = useMemo(() => storeyFromStairs(layout?.stairs ?? (loaded ? climbingStairs(loaded.stairs ?? [], Math.min(...storeyHeights(inputs))).stairs : undefined), inputs, levelHint ? levelHint.height * 1000 : null), [layout, loaded, inputs, levelHint]);
+  const stairNote = stairHint ? <StairStoreyNote hint={stairHint} onUse={(floorHeight) => setInputs((s) => ({ ...s, floorHeight }))} /> : null;
   /**
    * The engineer draws a sheet the platform did not find (or found wrongly): it joins the list, the platform says
    * what it is as for any other sheet, and the engineer corrects that with a click. A sheet of the platform's that
@@ -2209,6 +2215,7 @@ export function StructuralAssistantPage() {
           <DesignQuestions
             inputs={inputs}
             setInputs={setInputs}
+            heightNote={stairNote}
             extra={
               <div className="grid gap-4 sm:grid-cols-2">
                 <TextField label={t("st.in.project")} value={project} onChange={setProject} placeholder={loaded.sheetTitle || baseName} />
@@ -2574,6 +2581,7 @@ export function StructuralAssistantPage() {
 
           <UnreadNotice unread={unread} />
 
+          {stairNote}
           {warnings.length > 0 && (
             <Card className="p-5">
               <h3 className="font-semibold">{t("st.warn.title")} <span className="text-sm font-normal text-slate-500">({warnings.length})</span></h3>

@@ -42,6 +42,12 @@ export function traceDesign(design: DesignResult, inputs: DesignInputs) : CalcRe
   return withCode(inputs.profile, () => traceDesignImpl(design, inputs));
 }
 
+/** A stair's riser between its two limits. Outside them the storey's height or the steps drawn are in question, not the slab's strength. */
+function stairCheck(s: NonNullable<DesignResult["stairs"]>[number]): CalcRecord["check"] {
+  const off = s.notes.includes("stair-riser"), strong = s.ok && s.landingBeam.ok, low = off && s.riser < STAIR.riserMin;
+  return { demand: s.riser, capacity: low ? STAIR.riserMin : STAIR.riserMax, unit: "mm riser", ok: strong && !off, ...(low ? { least: true } : {}), ...(off && strong ? { ask: true } : {}) };
+}
+
 function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord[] {
   const out: CalcRecord[] = [];
 
@@ -248,7 +254,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       subject: { en: `stair ${s.id}`, ar: `السلم ${s.id}` },
       inputs: { span: s.span, t: s.t, risers: s.risers, riser: s.riser, going: s.going, wu: s.wu },
       output: { Mu: s.mu, main: s.main.label, distribution: s.distribution.label, top: s.top.label },
-      check: { demand: s.riser, capacity: STAIR.riserMax, unit: "mm riser", ok: s.ok && !s.notes.includes("stair-riser") },
+      check: stairCheck(s),
     });
   }
 
@@ -368,7 +374,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       subject: { en: "building", ar: "المبنى" },
       inputs: { T1: L.period, floors: inputs.floors },
       output: { allowed: L.needsDynamic ? "no" : "yes", reasons: L.reasons.join(", ") || "—" },
-      check: { demand: L.needsDynamic ? 1 : 0, capacity: 0, unit: "", ok: !L.needsDynamic },
+      check: { demand: L.needsDynamic ? 1 : 0, capacity: 0, unit: "", ok: !L.needsDynamic, ...(L.needsDynamic ? { ask: true } : {}) },
     });
   }
   if (L) {

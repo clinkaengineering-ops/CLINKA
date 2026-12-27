@@ -51,7 +51,7 @@ export function hash(s: string): string {
 }
 
 export const causeOf = (source: string): Cause =>
-  ISSUE_CAUSES[source as IssueKind] ?? CHECK_CAUSES[source] ?? CHECK_CAUSES[source.startsWith("geo-") ? "geometry" : "validation"];
+  ISSUE_CAUSES[source as IssueKind] ?? CHECK_CAUSES[source] ?? CHECK_CAUSES[source.startsWith("calc-") ? (/stair/i.test(source) ? "calc-stair" : "calc") : source.startsWith("geo-") ? "geometry" : "validation"];
 
 /** geometry checks that count what issues.ts names place by place: not written down twice */
 const SAID_BY: Record<string, IssueKind[]> = {

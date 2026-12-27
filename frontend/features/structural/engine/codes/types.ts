@@ -48,5 +48,11 @@ export interface CalcRecord {
   inputs: Record<string, number | string>;
   output: Record<string, number | string>;
   /** for checks: demand / capacity and the verdict */
-  check?: { demand: number; capacity: number; unit: string; ok: boolean };
+  check?: {
+    demand: number; capacity: number; unit: string; ok: boolean;
+    /** `capacity` is the least allowed, not the most */
+    least?: boolean;
+    /** not met, and no member is too weak by it: a figure given or a method chosen has to be looked at by the engineer */
+    ask?: boolean;
+  };
 }
