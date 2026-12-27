@@ -2722,7 +2722,7 @@ export function StructuralAssistantPage() {
 
           <div className={cn("space-y-5", resultTab !== "view3d" && "hidden")}>
           {layout && <ConcreteView3D layout={layout} design={design} inputs={inputs} footings={drawingSet?.footings} raft={drawingSet?.raft ?? null} />}
-          {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} />}
+          {layout && <ModelViewer3D layout={layout} design={design} inputs={inputs} raft={drawingSet?.raft ?? null} />}
           </div>
 
           <div className={cn("space-y-5", resultTab !== "floors" && "hidden")}>

@@ -8,16 +8,21 @@ import { cn } from "@/utils/cn";
 import { analyzeModel, buildModel, type BuildingModel, type Pattern } from "../engine/buildingModel";
 import { localAxes } from "../engine/frame3d";
 import { memberDiagram, peak, type ForceKind } from "../engine/memberDiagrams";
-import type { DesignInputs, DesignResult, Layout } from "../engine/types";
+import type { DesignInputs, DesignResult, Layout, Pt } from "../engine/types";
+import type { RaftDesign } from "../engine/footings";
+import { mapBands, mapLevels, raftMap, sampleAt, slabMap, SOILS, type MapKind } from "../engine/resultMaps";
+import { bandColors, MapLegend, MapPanels, MapPoint, MAP_UNIT } from "./ResultMapPanel";
+import { ModelExplorer } from "./ModelExplorer";
 
 interface Props {
   layout: Layout;
   design: DesignResult;
   inputs: DesignInputs;
+  raft?: RaftDesign | null;
 }
 
-type Show = "structure" | "deformed" | "loads" | ForceKind;
-const SHOWS: Show[] = ["structure", "loads", "deformed", "M", "V", "N", "T"];
+type Show = "structure" | "deformed" | "loads" | "slabMap" | "raftMap" | ForceKind;
+const SHOWS: Show[] = ["structure", "loads", "deformed", "M", "V", "N", "T", "slabMap", "raftMap"];
 type LoadKey = "ULS" | "GRAV" | "DEAD" | "LIVE" | "EQX" | "EQY" | "WX" | "WY";
 const LOADS: LoadKey[] = ["ULS", "GRAV", "DEAD", "LIVE", "EQX", "EQY", "WX", "WY"];
 const LATERAL = new Set<LoadKey>(["EQX", "EQY", "WX", "WY"]);
@@ -50,10 +55,10 @@ interface EditorLink {
   onPick?: (p: Pick3 | null, slab: number) => void;
 }
 
-export function ModelViewer3D({ layout, design, inputs, embedded, hot, onPick }: Props & EditorLink) {
+export function ModelViewer3D({ layout, design, inputs, raft, embedded, hot, onPick }: Props & EditorLink) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  if (embedded) return <Viewer layout={layout} design={design} inputs={inputs} hot={hot} onPick={onPick} />;
+  if (embedded) return <Viewer layout={layout} design={design} inputs={inputs} raft={raft} hot={hot} onPick={onPick} />;
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -65,12 +70,12 @@ export function ModelViewer3D({ layout, design, inputs, embedded, hot, onPick }:
           {open ? t("st.m3d.close") : t("st.m3d.open")}
         </Button>
       </div>
-      {open && <Viewer layout={layout} design={design} inputs={inputs} />}
+      {open && <Viewer layout={layout} design={design} inputs={inputs} raft={raft} />}
     </Card>
   );
 }
 
-function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
+function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLink) {
   const { t } = useI18n();
   /** the analysis nodes as dots, and every member's name beside it */
   const [nodesOn, setNodesOn] = useState(false);
@@ -91,10 +96,19 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
     }
   }, [model]);
 
-  const [show, setShow] = useState<Show>("structure");
+  const [shown, setShow] = useState<Show>("structure");
+  // a raft edited away takes its map with it
+  const show: Show = shown === "raftMap" && !raft?.springs ? "structure" : shown;
+  const onMap = show === "slabMap" || show === "raftMap";
+  /** the result the map shows, the soil the raft is on, the point read (mm on the plan) and the panel chosen */
+  const [mapKind, setMapKind] = useState<MapKind>("mx");
+  const [soil, setSoil] = useState<number>(1);
+  const [spot, setSpot] = useState<Pt | null>(null);
+  const [panelOn, setPanelOn] = useState<string | null>(null);
   const [load, setLoad] = useState<LoadKey>("ULS");
   /** one floor alone, the forces' values beside the members, each member's own axes */
-  const [single, setSingle] = useState(false);
+  const [alone, setSingle] = useState(false);
+  const single = alone || show === "slabMap"; // a map is of one floor
   const [valuesOn, setValuesOn] = useState(true);
   const [axesOn, setAxesOn] = useState(false);
   /** how large the diagrams are drawn */
@@ -104,6 +118,8 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
   const [upTo, setUpTo] = useState(Infinity);
   const [cam, setCam] = useState<{ yaw: number; pitch: number; zoom: number; px: number; py: number }>({ yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], zoom: 1, px: 0, py: 0 });
   const [hover, setHover] = useState<{ k: number; x: number; y: number } | null>(null);
+  /** over a map: the value under the pointer */
+  const [under, setUnder] = useState<{ v: number; x: number; y: number } | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 520 });
@@ -148,6 +164,25 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
   /** the number of the slab over storey 0 of the model: the ground slab over a basement is slab 0 */
   const slab0 = model?.storeys[0]?.kind === "ground" ? 0 : 1;
   const top = Math.min(upTo, storeys - 1);
+  // the slabs carry no earthquake and no wind of their own
+  const mapLoad: LoadKey = LATERAL.has(load) ? "ULS" : load;
+  const map = useMemo(() => {
+    if (!model || !onMap) return null;
+    try {
+      if (show === "raftMap") return raft ? raftMap(raft, soil) : null;
+      const f = model.storeys[top].floor, lay = f === undefined ? layout : design.otherFloors?.[f]?.layout ?? layout;
+      return slabMap(model, inputs, top, factorsOf(mapLoad, model), lay.openings ?? []);
+    } catch {
+      return null;
+    }
+  }, [model, onMap, show, raft, soil, top, layout, design, inputs, mapLoad]);
+  const kind: MapKind = mapKind === "q" && show !== "raftMap" ? "mx" : mapKind;
+  const levels = useMemo(() => (map?.tris.length ? mapLevels(map, kind) : []), [map, kind]);
+  const bands = useMemo(() => (map && levels.length ? mapBands(map, kind, levels) : []), [map, kind, levels]);
+  const mapZ = !model ? 0 : show === "raftMap" ? Math.min(...model.nodes.map((n) => n.z)) : model.storeys[top]?.z ?? 0;
+  const reading = useMemo(() => (map && spot ? sampleAt(map, spot) : null), [map, spot]);
+  /** the point of the map's plane under the pointer: set when the model is drawn */
+  const unproject = useRef<((x: number, y: number) => Pt | null) | null>(null);
 
   useEffect(() => {
     const c = canvas.current;
@@ -174,15 +209,22 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
     // fit the whole building in the frame for this view (8 % margin), then zoom / pan
     let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
     model.nodes.forEach((n) => {
+      if (show === "raftMap" && n.storey !== -1) return;
       if (single && n.storey !== top && n.storey !== top - 1) return; // one floor alone fills the frame
       const q = view(n.x, n.y, n.z);
       u0 = Math.min(u0, q.x1); u1 = Math.max(u1, q.x1); v0 = Math.min(v0, q.up); v1 = Math.max(v1, q.up);
     });
+    if (show === "raftMap" && map) for (const n of map.nodes) { const q = view(n.x / 1000, n.y / 1000, mapZ); u0 = Math.min(u0, q.x1); u1 = Math.max(u1, q.x1); v0 = Math.min(v0, q.up); v1 = Math.max(v1, q.up); }
     const s = Math.min((size.w * 0.84) / Math.max(u1 - u0, 1e-3), (size.h * 0.84) / Math.max(v1 - v0, 1e-3)) * cam.zoom;
     const um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
     const proj = (x: number, y: number, z: number): [number, number, number] => {
       const q = view(x, y, z);
       return [size.w / 2 + cam.px + s * (q.x1 - um), size.h / 2 + cam.py - s * (q.up - vm), q.depth];
+    };
+    unproject.current = (px, py) => {
+      if (Math.abs(sp) < 0.05) return null; // the floor seen from its side
+      const x1 = (px - size.w / 2 - cam.px) / s + um, y1 = (vm - (py - size.h / 2 - cam.py) / s - (mapZ - cz) * cp) / sp;
+      return { x: (x1 * cs + y1 * sn + cx) * 1000, y: (y1 * cs - x1 * sn + cy) * 1000 };
     };
     const at = (i: number): [number, number, number] => {
       const n = model.nodes[i];
@@ -190,10 +232,24 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
       const d = deformed.disp[i];
       return proj(n.x + d[0] * deformed.scale, n.y + d[1] * deformed.scale, n.z + d[2] * deformed.scale);
     };
-    const visible = (storey: number) => (single ? storey === top : storey <= top);
+    // over a raft's map only the lowest storey stands, over a slab's its beams alone
+    const visible = (storey: number) => (show === "raftMap" ? storey === 0 : single ? storey === top : storey <= top);
+
+    if (onMap && bands.length) {
+      const colors = bandColors(levels, dark);
+      for (const b of bands) {
+        g.beginPath();
+        b.pts.forEach((p, k) => { const [x, y] = proj(p.x / 1000, p.y / 1000, mapZ); if (k) g.lineTo(x, y); else g.moveTo(x, y); });
+        g.closePath();
+        g.fillStyle = g.strokeStyle = colors[b.band];
+        g.lineWidth = 0.7; // closes the hair between neighbours
+        g.fill();
+        g.stroke();
+      }
+    }
 
     // slabs (structure view): translucent panels, far ones first
-    if (!deformed) {
+    if (!deformed && !onMap) {
       const quads = [
         // each slab by its own outline (a slab a sloped wall cuts, an L-shaped one), else its box
         ...model.panels.map((p) => ({ storey: p.storey, poly: p.panel.poly && p.panel.poly.length >= 3 ? p.panel.poly : [{ x: p.panel.min.x, y: p.panel.min.y }, { x: p.panel.max.x, y: p.panel.min.y }, { x: p.panel.max.x, y: p.panel.max.y }, { x: p.panel.min.x, y: p.panel.max.y }] })),
@@ -231,7 +287,7 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
     }
 
     // members, far ones first
-    const order = model.members.map((m, k) => ({ k, m, a: at(m.i), b: at(m.j) })).filter((e) => visible(e.m.storey));
+    const order = model.members.map((m, k) => ({ k, m, a: at(m.i), b: at(m.j) })).filter((e) => visible(e.m.storey) && !(onMap && e.m.kind === (show === "raftMap" ? "beam" : "column")));
     order.sort((p, q) => q.a[2] + q.b[2] - (p.a[2] + p.b[2]));
     projected.current = model.members.map(() => ({ a: [NaN, NaN], b: [NaN, NaN] }));
     for (const { k, m, a, b } of order) {
@@ -239,8 +295,8 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
       const strip = m.kind === "beam" && m.b >= STRIP_WIDTH;
       // the element selected in the editor, on the floors it is selected on
       const chosen = hot?.get(m.storey + slab0) === m.ref;
-      g.strokeStyle = hover?.k === k || chosen || m.id === picked ? "#f59e0b" : deformed ? C.moved : m.kind === "column" ? C.column : strip ? C.strip : C.beam;
-      g.lineWidth = hover?.k === k ? 4 : chosen ? 5 : m.kind === "column" ? 3 : strip ? 3.5 : 2;
+      g.strokeStyle = hover?.k === k || chosen || m.id === picked ? "#f59e0b" : deformed ? C.moved : onMap ? C.support : m.kind === "column" ? C.column : strip ? C.strip : C.beam;
+      g.lineWidth = hover?.k === k ? 4 : chosen ? 5 : onMap ? 1.5 : m.kind === "column" ? 3 : strip ? 3.5 : 2;
       g.setLineDash(strip && !deformed ? [6, 4] : []);
       g.beginPath();
       g.moveTo(a[0], a[1]);
@@ -255,6 +311,31 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
       g.fillText(text, x + 3, y - 3);
     };
     const spanAll = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), Math.max(...zs));
+
+    if (onMap && map) {
+      // the panel chosen, the panels' names, and the point read
+      const quad = (p: { min: Pt; max: Pt; poly?: Pt[] }) => (p.poly?.length ? p.poly : [p.min, { x: p.max.x, y: p.min.y }, p.max, { x: p.min.x, y: p.max.y }]).map((q) => proj(q.x / 1000, q.y / 1000, mapZ));
+      for (const { panel } of show === "slabMap" ? model.panels.filter((p) => p.storey === top) : []) {
+        if (panel.id === panelOn) {
+          g.beginPath();
+          quad(panel).forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y)));
+          g.closePath();
+          g.strokeStyle = "#f59e0b";
+          g.lineWidth = 3;
+          g.stroke();
+        }
+      }
+      if (spot && reading) {
+        const [x, y] = proj(spot.x / 1000, spot.y / 1000, mapZ);
+        g.beginPath();
+        g.arc(x, y, 5, 0, Math.PI * 2);
+        g.fillStyle = "#f59e0b";
+        g.fill();
+        g.strokeStyle = dark ? "#0f172a" : "#ffffff";
+        g.lineWidth = 2;
+        g.stroke();
+      }
+    }
 
     // the forces along the members, drawn on the tension side for the moments
     if (forces && isForce(show)) {
@@ -421,7 +502,7 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
     ax(1, 0, 0, "X", "#dc2626");
     ax(0, 1, 0, "Y", "#16a34a");
     ax(0, 0, 1, "Z", "#2563eb");
-  }, [model, layout, design, size, cam, deformed, top, hover, dark, hot, slab0, nodesOn, namesOn, show, load, forces, single, valuesOn, axesOn, picked, grow]);
+  }, [model, layout, design, size, cam, deformed, top, hover, dark, hot, slab0, nodesOn, namesOn, show, load, forces, single, valuesOn, axesOn, picked, grow, onMap, map, bands, levels, mapZ, spot, reading, panelOn]);
 
   // mouse: drag rotates, Shift + drag pans, wheel zooms; hover finds the nearest member
   const drag = useRef<{ x: number; y: number; pan: boolean } | null>(null);
@@ -447,6 +528,12 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
     }
     const r = canvas.current!.getBoundingClientRect();
     const px = e.clientX - r.left, py = e.clientY - r.top;
+    if (onMap) {
+      const p = unproject.current?.(px, py), v = map && p ? sampleAt(map, p)?.values[kind] : undefined;
+      setUnder(v === undefined ? null : { v, x: px, y: py });
+      setHover(null);
+      return;
+    }
     let best = -1, bd = 7;
     projected.current.forEach(({ a, b }, k) => {
       if (Number.isNaN(a[0])) return;
@@ -466,6 +553,13 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
     const p0 = pressed.current;
     pressed.current = null;
     if (!model || !p0 || Math.hypot(e.clientX - p0.x, e.clientY - p0.y) > 4) return;
+    if (onMap) {
+      const r = canvas.current!.getBoundingClientRect(), p = unproject.current?.(e.clientX - r.left, e.clientY - r.top) ?? null;
+      const got = map && p ? sampleAt(map, p) : null;
+      setSpot(got ? p : null);
+      setPanelOn(got ? map!.panels[got.panel]?.id ?? null : null);
+      return;
+    }
     setPicked(hover ? model.members[hover.k].id : null);
     if (!onPick) return;
     // a click: the member under the pointer, as the element of the plan it is a piece of
@@ -491,7 +585,7 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
   const btn = (on: boolean) => cn("rounded-md border px-2.5 py-1", on ? "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950" : "border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800");
   const pk = picked === null ? -1 : model.members.findIndex((m) => m.id === picked);
   // the core walls take the earthquake and the wind, and they are not in this model
-  const wallsOut = show !== "structure" && LATERAL.has(load) && !!design.lateral?.walls.length;
+  const wallsOut = show !== "structure" && !onMap && LATERAL.has(load) && !!design.lateral?.walls.length;
   const H = model.storeys[model.storeys.length - 1]?.z ?? 0;
 
   return (
@@ -513,20 +607,41 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
           </button>
         ))}
         <span className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />
-        {SHOWS.map((v) => (
+        {SHOWS.filter((v) => v !== "raftMap" || !!raft?.springs).map((v) => (
           <button
             key={v}
-            onClick={() => setShow(v)}
-            disabled={v !== "structure" && !results}
+            onClick={() => {
+              setShow(v);
+              // a map is read from above
+              if ((v === "slabMap" || v === "raftMap") && !onMap) setView("top");
+              if (onMap && v !== "slabMap" && v !== "raftMap") setView("iso");
+              setSpot(null);
+              setPanelOn(null);
+            }}
+            disabled={v !== "structure" && v !== "slabMap" && v !== "raftMap" && !results}
             aria-pressed={show === v}
             className={btn(show === v)}
           >
             {t(`st.m3d.show.${v}`)}
           </button>
         ))}
-        {show !== "structure" && (
-          <select aria-label={t("st.m3d.loadCase")} value={load} onChange={(e) => setLoad(e.target.value as LoadKey)} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
-            {LOADS.map((l) => (
+        {onMap && (
+          <select aria-label={t("st.map.kind")} value={kind} onChange={(e) => setMapKind(e.target.value as MapKind)} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
+            {(["mx", "my", "mxy", "w", ...(show === "raftMap" ? ["q"] : [])] as MapKind[]).map((k) => (
+              <option key={k} value={k}>{t(`st.map.${k}`)}</option>
+            ))}
+          </select>
+        )}
+        {show === "raftMap" && (
+          <select aria-label={t("st.map.soil")} value={soil} onChange={(e) => setSoil(Number(e.target.value))} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
+            {SOILS.map((k) => (
+              <option key={k} value={k}>{t(`st.map.soil.${k === 0.5 ? "soft" : k === 1 ? "mid" : "stiff"}`)}</option>
+            ))}
+          </select>
+        )}
+        {show !== "structure" && show !== "raftMap" && (
+          <select aria-label={t("st.m3d.loadCase")} value={onMap ? mapLoad : load} onChange={(e) => setLoad(e.target.value as LoadKey)} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
+            {LOADS.filter((l) => !onMap || !LATERAL.has(l)).map((l) => (
               <option key={l} value={l}>
                 {t(`st.m3d.load.${l}`)}
               </option>
@@ -553,7 +668,7 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
             <input type="range" min={0.5} max={6} step={0.5} value={grow} onChange={(e) => setGrow(Number(e.target.value))} className="w-24" />
           </label>
         )}
-        <button onClick={() => setSingle((v) => !v)} aria-pressed={single} className={btn(single)}>
+        <button onClick={() => setSingle((v) => !v)} disabled={onMap} aria-pressed={single} className={cn(btn(single), "disabled:opacity-60")}>
           {t("st.m3d.single")}
         </button>
         <label className="flex items-center gap-2">
@@ -563,15 +678,29 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
         </label>
       </div>
 
-      <div ref={box} className="relative overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
+      <div className="grid gap-3 lg:grid-cols-[13rem_minmax(0,1fr)]">
+      <ModelExplorer
+        model={model}
+        top={top}
+        onFloor={(k) => { setUpTo(k); setSpot(null); setPanelOn(null); }}
+        chosen={onMap ? (panelOn ? { kind: "slab", id: panelOn } : null) : pk >= 0 ? { kind: model.members[pk].kind, id: model.members[pk].id } : null}
+        onMember={(id) => { if (onMap) { setShow("structure"); setView("iso"); } setPicked(id); }}
+        onSlab={(id) => { if (show !== "slabMap") { setShow("slabMap"); setView("top"); } setSpot(null); setPanelOn(id); }}
+      />
+      <div ref={box} className="relative min-w-0 self-start overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
         <canvas
           ref={canvas}
           style={{ width: size.w, height: size.h, touchAction: "none", cursor: drag.current ? "grabbing" : "grab" }}
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
-          onPointerLeave={() => setHover(null)}
+          onPointerLeave={() => { setHover(null); setUnder(null); }}
         />
+        {under && (
+          <div className="pointer-events-none absolute rounded-md bg-slate-900/90 px-2 py-1 text-xs text-white" style={{ left: under.x + 12, top: under.y + 12 }} dir="ltr">
+            {under.v.toFixed(kind === "w" ? 2 : 1)} {MAP_UNIT[kind]}
+          </div>
+        )}
         {hm && hover && (
           <div className="pointer-events-none absolute rounded-md bg-slate-900/90 px-2 py-1 text-xs text-white" style={{ left: hover.x + 12, top: hover.y + 12 }} dir="ltr">
             {hm.id} · {hm.kind === "column" ? `${hm.b}×${hm.h}` : `${hm.b}×${hm.h}`} mm
@@ -579,7 +708,15 @@ function Viewer({ layout, design, inputs, hot, onPick }: Props & EditorLink) {
         )}
       </div>
 
-      {pk >= 0 && <MemberData model={model} design={design} k={pk} ends={forces?.[pk] ?? null} loadName={t(`st.m3d.load.${load}`)} onClose={() => setPicked(null)} />}
+      </div>
+      {onMap && (map?.tris.length ? (
+        <>
+          <MapLegend kind={kind} levels={levels} map={map} dark={dark} raft={show === "raftMap"} />
+          {spot && reading && <MapPoint at={spot} reading={reading} panel={map.panels[reading.panel] ?? null} onClose={() => { setSpot(null); setPanelOn(null); }} />}
+        </>
+      ) : <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.map.none")}</p>)}
+      {onMap && map && <MapPanels map={map} chosen={panelOn} onPick={(id) => { setSpot(null); setPanelOn(id); }} raft={show === "raftMap"} />}
+      {pk >= 0 && !onMap && <MemberData model={model} design={design} k={pk} ends={forces?.[pk] ?? null} loadName={t(`st.m3d.load.${load}`)} onClose={() => setPicked(null)} />}
       {wallsOut && <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.m3d.wallsOut")}</p>}
       {isForce(show) && <p className="text-xs text-slate-500">{t(`st.m3d.sign.${show}`)} ({UNIT[show]})</p>}
 

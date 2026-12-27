@@ -16,7 +16,7 @@
 // stiffness the building above lends the raft, or the bending the earthquake
 // adds to it.
 import type { Pt } from "./types";
-import { solvePlate, type PlateMesh } from "./plate";
+import { solvePlate, type PlateMesh, type PlateResult } from "./plate";
 
 type Rect = { x0: number; y0: number; x1: number; y1: number };
 
@@ -41,6 +41,8 @@ export interface RaftField {
   mx: Float64Array; my: Float64Array;
   /** the twist of every cell ([column × rows + row]), NaN off the raft */
   mxy: Float64Array;
+  /** the displacement of every grid corner ([line × (rows + 1) + line]), mm downwards (ultimate loads), NaN off the raft */
+  w: Float64Array;
   /** the largest and the smallest soil pressure, kN/m² (ultimate loads) */
   qMax: number; qMin: number;
   /** soil's push ÷ columns' load */
@@ -56,7 +58,7 @@ export const subgradeModulus = (qa: number) => 120 * qa;
 const CELL = 600, MAX_CELLS = 2000, MOST_CELLS = 3200;
 
 /** grid lines from `a` to `b` through the wanted places (those closer than `near` made one), none further apart than `size` */
-function gridLines(a: number, b: number, wanted: number[], size: number, near: number): number[] {
+export function gridLines(a: number, b: number, wanted: number[], size: number, near: number): number[] {
   const at: number[] = [a];
   for (const v of [...wanted].sort((p, q) => p - q)) if (v > at[at.length - 1] + near && v < b - near) at.push(v);
   at.push(b);
@@ -74,6 +76,50 @@ const facesOn = (lines: number[], at: number, size: number): [number, number] =>
 };
 /** the last line at or before v */
 const before = (lines: number[], v: number) => { let i = 0; while (i < lines.length - 2 && lines[i + 1] <= v) i++; return i; };
+
+/** A plate on a grid: two triangles in every cell that is in it. `nodeOf`: grid corner → node; `triOf`: cell → its first triangle (−1: none); `share`: m² round every node. */
+export function gridPlate(xs: number[], ys: number[], inside: (i: number, j: number) => boolean) {
+  const nx = xs.length - 1, ny = ys.length - 1;
+  const nodeOf = new Int32Array((nx + 1) * (ny + 1)).fill(-1);
+  const mesh: PlateMesh = { nodes: [], tris: [] };
+  const node = (i: number, j: number) => {
+    const k = i * (ny + 1) + j;
+    if (nodeOf[k] < 0) nodeOf[k] = mesh.nodes.push({ x: xs[i], y: ys[j] }) - 1;
+    return nodeOf[k];
+  };
+  const share: number[] = [];
+  const triOf = new Int32Array(nx * ny).fill(-1);
+  for (let i = 0; i < nx; i++)
+    for (let j = 0; j < ny; j++) {
+      if (!inside(i, j)) continue;
+      const a = node(i, j), b = node(i + 1, j), c = node(i + 1, j + 1), d = node(i, j + 1);
+      triOf[i * ny + j] = mesh.tris.length;
+      for (const n of [a, b, c, d]) share[n] = (share[n] ?? 0) + ((xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j])) / 4e6;
+      // the diagonal turns from cell to cell, so the mesh favours no direction
+      if ((i + j) % 2) mesh.tris.push([a, b, d], [b, c, d]);
+      else mesh.tris.push([a, b, c], [a, c, d]);
+    }
+  return { mesh, nodeOf, triOf, share };
+}
+
+/** The moments of a plate on a grid, on the sides of its cells and in them (see RaftField). */
+export function gridMoments(xs: number[], ys: number[], triOf: Int32Array, r: PlateResult): Pick<RaftField, "mx" | "my" | "mxy"> {
+  const nx = xs.length - 1, ny = ys.length - 1;
+  const out = { mx: new Float64Array((nx + 1) * ny).fill(NaN), my: new Float64Array(nx * (ny + 1)).fill(NaN), mxy: new Float64Array(nx * ny).fill(NaN) };
+  for (let i = 0; i < nx; i++)
+    for (let j = 0; j < ny; j++) {
+      const k = triOf[i * ny + j];
+      if (k < 0) continue;
+      const a = r.moments[k], b = r.moments[k + 1], turned = (i + j) % 2 === 1;
+      // the first triangle holds the cell's lower side, the second its upper; left and right by the diagonal
+      out.mx[i * ny + j] = turned ? a.mx : b.mx;
+      out.mx[(i + 1) * ny + j] = turned ? b.mx : a.mx;
+      out.my[i * (ny + 1) + j] = a.my;
+      out.my[i * (ny + 1) + j + 1] = b.my;
+      out.mxy[i * ny + j] = (a.mxy + b.mxy) / 2;
+    }
+  return out;
+}
 
 export function solveRaft(rects: Rect[], h: number, E: number, ks: number, cols: RaftColumn[]): RaftField | null {
   if (!rects.length || !cols.length) return null;
@@ -94,25 +140,8 @@ export function solveRaft(rects: Rect[], h: number, E: number, ks: number, cols:
       const x = (xs[i] + xs[i + 1]) / 2, y = (ys[j] + ys[j + 1]) / 2;
       if (rects.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1)) inside[i * ny + j] = 1;
     }
-  const nodeOf = new Int32Array((nx + 1) * (ny + 1)).fill(-1);
-  const mesh: PlateMesh = { nodes: [], tris: [] };
-  const node = (i: number, j: number) => {
-    const k = i * (ny + 1) + j;
-    if (nodeOf[k] < 0) nodeOf[k] = mesh.nodes.push({ x: xs[i], y: ys[j] }) - 1;
-    return nodeOf[k];
-  };
-  const share: number[] = []; // m² of soil at every corner
-  const triOf = new Int32Array(nx * ny).fill(-1);
-  for (let i = 0; i < nx; i++)
-    for (let j = 0; j < ny; j++) {
-      if (!inside[i * ny + j]) continue;
-      const a = node(i, j), b = node(i + 1, j), c = node(i + 1, j + 1), d = node(i, j + 1);
-      triOf[i * ny + j] = mesh.tris.length;
-      for (const n of [a, b, c, d]) share[n] = (share[n] ?? 0) + ((xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j])) / 4e6;
-      // the diagonal turns from cell to cell, so the mesh favours no direction
-      if ((i + j) % 2) mesh.tris.push([a, b, d], [b, c, d]);
-      else mesh.tris.push([a, b, c], [a, c, d]);
-    }
+  // `share`: m² of soil at every corner
+  const { mesh, nodeOf, triOf, share } = gridPlate(xs, ys, (i, j) => !!inside[i * ny + j]);
   if (!mesh.tris.length) return null;
   const loads = new Float64Array(mesh.nodes.length);
   let total = 0;
@@ -135,7 +164,7 @@ export function solveRaft(rects: Rect[], h: number, E: number, ks: number, cols:
   }
   const r = solvePlate({ mesh, t: h, E, nu: 0.2, q: 0, support: () => "free", springs: share.map((a) => a * ks), loads, pushOnly: true });
   if (!r) return null;
-  const out: RaftField = { xs, ys, mx: new Float64Array((nx + 1) * ny).fill(NaN), my: new Float64Array(nx * (ny + 1)).fill(NaN), mxy: new Float64Array(nx * ny).fill(NaN), qMax: 0, qMin: Infinity, equilibrium: 0, lifted: 0 };
+  const out: RaftField = { xs, ys, ...gridMoments(xs, ys, triOf, r), w: Float64Array.from(nodeOf, (n) => (n < 0 ? NaN : r.w[n])), qMax: 0, qMin: Infinity, equilibrium: 0, lifted: 0 };
   let push = 0, lifted = 0, all = 0;
   for (let n = 0; n < share.length; n++) {
     const q = Math.max(0, (ks * r.w[n]) / 1000);
@@ -145,18 +174,6 @@ export function solveRaft(rects: Rect[], h: number, E: number, ks: number, cols:
   }
   out.equilibrium = total > 0 ? push / total : 1;
   out.lifted = lifted / all;
-  for (let i = 0; i < nx; i++)
-    for (let j = 0; j < ny; j++) {
-      const k = triOf[i * ny + j];
-      if (k < 0) continue;
-      const a = r.moments[k], b = r.moments[k + 1], turned = (i + j) % 2 === 1;
-      // the first triangle holds the cell's lower side, the second its upper; left and right by the diagonal
-      out.mx[i * ny + j] = turned ? a.mx : b.mx;
-      out.mx[(i + 1) * ny + j] = turned ? b.mx : a.mx;
-      out.my[i * (ny + 1) + j] = a.my;
-      out.my[i * (ny + 1) + j + 1] = b.my;
-      out.mxy[i * ny + j] = (a.mxy + b.mxy) / 2;
-    }
   return out;
 }
 

@@ -112,7 +112,12 @@ export function widthAtInsideCorners(poly: Pt[]): number {
   return w;
 }
 
-function analyse(p: SlabPanel, openings: { at: Pt; w: number; h: number }[]): PlatePanel | null {
+/**
+ * A panel's outline meshed, its sides, and how each is held: a side the engineer left free is free, the others
+ * fixed where `fixed` says so, else simply supported; a well's edge is free. `finer`: that many times the divisions
+ * the design uses (for the result maps).
+ */
+export function plateMesh(p: SlabPanel, openings: { at: Pt; w: number; h: number }[], finer = 1) {
   const poly = p.poly!;
   // wells wholly inside the panel are holes with free edges (one cut by the outline is left to the engineer)
   const holes: Pt[][] = [];
@@ -131,14 +136,22 @@ function analyse(p: SlabPanel, openings: { at: Pt; w: number; h: number }[]): Pl
   const leg = widthAtInsideCorners(poly);
   const span = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), leg);
   // about eight divisions of that span (a triangle's longest side is its diagonal), never under 30 cm
-  const mesh = meshRegion(region, Math.max(300, (span / 8) * 1.45), Number.isFinite(leg) ? 2400 : 900);
+  const mesh = meshRegion(region, Math.max(300, (span / 8) * 1.45) / finer, (Number.isFinite(leg) ? 2400 : 900) * finer * finer);
   if (!mesh) return null;
   const sides = poly.map((a, i) => ({ a, b: poly[(i + 1) % poly.length] }));
   const sideOf = (a: Pt, b: Pt) => sides.findIndex((s) => distToSeg(a, s.a, s.b) <= 5 && distToSeg(b, s.a, s.b) <= 5);
+  const support = (fixed: (side: number) => boolean) => (a: Pt, b: Pt): EdgeSupport => { const k = sideOf(a, b); return k < 0 || p.edgeFree?.[k] ? "free" : fixed(k) ? "fixed" : "simple"; };
+  return { mesh, sides, support };
+}
+
+function analyse(p: SlabPanel, openings: { at: Pt; w: number; h: number }[]): PlatePanel | null {
+  const poly = p.poly!, m = plateMesh(p, openings);
+  if (!m) return null;
+  const { mesh, sides, support } = m;
   const known = !!p.edgeCont && p.edgeCont.length === sides.length;
   const run = (fixed: (side: number) => boolean): PlateResult | null =>
     // D = 1 kN·m: E t³ / (12 (1 − ν²)) = 1
-    solvePlate({ mesh, t: 1000, E: 12 * (1 - NU * NU), nu: NU, q: 1, support: (a, b) => { const k = sideOf(a, b); return k < 0 || p.edgeFree?.[k] ? "free" : fixed(k) ? "fixed" : "simple"; } });
+    solvePlate({ mesh, t: 1000, E: 12 * (1 - NU * NU), nu: NU, q: 1, support: support(fixed) });
   const simple = run(() => false);
   const cont = run((k) => (known ? p.edgeCont![k] : true));
   if (!simple || !cont) return null;

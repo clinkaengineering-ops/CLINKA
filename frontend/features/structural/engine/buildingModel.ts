@@ -85,7 +85,7 @@ export interface BuildingModel {
   /** ultimate combinations of the code in force */
   combos: { name: string; factors: Partial<Record<Pattern, number>> }[];
   /** slab panels per floor with their loads, for the area loads of the export */
-  panels: { storey: number; panel: SlabPanel; dead: number; sdl: number; live: number; mode: "two-way" | "one-way-x" | "one-way-y" }[];
+  panels: { storey: number; panel: SlabPanel; dead: number; sdl: number; live: number; mode: "two-way" | "one-way-x" | "one-way-y"; /** its design */ slab?: SlabDesign }[];
   notes: string[];
 }
 
@@ -445,7 +445,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       const ribs = sd?.rib?.dir;
       const mode: "two-way" | "one-way-x" | "one-way-y" =
         ribs === "X" ? "one-way-x" : ribs === "Y" ? "one-way-y" : sd?.kind !== "flat" && long / Math.max(1e-9, short) > 2 ? (lx < ly ? "one-way-x" : "one-way-y") : "two-way";
-      panels.push({ storey: si, panel: p, dead: r2(self), sdl: r2(st.cover), live: st.live, mode });
+      panels.push({ storey: si, panel: p, dead: r2(self), sdl: r2(st.cover), live: st.live, mode, ...(sd ? { slab: sd } : {}) });
       // A panel designed from its own plate analysis (slabPlate.ts) loads the model as it loads its beams in the
       // design: each side sends the share of the panel's load that the plate's reactions give it, spread along
       // the beam members lying on that side. A side with no beam of the model on it (a wall's own beam, designed

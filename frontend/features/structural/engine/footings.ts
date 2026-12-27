@@ -6,7 +6,7 @@ import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types
 import { flexureSteel } from "./design";
 import { faceForces, footActions, punchingWithMoment, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
 import { WORKING_DIVISOR, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
-import { raftMoments, type RaftColumn } from "./raftSprings";
+import { raftMoments, subgradeModulus, type RaftColumn } from "./raftSprings";
 import { CASTABLE, coreAction, coreFootings, clearInside } from "./coreFooting";
 import { coreLoads } from "./coreSupport";
 
@@ -109,6 +109,10 @@ export interface RaftDesign {
 }
 
 type Rect = { x0: number; y0: number; x1: number; y1: number };
+/** what a raft was solved from (its plate, its columns' ultimate loads, the soil's estimated spring), for its result maps */
+export interface RaftModel { rects: Rect[]; cols: RaftColumn[]; E: number; ks: number }
+const RAFT_MODELS = new WeakMap<RaftDesign, RaftModel>();
+export const raftModelOf = (r: RaftDesign): RaftModel | null => RAFT_MODELS.get(r) ?? null;
 type Seg = { a: { x: number; y: number }; b: { x: number; y: number } };
 
 /** the building as its foundations see it: a column on a transfer beam stands on no footing (its load is on the columns beside it) */
@@ -372,7 +376,9 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     const mx = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wx, 1)), my = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wy, 1));
     qQuake = qWork + Math.max((6 * mx) / (A * ((u.box.x1 - u.box.x0) / 1000)), (6 * my) / (A * ((u.box.y1 - u.box.y0) / 1000)));
   }
-  return { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: mesh(steel(demand.top)), extra, ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
+  const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: mesh(steel(demand.top)), extra, ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
+  RAFT_MODELS.set(made, { rects: plate, cols: onRaft, E, ks: subgradeModulus(Math.max(50, inputs.soilBearing)) });
+  return made;
 }
 
 export function designFootings(

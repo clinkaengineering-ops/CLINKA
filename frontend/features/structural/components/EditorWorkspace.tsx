@@ -754,7 +754,7 @@ export function EditorWorkspace(input: Props) {
               {view === "c3d" ? (
                 <ConcreteView3D embedded layout={input.layout} design={input.design} inputs={p.inputs} footings={p.footings} raft={p.raft ?? null} hot={hot3d} onPick={pick3d} />
               ) : (
-                <ModelViewer3D embedded layout={input.layout} design={input.design} inputs={p.inputs} hot={hot3d} onPick={pick3d} />
+                <ModelViewer3D embedded layout={input.layout} design={input.design} inputs={p.inputs} raft={p.raft ?? null} hot={hot3d} onPick={pick3d} />
               )}
             </div>
           )}
