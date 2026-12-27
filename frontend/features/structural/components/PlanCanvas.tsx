@@ -86,6 +86,8 @@ interface Props {
    * size they were given (no designed section, no steel), and `design` is not read — it belongs to another layout.
    */
   stale?: boolean;
+  /** the plan's windows, shown with the original drawing: marks to look at, nothing is designed from them */
+  windows?: import("../engine/windowShapes").WindowMark[];
   /** beams drawn by the engineer that are not designed yet (shown as lines only) */
   ghostBeams?: { a: Pt; b: Pt }[];
   /** another floor over this one (floorCompare.ts): its beams and columns, and what differs */
@@ -114,7 +116,7 @@ type Drag =
   | { kind: "grip"; id: string; to: Pt; caught: SnapKind; moved: boolean; cx: number; cy: number };
 
 /** Plan view of the proposal. World y is flipped so the plan reads like CAD. */
-export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut, grips = [], gripShape, onGrip, onGripRemove, onDrawSlab, overlay, focus = null, backdrop = null }: Props) {
+export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onToggleColumn, onMoveGrid, tool = "select", onToggleBeam, onAddAxis, onDeleteAxis, onCycleSystem, slopedBeams = [], picked = null, also, onPick, onMenu, layers, archOpacity = 1, onCursor, onDrawBeam, onDrawColumn, onDrawOpening, ghost, exact, pasteVec, cadSnapOn = false, stale = false, ghostBeams = [], onDrawCut, grips = [], gripShape, onGrip, onGripRemove, onDrawSlab, overlay, focus = null, backdrop = null, windows = [] }: Props) {
   const { t } = useI18n();
   const L: CanvasLayers = { ...ALL_LAYERS, ...layers };
   /** the tools in which a click on an element is about that element */
@@ -434,6 +436,15 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             ),
           )}
         </g>
+
+        {/* windows: a full outline where the architect named them, a dashed one where only the shape says so */}
+        {showArch && L.arch && !!windows.length && (
+          <g pointerEvents="none" fill="rgba(14,165,233,0.18)" stroke="#0284c7" strokeWidth={u * 0.12} data-windows={windows.length}>
+            {windows.map((m, i) => (
+              <rect key={i} x={m.min.x} y={-m.max.y} width={m.max.x - m.min.x} height={m.max.y - m.min.y} strokeDasharray={m.named ? undefined : `${u * 0.4} ${u * 0.25}`} />
+            ))}
+          </g>
+        )}
 
         {/* slab panels */}
         {L.slabs && layout.slabs.map((p) => {

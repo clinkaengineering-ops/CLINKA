@@ -11,6 +11,7 @@ import { cn } from "@/utils/cn";
 import { parseDxf, DxfError, decodeDxfBytes, isXrefOnly } from "../engine/dxfParser";
 import { resolveApiBaseUrl } from "@/lib/apiBaseUrl";
 import { detectWalls, outlineEdges } from "../engine/walls";
+import { windowMarks } from "../engine/windowShapes";
 import { DesignQuestions, suggestedSystem } from "./DesignQuestions";
 import { cropToSheet, findSheets, plansApart, type Sheet, sheetOfArea } from "../engine/sheets";
 import { pickDesignFloor } from "../engine/groundFirst";
@@ -942,6 +943,9 @@ export function StructuralAssistantPage() {
   // (a plan the engineer drew over a scan is one: it has no doors and no room names to go by)
   const doubt = useMemo(() => (loaded && !scan ? planDoubt(loaded.rooms, loaded.doors.length, loaded.sheetTitle) : null), [loaded, scan]);
   const doubtBlocks = blocksDesign(doubt) && !planAck;
+  // the windows, for the engineer to see on the plan: nothing is designed from them
+  const planWindows = useMemo(() => (loaded ? windowMarks(loaded.drawing, loaded.walls, loaded.doors) : []), [loaded]);
+  const shapeWindows = planWindows.filter((m) => !m.named).length;
   // sloped walls, curved walls and round stairs: the platform does not read them, and says so
   const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);
   // parts of the building laid out in another direction: each is designed as a block on its own axes
@@ -1914,6 +1918,7 @@ export function StructuralAssistantPage() {
                 unit: UNIT_NAMES[loaded.drawing.unitScale] ?? `×${loaded.drawing.unitScale}`,
               })}{" "}
               {!!loaded.windows && `${t("st.read.windows", { n: loaded.windows })} `}
+              {!!shapeWindows && `${t("st.read.windowShapes", { n: shapeWindows })} `}
               {loaded.drawing.unitSource === "guessed" && t("st.read.guessed")}
             </p>
           </div>
@@ -2394,6 +2399,7 @@ export function StructuralAssistantPage() {
               <PlanCanvas
                 drawing={loaded.drawing}
                 backdrop={backdrop}
+                windows={planWindows}
                 walls={loaded.walls}
                 layout={previewLayout ?? layout}
                 design={design}
@@ -2426,6 +2432,7 @@ export function StructuralAssistantPage() {
                     <Legend color="rgba(25,100,129,.45)" label={t("st.legend.beams")} />
                     <Legend color="#c97a51" label={t("st.legend.grid")} line />
                     <Legend color="#cbd5e1" label={t("st.legend.walls")} />
+                    {showArch && !!planWindows.length && <Legend color="#0284c7" label={t(shapeWindows ? "st.legend.windowShapes" : "st.legend.windows")} />}
                   </>
                 ) : (
                   <>
