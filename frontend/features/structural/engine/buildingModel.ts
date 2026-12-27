@@ -1052,8 +1052,10 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     }
     const first = cmp;
     let cur = design;
-    // a bigger section attracts more moment: analyse again with the new sections (as in ETABS), up to three passes
-    for (let k = 0; k < 3; k++) {
+    // a bigger section attracts more moment: analyse again with the new sections (as in ETABS), three passes, and up to
+    // ten while a member is still short of the analysis (P-174)
+    const stillShort = (c: ModelComparison) => [...c.columns, ...c.beamsPos, ...c.beamsNeg, ...c.beamsShear].some(short);
+    for (let k = 0; k < 3 || (k < 10 && stillShort(cmp)); k++) {
       const { next, resized } = pass(cur, model, cmp);
       cur = next;
       if (!resized) break;
