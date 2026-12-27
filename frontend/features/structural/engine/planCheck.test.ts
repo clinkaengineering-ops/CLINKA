@@ -59,6 +59,22 @@ describe("a sheet that is not an architect's plan stops the design", () => {
     expect(planDoubt(tx("1:50"), 4)).toBeNull();
   });
 
+  it("P-157: marks, an attached file's name and «مخطط الطابق» do not stop a plan with its doors", () => {
+    const marks = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9"];
+    expect(planDoubt(tx(...marks), 9)).toBeNull();
+    expect(planDoubt(tx("PLOT LIMIT", "Xref X-COLUMN", "Xref X-COLUMN", "Xref X-COLUMN"), 49)).toBeNull();
+    expect(planDoubt(tx("مخطط الطابق الأول", "واجهة", "صف"), 3)).toBeNull();
+  });
+
+  it("P-157: what is no plan is still stopped", () => {
+    const marks = ["C1", "C2", "C3", "C4", "B1", "B2", "B3", "F1"];
+    for (const doors of [0, 3, 5]) expect(planDoubt(tx(...marks), doors)).toBe("structural");
+    // reinforcement words outweigh any arcs read as doors (a stair's details: 10 of them)
+    expect(planDoubt(tx("اشاير سلم", "تسليح سفلي", "الكانات"), 10)).toBe("structural");
+    expect(planDoubt(tx("Xref X-COLUMN", "Xref X-COLUMN", "Xref X-COLUMN"), 2)).toBe("structural");
+    expect(planDoubt(tx("مخطط الواجهة"), 3)).toBe("elevation");
+  });
+
   it("every doubt but the missing doors must be answered before designing", () => {
     for (const d of ["reinforcement", "structural", "elevation", "levels", "unknown"] as const) expect(blocksDesign(d)).toBe(true);
     expect(blocksDesign("no-doors")).toBe(false);

@@ -25,18 +25,22 @@ export type PlanDoubt = "reinforcement" | "structural" | "elevation" | "levels" 
 export const blocksDesign = (d: PlanDoubt): boolean => d !== null && d !== "no-doors";
 
 const ELEVATION_WORD = /واجه|قطاع|elevation|section|facade|façade/i;
-const PLAN_WORD = /مسقط|مسق_ط|plan\b|floor/i;
+const PLAN_WORD = /مسقط|مسق_ط|مخطط\s+(?:ال)?(?:طابق|دور)|plan\b|floor/i;
 /** a level mark as elevations and sections carry them: +3.50, ±0.00, -1.20 */
 const LEVEL_MARK = /^[+±]\s?\d{1,2}[.,]\d{2}\s*(م|m)?$|^-\s?\d{1,2}[.,]\d{2}\s*(م|m)?$/i;
 /** an element's mark on a structural sheet: C1, B12, DB3, F4, S2, ك3, ع5, ق2 */
 const ELEMENT_MARK = /^\s*(?:C|B|DB|HB|GB|TB|CB|F|PC|RC|S|W)\s*-?\d{1,3}[A-Za-z]?\s*(?:\(.*\))?\s*$|^\s*[كعق]\s*\d{1,3}\s*$/;
 /** words of a structural sheet (schedules, reinforcement, element kinds) */
 const STRUCTURAL_WORD = /تسليح|كانات|جدول|كمر[ةه]|كمرات|أعمدة|اعمدة|قواعد|لبشة|ميد[ةه]|أشاير|اشاير|reinforc|rebar|stirrup|schedule|footing|\bbeams?\b|\bcolumns?\b|\bslab\b/i;
+/** the line a file keeps of another file attached to it ("Xref X-COLUMN"): that file's name, not a word of this sheet */
+const ATTACHED = /^xref\b/i;
 /** a room's name, as architects write them on a plan */
 const ROOM_WORD = /غرف[ةه]|صال[ةه]|حمام|مطبخ|نوم|معيش[ةه]|استقبال|طعام|سفر[ةه]|مدخل|ممر|طرق[ةه]|بلكون|شرف[ةه]|تراس|مكتب|مخزن|محل|مجلس|ريسبشن|دور[ةه] مياه|bed\s?room|\bbed\b|living|kitchen|bath|\broom\b|\bhall\b|w\.?c\b|toilet|dining|lobby|office|\bstore\b|\bshop\b|balcon|terrace|corridor|guest|majlis|maid|laundry|dressing/i;
 
 /** this many element marks with no room named: a structural layout (columns and axes, beams, footings) */
 const ELEMENT_MARKS = 8;
+/** this many door swings: a floor plan whatever its marks are — an architect marks his windows and sections too (S1, W3) */
+const MARKED_PLAN_DOORS = 6;
 /** this many door swings and rooms named: a floor plan, whatever section line is marked on it */
 const PLAN_DOORS = 3, PLAN_ROOMS = 2;
 /** this many structural words with no room named: schedules and details */
@@ -58,13 +62,13 @@ export function planDoubt(texts: { text: string }[], doors: number): PlanDoubt {
     if (PLAN_WORD.test(s)) plan++;
     if (LEVEL_MARK.test(s)) levels++;
     if (ELEMENT_MARK.test(s)) marks++;
-    if (STRUCTURAL_WORD.test(s)) words++;
+    if (STRUCTURAL_WORD.test(s) && !(doors >= PLAN_DOORS && ATTACHED.test(s))) words++;
     if (ROOM_WORD.test(s)) rooms++;
   }
   // bar marks all over it: no architect's plan carries them
   if (barMarksIn(all) >= STRUCTURAL_MARKS) return "reinforcement";
   // elements' marks or schedules, and not one room's name: a structural sheet
-  if (rooms === 0 && (marks >= ELEMENT_MARKS || words >= STRUCTURAL_WORDS)) return "structural";
+  if (rooms === 0 && ((marks >= ELEMENT_MARKS && doors < MARKED_PLAN_DOORS) || words >= STRUCTURAL_WORDS)) return "structural";
   // titled as an elevation / section and nothing says "plan" — unless its doors and its rooms' names say it:
   // a floor plan marks its section lines ("قطاع أ-أ") and may carry no title (66 doors and 88 rooms were stopped)
   if (elevation > 0 && plan === 0 && !(doors >= PLAN_DOORS && rooms >= PLAN_ROOMS)) return "elevation";
