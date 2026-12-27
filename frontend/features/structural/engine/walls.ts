@@ -624,12 +624,14 @@ export const doorArcs = (d: ParsedDrawing): Arc[] =>
 
 /** the architect's layer for his doors */
 const DOOR_LAYER = /^(d|dr|door|doors)$|door|باب|ابواب|أبواب/i;
+/** a door turns through 90°, both ways 180°; arcs round one centre past this are a circle in pieces: a round window, a rose */
+const ROUND = 200;
 /** a leaf's line starts at the hinge and ends on the swing, give or take this (share of the radius, and mm) */
 const LEAF = { share: 0.12, mm: 40 };
 
 /**
  * Door swings: a quarter arc with the leaf drawn from its centre to one of its ends, or an arc the architect called
- * a door: on a layer or in a block of that name. An arc alone is a rounded corner, a tank, an arrow: 80 "doors" were read on a sheet that has none.
+ * a door: on a layer or in a block of that name. Never a circle drawn in pieces (63 "doors" in an elevation's windows). An arc alone is a rounded corner, a tank, an arrow: 80 "doors" were read on a sheet that has none.
  */
 export function detectDoors(d: ParsedDrawing): Door[] {
   const arcs = doorArcs(d);
@@ -651,7 +653,15 @@ export function detectDoors(d: ParsedDrawing): Door[] {
     return false;
   };
   const inDoor = (a: Arc) => named.some((s) => a.c.x >= s.min.x - 50 && a.c.x <= s.max.x + 50 && a.c.y >= s.min.y - 50 && a.c.y <= s.max.y + 50);
-  return arcs.filter((a) => DOOR_LAYER.test(a.layer) || hasLeaf(a) || inDoor(a)).map((a) => ({ c: a.c, r: a.r }));
+  // how much of the circle the arcs round one centre cover, in steps of 10°
+  const turns = new Map<string, Set<number>>(), centre = (a: Arc) => `${Math.round(a.c.x / 20)},${Math.round(a.c.y / 20)}`;
+  for (const a of arcs) {
+    const seen = turns.get(centre(a)) ?? new Set<number>(), sweep = (((a.end - a.start) % 360) + 360) % 360;
+    for (let g = 5; g < sweep; g += 10) seen.add(Math.floor(((((a.start + g) % 360) + 360) % 360) / 10));
+    turns.set(centre(a), seen);
+  }
+  const round = (a: Arc) => (turns.get(centre(a))?.size ?? 0) * 10 > ROUND;
+  return arcs.filter((a) => !round(a) && (DOOR_LAYER.test(a.layer) || hasLeaf(a) || inDoor(a))).map((a) => ({ c: a.c, r: a.r }));
 }
 
 /** Distance from a point to a wall's centreline segment. */

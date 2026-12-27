@@ -16,7 +16,7 @@ import { barMarksIn, STRUCTURAL_MARKS } from "./rebarMarks";
  *  structural     column / beam / footing marks or schedules, and not one room's name: a structural sheet
  *  elevation      titled as an elevation or a section
  *  levels         level marks and not one door: an elevation or a section
- *  unknown        not a door and not one room's name: nothing says it is a floor plan
+ *  unknown        no room's name, a few doors at most, and no title that says so: nothing says it is a floor plan
  *  no-doors       no door, but rooms are named (a notice only)
  */
 export type PlanDoubt = "reinforcement" | "structural" | "elevation" | "levels" | "unknown" | "no-doors" | null;
@@ -24,8 +24,12 @@ export type PlanDoubt = "reinforcement" | "structural" | "elevation" | "levels" 
 /** the doubts the engineer must answer before a design is made (the rest is a notice) */
 export const blocksDesign = (d: PlanDoubt): boolean => d !== null && d !== "no-doors";
 
-const ELEVATION_WORD = /واجه|قطاع|elevation|section|facade|façade/i;
-const PLAN_WORD = /مسقط|مسق_ط|مخطط\s+(?:ال)?(?:طابق|دور)|plan\b|floor/i;
+const ELEVATION_WORD = /واجه|قطاع|مسقط\s*ر[أا]س[يى]|elevation|section|facade|façade/i;
+const PLAN_WORD = /مسقط(?!\s*ر[أا]س[يى])|مسق_ط|مخطط\s+(?:ال)?(?:طابق|دور)|plan\b|floor/i;
+/** a stair's own plan ("مسقط أفقي في السلم"), on its sheet of details: not a floor's */
+const STAIR_PLAN = /سلم|سلالم|درج|stair/i;
+/** the plot's boundary is drawn on plans only */
+const PLOT_WORD = /plot\s*limit|حدود?\s+(?:ال)?[أا]رض/i;
 /** a level mark as elevations and sections carry them: +3.50, ±0.00, -1.20 */
 const LEVEL_MARK = /^[+±]\s?\d{1,2}[.,]\d{2}\s*(م|m)?$|^-\s?\d{1,2}[.,]\d{2}\s*(م|m)?$/i;
 /** an element's mark on a structural sheet: C1, B12, DB3, F4, S2, ك3, ع5, ق2 */
@@ -43,23 +47,26 @@ const ELEMENT_MARKS = 8;
 const MARKED_PLAN_DOORS = 6;
 /** this many door swings and rooms named: a floor plan, whatever section line is marked on it */
 const PLAN_DOORS = 3, PLAN_ROOMS = 2;
+/** with no room named and no title that says plan, fewer door swings than this may be a detail's or an elevation's */
+const UNNAMED_PLAN_DOORS = 4;
 /** this many structural words with no room named: schedules and details */
 const STRUCTURAL_WORDS = 3;
 
 /**
  * `texts`: the texts inside the drawing (already decoded), `doors`: door swings
- * found. Every doubt but "no-doors" must be confirmed by the engineer before
+ * found, `title`: the sheet's title. Every doubt but "no-doors" must be confirmed by the engineer before
  * designing (`blocksDesign`).
  */
-export function planDoubt(texts: { text: string }[], doors: number): PlanDoubt {
-  let elevation = 0, plan = 0, levels = 0, marks = 0, words = 0, rooms = 0;
+export function planDoubt(texts: { text: string }[], doors: number, title = ""): PlanDoubt {
+  let elevation = 0, plan = 0, plot = 0, levels = 0, marks = 0, words = 0, rooms = 0;
   const all: string[] = [];
   for (const { text } of texts) {
     const s = text.trim();
     if (!s) continue;
     all.push(s);
     if (ELEVATION_WORD.test(s)) elevation++;
-    if (PLAN_WORD.test(s)) plan++;
+    if (PLAN_WORD.test(s) && !STAIR_PLAN.test(s)) plan++;
+    if (PLOT_WORD.test(s)) plot++;
     if (LEVEL_MARK.test(s)) levels++;
     if (ELEMENT_MARK.test(s)) marks++;
     if (STRUCTURAL_WORD.test(s) && !(doors >= PLAN_DOORS && ATTACHED.test(s))) words++;
@@ -76,6 +83,7 @@ export function planDoubt(texts: { text: string }[], doors: number): PlanDoubt {
   if (levels >= 3 && doors === 0) return "levels";
   // nothing says "floor plan": a detail, a door schedule, an elevation without a title…
   if (doors === 0 && rooms === 0) return "unknown";
+  if (doors < UNNAMED_PLAN_DOORS && rooms === 0 && plan === 0 && plot === 0 && !PLAN_WORD.test(title)) return "unknown";
   if (doors === 0) return "no-doors";
   return null;
 }

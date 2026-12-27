@@ -940,7 +940,7 @@ export function StructuralAssistantPage() {
 
   // an elevation or a section "has walls" too: doubt it before designing
   // (a plan the engineer drew over a scan is one: it has no doors and no room names to go by)
-  const doubt = useMemo(() => (loaded && !scan ? planDoubt(loaded.rooms, loaded.doors.length) : null), [loaded, scan]);
+  const doubt = useMemo(() => (loaded && !scan ? planDoubt(loaded.rooms, loaded.doors.length, loaded.sheetTitle) : null), [loaded, scan]);
   const doubtBlocks = blocksDesign(doubt) && !planAck;
   // sloped walls, curved walls and round stairs: the platform does not read them, and says so
   const unread = useMemo(() => (loaded ? unreadGeometry(loaded.drawing) : null), [loaded]);

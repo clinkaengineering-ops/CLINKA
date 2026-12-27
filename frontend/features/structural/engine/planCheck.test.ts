@@ -75,6 +75,30 @@ describe("a sheet that is not an architect's plan stops the design", () => {
     expect(planDoubt(tx("مخطط الواجهة"), 3)).toBe("elevation");
   });
 
+  it("P-158: a few doors with no room named and no title that says plan: the engineer is asked", () => {
+    expect(planDoubt(tx(), 2)).toBe("unknown");
+    expect(planDoubt(tx("3.36", "3.52"), 3)).toBe("unknown");
+    // what does say it is a plan
+    expect(planDoubt(tx("المسقط الأفقي للبدروم"), 1)).toBeNull();
+    expect(planDoubt(tx(), 2, "مسقط افقي للبدروم الأول")).toBeNull();
+    expect(planDoubt(tx("PLOT LIMIT"), 3)).toBeNull();
+    expect(planDoubt(tx("غرفة نوم"), 1)).toBeNull();
+  });
+
+  it("P-158: a stair's sheet of details is no floor plan for the word «مسقط» on it", () => {
+    expect(planDoubt(tx("مسقط افقي في السلم ) دور متكرر", "مسقط راسي"), 3)).toBe("elevation");
+    expect(planDoubt(tx("مسقط أفقي للدور المتكرر", "مسقط افقي في السلم", "مسقط راسي"), 3)).toBeNull();
+  });
+
+  it("P-159: a circle drawn in pieces, crossed by lines, is no door; a door that swings both ways is", () => {
+    const arc = (start: number, r = 550) => `0\nARC\n8\nwin\n10\n0\n20\n0\n40\n${r}\n50\n${start}\n51\n${start + 90}\n`;
+    const line = (x: number, y: number) => `0\nLINE\n8\nwin\n10\n0\n20\n0\n11\n${x}\n21\n${y}\n`;
+    const read = (...parts: string[]) => detectDoors(parseDxf(`0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${parts.join("")}0\nLINE\n8\nw\n10\n-3000\n20\n-3000\n11\n9000\n21\n-3000\n0\nENDSEC\n0\nEOF`)).length;
+    const leaves = [line(550, 0), line(0, 550), line(-550, 0), line(0, -550)];
+    expect(read(...leaves, arc(0), arc(90), arc(180), arc(270))).toBe(0);
+    expect(read(...leaves, arc(0), arc(270))).toBe(2);
+    expect(read(line(550, 0), arc(0), arc(0, 590))).toBe(2);
+  });
   it("every doubt but the missing doors must be answered before designing", () => {
     for (const d of ["reinforcement", "structural", "elevation", "levels", "unknown"] as const) expect(blocksDesign(d)).toBe(true);
     expect(blocksDesign("no-doors")).toBe(false);
