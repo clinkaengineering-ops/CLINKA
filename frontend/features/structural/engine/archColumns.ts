@@ -4,6 +4,7 @@ import type { ParsedDrawing, Pt, Segment } from "./types";
 import { findOpenings } from "./openings";
 import { bowPoints, sweepOf } from "./dxfShapes";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
+import { outlineColumnLayers } from "./columnOutlines";
 
 export interface ArchColumn {
   at: Pt;
@@ -125,8 +126,22 @@ function fillColumns(d: ParsedDrawing, colLayers: Set<string>): ArchColumn[] {
   return out;
 }
 
+/** fewer than this are not taken for the architect's columns (the page asks for as many) */
+const ENOUGH = 4;
+
 export function findArchColumns(d: ParsedDrawing): ArchColumn[] {
-  const layers = new Set(columnLayers(d));
+  const named = columnLayers(d), read = columnsOn(d, new Set(named));
+  if (named.length || read.length >= ENOUGH) return read;
+  // no layer named for them and no filled ones: the layer whose outlines are columns (columnOutlines.ts)
+  const drawn = outlineColumnLayers(d);
+  if (!drawn.length) return read;
+  const only = drawn.flatMap((l) => l.at), pure = drawn.filter((l) => l.pure).map((l) => l.layer), mixed = drawn.filter((l) => !l.pure).map((l) => l.layer);
+  // (where other things are drawn on the layer too, its rectangles and round columns alone)
+  const out = [...(pure.length ? columnsOn(d, new Set(pure)) : []), ...(mixed.length ? columnsOn(d, new Set(mixed)).filter((c) => c.round || only.some((p) => Math.hypot(p.x - c.at.x, p.y - c.at.y) < 100)) : [])];
+  return out.filter((c, i) => !out.some((o, j) => j < i && Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
+}
+
+function columnsOn(d: ParsedDrawing, layers: Set<string>): ArchColumn[] {
   const segs = d.segments.filter((s) => layers.has(s.layer));
   // a column with rounded corners or a round end: its curved sides close its outline
   for (const a of d.arcs) if (a.side && layers.has(a.layer) && sweepOf(a) < 300) {
