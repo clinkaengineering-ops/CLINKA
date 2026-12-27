@@ -24,6 +24,7 @@ import { parseStirrups } from "./stirrups";
 import { columnsStanding, roofPlan } from "./floorSet";
 import type { ColumnTypeLevels } from "./levels";
 import type { FootingDesign, RaftDesign } from "./footings";
+import { beamsOnWalls } from "./coreSupport";
 import type { TieBeamDesign } from "./tieBeams";
 import { lapDiameters } from "./drawings";
 
@@ -146,6 +147,14 @@ function barScheduleImpl(
       const inner = innerStirrup(b.b, st.legs);
       add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: (st.legs / 2 - 1) * (Math.ceil(st.perM * L) + 1), members: n, length: (2 * (inner + b.h - 2 * BEAM_COVER)) / 1000 + (2 * HOOK * st.dia) / 1000, dims: `${inner}×${b.h - 2 * BEAM_COVER}` });
     }
+  }
+
+  // ---- where a beam passes over a lift's or a stair's concrete wall: its top bars there, and the closer stirrups beside it
+  for (const w of beamsOnWalls(layout, design.beams, inputs)) {
+    const b = design.beams.find((q) => q.id === w.beam)!, mark = `${w.type}-${w.beam}@${w.core}`, reach = (w.back + w.fore) / 1000;
+    add({ element: "beam", mark, bar: "top", dia: w.top.dia, shape: "straight", perMember: w.top.count, members: 1, length: reach });
+    const st = stirrupOf(w.stirrups), old = stirrupOf(b.stirrups);
+    if (w.ok && w.stirrups !== b.stirrups) add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: st.dia === old.dia && st.legs === old.legs ? Math.ceil((st.perM - old.perM) * reach) : Math.ceil(st.perM * reach), members: 1, length: (2 * (b.b + b.h) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * st.dia) / 1000, dims: `${b.b - 2 * BEAM_COVER}×${b.h - 2 * BEAM_COVER}` });
   }
 
   // ---- beams under sloped walls: bottom and top bars run the whole beam, stirrups along it

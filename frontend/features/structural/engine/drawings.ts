@@ -29,6 +29,7 @@ import { buildingQuantities, type BuildingQuantities } from "./quantities";
 import { slabLevels, storeyHeights } from "./storeys";
 import { columnPlans, columnsStanding, realFloors, storeyRange, type RealFloor } from "./floorSet";
 import { parseStirrups } from "./stirrups";
+import { beamsOnWalls, beamsThroughShafts, heldCores, type BeamOnWall } from "./coreSupport";
 
 export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
@@ -132,6 +133,7 @@ export function arLabel(s: string): string {
   const code: Record<string, string> = { C: "ع", B: "ك", F: "ق", S: "ب", W: "ح" };
   return s
     .replace(/\bCF(\d+)/g, "ق م$1")
+    .replace(/\bFW(\d+)/g, "ق ح$1") // the footing under a lift's or a stair's walls
     .replace(/\bTB(\d+)/g, "م$1") // tie beam (ميدة)
     .replace(/ \+ top /g, " + علوي ")
     .replace(/\b([CBFSW])(\d+)a\b/g, (_m, k: string, n: string) => code[k] + n + "أ") // C1a: the heavier columns of type C1
@@ -662,6 +664,10 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     drawColumns(pen, onGround(layout, design).layout, design, walls, m, false);
     // the bars added under the columns: each drawn at its length, with its mark
     const at = new Map(layout.columns.map((k) => [k.id, k.at]));
+    // … and under the lifts' and stairs' walls
+    drawShearWalls(pen, design, m);
+    heldCores(layout).forEach((c, k) => c.legs.forEach((l, i) => at.set(`K${k + 1}-${i + 1}`, { x: (l.a.x + l.b.x) / 2, y: (l.a.y + l.b.y) / 2 })));
+    if (raft.core) notes.push({ en: "The raft carries the concrete walls of the lifts and stairs too: their weight, and their pressure along their length. The earthquake's or the wind's moment is taken for the whole building at the raft's edge, not at each wall's foot: the engineer checks it there.", ar: "تحمل اللبشة أيضاً الحوائط الخرسانية للمصاعد والسلالم: وزنها وضغطها على امتداد طولها. وعزم الزلازل أو الرياح محسوب للمبنى كله عند حرف اللبشة، لا عند قدم كل حائط: يراجعه المهندس هناك." });
     for (const e of raft.extra) {
       const q = at.get(e.id);
       if (!q) continue;
@@ -1376,6 +1382,9 @@ function floorSheets(meta: SheetMeta, f: RealFloor, design: DesignResult, walls:
   for (let i = 0; i * 4 < Math.max(1, types.length); i++) out.push(beamSheet(meta, f.design, inputs, no(), i + 1, types.slice(i * 4, i * 4 + 4), name, f.layout));
   // beams under sloped walls: a key plan and their schedule, 22 a sheet
   const sloped = f.design.slopedBeams ?? [];
+  // beams passing over the lifts' and stairs' concrete walls: their top bars there, 22 a sheet
+  const over = beamsOnWalls(f.layout, f.design.beams, inputs);
+  for (let i = 0; i < over.length; i += 22) out.push(coreBeamSheet(meta, f.layout, design, f.design, walls, no(), over.slice(i, i + 22), Math.floor(i / 22) + 1, Math.ceil(over.length / 22), name));
   // the roof has the same ones as the floor under it when both are built on one plan: once, on that floor's sheet
   if (!all.some((g) => g !== f && f.kind === "roof" && g.design.slopedBeams === f.design.slopedBeams))
     for (let i = 0; i < sloped.length; i += 22) out.push(slopedBeamSheet(meta, f.layout, f.design, walls, no(), sloped.slice(i, i + 22), Math.floor(i / 22) + 1, Math.ceil(sloped.length / 22), name));
@@ -3023,7 +3032,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
 const ZONE_AR = (z: string | number) => String(z).replace("A", " أ").replace("B", " ب");
 
 /** Earthquake + wind (ECP 201) and the core shear walls. */
-function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], no: string): DrawingSheet {
+function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], no: string, founded = false): DrawingSheet {
   const pen = new Pen();
   const L = design.lateral!;
   const lc = codeNames().loads;
@@ -3076,7 +3085,11 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   const notes: { en: string; ar: string }[] = L.walls.length ? [
     w("Equivalent static method; walls and frames share the lateral load by stiffness, frames take at least 25 %. Columns must be designed for axial load + the moments shown.", "طريقة القوى الاستاتيكية المكافئة؛ تتقاسم الحوائط والإطارات الحمل الأفقي بحسب الجساءة، وتتحمل الإطارات 25% على الأقل. يجب تصميم الأعمدة على الضغط + العزوم الموضحة."),
     w("Wall end bars over 0.15 L each end, closed ties Φ8@100.", "أسياخ الأطراف على طول 0.15 من طول الحائط في كل طرف، بكانات مقفولة Φ8@100."),
-    w("The foundations of the walls are not designed by the platform: the engineer designs them.", "أساسات الحوائط الخرسانية لا تصممها المنصة: يصممها المهندس."),
+    founded && L.walls.length === heldCores(layout).reduce((s, c) => s + c.legs.length, 0)
+      ? w("The walls stand on the foundation shown on the foundation plan.", "ترتكز الحوائط على الأساس المبين في لوحة الأساسات.")
+      : founded && heldCores(layout).length
+        ? w("The walls read from the drawing stand on the foundation shown on the foundation plan. Those taken from a shaft's opening alone have none: the engineer designs it.", "الحوائط المقروءة من الرسم ترتكز على الأساس المبين في لوحة الأساسات. أما المفترضة حول فتحة البئر وحدها فلا أساس لها هنا: يصممه المهندس.")
+        : w("The foundations of the walls are not designed by the platform: the engineer designs them.", "أساسات الحوائط الخرسانية لا تصممها المنصة: يصممها المهندس."),
   ] : [
     w("Equivalent static method; the frames of columns and beams carry the whole lateral load. The columns' moments include the building's twist about its centre of stiffness (the real eccentricity ± 5 % of the side), and the footings are checked under them (foundation sheet).", "طريقة القوى الاستاتيكية المكافئة؛ تتحمل إطارات الأعمدة والكمرات الحمل الأفقي كله. تشمل عزوم الأعمدة لَيّ المبنى حول مركز جساءته (اللامركزية الفعلية ± 5% من البعد)، ورُوجعت القواعد تحتها (لوحة الأساسات)."),
   ];
@@ -3084,6 +3097,31 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     notes.unshift(w("NOT FOR CONSTRUCTION: this building needs a full dynamic analysis (ETABS / SAP) — see reasons in the review notes.", "غير صالح للتنفيذ: هذا المبنى يحتاج إلى تحليل ديناميكي كامل (ETABS / SAP) — انظر الأسباب في ملاحظات المراجعة."));
   }
   wrapNotes(pen, x, y - 2, panelW, notes, 2.6, { boldFirst: L.needsDynamic });
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+}
+
+/** Beams passing over the lifts' and stairs' concrete walls: where, and the top bars they are given there. */
+function coreBeamSheet(meta: SheetMeta, layout: Layout, building: DesignResult, design: DesignResult, walls: Wall[], no: string, rows: BeamOnWall[], part: number, total: number, floor: { en: string; ar: string }): DrawingSheet {
+  const pen = new Pen(), pages = total > 1 ? ` (${part}/${total})` : "", w = (en: string, ar: string) => ({ en, ar });
+  const title = w(`BEAMS OVER CONCRETE WALLS — ${floor.en.toUpperCase()}${pages}`, `الكمرات فوق الحوائط الخرسانية — ${floor.ar}${pages}`);
+  const panelW = (AREA.x1 - AREA.x0) * 0.5, planArea = { ...AREA, x0: AREA.x0 + panelW + 8 }, m = planMapping(layout, planArea);
+  frame(pen, meta, no, title, `1:${m.scale}`);
+  drawGrid(pen, layout, m);
+  drawColumns(pen, layout, building, walls, m, false);
+  drawShearWalls(pen, building, m, false);
+  drawBeams(pen, layout, design, m, true);
+  rows.forEach((r, i) => { const q = m.P(r.at); pen.circle(q, 1.1, "SLAB-TOP"); pen.label({ x: q.x + 1.6, y: q.y + 1.4 }, 2.2, `T${(part - 1) * 22 + i + 1}`, "SLAB-TOP", { align: "l", bold: true }); });
+  pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `KEY PLAN  1:${m.scale}`, `مسقط مفتاحي  1:${m.scale}`, "TEXT", { bold: true });
+  const x = AREA.x0 + 4;
+  let y = AREA.y1 - 4;
+  y -= pen.table(x, y, [panelW * 0.08, panelW * 0.2, panelW * 0.12, panelW * 0.14, panelW * 0.18, panelW * 0.28],
+    [w("PLACE", "الموضع"), w("BEAM", "الكمرة"), w("Mu kN.m", "Mu"), w("TOP BARS", "علوي"), w("EACH SIDE m", "كل جهة م"), w("STIRRUPS THERE", "الكانات عندها")],
+    rows.map((r, i) => [`T${(part - 1) * 22 + i + 1}`, `${r.beam} (${r.type})`, String(r.m), `${r.top.label}${r.ok ? "" : " !"}`, `${(r.back / 1000).toFixed(2)} / ${(r.fore / 1000).toFixed(2)}`, r.stirrups]),
+    w("TOP BARS OVER THE CONCRETE WALLS", "الحديد العلوي فوق الحوائط الخرسانية"));
+  wrapNotes(pen, x, y - 3, panelW, [
+    w("The wall holds the beam up, so the beam hogs over it. These top bars run each side of the wall's middle by the lengths given, beside the beam's own steel, which stays as designed without the wall.", "الحائط يسند الكمرة فينشأ فوقه عزم سالب. يمتد هذا الحديد العلوي من منتصف الحائط بالطولين المبينين في الجهتين، مع حديد الكمرة نفسه الذي يبقى كما صُمم دون الحائط."),
+    w("! : the section is not enough over the wall: the engineer enlarges the beam or ends it at the wall.", "! : القطاع لا يكفي فوق الحائط: يكبّر المهندس الكمرة أو ينهيها عند الحائط."),
+  ], 2.6);
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
 }
 
@@ -3234,6 +3272,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     }
   }
   const footings = piles ? capsAsFootings(piles) : isolated.footings;
+  if (piles && heldCores(layout).length) warnings.push("piles-core"); // no cap is designed under the lifts' and stairs' walls
   // no tie beam between two columns standing on the same combined footing
   const gxs = layout.grid.x.map((g) => g.pos), gys = layout.grid.y.map((g) => g.pos);
   const footingAt = (x: number, y: number) =>
@@ -3264,6 +3303,10 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   plans.slice(1).forEach((p, i) => sheets.push(upperColumnsSheet(meta, layout, design, walls, p, plans[i], next())));
   // every floor the building really has, bottom to top: its slab, its beams' details, its beams under sloped walls
   const floors = realFloors(layout, design, inputs, levels);
+  { // beams at the lifts' and stairs' walls that need the engineer: too small over a wall, or running through a shaft
+    const weak = [...new Set(floors.flatMap((f) => beamsOnWalls(f.layout, f.design.beams, inputs)).filter((b) => !b.ok).map((b) => b.beam))], through = [...new Set(floors.flatMap((f) => beamsThroughShafts(f.layout)))];
+    if (weak.length) warnings.push(`core-beam-weak:${weak.join("، ")}`);
+    if (through.length) warnings.push(`core-beam-through:${through.join("، ")}`); }
   for (const f of floors) { const at = sheets.length; sheets.push(...floorSheets(meta, f, design, walls, inputs, (made) => `S-${String(at + made + 1).padStart(2, "0")}`, floors)); }
   if (!floors.length) {
     sheets.push(slabSheet(meta, layout, design, walls, { no: next(), inputs }));
@@ -3281,7 +3324,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   const quantities = buildingQuantities(layout, design, inputs, { levels, footings, raft, ties }, barSchedule(layout, design, inputs, levels, { footings: raft ? [] : footings, ties, raft }));
   sheets.push(quantitiesSheet(meta, quantities, next()));
   if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`));
-  if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`));
+  if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`, !piles));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   const checks = checkStatus(design);
   sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic, checks));

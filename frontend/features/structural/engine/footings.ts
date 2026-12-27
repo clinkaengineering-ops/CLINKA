@@ -7,6 +7,8 @@ import { flexureSteel } from "./design";
 import { faceForces, footActions, punchingWithMoment, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
 import { WORKING_DIVISOR, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
 import { raftMoments, type RaftColumn } from "./raftSprings";
+import { CASTABLE, coreAction, coreFootings, clearInside } from "./coreFooting";
+import { coreLoads } from "./coreSupport";
 
 export interface FootingDesign {
   id: string; // column id it carries
@@ -28,6 +30,8 @@ export interface FootingDesign {
   top?: BarSet;
   /** the soil under it with the earthquake's moments (absent: no lateral design, or a basement) */
   quake?: FootingQuake;
+  /** it stands under a lift's or a stair's concrete walls (coreFooting.ts): the ultimate load they bring, kN */
+  core?: number;
 }
 
 export const PC_PROJECTION = 200; // plain concrete beyond the footing, each side (mm)
@@ -100,6 +104,8 @@ export interface RaftDesign {
   pcOutline: { a: { x: number; y: number }; b: { x: number; y: number } }[];
   /** distance of the raft edge beyond the building's column lines, mm */
   projection: number;
+  /** ultimate weight of the lifts' and stairs' concrete walls standing on it, kN (coreSupport.ts) */
+  core?: number;
 }
 
 type Rect = { x0: number; y0: number; x1: number; y1: number };
@@ -199,7 +205,8 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     cells.push({ x0: Math.min(...bx), y0: Math.min(...by), x1: Math.max(...bx), y1: Math.max(...by) });
   }
   // every column stands on the raft, even one outside the floor cells
-  const colRects: Rect[] = cols.map((c) => ({ x0: c.at.x, y0: c.at.y, x1: c.at.x, y1: c.at.y }));
+  const cores = coreLoads(whole, wholeDesign, inputs);
+  const colRects: Rect[] = [...cols.map((c) => ({ x0: c.at.x, y0: c.at.y, x1: c.at.x, y1: c.at.y })), ...cores.map((k) => ({ x0: k.core.min.x, y0: k.core.min.y, x1: k.core.max.x, y1: k.core.max.y }))];
   const grow = (p: number) => rectUnion([...cells, ...colRects].map((r) => ({ x0: r.x0 - p, y0: r.y0 - p, x1: r.x1 + p, y1: r.y1 + p })));
   // largest spacing between neighbouring columns on a grid line
   let span = 0;
@@ -214,7 +221,9 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   along("yi", "x");
   along("xi", "y");
   span = Math.min(span || 5000, 9000);
-  const sumPu = design.columns.reduce((s, c) => s + load(c), 0);
+  // the columns already carry every floor whole: the walls add their own weight
+  const coreSelf = cores.reduce((s, k) => s + k.self, 0);
+  const sumPu = design.columns.reduce((s, c) => s + load(c), 0) + coreSelf;
   const maxHalf = Math.max(0, ...design.columns.map((c) => Math.max(c.b, c.t) / 2));
   const minSide = Math.min(...design.columns.map((c) => Math.min(c.b, c.t)), 1000);
   const depthFor = (qu: number) => {
@@ -264,6 +273,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     if (!k) continue;
     px += load(c) * k.x; py += load(c) * k.y; pSum += load(c);
   }
+  for (const k of cores) { px += k.self * k.at.x; py += k.self * k.at.y; pSum += k.self; }
   const ex = pSum > 0 && cellArea > 0 ? px / pSum - centroid.x : 0, ey = pSum > 0 && cellArea > 0 ? py / pSum - centroid.y : 0;
   const factor = 1 + (6 * Math.abs(ex)) / Math.max(1, u.box.x1 - u.box.x0) + (6 * Math.abs(ey)) / Math.max(1, u.box.y1 - u.box.y0);
   const qWork = qAverage * factor;
@@ -279,6 +289,11 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     // turned an unknown way: its short side both ways, the safer face
     return [{ id: c.id, at: c.at, w: way === "X" ? long : short, d: way === "Y" ? long : short, p: load(s) }];
   });
+  // the walls press it along their length, each leg its part, with the floor that leans on them too: the raft bends the more
+  for (const k of cores) {
+    const parts = k.core.legs.map((l) => ({ l, X: Math.abs(l.b.x - l.a.x) >= Math.abs(l.b.y - l.a.y), len: Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y) })), all = parts.reduce((s, q) => s + q.len * q.l.t, 0);
+    parts.forEach((q, i) => onRaft.push({ id: `${k.id}-${i + 1}`, at: { x: (q.l.a.x + q.l.b.x) / 2, y: (q.l.a.y + q.l.b.y) / 2 }, w: q.X ? q.len : q.l.t, d: q.X ? q.l.t : q.len, p: (k.pu * q.len * q.l.t) / all }));
+  }
   const E = concreteE(inputs.fcu) * 1000;
   const solve = (soils?: number[]) => raftMoments(plate, A, h, E, Math.max(50, inputs.soilBearing), onRaft, span, soils);
   // its thickness on the softest soil, which bends it most; then on all three, and thicker still if one of them asks
@@ -357,7 +372,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     const mx = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wx, 1)), my = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wy, 1));
     qQuake = qWork + Math.max((6 * mx) / (A * ((u.box.x1 - u.box.x0) / 1000)), (6 * my) / (A * ((u.box.y1 - u.box.y0) / 1000)));
   }
-  return { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: mesh(steel(demand.top)), extra, ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection };
+  return { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: mesh(steel(demand.top)), extra, ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
 }
 
 export function designFootings(
@@ -501,11 +516,17 @@ export function designFootings(
     }
   });
 
+  // the lifts' and stairs' concrete walls: a footing each, and from here on it is joined with those it runs into
+  const cores = coreFootings(whole, wholeDesign, inputs, footingBars), byCore = new Map(coreLoads(whole, wholeDesign, inputs).map((k) => [k.id, k]));
+  for (const f of cores) { const a = coreAction(byCore.get(f.id)!, inputs); if (a) quake.set(f.id, a); }
   const puOf = new Map(design.columns.map((c) => [c.id, load(c)]));
   for (const f of out) {
     const act = pairOf(f.id) ? undefined : quake.get(f.id);
     if (act) f.quake = soilWithQuake(f, puOf.get(f.id)!, f.pWork, act, q);
   }
+  // (the columns carry every floor whole: of the walls' load only their own weight is over and above it)
+  const needArea = [...out.map((f) => f.pWork), ...[...byCore.values()].map((k) => k.self / WORKING_DIVISOR)].reduce((s, p) => s + (1.1 * p) / q, 0);
+  out.push(...cores);
 
   // Isolated footings, combined footings, or a raft — the usual office rule:
   //  · a raft when the footings need more than half of the building's area;
@@ -532,8 +553,6 @@ export function designFootings(
   let floorArea = 0;
   for (let i = 0; i + 1 < xs.length; i++)
     for (let j = 0; j + 1 < ys.length; j++) if (layout.inside[i]?.[j]) floorArea += ((xs[i + 1] - xs[i]) / 1000) * ((ys[j + 1] - ys[j]) / 1000);
-  // the area the loads need (before the footing types round the sizes up)
-  const needArea = out.reduce((s, f) => s + (1.1 * f.pWork) / q, 0);
   const crowded = floorArea > 0 && needArea > 0.5 * floorArea;
   if (crowded && !opts.keepIsolated) {
     warnings.push("raft-recommended");
@@ -559,7 +578,7 @@ export function designFootings(
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = ((x1 - x0) * g) / 2, hy = ((y1 - y0) * g) / 2;
       x0 = cx - hx; x1 = cx + hx; y0 = cy - hy; y1 = cy + hy;
     }
-    return members.some((f) => pairOf(f.id)) ? underLoads(members, { x0, x1, y0, y1 }) : { x0, x1, y0, y1 };
+    return members.some((f) => pairOf(f.id) || f.core) ? underLoads(members, { x0, x1, y0, y1 }) : { x0, x1, y0, y1 };
   };
   /** the earthquake's moments of a joined footing's columns together, along its own sides (L along X) */
   const quakeOf = (members: FootingDesign[]) => {
@@ -619,13 +638,20 @@ export function designFootings(
     const L = up(r.x1 - r.x0, 50), B = up(r.y1 - r.y0, 50);
     const at = { x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 };
     const sumPu = members.reduce((s, f) => s + f.pWork * WORKING_DIVISOR, 0);
-    const qu = sumPu / ((L / 1000) * (B / 1000));
+    // the earthquake's moments of all its columns together, along its own sides
+    const sum = quakeOf(members), walls = members.filter((f) => f.core);
+    const rest = sumPu / ((L / 1000) * (B / 1000));
+    // with a lift's or a stair's walls on it their moment presses one side harder: bent for that pressure all over
+    const qu = walls.length && sum ? Math.max(rest, soilWithQuake({ L, B, h: Math.max(...members.map((f) => f.h)) }, sumPu, pW, sum, q).q * QUAKE_WORKING) : rest;
     // between the columns the footing hogs (tension on top); beyond the outer
     // columns it cantilevers each way (tension at the bottom)
     let s = 0;
-    for (const a of members) for (const b of members) s = Math.max(s, Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y));
+    // what each one stands on: a column's centre, or the box round the walls
+    const box = (f: FootingDesign) => (f.core && f.parts ? { x0: Math.min(...f.parts.map((p) => f.at.x + p.dx - p.w / 2)), x1: Math.max(...f.parts.map((p) => f.at.x + p.dx + p.w / 2)), y0: Math.min(...f.parts.map((p) => f.at.y + p.dy - p.d / 2)), y1: Math.max(...f.parts.map((p) => f.at.y + p.dy + p.d / 2)) } : { x0: f.at.x, x1: f.at.x, y0: f.at.y, y1: f.at.y });
+    for (const a of members) for (const b of members) { const p = box(a), o = box(b); s = Math.max(s, Math.hypot(Math.max(p.x0 - o.x1, o.x0 - p.x1, 0), Math.max(p.y0 - o.y1, o.y0 - p.y1, 0))); }
+    for (const f of walls) s = Math.max(s, clearInside(f.parts ?? []));
     const over = (k: "x" | "y") => {
-      const lo = Math.min(...members.map((f) => f.at[k])), hi = Math.max(...members.map((f) => f.at[k]));
+      const lo = Math.min(...members.map((f) => box(f)[k === "x" ? "x0" : "y0"])), hi = Math.max(...members.map((f) => box(f)[k === "x" ? "x1" : "y1"]));
       const half = (k === "x" ? L : B) / 2;
       return Math.max(lo - (at[k] - half), at[k] + half - hi, 0) / 1000; // m, to the column centres (safe side)
     };
@@ -635,7 +661,7 @@ export function designFootings(
     let h = Math.max(...members.map((f) => f.h));
     for (; h < 2000; h += 50) {
       const d = h - 70;
-      const bend = [(qu * (s / 1000) ** 2) / 10, (qu * ox * ox) / 2, (qu * oy * oy) / 2].every((m) => flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) !== null);
+      const bend = [(qu * (s / 1000) ** 2) / 10, (qu * ox * ox) / 2, (qu * oy * oy) / 2].every((m) => { const as = flexureSteel(m, 1000, d, inputs.fcu, inputs.fy); return as !== null && (!walls.length || as <= CASTABLE); }); // (under walls: bars no closer than can be cast)
       const rho = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), flexureSteel((qu * Math.max(ox, oy) ** 2) / 2, 1000, d, inputs.fcu, inputs.fy) ?? 0) / (1000 * d);
       const shear = (qu * Math.max(0, Math.max(ox, oy) - d / 1000)) / d <= shearQcu(inputs.fcu, d, rho); // N/mm² (kN/m ÷ mm)
       if (bend && shear) break;
@@ -650,9 +676,8 @@ export function designFootings(
     // bottom steel along X (the footing's L) and along Y
     const bottomOf = (o: number) => { const as = steel((qu * o * o) / 2); return as > member.area ? footingBars(as) : member; };
     const bottomX = bottomOf(ox), bottomY = bottomOf(oy);
-    // the earthquake's moments of all its columns together, along its own sides
-    const sum = quakeOf(members);
     combined.push({
+      ...(walls.length ? { core: walls.reduce((m, f) => m + f.core!, 0) } : {}),
       ...(sum ? { quake: soilWithQuake({ L, B, h }, sumPu, pW, sum, q) } : {}),
       id: members[0].id,
       type: "",
@@ -664,11 +689,12 @@ export function designFootings(
       meshL: bottomX,
       meshB: bottomY,
       pWork: pW,
-      parts: members.map((f) => {
+      parts: members.flatMap((f) => {
+        if (f.core && f.parts) return f.parts.map((p) => ({ ...p, dx: f.at.x + p.dx - at.x, dy: f.at.y + p.dy - at.y }));
         const cd = design.columns.find((c) => c.id === f.id);
         const long = cd ? Math.max(cd.b, cd.t) : 300, short = cd ? Math.min(cd.b, cd.t) : 300;
         // the column's long side lies along its footing's L
-        return { id: f.id, dx: f.at.x - at.x, dy: f.at.y - at.y, w: f.orient === "X" ? long : short, d: f.orient === "X" ? short : long };
+        return [{ id: f.id, dx: f.at.x - at.x, dy: f.at.y - at.y, w: f.orient === "X" ? long : short, d: f.orient === "X" ? short : long }];
       }),
       top: footingBars(asTop),
     });

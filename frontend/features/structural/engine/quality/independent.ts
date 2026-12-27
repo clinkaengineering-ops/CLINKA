@@ -10,7 +10,7 @@ import { pointInPolygon } from "../polygon";
 import { ANOMALY } from "../anomalies";
 import { barsOutsideConcrete, type DrawingSet } from "../drawings";
 import type { BarSchedule } from "../bbs";
-import { BEAM_COVER, TIE_DIA, barCentre, columnFyd, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
+import { BEAM_COVER, TIE_DIA, WORKING_DIVISOR, barCentre, columnFyd, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
 import { designFloorIsBuilt, realFloors } from "../floorSet";
 import { load, onGround } from "../footings";
 import { planFit } from "../planFit";
@@ -296,14 +296,14 @@ export const RULES: Rule[] = [
       if (c.set.piles) return notRun("piles: the load goes through them");
       const pu = new Map(onGround(c.layout, c.design).design.columns.map((k) => [k.id, load(k)])), qa = c.inputs.soilBearing;
       if (c.set.raft) {
-        const total = [...pu.values()].reduce((s, v) => s + v, 0), q = c.set.raft.qWork;
+        const total = [...pu.values()].reduce((s, v) => s + v, c.set.raft.core ?? 0), q = c.set.raft.qWork;
         return { verdict: q > 1.02 * qa ? "fail" : "pass", detail: `raft ${r1(q)} of ${qa} kN/m² (${Math.round(total)} kN ultimate on ${r1(c.set.raft.area)} m²)` };
       }
       // the working load is the ultimate over 1.6 at the least, whatever the mix of dead and live: what is over here is over surely
       const bad = new Set<string>();
       let worst = 0;
       for (const f of c.set.footings) {
-        const P = (f.parts ? f.parts.map((p) => p.id) : [f.id]).reduce((s, id) => s + (pu.get(id) ?? 0), 0), q = P / 1.6 / ((f.L / 1000) * (f.B / 1000));
+        const P = (f.parts ? f.parts.map((p) => p.id) : [f.id]).reduce((s, id) => s + (pu.get(id) ?? 0), f.core ?? 0), q = P / 1.6 / ((f.L / 1000) * (f.B / 1000));
         worst = Math.max(worst, q / qa);
         if (q > 1.02 * qa) bad.add(f.type);
       }
@@ -336,7 +336,7 @@ export const RULES: Rule[] = [
       if (!c.set || c.set.piles) return notRun("no footings or raft");
       const total = onGround(c.layout, c.design).design.columns.reduce((s, k) => s + load(k), 0);
       // (a raft's pressure has its own weight in it, a tenth of the columns' load: taken off, the columns are compared with the columns)
-      const given = c.set.raft ? (c.set.raft.qAverage * c.set.raft.area) / 1.1 : c.set.footings.reduce((s, f) => s + f.pWork, 0), k = total / (given || 1);
+      const given = c.set.raft ? (c.set.raft.qAverage * c.set.raft.area) / 1.1 - (c.set.raft.core ?? 0) / WORKING_DIVISOR : c.set.footings.reduce((s, f) => s + f.pWork - (f.core ?? 0) / WORKING_DIVISOR, 0), k = total / (given || 1);
       return { verdict: k >= 1.2 && k <= 1.65 ? "pass" : "fail", detail: `ultimate ${Math.round(total)} kN / working ${Math.round(given)} kN = ${Math.round(k * 100) / 100} (1.2–1.65)` };
     },
   },
