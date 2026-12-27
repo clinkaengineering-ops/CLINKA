@@ -5,10 +5,11 @@
 // out from it, with return lines at its two ends coming back to the façade —
 // the U shape of a balcony on the plan. The slab cantilevers from the outer
 // beam, which carries it (and its moment goes into the floor slab behind).
-import type { BarSet, DesignInputs, Layout, ParsedDrawing, Pt, Wall } from "./types";
+import type { BarSet, DesignInputs, Layout, ParsedDrawing, Pt, SlabDesign, Wall } from "./types";
 import { pointInPolygon } from "./polygon";
 import { CANTILEVER, CONCRETE_UNIT, balconyLive, balconySpanDepth, DEAD_FACTOR, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
+import { RIB_SPACING, RIB_W, SOLID_FROM_AXIS, type Side } from "./hourdi";
 
 export interface Cantilever {
   id: string;
@@ -51,6 +52,8 @@ export interface CantileverDesign {
    * Left out when not examined.
    */
   backed?: boolean;
+  /** the hollow-block floor behind it had its ribs along the façade: ribs were added across, from its beam to the next one */
+  ribsAdded?: boolean;
 }
 
 const NOT_EDGE = /text|txt|dim|axis|axes|grid|cen|hatch|title|frame|border|furn|اثاث|أثاث|نص|ابعاد|أبعاد|محور/i;
@@ -183,14 +186,42 @@ export function findProjections(walls: Wall[], layout: Layout, storey: number, k
   return out;
 }
 
-/** Line load (kN/m, ultimate) the cantilevers put on each beam, averaged over the beam's length. */
-export function cantileverBeamLoads(layout: Layout, floorT: number, inputs: DesignInputs): Map<string, number> {
-  const m = new Map<string, number>();
-  for (const c of layout.cantilevers ?? []) {
+/** Each cantilever's line load (kN/m, ultimate) on the part of its beam it stands on, mm from the beam's start. */
+export function cantileverStrips(layout: Layout, floorT: number, inputs: DesignInputs): { beamId: string; from: number; to: number; w: number }[] {
+  return (layout.cantilevers ?? []).flatMap((c) => {
     const bm = layout.beams.find((b) => b.id === c.beamId);
-    if (!bm) continue;
-    const share = Math.min(1, c.length / Math.max(1, bm.length));
-    m.set(c.beamId, (m.get(c.beamId) ?? 0) + designCantilever(c, floorT, inputs).beamLoad * share);
+    if (!bm) return [];
+    const L = Math.max(1, bm.length), len = Math.min(L, c.length);
+    const ux = (bm.b.x - bm.a.x) / L, uy = (bm.b.y - bm.a.y) / L;
+    const mid = ((c.min.x + c.max.x) / 2 - bm.a.x) * ux + ((c.min.y + c.max.y) / 2 - bm.a.y) * uy;
+    const from = Math.min(L - len, Math.max(0, mid - len / 2));
+    return [{ beamId: c.beamId, from, to: from + len, w: designCantilever(c, floorT, inputs).beamLoad }];
+  });
+}
+
+/**
+ * Line load (kN/m, ultimate) the cantilevers put on each beam over its whole length: the average, which keeps the total
+ * — or, to design the beam (`forBeam`), the even load that bends and shears it at least as much as the balcony does
+ * where it stands: the worst of the mid-span moment, the end reaction and the fixed-end moments. A balcony along the
+ * whole beam is the same either way.
+ */
+export function cantileverBeamLoads(layout: Layout, floorT: number, inputs: DesignInputs, forBeam = false): Map<string, number> {
+  const m = new Map<string, number>(), strips = cantileverStrips(layout, floorT, inputs);
+  for (const id of new Set(strips.map((s) => s.beamId))) {
+    const L = Math.max(1, layout.beams.find((b) => b.id === id)!.length) / 1000;
+    const on = strips.filter((s) => s.beamId === id).map((s) => ({ a: s.from / 1000, b: s.to / 1000, w: s.w }));
+    const total = on.reduce((s, q) => s + q.w * (q.b - q.a), 0);
+    if (!forBeam) { m.set(id, total / L); continue; }
+    const right = on.reduce((s, q) => s + (q.w * (q.b ** 2 - q.a ** 2)) / 2 / L, 0), left = total - right;
+    let mid = 0;
+    for (let k = 1; k < 100; k++) {
+      const x = (L * k) / 100;
+      mid = Math.max(mid, left * x - on.reduce((s, q) => { const l = Math.max(0, Math.min(x, q.b) - q.a); return s + q.w * l * (x - q.a - l / 2); }, 0));
+    }
+    // fixed-end moments of a part load: ∫ w x (L − x)² / L² dx and its mirror
+    const F = (x: number) => (L * L * x * x) / 2 - (2 * L * x ** 3) / 3 + x ** 4 / 4;
+    const fixedA = on.reduce((s, q) => s + (q.w * (F(q.b) - F(q.a))) / (L * L), 0), fixedB = on.reduce((s, q) => s + (q.w * (F(L - q.a) - F(L - q.b))) / (L * L), 0);
+    m.set(id, Math.max(total / L, (8 * mid) / (L * L), (2 * Math.max(left, right)) / L, (12 * Math.max(fixedA, fixedB)) / (L * L)));
   }
   return m;
 }
@@ -242,4 +273,54 @@ export function designCantilever(c: Cantilever, floorT: number, inputs: DesignIn
     top, bottom, anchorBack: Math.round(Math.max(CANTILEVER.anchorBackRatio * c.projection, 1000)),
     ok: as !== null,
   };
+}
+
+/** the panels a balcony's top bars run back into, the side it stands on and the length of it on each, the widest first */
+export function panelsBehind<P extends { min: Pt; max: Pt }>(c: Cantilever, panels: P[]): { p: P; side: Side; lo: number; hi: number }[] {
+  const alongX = c.side.endsWith("X"), plus = c.side.startsWith("+");
+  const at = alongX ? (plus ? c.min.x : c.max.x) : plus ? c.min.y : c.max.y;
+  const side: Side = alongX ? (plus ? "right" : "left") : plus ? "top" : "bottom";
+  return panels.flatMap((p) => {
+    const edge = side === "right" ? p.max.x : side === "left" ? p.min.x : side === "top" ? p.max.y : p.min.y;
+    const lo = Math.max(alongX ? c.min.y : c.min.x, alongX ? p.min.y : p.min.x), hi = Math.min(alongX ? c.max.y : c.max.x, alongX ? p.max.y : p.max.x);
+    return Math.abs(edge - at) <= 300 && hi - lo > 100 ? [{ p, side, lo, hi }] : [];
+  }).sort((a, b) => b.hi - b.lo - (a.hi - a.lo));
+}
+
+/**
+ * A balcony's moment in the ribs that take it back from the façade beam to the next beam, `span` mm behind (a straight
+ * line down to nothing there): the top steel one rib needs (mm²), and how far from the beam's axis the floor must be
+ * solid (mm) because the 10 cm web alone cannot take the compression. null: no section of this depth takes it.
+ */
+export function balconyRib(mu: number, t: number, span: number, inputs: DesignInputs): { as: number; solid: number } | null {
+  const d = t - 30, m = (mu * RIB_SPACING) / 1000;
+  const web = flexureSteel(m, RIB_W, d, inputs.fcu, inputs.fy);
+  if (web !== null) return { as: web, solid: SOLID_FROM_AXIS };
+  const wide = flexureSteel(m, RIB_SPACING, d, inputs.fcu, inputs.fy);
+  if (wide === null) return null;
+  let lo = 0, hi = m;
+  for (let k = 0; k < 30; k++) { const q = (lo + hi) / 2; if (flexureSteel(q, RIB_W, d, inputs.fcu, inputs.fy) !== null) lo = q; else hi = q; }
+  const solid = Math.ceil((span * (1 - lo / m)) / 100) * 100;
+  return solid > span / 2 ? null : { as: Math.max(wide, flexureSteel(lo, RIB_W, d, inputs.fcu, inputs.fy) ?? 0), solid: Math.max(SOLID_FROM_AXIS, solid) };
+}
+
+/** A floor's balconies: each slab, whether a floor slab holds it from behind, and in a hollow-block floor its bars in the ribs. */
+export function designBalconies(layout: Layout, slabs: SlabDesign[], floorT: number, inputs: DesignInputs): CantileverDesign[] {
+  const by = new Map(slabs.map((s) => [s.id, s]));
+  return (layout.cantilevers ?? []).map((c) => {
+    const d: CantileverDesign = { ...designCantilever(c, floorT, inputs), backed: balconyBacked(c, layout) };
+    const across = c.side.endsWith("X") ? "X" : "Y";
+    for (const { p } of panelsBehind(c, layout.slabs)) {
+      const s = by.get(p.id);
+      if (!s?.rib) continue;
+      const span = across === "X" ? p.max.x - p.min.x : p.max.y - p.min.y;
+      const rib = balconyRib(d.mu, s.thickness, span, inputs);
+      if (!rib) { d.ok = false; continue; }
+      if ((rib.as * 1000) / RIB_SPACING > d.top.area) d.top = slabBars((rib.as * 1000) / RIB_SPACING);
+      if (s.rib.crossAt?.length) d.ribsAdded = true;
+      // to the next beam: nothing is counted on to turn the moment before it
+      d.anchorBack = Math.max(d.anchorBack, Math.round(span));
+    }
+    return d;
+  });
 }

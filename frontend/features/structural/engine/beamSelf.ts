@@ -5,6 +5,7 @@
 // depth is the beam's own (it was counted 30 cm short on a mosque's gallery floor: 2.6 kN/m of 7).
 import type { Layout, Pt } from "./types";
 import { pointInPolygon } from "./polygon";
+import { CONCRETE_UNIT } from "./codes/active";
 
 /** no slab lies on either side of the line a → b, anywhere along it */
 export function noSlabBeside(layout: Pick<Layout, "slabs">, a: Pt, b: Pt): boolean {
@@ -19,3 +20,7 @@ export function noSlabBeside(layout: Pick<Layout, "slabs">, a: Pt, b: Pt): boole
 
 /** the depth of the beam that is its own weight, mm: below the slab `t`, or all of it where no slab is beside it */
 export const webDepth = (b: { h: number; bare?: boolean }, t: number): number => Math.max(0, b.h - (b.bare ? 0 : t));
+
+/** the beam's own weight, kN/m (service): its web, and what its solid width weighs over the slab it takes the place of */
+export const beamOwn = (b: { b: number; h: number; bare?: boolean; fill?: number }, t: number): number =>
+  (b.b / 1000) * ((webDepth(b, t) / 1000) * CONCRETE_UNIT + (b.bare ? 0 : b.fill ?? 0));

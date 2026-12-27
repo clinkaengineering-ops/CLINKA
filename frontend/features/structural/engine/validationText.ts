@@ -2,6 +2,8 @@
 // validation.ts (numbers with a few words between them). An Arabic reader gets
 // the same line with the words in Arabic — the numbers are untouched.
 const WORDS: [RegExp, string][] = [
+  // the hourdi floor's weight, as designed and as drawn
+  [/^design (\d+) kN \/ drawn (\d+) kN = (\d+%) \(at least (\d+%)\)/g, "التصميم $1 كن / المرسوم $2 كن = $3 (على الأقل $4)"],
   [/(\d+) beam\(s\), every support on a column or a beam/g, "$1 كمرة، كل ركائزها على عمود أو كمرة"],
   [/column continuity: one floor only was given/g, "استمرار الأعمدة: أُعطي مسقط دور واحد فقط"],
   // equilibrium and second-order checks (stability.ts)

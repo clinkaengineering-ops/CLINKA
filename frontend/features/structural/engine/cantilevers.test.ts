@@ -56,11 +56,14 @@ describe("balconies (cantilever slabs)", () => {
     expect(c.mu).toBeCloseTo((wu * 1.5 * 1.5) / 2 + P * 1.5, 0);
     expect(c.beamLoad).toBeCloseTo(wu * 1.5 + P, 1);
     expect(c.anchorBack).toBe(2250);
-    // the beam it hangs from carries its share (3 m of 6 m)
+    // the beam it hangs from carries its share (3 m of 6 m): the total the columns get
     const loads = cantileverBeamLoads(lay, 140, inputs);
     expect(loads.get("BX1")).toBeCloseTo(c.beamLoad * 0.5, 2);
     const plain = designBeams({ ...lay, cantilevers: [] }, 140, inputs).find((b) => b.id === "BX1")!;
     const loaded = designBeams(lay, 140, inputs).find((b) => b.id === "BX1")!;
-    expect(loaded.wu - plain.wu).toBeCloseTo(c.beamLoad * 0.5, 1);
+    // The beam itself is designed for the 3 m where they stand, in the middle of the 6 m: M = w c (2L − c) / 8 = 0.75 of
+    // the moment of a full one. (This line used to expect the average, 0.5: 33 % short at mid-span — P-185.)
+    const deeper = 1.4 * 25 * (loaded.b * loaded.h - plain.b * plain.h) / 1e6;
+    expect(loaded.wu - plain.wu - deeper).toBeCloseTo(c.beamLoad * 0.75, 1);
   });
 });

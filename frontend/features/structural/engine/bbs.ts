@@ -227,10 +227,16 @@ function barScheduleImpl(
       // extra top bars over the continuous supports: every rib, 0.3 of the span each side
       if (s.rib.topBar) {
         const tb = s.rib.topBar;
-        const d0 = dirs[0], across = d0 === "X" ? wy : wx, span = d0 === "X" ? wx : wy;
-        const ribs = Math.max(1, Math.floor(across / (s.rib.spacing / 1000)));
-        add({ element: "rib", mark: s.id, bar: "top", dia: tb.dia, shape: "straight", perMember: tb.count * ribs, members: 1, length: 0.6 * span + (lap * tb.dia) / 1000 });
+        for (const d0 of dirs) {
+          const across = d0 === "X" ? wy : wx, span = d0 === "X" ? wx : wy;
+          const ribs = Math.max(1, Math.floor(across / (s.rib.spacing / 1000)));
+          add({ element: "rib", mark: s.id, bar: "top", dia: tb.dia, shape: "straight", perMember: tb.count * ribs, members: 1, length: 0.6 * span + (lap * tb.dia) / 1000 });
+        }
       }
+      // cross ribs: the main rib's bottom bars, half of them on top; behind a balcony the top bars are the balcony's own
+      const long = s.rib.dir === "X" ? wy : wx, own = s.rib.dir === "both" ? 0 : s.rib.cross ?? 0;
+      if (own) add({ element: "rib", mark: s.id, bar: "rib", dia: bar.dia, shape: "straight", perMember: 3 * own, members: 1, length: long + (lap * bar.dia) / 1000 });
+      if (s.rib.crossAt?.length) add({ element: "rib", mark: s.id, bar: "rib", dia: bar.dia, shape: "straight", perMember: 2 * s.rib.crossAt.length, members: 1, length: long + (lap * bar.dia) / 1000 });
       // mesh in the topping over the blocks, both ways
       const m = s.top;
       add({ element: "rib", mark: s.id, bar: "top-edges", dia: m.dia, shape: "straight", perMember: Math.ceil(m.count * wy) + 1, members: 1, length: wx + (lap * m.dia) / 1000 });

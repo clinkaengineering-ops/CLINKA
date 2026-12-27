@@ -1,6 +1,7 @@
 // No beam is left weaker than the whole building's 3-D analysis asks for (buildingModel.ts).
 import { expect, it } from "vitest";
 import type { ArchColumn } from "./archColumns";
+import { noLessThan } from "./buildingModel";
 import { designStructure } from "./design";
 import { proposeLayout } from "./layout";
 import { TEST_INPUTS } from "./testInputs";
@@ -17,4 +18,15 @@ it("P-174: sections that attract more moment as they grow are raised until the d
   expect(m.failed).toEqual([]);
   // (0.79 and 0.89 before)
   for (const k of ["columns", "beamsPos", "beamsNeg", "beamsShear"] as const) expect(m.after[k].min, k).toBeGreaterThanOrEqual(0.95);
+});
+
+it("P-188: a beam raised for a moment near nothing is not left short of it by the rounding", () => {
+  // the comparison shows two decimals and asks for 95 % of the number it had before rounding
+  let left = 0;
+  for (let m = 0.01; m < 5; m += 0.001) {
+    const shown = Math.round(m * 100) / 100;
+    expect(noLessThan(shown) / m, m.toFixed(3)).toBeGreaterThanOrEqual(0.95);
+    if (shown / m < 0.95) left++;
+  }
+  expect(left).toBeGreaterThan(0); // …which the shown number alone does not reach
 });

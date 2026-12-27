@@ -1,1 +1,9 @@
-[]
+[
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "regular hourdi",
+    "reason": "The hourdi floor was designed lighter than what is drawn: ribs both ways were weighed as ribs one way, and the hidden beams' solid width was in no load (P-178, P-179). The new loads match the concrete and blocks on the sheets. Solid and flat slab buildings did not change.",
+    "approvedBy": "the owner, 2026-12-28 (work package 1: correct the hourdi and balcony design)"
+  }
+]

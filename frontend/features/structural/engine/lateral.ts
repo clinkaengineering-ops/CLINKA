@@ -12,6 +12,7 @@
 //    approximately.
 // Every code coefficient is in the ECP201 table below so it can be checked
 // line by line against the printed code.
+import { blocksWeight } from "./hourdi";
 import { slabLevels, storeyHeights } from "./storeys";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 
@@ -242,7 +243,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const H = zs[n - 1];
   const hTall = Math.max(...hs);
 
-  // Seismic weight per floor: concrete of the floor + finishes + walls + part of the live load.
+  // Seismic weight per floor: concrete of the floor (and its hollow blocks) + finishes + walls + part of the live load.
   const wallLoad = layout.beams
     .filter((b) => b.carriesWall)
     .reduce((s, b) => s + (b.length / 1000) * (b.wallThickness / 1000) * Math.max(0, h - 0.5) * inputs.wallUnitWeight, 0);
@@ -251,6 +252,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const wFloor =
     onSlabs(layout) +
     design.quantities.concrete * CONCRETE_UNIT +
+    blocksWeight(design.slabs, design.beams) + // the hollow blocks move with the floor too
     plan.area * inputs.floorCover +
     wallLoad +
     (aci ? 0 : ec ? EC8.LIVE_MASS : ECP201.liveMass[inputs.buildingType]) * inputs.liveLoad * plan.area;
@@ -260,7 +262,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const weightOf = others.map((f) => {
     const a = f.slabs.reduce((q, p) => q + (p.area ?? (p.la / 1000) * (p.lb / 1000)), 0);
     const wallsF = f.beamWalls.reduce((q, w) => q + (w.len / 1000) * (w.t / 1000) * Math.max(0, h - 0.5) * inputs.wallUnitWeight, 0);
-    return (f.quantities.concrete * CONCRETE_UNIT + a * inputs.floorCover + wallsF + onSlabs(f.layout) + liveMass * inputs.liveLoad * a);
+    return (f.quantities.concrete * CONCRETE_UNIT + blocksWeight(f.slabs, f.beams) + a * inputs.floorCover + wallsF + onSlabs(f.layout) + liveMass * inputs.liveLoad * a);
   });
   // slab by slab: a floor with its own plan its own weight; the roof the weight of the plan it is built on
   const seqW = floorSequence(n, others);

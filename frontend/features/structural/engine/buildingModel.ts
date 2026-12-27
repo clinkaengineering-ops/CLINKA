@@ -13,7 +13,7 @@
 //
 // The same model is analysed here (frame3d) and written to the ETABS / SAP2000
 // files, so the engineer can run it in his program and compare.
-import { noSlabBeside, webDepth } from "./beamSelf";
+import { noSlabBeside, beamOwn, webDepth } from "./beamSelf";
 import * as EC8 from "./codes/en1998";
 import { ECP201 } from "./codes/ecp201";
 import { checkStability } from "./stability";
@@ -25,7 +25,7 @@ import { floorSequence, heldAt } from "./floorDesign";
 import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type Ends3, type Frame3Result, type Member3, type Node3, type Strip } from "./frame3d";
 import { columnLevels } from "./levels";
 import { roofLayoutOf } from "./design";
-import { cantileverBeamLoads } from "./cantilevers";
+import { cantileverStrips } from "./cantilevers";
 import { BASEMENT, BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, WIND_FACTOR, concreteE, family, gravityUltimate, shearQmax, withCode } from "./codes/active";
 import { shearDepth, beamStirrups, mostStirrups } from "./stirrups";
 import { ACCIDENTAL_ECCENTRICITY } from "./codes/assumptions";
@@ -319,7 +319,8 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
           id: seq.length > 2 ? `${b.id}-${st.name}-${q + 1}` : `${b.id}-${st.name}`,
           kind: "beam", ref: b.id, storey: si, b: bw, h: bh, section: d ? `B${bw}X${bh}` : `S${bw}X${bh}`, iMod: mod, i, j, E, G, ...s,
           // only the web below the slab: the slab's own weight already covers the top (no double count)
-          wz: CONCRETE_UNIT * (bw / 1000) * (webDepth({ h: bh, bare: d?.bare }, st.slabThickness) / 1000),
+          // (and what its solid width weighs over a hollow slab)
+          wz: beamOwn({ b: bw, h: bh, bare: d?.bare, fill: d?.fill }, st.slabThickness),
         }) - 1;
         beamMembers[si].push({ m, beam: b, from: seq[q].s, to: seq[q + 1].s });
       }
@@ -558,11 +559,13 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     // (and on the roof over a floor that stands out past the building's axes)
     const projects = st.kind === "roof" && !!v.lay.cantilevers?.some((c) => c.projects);
     if (st.kind === "typical" || st.kind === "other" || projects) {
-      const cant = cantileverBeamLoads(projects ? { ...v.lay, cantilevers: v.lay.cantilevers!.filter((c) => c.projects) } : v.lay, v.t, inputs);
-      for (const bmm of beamMembers[si]) {
-        const w = cant.get(bmm.beam.id);
-        if (w) addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w / DEAD_FACTOR, wb: w / DEAD_FACTOR });
-      }
+      // each along the part of its beam it stands on
+      for (const s of cantileverStrips(projects ? { ...v.lay, cantilevers: v.lay.cantilevers!.filter((c) => c.projects) } : v.lay, v.t, inputs))
+        for (const bmm of beamMembers[si]) {
+          if (bmm.beam.id !== s.beamId) continue;
+          const lo = Math.max(s.from, bmm.from), hi = Math.min(s.to, bmm.to), w = s.w / DEAD_FACTOR;
+          if (hi - lo > 1) addStrip("SDL", bmm.m, { a: (lo - bmm.from) / 1000, b: (hi - bmm.from) / 1000, wa: w, wb: w });
+        }
     }
   });
   // the stair room and tanks on the roof, on their columns (ultimate → dead)
@@ -846,6 +849,11 @@ export interface Model3dCheck {
  */
 /** the widest hidden beam the check will make before it drops the beam below the slab, mm (the design's own limit) */
 const HIDDEN_MAX_WIDTH = 2000;
+/**
+ * What a member is raised to for a force of the comparison. The comparison's numbers are rounded to 0.01: of a moment
+ * near nothing (0.075 → 0.07) that is 7 % less than the analysis found, and the beam stayed "short" of it for ever (P-188).
+ */
+export const noLessThan = (rounded: number): number => (rounded < 1 ? rounded + 0.005 : rounded);
 /** the longest column side the check will make, mm */
 const COLUMN_MAX_LONG = 1200;
 /** and the widest short side, mm */
@@ -907,7 +915,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
             const [id] = x.id.split(" ");
             if (!tagOk(x.id) || !short(x) || !known.has(id)) continue;
             const o = need.get(id) ?? { pos: 0, neg: 0, v: 0 };
-            o[key] = Math.max(o[key], x.model);
+            o[key] = Math.max(o[key], noLessThan(x.model));
             need.set(id, o);
           }
         if (!need.size) return beams;

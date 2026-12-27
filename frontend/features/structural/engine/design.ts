@@ -23,7 +23,7 @@ import type {
 import { floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
-import { noSlabBeside, webDepth } from "./beamSelf";
+import { noSlabBeside, beamOwn } from "./beamSelf";
 import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid, slopedWallsOnSlab } from "./slopedBeams";
 import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
@@ -33,7 +33,7 @@ import { FrameError } from "./frame2d";
 import { afterWallsLimit, beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
 import { FOOT_ON, stairLoadsOnGrid, stairSupports } from "./stairSupports";
-import { cantileverBeamLoads, designCantilever, balconyBacked } from "./cantilevers";
+import { cantileverBeamLoads, designBalconies } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
 import { PRACTICE_MIN_BEAM_DEPTH, PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
 import { roofRoomLoads } from "./roofRoom";
@@ -244,6 +244,8 @@ export interface FloorOptions {
   extraHeight?: number;
   /** columns that pass a floor unheld (a hall open to the floor below): the height each is unbraced over, mm */
   unbraced?: Map<string, number>;
+  /** all the floor's panels, each with its system, when only some of them are designed: what a rib goes on into */
+  around?: SlabPanel[];
 }
 
 /**
@@ -260,6 +262,8 @@ export interface BeamOptions {
   hidden?: (bm: Beam) => boolean;
   /** each panel's own ultimate load, kN/m² (a floor mixing systems), instead of wuSlab + its walls */
   panelWu?: (p: SlabPanel) => number;
+  /** each panel's own weight, kN/m² (service), where it is not a solid slab of thickness t: a beam's solid width weighs more */
+  panelSelf?: (p: SlabPanel) => number;
   /** moments and shears from the frame analysis (else the code coefficients are used) */
   forces?: Map<string, BeamForces>;
   /** height of the walls on the beams, mm (the roof parapet) — else the storey height */
@@ -292,10 +296,11 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
   }
 
   // balconies hanging from outer beams (ultimate line loads)
-  const kLoads = cantileverBeamLoads(layout, t, inputs);
+  const kLoads = cantileverBeamLoads(layout, t, inputs, true);
   return layout.beams.map((bm: Beam) => {
     // Slab load: length-weighted over the grid intervals the beam crosses.
     let slabLoad = kLoads.get(bm.id) ?? 0;
+    let fillSum = 0, fillLen = 0; // what the beam's solid width weighs over the slabs beside it
     // A hall grid beam: the hall's load shared between the two directions as a
     // grillage of equal beams shares it (Rankine–Grashof: the stiffer, shorter
     // direction takes L_other⁴ / (L_own⁴ + L_other⁴)), over half the distance to
@@ -323,6 +328,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
           ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)]
           : [panelAt.get(`${bm.line - 1},${k}`), panelAt.get(`${bm.line},${k}`)];
       let w = 0;
+      if (opts.panelSelf) for (const p of new Set(sides)) if (p) { fillSum += seg * Math.max(0, (t / 1000) * CONCRETE_UNIT - opts.panelSelf(p)); fillLen += seg; }
       // the middle of this stretch on the beam's real line (a beam between columns moved onto a sloped wall is not on its axis)
       const f0 = ((bm.axis === "X" ? xs[k] + xs[k + 1] : ys[k] + ys[k + 1]) / 2 - (bm.axis === "X" ? xs[bm.from] : ys[bm.from])) / Math.max(1, (bm.axis === "X" ? xs[bm.to] - xs[bm.from] : ys[bm.to] - ys[bm.from]));
       const here = { x: bm.a.x + (bm.b.x - bm.a.x) * f0, y: bm.a.y + (bm.b.y - bm.a.y) * f0 };
@@ -340,6 +346,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     const L = bm.length / 1000;
     const hidden = opts.hidden?.(bm) ?? false;
     const bare = slabLoad === 0 && noSlabBeside(layout, bm.a, bm.b);
+    const fill = fillLen > 0 && !bare ? Math.round((fillSum / fillLen) * 1000) / 1000 : 0;
     const b0 = bm.length > 7000 ? 300 : 250;
     const div = bm.contStart && bm.contEnd ? 12 : bm.contStart || bm.contEnd ? 10 : 8;
     // the span/depth rule, but never shallower than offices build a dropped beam
@@ -366,7 +373,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     }
 
     for (const { b, h } of sizes) {
-      const self = DEAD_FACTOR * (b / 1000) * (webDepth({ h, bare }, t) / 1000) * CONCRETE_UNIT;
+      const self = DEAD_FACTOR * beamOwn({ b, h, bare, fill }, t);
       const wall = bm.carriesWall
         ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((opts.wallHeight ?? inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
         : 0;
@@ -425,6 +432,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
         notes,
         hidden: hidden && h === t,
         ...(bare ? { bare } : {}),
+        ...(fill ? { fill } : {}),
         deflection: { total: Math.round(defl.total * 10) / 10, allowed: Math.round(defl.allowed * 10) / 10, ok: defl.ok },
       };
       result = candidate;
@@ -502,7 +510,7 @@ export function designColumns(
     for (const bm of layout.beams) {
       const d = beamById.get(bm.id);
       if (!d) continue;
-      const self = DEAD_FACTOR * (d.b / 1000) * (webDepth(d, t) / 1000) * CONCRETE_UNIT;
+      const self = DEAD_FACTOR * beamOwn(d, t);
       const wallH = floors.wallHeight ?? inputs.floorHeight - d.h;
       const wall = (bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * (wallH / 1000) * inputs.wallUnitWeight : 0) + (kLoads.get(bm.id) ?? 0);
       const pieces = Math.max(1, Math.round(bm.length / STEP));
@@ -933,7 +941,7 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       layout: o.layout,
       ids: o.ids,
       ...(sloped.length ? { slopedBeams: sloped } : {}),
-      ...(o.layout.cantilevers?.length ? { cantilevers: o.layout.cantilevers.map((c) => ({ ...designCantilever(c, g.slabThickness, inputs), backed: balconyBacked(c, o.layout) })) } : {}),
+      ...(o.layout.cantilevers?.length ? { cantilevers: designBalconies(o.layout, g.slabs, g.slabThickness, inputs) } : {}),
       beamWalls: o.layout.beams.filter((b) => b.carriesWall).map((b) => ({ t: b.wallThickness, len: b.length })),
       warnings: g.warnings,
     });
@@ -1120,13 +1128,17 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   if (stairs.some((s) => s.notes.includes("stair-riser"))) warnings.push("stair-riser");
   if (stairs.some((s) => !s.ok)) warnings.push("stair-thicken");
   // balconies: their slabs (their loads are already on the beams and columns)
-  const cantilevers = (layout.cantilevers ?? []).map((c) => ({ ...designCantilever(c, r.slabThickness, inputs), backed: balconyBacked(c, layout) }));
+  const cantilevers = designBalconies(layout, r.slabs, r.slabThickness, inputs);
+  // the balconies of the floors with a plan of their own are named by their floor (F1-K2)
+  const everyBalcony = [...cantilevers, ...(r.otherFloors ?? []).flatMap((f, k) => (f.count > 0 ? f.cantilevers ?? [] : []).map((c) => ({ ...c, id: `F${k + 1}-${c.id}` })))];
   if (cantilevers.length) warnings.push(`cantilevers-found:${cantilevers.length}`);
   // a balcony with no slab behind its beam twists the beam: found and said — torsion is not designed here
-  { const twist = cantilevers.filter((c) => !c.backed).map((c) => `${c.id} (${c.beamId})`);
-    if (twist.length) warnings.push(`balcony-torsion:${twist.join("، ")}`); }
+  { const twist = everyBalcony.filter((c) => !c.backed).map((c) => `${c.id} (${c.beamId})`);
+    if (twist.length) warnings.push(`balcony-torsion:${twist.join("، ")}`);
+    const added = everyBalcony.filter((c) => c.ribsAdded).map((c) => `${c.id} (${c.beamId})`);
+    if (added.length) warnings.push(`balcony-ribs-added:${added.join("، ")}`); }
   if (stairs.some((s) => s.notes.includes("stair-landing-beam"))) warnings.push("stair-landing-beam");
-  if (cantilevers.some((c) => !c.ok)) warnings.push("cantilever-thicken");
+  if (everyBalcony.some((c) => !c.ok)) warnings.push("cantilever-thicken");
   // what is still by the Egyptian code's rules in a project of another code: said (codes/methods.ts)
   if (family !== "ECP") warnings.push(`${family === "ACI" ? "code-preliminary" : "code-mixed"}:${codeNames().concrete}`);
   if (lateral.needsDynamic) warnings.push("lateral-dynamic");
@@ -1422,6 +1434,9 @@ export function floorQuantities(
     const L = b.length / 1000;
     const below = b.hidden ? 0 : b.h - (slabs[0]?.thickness ?? 0);
     concrete += (b.b / 1000) * (Math.max(0, below) / 1000) * L;
+    // a solid width in a hollow floor
+    const hollow = b.fill ? slabs.find((s) => s.kind === "ribbed") : undefined;
+    if (hollow) concrete += (b.b / 1000) * Math.max(0, hollow.thickness / 1000 - slabConcretePerM2(hollow)) * L;
     steel += ((b.bottom.area + b.top.area) / 1e6) * L * 1.1 + ((2 * (b.b + b.h)) / 1000) * (area(8) / 1e6) * 5 * L;
   }
   for (const c of columns) {

@@ -387,6 +387,12 @@ export interface SlabDesign {
     cross?: number;
     /** solid zone (no blocks) from each supporting beam, mm: 300 at least, wider where the rib web cannot take the shear or the hogging moment */
     solidStrip?: number;
+    /** the part of the panel outside its beams that is solid (0–1): its weight and its concrete (hourdi.ts) */
+    solidShare?: number;
+    /** a wider solid zone at one side, mm from the beam's axis: behind a balcony */
+    solidSides?: Partial<Record<"left" | "right" | "bottom" | "top", number>>;
+    /** ribs added across the panel's own behind a balcony, where they stand along the ribs' direction, mm */
+    crossAt?: number[];
   };
   /** flat slab: column strip / middle strip steel per metre */
   strips?: { csTop: BarSet; csBot: BarSet; msTop: BarSet; msBot: BarSet };
@@ -395,6 +401,8 @@ export interface SlabDesign {
 export interface BeamDesign {
   /** no slab on either side of it: its whole depth is its own weight (beamSelf.ts) */
   bare?: boolean;
+  /** what a square metre of the beam's width weighs over the slab counted there, kN/m²: solid concrete in place of a hollow or a thinner slab (hourdi.ts) */
+  fill?: number;
   id: string;
   type: string; // B1, B2 … after grouping
   b: number;

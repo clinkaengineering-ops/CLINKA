@@ -26,11 +26,9 @@ import {
 } from "./design";
 import { CONCRETE_UNIT, LIVE_FACTOR, SPAN_DEPTH, family, factoredSum, gravityUltimate, punchingQcup, ribShearQcu, slabMinSteel } from "./codes/active";
 import { PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
+import { RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING, hollowWeight, ribbedConcrete, ribbedWeight, ribDir, ribGoesOn, solidShare, type Runs, type Side } from "./hourdi";
+import { balconyRib, designCantilever, panelsBehind } from "./cantilevers";
 
-const BLOCK_UNIT = 8; // kN/m³, hollow cement/clay blocks
-const RIB_W = 100; // mm
-const RIB_SPACING = 500; // mm centre to centre (40 cm block + 10 cm rib)
-const TOPPING = 50; // mm
 const area = (d: number) => (Math.PI * d * d) / 4;
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
 
@@ -80,6 +78,10 @@ export function ribTopBars(as: number, bentDia: number): BarSet {
 export function designHourdi(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
   const warnings: string[] = [];
   const dry = layout.slabs.filter((p) => !p.wet);
+  // where a rib really goes on: into ribs running the same way or a solid slab, not into ribs across it or a lowered slab
+  const around = floors.around ?? layout.slabs;
+  const runs: Runs = (q) => (q.wet ? "none" : floors.around && q.system !== "hourdi" ? "all" : ribDir(q));
+  const ends = (p: SlabPanel, dir: "X" | "Y"): [boolean, boolean] => [ribGoesOn(p, dir, 0, around.filter((q) => q.id !== p.id), runs), ribGoesOn(p, dir, 1, around.filter((q) => q.id !== p.id), runs)];
   // block height from the longest rib span: t ≥ L/20 simply supported, L/25 continuous
   // 25 cm (20 cm block + 5 cm topping) is the usual minimum in Egypt
   const need = Math.max(
@@ -88,7 +90,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       const s = spans(p);
       const oneWay = s.lb / s.la > 1.5;
       const L = oneWay ? s.la : s.la; // ribs carry the short span
-      const [c1, c2] = s.shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
+      const [c1, c2] = ends(p, s.shortIsX ? "X" : "Y");
       // ACI 318 / SBC 304 Table 9.3.1.1: one-way joists are beams — L/16 simple,
       // L/18.5 one end continuous, L/21 both, times (0.4 + fy/700) for fy ≠ 420
       // (the Saudi office's 30–35 cm hourdi). Egyptian practice: L/20, L/25.
@@ -104,7 +106,34 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
 
   // brick walls standing inside a panel (not on its beams): their weight over the panel
   const partitionOf = (p: SlabPanel) => (p.wallLoad ? p.wallLoad / (((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000)) : 0);
-  const selfOf = (bh: number) => CONCRETE_UNIT * (TOPPING / 1000 + (RIB_W / RIB_SPACING) * (bh / 1000)) + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (bh / 1000);
+  // The balconies behind which this panel stands: their moment comes back in its ribs. Ribs that run along the façade
+  // cannot take it: ribs are added across, one every 50 cm along the balcony, from its beam to the next one.
+  const balconies = (p: SlabPanel, tt: number) => {
+    const sides: Partial<Record<Side, number>> = {}, at: number[] = [];
+    for (const c of layout.cantilevers ?? []) for (const b of panelsBehind(c, [p])) {
+      const across = b.side === "left" || b.side === "right" ? "X" : "Y", span = across === "X" ? p.max.x - p.min.x : p.max.y - p.min.y;
+      const rib = balconyRib(designCantilever(c, tt, inputs).mu, tt, span, inputs);
+      sides[b.side] = Math.max(sides[b.side] ?? 0, rib?.solid ?? SOLID_FROM_AXIS);
+      const dir = ribDir(p);
+      if (dir !== "both" && dir !== across) {
+        const n = Math.max(1, Math.ceil((b.hi - b.lo) / RIB_SPACING));
+        for (let k = 0; k <= n; k++) at.push(Math.round(b.lo + ((b.hi - b.lo) * k) / n));
+      }
+    }
+    return { sides, at: [...new Set(at)].sort((a, b) => a - b) };
+  };
+  // cross ribs of a one-way hourdi (ECP 203-2025 §6-2-2-2): one at mid-span for a span
+  // over 5 m (live ≤ 3 kN/m²) or from 4 to 7 m (heavier live load), three beyond 7 m;
+  // same section and bottom steel as the main rib, top steel half of it
+  const crossOf = (p: SlabPanel) => { const la = spans(p).la; return ribDir(p) === "both" ? 0 : la > 7000 ? 3 : inputs.liveLoad <= 3 ? (la > 5000 ? 1 : 0) : la >= 4000 ? 1 : 0; };
+  /** the panel's solid share and its own weight per m², with its blocks stopping `strip` mm from the beams' axes */
+  const weightOf = (p: SlabPanel, bh: number, strip = SOLID_FROM_AXIS) => {
+    const both = ribDir(p) === "both", back = balconies(p, bh + TOPPING), la = spans(p).la;
+    let share = solidShare(p, strip, back.sides);
+    // the cross ribs are solid 20 cm wide, those behind a balcony 10 cm
+    share = Math.min(1, share + (1 - share) * Math.min(1, (crossOf(p) * 200 + back.at.length * RIB_W) / la));
+    return { share, self: (1 - share) * hollowWeight(bh, both) + (share * CONCRETE_UNIT * (bh + TOPPING)) / 1000 };
+  };
 
   // Deflection of the ribs (T-sections, cracked, long term): the span/depth
   // ratios above hold only where no brittle partition rests on the slab
@@ -117,11 +146,11 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       const s = spans(p);
       const tt = bh + TOPPING, dd = tt - 30;
       const r = s.lb / s.la, twoWay = r <= 1.5, alpha = twoWay ? r ** 4 / (1 + r ** 4) : 1;
-      const [a1, a2] = s.shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
-      const sp = RIB_SPACING / 1000;
-      const wd = alpha * (selfOf(bh) + inputs.floorCover + partitionOf(p)) * sp, wl = alpha * inputs.liveLoad * sp;
+      const [a1, a2] = ends(p, s.shortIsX ? "X" : "Y");
+      const sp = RIB_SPACING / 1000, own = weightOf(p, bh).self;
+      const wd = alpha * (own + inputs.floorCover + partitionOf(p)) * sp, wl = alpha * inputs.liveLoad * sp;
       const L = s.la / 1000;
-      const mu = (gravityUltimate(selfOf(bh) + inputs.floorCover + partitionOf(p), inputs.liveLoad) * alpha * sp * L * L) / div(a1, a2);
+      const mu = (gravityUltimate(own + inputs.floorCover + partitionOf(p), inputs.liveLoad) * alpha * sp * L * L) / div(a1, a2);
       const as = flexureSteel(mu, RIB_SPACING, dd, inputs.fcu, inputs.fy);
       if (as === null) return true;
       const mEnd = ((wd + wl) * L * L) / 10;
@@ -135,17 +164,22 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
   }
   const t = blockH + TOPPING;
 
-  // weight per m²: topping + ribs in concrete, blocks in between
-  const concretePerM2 = TOPPING / 1000 + (RIB_W / RIB_SPACING) * (blockH / 1000);
-  const self = selfOf(blockH);
-  // the frames carry the floor's average wall load too
-  const floorArea = layout.slabs.reduce((s2, p) => s2 + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
-  const avgPartition = floorArea > 0 ? layout.slabs.reduce((s2, p) => s2 + (p.wallLoad ?? 0), 0) / floorArea : 0;
-  const wu = factoredSum(self + inputs.floorCover + avgPartition, inputs.liveLoad); // for the beams and columns: they look at 1.4 D on their whole load
   const d = t - 30;
   const qcu = ribShearQcu(inputs.fcu, d); // ribs: 10 % more than beams
 
+  // the solid zone the shear or the hogging moment asks for weighs more itself: designed again with it
   const slabs: SlabDesign[] = layout.slabs.map((p) => {
+    let one = panel(p, SOLID_FROM_AXIS);
+    for (let k = 0; k < 3 && one.rib && (one.rib.solidStrip ?? 0) > 0; k++) {
+      const again = panel(p, one.rib.solidStrip!);
+      const settled = again.rib!.solidStrip === one.rib.solidStrip;
+      one = again;
+      if (settled) break;
+    }
+    return one;
+  });
+
+  function panel(p: SlabPanel, strip: number): SlabDesign {
     const s = spans(p);
     if (p.wet) {
       // bathrooms and kitchens: solid slab, lowered 10 cm for the floor drains
@@ -155,13 +189,17 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     }
     const r = s.lb / s.la;
     const twoWay = r <= 1.5;
+    const { share, self } = weightOf(p, blockH, strip);
     const wuP = gravityUltimate(self + inputs.floorCover + partitionOf(p), inputs.liveLoad);
     const wRib = (wuP * RIB_SPACING) / 1000; // kN/m per rib
-    const [c1, c2] = s.shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
+    // the span's moment by where the ribs really go on; the top steel over every beam with a slab behind it
+    const along = s.shortIsX ? "X" : "Y", other = s.shortIsX ? "Y" : "X";
+    const slabAt = (dir: "X" | "Y") => (dir === "X" ? p.cont.left || p.cont.right : p.cont.bottom || p.cont.top);
+    const [g1, g2] = ends(p, along), overBeam = slabAt(along), overLong = twoWay && slabAt(other);
     const alpha = twoWay ? r ** 4 / (1 + r ** 4) : 1;
     const La = s.la / 1000, Lb = s.lb / 1000;
-    const mShort = (alpha * wRib * La * La) / div(c1, c2);
-    const mLong = twoWay ? ((1 - alpha) * wRib * Lb * Lb) / div(s.shortIsX ? p.cont.bottom : p.cont.left, s.shortIsX ? p.cont.top : p.cont.right) : 0;
+    const mShort = (alpha * wRib * La * La) / div(g1, g2);
+    const mLong = twoWay ? ((1 - alpha) * wRib * Lb * Lb) / div(...ends(p, other)) : 0;
     const notes: string[] = [];
     let ok = true;
     const steel = (m: number) => {
@@ -174,10 +212,11 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       }
       return bars;
     };
-    const short = steel(mShort);
-    const long = twoWay ? steel(mLong) : { count: 1, dia: 10, label: "1Φ10 distribution /rib", area: area(10) };
+    // ribs both ways take the same bars, written once on the sheet: the worse of the two directions
+    const short = steel(Math.max(mShort, mLong));
+    const long = twoWay ? short : { count: 1, dia: 10, label: "1Φ10 distribution /rib", area: area(10) };
     // shear in the rib web
-    const v = (alpha * wRib * La) / 2 * (c1 || c2 ? 1.15 : 1);
+    const v = (alpha * wRib * La) / 2 * (overBeam ? 1.15 : 1);
     // where the 10 cm web cannot take the shear, the blocks stop further from the
     // beam: a solid zone out to where the shear drops to the web's capacity
     let solidStrip = 300;
@@ -192,22 +231,20 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     // bars (a Saudi office benchmark put 2Φ12 on top of every rib; the bent bar
     // alone was ~30 % short on a 4 m continuous rib).
     let top: BarSet | undefined;
-    if (c1 || c2) {
-      const mNeg = (alpha * wRib * La * La) / 10;
+    if (overBeam || overLong) {
+      const negShort = overBeam ? (alpha * wRib * La * La) / 10 : 0, negLong = overLong ? ((1 - alpha) * wRib * Lb * Lb) / 10 : 0;
+      const mNeg = Math.max(negShort, negLong), span = negLong > negShort ? s.lb : s.la;
       let asTop = flexureSteel(mNeg, RIB_W, d, inputs.fcu, inputs.fy);
       if (asTop === null) {
         // the hogging moment needs the full width in compression: solid out to
         // about 0.15 L, where it falls to a third of its value
         notes.push("solid-strip-at-supports");
         asTop = flexureSteel(mNeg, RIB_SPACING, d, inputs.fcu, inputs.fy) ?? 2 * area(16);
-        solidStrip = Math.max(solidStrip, Math.ceil((0.15 * s.la) / 100) * 100);
+        solidStrip = Math.max(solidStrip, Math.ceil((0.15 * span) / 100) * 100);
       }
       top = ribTopBars(asTop, short.dia);
     }
-    // cross ribs of a one-way hourdi (ECP 203-2025 §6-2-2-2): one at mid-span for a span
-    // over 5 m (live ≤ 3 kN/m²) or from 4 to 7 m (heavier live load), three beyond 7 m;
-    // same section and bottom steel as the main rib, top steel half of it
-    const cross = twoWay ? 0 : s.la > 7000 ? 3 : inputs.liveLoad <= 3 ? (s.la > 5000 ? 1 : 0) : s.la >= 4000 ? 1 : 0;
+    const cross = crossOf(p), back = balconies(p, t);
     if (cross) notes.push(`cross-ribs-${cross}`);
     return {
       id: p.id,
@@ -223,14 +260,21 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       ok,
       notes,
       kind: "ribbed",
-      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}), ...(cross ? { cross } : {}), solidStrip },
+      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}), ...(cross ? { cross } : {}), solidStrip, solidShare: Math.round(share * 1000) / 1000, ...(Object.keys(back.sides).length ? { solidSides: back.sides } : {}), ...(back.at.length ? { crossAt: back.at } : {}) },
     };
-  });
+  }
 
   // beams: dropped on the façades, hidden (slab depth) inside
   const hidden = (bm: Beam) => !isPerimeterBeam(layout, bm);
-  // beams: each panel adds its own walls (designBeams); columns: the floor average
-  const framed = designByFrames(layout, t, inputs, { wuSlab: factoredSum(self + inputs.floorCover, inputs.liveLoad), hidden }, wu, floors);
+  // Each panel loads its beams with its own weight and walls; the columns take the floor's average, which keeps the
+  // total. (1.4 D is looked at on the beam's and the column's whole load.)
+  const byId = new Map(slabs.map((s) => [s.id, s]));
+  const ownOf = (p: SlabPanel) => { const s = byId.get(p.id)!; return s.rib ? ribbedWeight(s) : (s.thickness / 1000) * CONCRETE_UNIT; };
+  const panelWu = (p: SlabPanel) => factoredSum(ownOf(p) + inputs.floorCover + (p.wet ? 1 : 0) + partitionLoad(p), inputs.liveLoad);
+  const areaOf = (p: SlabPanel) => p.area ?? ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000);
+  const floorArea = layout.slabs.reduce((a, p) => a + areaOf(p), 0);
+  const wu = floorArea > 0 ? layout.slabs.reduce((a, p) => a + areaOf(p) * panelWu(p), 0) / floorArea : factoredSum(hollowWeight(blockH, false) + inputs.floorCover, inputs.liveLoad);
+  const framed = designByFrames(layout, t, inputs, { wuSlab: wu, panelWu, panelSelf: ownOf, hidden }, wu, floors);
   const { beams, columns } = framed;
   warnings.push(...framed.warnings);
   standardizeColumns(columns);
@@ -246,7 +290,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     slabs,
     beams,
     columns,
-    quantities: floorQuantities(slabs, beams, columns, inputs, (s) => (s.kind === "ribbed" ? concretePerM2 : s.thickness / 1000)),
+    quantities: floorQuantities(slabs, beams, columns, inputs, (s) => (s.rib ? ribbedConcrete(s) : s.thickness / 1000)),
     warnings,
     system: "hourdi",
     analysis: framed.analysis,
@@ -496,7 +540,7 @@ export function designMixed(layout: Layout, inputs: DesignInputs, floors: FloorO
 
   // each part designed alone first, for its own thickness and panel designs
   const solidD = solidPart.slabs.length ? designGravity(solidPart, { ...inputs, system: "solid" }, floors) : null;
-  const hourdiD = hourdiPart.slabs.length ? designHourdi(hourdiPart, { ...inputs, system: "hourdi" }, floors) : null;
+  const hourdiD = hourdiPart.slabs.length ? designHourdi(hourdiPart, { ...inputs, system: "hourdi" }, { ...floors, around: layout.slabs.map((p) => ({ ...p, system: sysOf(p) })) }) : null;
   const hiddenD = hiddenPart.slabs.length ? designGravity(hiddenPart, { ...inputs, system: "solid" }, floors) : null;
   // the deep zone: the hourdi's depth, or a deep solid slab (≥ 20 cm); hidden solid
   // panels share the hourdi's depth so the beams hidden between them are one depth
@@ -514,13 +558,8 @@ export function designMixed(layout: Layout, inputs: DesignInputs, floors: FloorO
   const slabs = layout.slabs.map((p) => byId.get(p.id)!).filter(Boolean);
 
   // each panel's ultimate load (its own slab, finishes, walls, live)
-  const slabSelf = (p: SlabPanel, sd: SlabDesign) => {
-    if (sd.kind === "ribbed" && sd.rib) {
-      const bh = sd.rib.blockH;
-      return CONCRETE_UNIT * (TOPPING / 1000 + (RIB_W / RIB_SPACING) * (bh / 1000)) + BLOCK_UNIT * ((RIB_SPACING - RIB_W) / RIB_SPACING) * (bh / 1000);
-    }
-    return (sd.thickness / 1000) * CONCRETE_UNIT + (p.wet ? 1 : 0);
-  };
+  const ownOf = (p: SlabPanel) => { const sd = byId.get(p.id)!; return sd.rib ? ribbedWeight(sd) : (sd.thickness / 1000) * CONCRETE_UNIT; };
+  const slabSelf = (p: SlabPanel, sd: SlabDesign) => ownOf(p) + (!sd.rib && p.wet ? 1 : 0);
   const wuOf = new Map(layout.slabs.map((p) => {
     const sd = byId.get(p.id)!;
     return [p.id, factoredSum(slabSelf(p, sd) + inputs.floorCover + partitionLoad(p), inputs.liveLoad)]; // (1.4 D: looked at on the beam's and the column's whole load)
@@ -541,7 +580,7 @@ export function designMixed(layout: Layout, inputs: DesignInputs, floors: FloorO
     }
     return true;
   };
-  const framed = designByFrames(layout, tDeep || tThin, inputs, { hidden, panelWu: (p) => wuOf.get(p.id) ?? wuAvg }, wuAvg, floors);
+  const framed = designByFrames(layout, tDeep || tThin, inputs, { hidden, panelWu: (p) => wuOf.get(p.id) ?? wuAvg, panelSelf: ownOf }, wuAvg, floors);
   const { beams, columns } = framed;
   warnings.push(...framed.warnings);
   standardizeColumns(columns);
@@ -553,7 +592,7 @@ export function designMixed(layout: Layout, inputs: DesignInputs, floors: FloorO
   const grid = layout.beams.filter((b) => b.grid).length;
   if (grid) warnings.push(`hall-grid-beams:${grid}`);
 
-  const thick = (s: SlabDesign) => (s.kind === "ribbed" && s.rib ? TOPPING / 1000 + (RIB_W / RIB_SPACING) * (s.rib.blockH / 1000) : s.thickness / 1000);
+  const thick = (s: SlabDesign) => (s.rib ? ribbedConcrete(s) : s.thickness / 1000);
   return {
     slabThickness: tDeep || tThin,
     slabs,

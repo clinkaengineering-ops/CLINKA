@@ -3,6 +3,7 @@
 // foundations (+ footing schedule), slab reinforcement, beam details
 // (+ beam schedule), general notes. Everything is built in paper millimetres
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
+import { LEAST_BLOCKS, SOLID_FROM_AXIS, blocksFrom, type Side } from "./hourdi";
 import { checkStatus, type CheckStatus } from "./checkStatus";
 import type { DesignInputs, DesignResult, Layout, Pt, SlabDesign, Wall } from "./types";
 import { columnOrientation, columnRect } from "./orientation";
@@ -933,7 +934,7 @@ function slabSheet(
     }));
     if (stairCover > 0.5) continue;
     if (s.kind === "ribbed") {
-      drawRibbedPanel(pen, m, p, s, layout.openings ?? []);
+      drawRibbedPanel(pen, m, p, s, layout.openings ?? [], beamHalves(layout, design, p));
       continue;
     }
     if (s.notes.includes("wet-lowered")) {
@@ -2307,23 +2308,46 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
   return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
+/** half the width of the widest beam along each side of a panel, mm (0: no beam there) */
+export function beamHalves(layout: Layout, design: DesignResult, p: Layout["slabs"][number]): Record<Side, number> {
+  const out: Record<Side, number> = { left: 0, right: 0, bottom: 0, top: 0 };
+  const by = new Map(design.beams.map((b) => [b.id, b]));
+  for (const bm of layout.beams) {
+    const d = by.get(bm.id);
+    if (!d) continue;
+    const X = bm.axis === "X", at = X ? (bm.a.y + bm.b.y) / 2 : (bm.a.x + bm.b.x) / 2;
+    const lo = Math.min(X ? bm.a.x : bm.a.y, X ? bm.b.x : bm.b.y), hi = Math.max(X ? bm.a.x : bm.a.y, X ? bm.b.x : bm.b.y);
+    if (Math.min(hi, X ? p.max.x : p.max.y) - Math.max(lo, X ? p.min.x : p.min.y) < 100) continue;
+    for (const [side, edge] of (X ? [["bottom", p.min.y], ["top", p.max.y]] : [["left", p.min.x], ["right", p.max.x]]) as [Side, number][])
+      if (Math.abs(at - edge) <= 50) out[side] = Math.max(out[side], d.b / 2);
+  }
+  return out;
+}
+
 /**
  * A hourdi panel drawn the way Egyptian engineers draw it: the hollow blocks
  * as rectangles in rows, the 10 cm gaps between them are the ribs; long
  * blocks in rows for one-way ribs, square blocks for two-way ribs. Blocks stop
  * short of the beams (solid zone). Rib bars and the panel tag in the middle.
  */
-function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout["slabs"][number], s: SlabDesign, openings: NonNullable<Layout["openings"]>) {
+function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout["slabs"][number], s: SlabDesign, openings: NonNullable<Layout["openings"]>, halves: Record<Side, number>) {
   const rib = s.rib!;
-  // solid zone next to beams / hidden beams (mm): 30 cm, or the design's wider one
-  const solid = Math.max(300, rib.solidStrip ?? 300);
+  // solid zone from the beams' axes (mm): 30 cm, or the design's wider one — and never inside a beam's own width
+  const solid = Math.max(SOLID_FROM_AXIS, rib.solidStrip ?? 0);
+  const from = (k: Side) => blocksFrom(Math.max(solid, rib.solidSides?.[k] ?? 0), halves[k]);
   if (solid > 300) {
     // say it on the sheet: the blocks stop this far from the beams
     const c = m.P({ x: (p.min.x + p.max.x) / 2, y: p.min.y + solid / 2 });
-    pen.text(c, 1.9, `SOLID ${solid / 10} cm FROM BEAMS`, `مصمت ${solid / 10} سم من الكمرات`, "SLAB-BOT", { bold: true });
+    pen.text(c, 1.9, `SOLID ${solid / 10} cm FROM BEAMS (AXIS)`, `مصمت ${solid / 10} سم من الكمرات (من المحور)`, "SLAB-BOT", { bold: true });
   }
-  const x0 = p.min.x + solid, x1 = p.max.x - solid, y0 = p.min.y + solid, y1 = p.max.y - solid;
-  if (x1 - x0 < 600 || y1 - y0 < 600) return;
+  const x0 = p.min.x + from("left"), x1 = p.max.x - from("right"), y0 = p.min.y + from("bottom"), y1 = p.max.y - from("top");
+  if (x1 - x0 < LEAST_BLOCKS || y1 - y0 < LEAST_BLOCKS) {
+    const c = m.P({ x: (p.min.x + p.max.x) / 2, y: (p.min.y + p.max.y) / 2 });
+    pen.text(c, 1.9, `${p.id} SOLID t=${s.thickness / 10}`, `${p.id} مصمتة ت=${s.thickness / 10}`, "SLAB-BOT", { bold: true });
+    pen.label({ x: c.x, y: c.y - 3 }, 1.7, rib.bars, "SLAB-TOP");
+    if (rib.top) pen.label({ x: c.x, y: c.y - 5.6 }, 1.7, rib.top, "SLAB-TOP");
+    return;
+  }
   const pitch = rib.spacing, blockW = rib.spacing - rib.width;
   const blockLen = rib.dir === "both" ? blockW : 1000; // long blocks drawn per metre along the rib
   // no blocks in an elevator shaft or light well (plus a solid ring around it)
@@ -2352,8 +2376,8 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
   /** the parts of [a, b] along the rib that are not inside a cross rib */
   const along = (a: number, b: number): [number, number][] => {
     let parts: [number, number][] = [[a, b]];
-    for (const c of cuts) {
-      const lo = c - rib.width / 2 - 50, hi = c + rib.width / 2 + 50;
+    for (const [c, half] of [...cuts.map((v) => [v, rib.width / 2 + 50]), ...(rib.crossAt ?? []).map((v) => [v, rib.width / 2])]) {
+      const lo = c - half, hi = c + half;
       parts = parts.flatMap(([u, v]): [number, number][] => (hi <= u || lo >= v ? [[u, v]] : [...(lo > u ? [[u, lo] as [number, number]] : []), ...(hi < v ? [[hi, v] as [number, number]] : [])]));
     }
     return parts.filter(([u, v]) => v - u > 40);
@@ -2379,6 +2403,12 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
     const c = cuts[Math.floor(cuts.length / 2)];
     const at = rib.dir === "X" ? m.P({ x: c, y: (p.min.y + p.max.y) / 2 + (p.max.y - p.min.y) / 4 }) : m.P({ x: (p.min.x + p.max.x) / 2 + (p.max.x - p.min.x) / 4, y: c });
     pen.text({ x: at.x, y: at.y }, 1.8, `CROSS RIB ×${cuts.length}`, `عصب عرضي ×${cuts.length}`, "TEXT");
+  }
+  // the ribs added behind a balcony, by name at their middle
+  if (rib.crossAt?.length) {
+    const c = rib.crossAt[Math.floor(rib.crossAt.length / 4)]; // clear of the balcony's bar, drawn at its middle
+    const at = rib.dir === "X" ? m.P({ x: c, y: p.min.y + (p.max.y - p.min.y) * 0.3 }) : m.P({ x: p.min.x + (p.max.x - p.min.x) * 0.3, y: c });
+    pen.text(at, 1.8, `RIBS BEHIND BALCONY ×${rib.crossAt.length}`, `أعصاب خلف البلكونة ×${rib.crossAt.length}`, "TEXT", { bold: true, rot: rib.dir === "X" ? 90 : 0 });
   }
   const a = m.P(p.min), b = m.P(p.max);
   const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
@@ -2718,7 +2748,7 @@ function ribDetail(pen: Pen, design: DesignResult, x: number, top: number, w: nu
   pen.text({ x: x0 + totalW + 6, y: y0 + t / 2 }, 2.2, `${s.thickness / 10} cm`, `${s.thickness / 10} سم`, "DIM", { align: "l" });
   pen.text({ x: x0 + rw / 2, y: y0 - 8 }, 2.2, "rib 10", "عصب 10", "DIM");
   pen.end();
-  pen.text({ x: x + 2, y: y0 - 14 }, 2.4, "Ribs 10 cm @ 50 cm; 5 cm topping; blocks stop 30 cm before beams (solid zone).", "أعصاب 10 سم كل 50 سم، وبلاطة علوية 5 سم، ويتوقف البلوك 30 سم قبل الكمرات (منطقة مصمتة).", "TEXT", { align: "l", arRight: x + w - 2 });
+  pen.text({ x: x + 2, y: y0 - 14 }, 2.4, "Ribs 10 cm @ 50 cm; 5 cm topping; blocks stop at least 30 cm from the beams' axes and 10 cm past their faces, hidden beams too (solid zone).", "أعصاب 10 سم كل 50 سم، وبلاطة علوية 5 سم، ويتوقف البلوك على 30 سم على الأقل من محاور الكمرات و10 سم من أوجهها، والمدفونة كذلك (منطقة مصمتة).", "TEXT", { align: "l", arRight: x + w - 2 });
   const topRibs = [...new Set(design.slabs.map((q) => q.rib?.top).filter((v): v is string => !!v))];
   if (topRibs.length) {
     pen.text({ x: x + 2, y: y0 - 18 }, 2.4, `Over the beams: the bent bar + extra top bars in every rib (${topRibs.join(", ")} — see the plan), 0.3 of the span each side.`, `فوق الكمرات: السيخ المثني + تسليح علوي إضافي في كل عصب (${topRibs.map(arLabel).join("، ")} — انظر المسقط)، بطول 0.3 من البحر من كل جانب.`, "TEXT", { align: "l", arRight: x + w - 2 });

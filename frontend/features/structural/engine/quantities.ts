@@ -18,6 +18,7 @@ import type { TieBeamDesign } from "./tieBeams";
 import type { BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign } from "./types";
 import { storeyHeights } from "./storeys";
 import { columnsStanding, realFloors } from "./floorSet";
+import { ribbedConcrete } from "./hourdi";
 
 export interface QuantityRow {
   key: "slabs" | "beams" | "columns" | "stairs" | "balconies" | "footings" | "raft" | "tie-beams" | "basement-walls" | "plain";
@@ -45,10 +46,7 @@ const areaOf = (s: SlabDesign) => s.area ?? (s.la / 1000) * (s.lb / 1000);
 /** concrete in one square metre of a slab, m³ */
 export function slabConcretePerM2(s: SlabDesign): number {
   if (s.kind !== "ribbed" || !s.rib) return s.thickness / 1000;
-  const topping = Math.max(0, s.thickness - s.rib.blockH) / 1000, hb = s.rib.blockH / 1000;
-  const share = s.rib.width / s.rib.spacing; // the ribs' share of the width
-  // ribs both ways: all but the blocks' own squares
-  return topping + hb * (s.rib.dir === "both" ? 1 - (1 - share) ** 2 : share);
+  return ribbedConcrete(s); // its ribs, topping and solid zones (hourdi.ts)
 }
 /** hollow blocks in one square metre of a ribbed slab: blocks 20 cm long in rows (one-way) or square (two-way) */
 const blocksPerM2 = (s: SlabDesign) => (s.kind === "ribbed" && s.rib ? (s.rib.dir === "both" ? 1 / (s.rib.spacing / 1000) ** 2 : 1 / (s.rib.spacing / 1000) / 0.2) : 0);
@@ -63,8 +61,10 @@ function floor(slabs: SlabDesign[], beams: BeamDesign[]) {
     const a = areaOf(s);
     slabC += a * slabConcretePerM2(s);
     slabF += a;
-    blocks += a * blocksPerM2(s) * BLOCK_SHARE;
+    blocks += a * blocksPerM2(s) * (s.rib?.solidShare !== undefined ? 1 - s.rib.solidShare : BLOCK_SHARE);
   }
+  // no blocks in the beams' own width
+  if (ribbed?.rib?.solidShare !== undefined && slabF > 0) blocks *= Math.max(0, 1 - beams.reduce((s, b) => s + (b.fill ? (b.b / 1000) * (b.length / 1000) * (b.hidden ? 1 : 0.5) : 0), 0) / slabF);
   for (const b of beams) {
     const L = b.length / 1000, w = b.b / 1000;
     if (b.hidden) {
@@ -74,6 +74,7 @@ function floor(slabs: SlabDesign[], beams: BeamDesign[]) {
     }
     const below = Math.max(0, b.h - (b.bare ? 0 : avgT)) / 1000;
     beamC += w * below * L;
+    if (ribbed && b.fill) beamC += w * L * Math.max(0, ribbed.thickness / 1000 - slabConcretePerM2(ribbed)); // its top is solid in a hollow floor
     beamF += (2 * below + w) * L;
   }
   return { slabC, slabF, beamC, beamF, blocks };

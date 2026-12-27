@@ -6,7 +6,9 @@
 //   pass    the result is consistent
 //   review  unusual — an engineer should look at it
 //   fail    inconsistent or unsafe as reported
-import { webDepth } from "./beamSelf";
+import { beamOwn } from "./beamSelf";
+import { ribGoesOn, ribbedWeight, runsOf } from "./hourdi";
+import { beamHalves } from "./drawings";
 import { buildingHeight } from "./storeys";
 import type { DesignInputs, DesignResult, Layout } from "./types";
 import { shearCapacity } from "./stirrups";
@@ -49,7 +51,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
 
   // 1. Gravity load balance: what the slabs carry must arrive at the columns.
   const slabLoad = design.slabs.reduce((s, p) => s + (p.area ?? (p.la / 1000) * (p.lb / 1000)) * p.wu, 0);
-  const beamSelf = design.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (webDepth(b, t) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0);
+  const beamSelf = design.beams.reduce((s, b) => s + DEAD_FACTOR * beamOwn(b, t) * (b.length / 1000), 0);
   // walls on beams the design actually has (in a flat slab the others are in the slab load)
   const built = new Set(design.beams.map((b) => b.id));
   const wallLoad = layout.beams
@@ -77,7 +79,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     });
     roofFloor =
       roofSrc.slabs.reduce((s, p) => s + (p.area ?? (p.la / 1000) * (p.lb / 1000)) * p.wu, 0) +
-      roofSrc.beams.reduce((s, b) => s + DEAD_FACTOR * (b.b / 1000) * (Math.max(0, b.h - rt) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
+      roofSrc.beams.reduce((s, b) => s + DEAD_FACTOR * beamOwn(b, rt) * (b.length / 1000), 0) +
       outline.reduce((s, b) => s + DEAD_FACTOR * (ROOF.parapetThickness / 1000) * ROOF.parapetHeight * (b.length / 1000) * inputs.wallUnitWeight, 0) +
       colSelf;
   }
@@ -94,7 +96,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   const otherChange = (design.otherFloors ?? []).reduce((s, f) => {
     const own =
       f.slabs.reduce((a, p) => a + (p.area ?? (p.la / 1000) * (p.lb / 1000)) * p.wu, 0) +
-      f.beams.reduce((a, b) => a + DEAD_FACTOR * (b.b / 1000) * (webDepth(b, f.slabThickness) / 1000) * (b.length / 1000) * CONCRETE_UNIT, 0) +
+      f.beams.reduce((a, b) => a + DEAD_FACTOR * beamOwn(b, f.slabThickness) * (b.length / 1000), 0) +
       f.beamWalls.reduce((a, w) => a + DEAD_FACTOR * (w.t / 1000) * Math.max(0, inputs.floorHeight / 1000 - 0.5) * (w.len / 1000) * inputs.wallUnitWeight, 0) +
       colSelf;
     return s + f.count * (own - typicalFloor);
@@ -247,7 +249,8 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     const L = s.la / 1000, r = s.lb / s.la;
     const share = s.rib.dir === "both" ? r ** 4 / (1 + r ** 4) : 1;
     const w = share * s.wu * (s.rib.spacing / 1000);
-    const [c1, c2] = shortIsX ? [p.cont.left, p.cont.right] : [p.cont.bottom, p.cont.top];
+    const goesOn = (dir: "X" | "Y") => ([0, 1] as const).filter((e) => ribGoesOn(p, dir, e, f.layout.slabs, runsOf(f.design.slabs, f.layout.slabs))).length;
+    const over = (dir: "X" | "Y") => (dir === "X" ? p.cont.left || p.cont.right : p.cont.bottom || p.cont.top);
     const d = s.thickness - 30;
     // capacity with the rectangular stress block: the 50 cm flange in compression
     // for the span (lever ≈ 0.97 d), the 10 cm web over the supports
@@ -255,12 +258,14 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       const a = (as * fyd(inputs.fy)) / (stressBlock(inputs.fcu) * width);
       return (as * fyd(inputs.fy) * Math.max(0.5 * d, d - a / 2)) / 1e6;
     };
-    const mPos = (w * L * L) / (c1 && c2 ? 12 : c1 || c2 ? 10 : 8);
     const topArea = s.rib.topBar?.area ?? 0;
     // over the supports the compression is in the web — or in the whole width where
     // the blocks stop short of the beam (a solid zone wider than the usual 30 cm)
     const topWidth = (s.rib.solidStrip ?? 300) > 300 ? s.rib.spacing : s.rib.width;
-    if (cap(s.bottomShort.area, s.rib.spacing) < 0.95 * mPos || ((c1 || c2) && cap(topArea, topWidth) < 0.95 * ((w * L * L) / 10))) ribFail++;
+    // each direction the ribs run, with its own share, span and ends
+    const ways: ["X" | "Y", number, number][] = [[shortIsX ? "X" : "Y", w, L]];
+    if (s.rib.dir === "both") ways.push([shortIsX ? "Y" : "X", (1 - share) * s.wu * (s.rib.spacing / 1000), s.lb / 1000]);
+    if (ways.some(([dir, q, l]) => cap(s.bottomShort.area, s.rib!.spacing) < (0.95 * q * l * l) / [8, 10, 12][goesOn(dir)] || (over(dir) && cap(topArea, topWidth) < (0.95 * q * l * l) / 10))) ribFail++;
   }
   if (ribs)
     add(
@@ -270,6 +275,43 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       ribFail ? "fail" : "pass",
       `${ribs} panels, failing ${ribFail}`,
     );
+
+  // 4c. The hollow floor's own weight, worked out apart: the floor as if all solid, less its blocks where the sheet
+  // draws them (between the real beams), against what its slabs and beams were designed for. The load balance above
+  // cannot see a wrong weight: it adds up the design's own.
+  let solidAll = 0, counted = 0;
+  for (const f of floorsAll) {
+    if (!f.design.slabs.some((s) => s.rib)) continue;
+    const beamOf = new Map(f.design.beams.map((b) => [b.id, b]));
+    for (const p of f.layout.slabs) {
+      const s = f.design.slabs.find((q) => q.id === p.id);
+      if (!s?.rib || p.poly) continue;
+      const wx = (p.max.x - p.min.x) / 1000, wy = (p.max.y - p.min.y) / 1000, A = wx * wy;
+      const h = beamHalves(f.layout, f.design, p), gap = (k: "left" | "right" | "bottom" | "top") => Math.max(300, s.rib!.solidStrip ?? 0, h[k] + 100, s.rib!.solidSides?.[k] ?? 0) / 1000;
+      const bx = wx - gap("left") - gap("right"), by = wy - gap("bottom") - gap("top");
+      const blocks = bx < 0.6 || by < 0.6 ? 0 : bx * by * (s.rib.dir === "both" ? 0.64 : 0.8) * (s.rib.blockH / 1000); // m³
+      solidAll += A * (s.thickness / 1000) * CONCRETE_UNIT - blocks * (CONCRETE_UNIT - 8);
+      counted += A * ribbedWeight(s);
+      // the inner half of the beams along its sides
+      for (const bm of f.layout.beams) {
+        const b = beamOf.get(bm.id);
+        if (!b?.fill) continue;
+        const X = bm.axis === "X", at = X ? bm.a.y : bm.a.x;
+        const on = Math.min(X ? p.max.x : p.max.y, Math.max(X ? bm.a.x : bm.a.y, X ? bm.b.x : bm.b.y)) - Math.max(X ? p.min.x : p.min.y, Math.min(X ? bm.a.x : bm.a.y, X ? bm.b.x : bm.b.y));
+        if (on > 0 && [X ? p.min.y : p.min.x, X ? p.max.y : p.max.x].some((e) => Math.abs(e - at) <= 50)) counted += (on / 1000) * (b.b / 2000) * b.fill;
+      }
+    }
+  }
+  if (solidAll > 0) {
+    const r = counted / solidAll;
+    add(
+      "hourdi-weight",
+      "Hourdi floor's own weight: concrete and blocks as drawn against the design's load",
+      "وزن سقف الهوردي: الخرسانة والبلوك كما رُسما مقابل الحمل المستخدم في التصميم",
+      r >= 0.97 ? "pass" : r >= 0.93 ? "review" : "fail",
+      `design ${Math.round(counted)} kN / drawn ${Math.round(solidAll)} kN = ${pct(r)} (at least 97%)`,
+    );
+  }
 
   // 5. Quantities in the usual range (catches unit and modelling errors).
   const area = design.slabs.reduce((s, p) => s + (p.la / 1000) * (p.lb / 1000), 0);

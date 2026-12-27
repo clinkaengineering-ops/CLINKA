@@ -3383,6 +3383,7 @@
   "st.sheets.dwgBusy": "Preparing DWG…",
   "st.sheets.dwgFailed": "The DWG file could not be prepared now. Use the DXF file: it opens in AutoCAD directly.",
   "st.bbs.b.hanger-stirrup": "Hanger stirrups (beam on beam)",
+  "st.warn.balcony-ribs-added": "Balconies whose hollow-block floor behind had its ribs along the façade: {id}. Ribs were added across, from the balcony's beam to the next one, to take its moment, with their top bars and solid zone, and drawn on the slab sheet. Check them before building.",
   "st.warn.balcony-torsion": "Balconies with no slab behind their beam: {id}. The balcony's top bars find no slab to run back into, so the balcony's moment twists the beam (equilibrium torsion). The platform does not design torsion: the engineer designs the beam for it, or continues a slab behind it.",
   "st.warn.stair-landing-beam": "A stair's landing beam is not carried by a section up to 1 m deep: review its span or add a support at its middle.",
   "st.warn.footings-quake": "Lateral loads: {id} footings made larger so the soil carries the moment at their column’s foot (see the note on the foundation sheet)",
