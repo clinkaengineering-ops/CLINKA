@@ -206,7 +206,7 @@ export async function verifyEmailController(
   try {
     const { token } = req.query as { token: string };
     const result = await verifyEmail(token);
-    res.cookie("token", result.token, authCookieOptions(req.headers.origin));
+    if (result.token) res.cookie("token", result.token, authCookieOptions(req.headers.origin));
     res.status(200).json(ApiResponse(200, "Email verified successfully", result.user));
   } catch (error) {
     next(error);

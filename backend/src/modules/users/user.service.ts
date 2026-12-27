@@ -540,6 +540,20 @@ export async function addPortfolioItem(
   });
 }
 
+/** Is the file still shown by an account or another portfolio item? Compared by its own name: one file has many addresses. */
+export async function isFileInUse(path: string): Promise<boolean> {
+  const name = path.split(/[?#]/)[0].split("/").pop()?.replace(/\.[^.]*$/, "") ?? "";
+  if (name.length < 6) return true; // too short to tell files apart: leave it
+  const contains = { contains: name };
+  const [avatars, banners, covers, files] = await Promise.all([
+    db.user.count({ where: { avatarUrl: contains } }),
+    db.engineerProfile.count({ where: { coverImageUrl: contains } }),
+    db.portfolioProject.count({ where: { coverImageUrl: contains } }),
+    db.portfolioFile.count({ where: { fileUrl: contains } }),
+  ]);
+  return avatars + banners + covers + files > 0;
+}
+
 // ── deletePortfolioItem ───────────────────────────────────────────────────────
 export async function deletePortfolioItem(userId: string, itemId: number) {
   const [item, profile] = await Promise.all([
@@ -574,7 +588,10 @@ export async function deletePortfolioItem(userId: string, itemId: number) {
     return true;
   });
 
-  if (safePaths.length > 0) {
-    await deleteUploadFiles(safePaths);
+  // An item takes any address, so one may name a file that belongs to someone else: a file still in use stays.
+  const unused: string[] = [];
+  for (const path of safePaths) if (!(await isFileInUse(path))) unused.push(path);
+  if (unused.length > 0) {
+    await deleteUploadFiles(unused);
   }
 }

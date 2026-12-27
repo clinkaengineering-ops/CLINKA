@@ -149,6 +149,13 @@ export async function approveBid(clientId: string, bidId: number) {
   }
 
   await db.$transaction(async (tx) => {
+    // Move project to IN_PROGRESS, only while it is still open: an invitation may be accepted at the same moment
+    const claimed = await tx.project.updateMany({
+      where: { id: project.id, status: "OPEN" },
+      data: { status: "IN_PROGRESS" },
+    });
+    if (claimed.count === 0) throw new ApiError(409, "Project is not open for bidding");
+
     // Accept this bid
     await tx.bid.update({
       where: { id: bidId },
@@ -162,12 +169,6 @@ export async function approveBid(clientId: string, bidId: number) {
         id: { not: bidId },
       },
       data: { status: "REJECTED" },
-    });
-
-    // Move project to IN_PROGRESS
-    await tx.project.update({
-      where: { id: project.id },
-      data: { status: "IN_PROGRESS" },
     });
   });
 

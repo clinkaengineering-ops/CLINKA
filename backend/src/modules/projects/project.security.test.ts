@@ -16,9 +16,17 @@ jest.mock("../../config/db", () => ({
     portfolioProject: {
       findUnique: jest.fn(),
       delete: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
+    },
+    portfolioFile: {
+      count: jest.fn().mockResolvedValue(0),
+    },
+    user: {
+      count: jest.fn().mockResolvedValue(0),
     },
     engineerProfile: {
       findUnique: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
     },
     ban: {
       findUnique: jest.fn().mockResolvedValue(null),
@@ -71,6 +79,23 @@ describe("Document Access & Lifecycle Security Controls", () => {
       expect(deletedPaths).not.toContain("/uploads/projects/victim_deliverable.zip");
 
       deleteUploadFilesSpy.mockRestore();
+    });
+
+    it("leaves a file that another account still shows", async () => {
+      const spy = jest.spyOn(uploadConfig, "deleteUploadFiles").mockResolvedValue();
+      (db.portfolioProject.findUnique as jest.Mock).mockResolvedValue({
+        id: 2,
+        engineerId: 10,
+        coverImageUrl: "https://cdn.example/x/upload/w_10/avatars/victim_avatar_123.jpg?v=1",
+        files: [{ fileUrl: "/uploads/images/own_slide_456.png" }],
+      });
+      (db.engineerProfile.findUnique as jest.Mock).mockResolvedValue({ id: 10, userId: "eng-1" });
+      (db.user.count as jest.Mock).mockImplementation(async ({ where }) => (where.avatarUrl.contains === "victim_avatar_123" ? 1 : 0));
+
+      await deletePortfolioItem("eng-1", 2);
+
+      expect(spy).toHaveBeenCalledWith(["/uploads/images/own_slide_456.png"]);
+      spy.mockRestore();
     });
   });
 

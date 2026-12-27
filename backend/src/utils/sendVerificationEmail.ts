@@ -1,10 +1,10 @@
 import transporter from "../config/mailer";
-import jwt from "jsonwebtoken";
+import { signPurposeToken } from "./purposeToken";
 import { getPublicClientUrl } from "../config/clientUrl";
 import { getEmailFrom, verificationEmailHtml } from "./emailTemplate";
 
 export async function sendVerificationEmail(userId: string, email: string) {
-  const token = jwt.sign({ userId }, process.env.JWT_SECRET as string, { expiresIn: "1d" });
+  const token = signPurposeToken("verify-email", { userId }, "1d");
 
   const verifyUrl = `${getPublicClientUrl()}/verify-email?token=${token}`;
 
@@ -19,6 +19,6 @@ export async function sendVerificationEmail(userId: string, email: string) {
   } catch (error) {
     // Log email error but don't fail the registration
     console.warn("Failed to send verification email:", error instanceof Error ? error.message : "Unknown error");
-    console.warn(`Verification link: ${verifyUrl}`);
+    if (process.env.NODE_ENV !== "production") console.warn(`Verification link: ${verifyUrl}`);
   }
 }

@@ -5,6 +5,7 @@ import db from "./config/db";
 import { sendMessage } from "./modules/messages/messages.service";
 import { sendMessageSchema } from "./modules/messages/messages.validation";
 import { isAllowedOrigin } from "./config/cors";
+import { isSessionPayload } from "./utils/purposeToken";
 import { isTokenRevoked, isUserSessionRevoked } from "./utils/tokenRevocation";
 import { isUserBanned } from "./modules/messages/ban.service";
 import { T3_CHAT_MAX, T3_WINDOW_MS } from "./middlewares/rateLimit";
@@ -77,7 +78,7 @@ export async function socketAuthMiddleware(
     if (!token) return next(new Error("Unauthorized"));
 
     const payload = jwt.verify(token, process.env.JWT_SECRET as string) as SocketUser;
-    if (!payload || !payload.userId) {
+    if (!isSessionPayload(payload)) {
       return next(new Error("Unauthorized"));
     }
 

@@ -30,6 +30,13 @@ export async function openDispute(clientId: string, projectId: string, reason: s
   }
 
   return db.$transaction(async (tx) => {
+    // One at a time for a project: two at once each held the engineer's amount
+    await tx.$executeRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
+    const active = await tx.dispute.count({
+      where: { projectId, status: { in: ["OPEN", "AWAITING_ENGINEER_FIX", "ESCALATED_TO_ADMIN"] } },
+    });
+    if (active > 0) throw new ApiError(409, "An active dispute already exists for this project");
+
     // 1. Create the dispute
     const dispute = await tx.dispute.create({
       data: {
@@ -47,7 +54,9 @@ export async function openDispute(clientId: string, projectId: string, reason: s
     });
 
     // 3. Move funds to heldByDispute
-    const payment = project.payment;
+    const payment = project.payment
+      ? await tx.payment.findUnique({ where: { id: project.payment.id } })
+      : null;
     if (payment) {
       const netAmount = netEngineerAmount(payment.amountUsd, payment.commission);
       const profile = await tx.engineerProfile.findUnique({ where: { id: payment.engineerId } });
@@ -55,10 +64,11 @@ export async function openDispute(clientId: string, projectId: string, reason: s
       
       if (payment.status === "FUNDED") {
         // Move from escrow straight to heldByDispute
-        await tx.payment.update({
-          where: { id: payment.id },
+        const claimed = await tx.payment.updateMany({
+          where: { id: payment.id, status: "FUNDED" },
           data: { status: "RELEASED" }
         });
+        if (claimed.count === 0) throw new ApiError(409, "Payment was released or refunded concurrently");
         
         await recordPaymentLedger(tx, payment.id, [
           { type: "RELEASED", amount: netAmount, note: "Dispute opened — funds held" },
@@ -92,6 +102,11 @@ export async function openDispute(clientId: string, projectId: string, reason: s
             await tx.wallet.update({
               where: { id: wallet.id },
               data: { pendingBalance: { decrement: netAmount }, heldByDispute: { increment: netAmount } }
+            });
+            // it must not mature while it is held: resolving the dispute sets the date again
+            await tx.walletTransaction.update({
+              where: { id: wt.id },
+              data: { availableAt: new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000) }
             });
           } else if (wt.status === "AVAILABLE") {
             await tx.wallet.update({

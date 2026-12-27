@@ -13,7 +13,7 @@ import { BanReason } from "../../generated/prisma/enums";
 import { createNotification } from "../../utils/notifications";
 import generateToken from "../../utils/generateToken";
 import {
-  ensureWallet,
+  lockWalletForUpdate,
   settleMaturedWalletTransactions,
 } from "../../utils/wallet";
 import { cacheGet, cacheSet } from "../../config/redis";
@@ -204,7 +204,7 @@ export async function updateEngineerVerification(
     const next = await tx.engineerProfile.update({
       where: { id: profileId },
       data: { verificationStatus: data.status },
-      include: { user: true },
+      include: { user: { omit: { password: true } } },
     });
 
     if (data.status === "APPROVED" && next.user.role === "CLIENT") {
@@ -269,7 +269,7 @@ export async function updateEngineerVerification(
     }
   }
 
-  return stripPassword(refreshedUser ?? updated.user);
+  return refreshedUser ? stripPassword(refreshedUser) : updated.user;
 }
 
 
@@ -762,32 +762,42 @@ export async function updateWithdrawalRequestStatus(
   const shouldFinalize = input.status === "COMPLETED";
   const shouldReject = input.status === "REJECTED";
 
+  // every status that ends the request without paying it gives the held amount back
+  const shouldReturn = shouldReject || input.status === "CANCELLED" || input.status === "FAILED";
+
   const updated = await db.$transaction(async (tx) => {
     await settleMaturedWalletTransactions(tx, item.userId);
-    const wallet = await ensureWallet(tx, item.userId);
+    const wallet = await lockWalletForUpdate(tx, item.userId);
 
-    if (shouldFinalize) {
-      if (wallet.availableBalance < item.amount) {
+    // Read again under the wallet's lock: two admins, or two clicks, finish a request once.
+    const current = await tx.withdrawalRequest.findUniqueOrThrow({
+      where: { id: item.id },
+      select: { status: true, balanceHeldAt: true, amount: true },
+    });
+    if (["COMPLETED", "REJECTED", "CANCELLED", "FAILED"].includes(current.status)) {
+      throw new ApiError(409, "This withdrawal request is already finalized");
+    }
+
+    // The amount leaves the wallet when the request is made (balanceHeldAt). Only requests older than that
+    // are taken when they are completed, and those have nothing to be given back.
+    const amount = Number(current.amount);
+    if (shouldFinalize && !current.balanceHeldAt) {
+      if (Number(wallet.availableBalance) < amount) {
         throw new ApiError(
           400,
           "Insufficient available balance to complete this withdrawal",
         );
       }
-
       await tx.wallet.update({
         where: { id: wallet.id },
-        data: {
-          availableBalance: { decrement: item.amount },
-        },
+        data: { availableBalance: { decrement: amount } },
       });
     }
 
-    if (shouldReject) {
+    if (shouldReturn && current.balanceHeldAt) {
       await tx.wallet.update({
         where: { id: wallet.id },
-        data: {
-          availableBalance: { increment: item.amount },
-        },
+        data: { availableBalance: { increment: amount } },
       });
     }
 
@@ -798,7 +808,7 @@ export async function updateWithdrawalRequestStatus(
         type: "WITHDRAWAL",
       },
       data: {
-        status: shouldFinalize ? "COMPLETED" : shouldReject ? "REJECTED" : "PENDING",
+        status: shouldFinalize ? "COMPLETED" : shouldReturn ? "REJECTED" : "PENDING",
       },
     });
 
@@ -807,7 +817,7 @@ export async function updateWithdrawalRequestStatus(
       data: {
         status: input.status,
         adminNotes: input.adminNotes,
-        processedAt: shouldFinalize || shouldReject ? new Date() : null,
+        processedAt: shouldFinalize || shouldReturn ? new Date() : null,
       },
       include: {
         user: { select: { id: true, name: true, email: true } },

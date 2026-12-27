@@ -1,3 +1,4 @@
+import { jsonForScript } from "@/lib/jsonLd";
 import ProjectsPage from "@/features/projects/Pages/ProjectPage";
 import { Metadata } from "next";
 
@@ -41,7 +42,7 @@ export default async function Page(props: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonForScript(jsonLd) }}
       />
       <ProjectsPage />
     </>

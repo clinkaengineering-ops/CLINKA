@@ -319,6 +319,16 @@ async function payoutAuthorizedRequest(
   return response;
 }
 
+/** The request left and no clear answer came back: the money may have been sent. */
+function unknownOutcome(error: ApiError): ApiError {
+  return Object.assign(error, { outcomeUnknown: true });
+}
+
+/** Only a clear refusal is a failure. A lost connection (not an ApiError) is not one. */
+export function isPayoutOutcomeUnknown(error: unknown): boolean {
+  return !(error instanceof ApiError) || (error as { outcomeUnknown?: boolean }).outcomeUnknown === true;
+}
+
 export async function createPaymobInstantCashin(
   input: PaymobInstantCashinInput,
 ): Promise<PaymobInstantCashinResult> {
@@ -341,13 +351,13 @@ export async function createPaymobInstantCashin(
   try {
     payload = text ? JSON.parse(text) : {};
   } catch {
-    throw new ApiError(502, "Paymob payout response was invalid JSON");
+    throw unknownOutcome(new ApiError(502, "Paymob payout response was invalid JSON"));
   }
 
   const payoutChannel = input.msisdn ? "mobile_wallet" : "bank_transfer";
 
   if (!response.ok) {
-    throw new ApiError(
+    const refused = new ApiError(
       502,
       formatPaymobPayoutError(
         payload.status_description ?? payload.detail ?? payload,
@@ -355,6 +365,7 @@ export async function createPaymobInstantCashin(
         { channel: payoutChannel },
       ),
     );
+    throw response.status >= 500 ? unknownOutcome(refused) : refused;
   }
 
   const disbursementStatus = String(

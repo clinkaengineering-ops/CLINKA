@@ -1,3 +1,4 @@
+import { jsonForScript } from "@/lib/jsonLd";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { EngineerProfilePage } from "@/features/engineers/components/EngineerProfilePage";
@@ -107,11 +108,11 @@ export default async function Page(props: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonForScript(jsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonForScript(breadcrumbJsonLd) }}
       />
       <EngineerProfilePage id={engineer.id} />
     </>

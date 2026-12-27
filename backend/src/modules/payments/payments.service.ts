@@ -1,4 +1,5 @@
 import db from "../../config/db";
+import type { Prisma } from "../../generated/prisma/client";
 import { sanitizeWithdrawalForEngineer } from "../payouts/payout.presenter";
 import { exchangeRateService } from "../exchange-rate";
 import { PaymobProvider } from "./providers/paymob.provider";
@@ -110,6 +111,24 @@ async function sendWithdrawalRequestEmailToAdmins(input: {
       "Failed to send withdrawal notification email:",
       error instanceof Error ? error.message : "Unknown error",
     );
+  }
+}
+
+/**
+ * The checkout reads the payment, asks for the exchange rate, then writes. An admin may confirm the client's transfer
+ * in between, and the late write put a paid project back to "not paid". It now writes only what is still unpaid.
+ */
+async function updateUnfundedPayment(id: number, data: Prisma.PaymentUncheckedUpdateInput) {
+  try {
+    return await db.payment.update({
+      where: { id, status: { in: ["PENDING", "REFUNDED"] } },
+      data,
+    });
+  } catch (error) {
+    if ((error as { code?: string })?.code === "P2025") {
+      throw new ApiError(409, "Payment was already confirmed for this project");
+    }
+    throw error;
   }
 }
 
@@ -237,9 +256,8 @@ export async function initiateProjectCheckout(
 
   if (project.payment) {
     // Update existing payment with the latest snapshot
-    await db.payment.update({
-      where: { id: payment.id },
-      data: {
+    await updateUnfundedPayment(payment.id, {
+        engineerId: engineerProfileId,
         amountUsd,
         commission,
         exchangeRate: rateUsed.rate,
@@ -247,17 +265,13 @@ export async function initiateProjectCheckout(
         exchangeProvider: rateUsed.provider,
         rateFetchedAt: new Date(),
         providerTimestamp: rateUsed.timestamp,
-      },
     });
   }
 
   // ─── Manual Payment (current active path) ─────────────────────────────────
-  const manualPayment = await db.payment.update({
-    where: { id: payment.id },
-    data: {
-      provider: "MANUAL",
-      status: "PENDING",
-    },
+  const manualPayment = await updateUnfundedPayment(payment.id, {
+    provider: "MANUAL",
+    status: "PENDING",
   });
 
   return {
@@ -366,9 +380,8 @@ export async function prepareProjectCheckoutSession(
 
   if (project.payment) {
     // Update existing payment with the latest snapshot
-    await db.payment.update({
-      where: { id: payment.id },
-      data: {
+    await updateUnfundedPayment(payment.id, {
+        engineerId: engineerProfileId,
         amountUsd,
         commission,
         exchangeRate: rateUsed.rate,
@@ -376,17 +389,13 @@ export async function prepareProjectCheckoutSession(
         exchangeProvider: rateUsed.provider,
         rateFetchedAt: new Date(),
         providerTimestamp: rateUsed.timestamp,
-      },
     });
   }
 
   // ─── Manual Payment (current active path) ─────────────────────────────────
-  await db.payment.update({
-    where: { id: payment.id },
-    data: {
-      provider: "MANUAL",
-      status: "PENDING",
-    },
+  await updateUnfundedPayment(payment.id, {
+    provider: "MANUAL",
+    status: "PENDING",
   });
 
   return {
@@ -1072,7 +1081,8 @@ export async function createWithdrawalRequest(
     action: "withdrawal.created",
     targetType: "WithdrawalRequest",
     targetId: "new",
-    afterState: { payoutMethod, input },
+    // the account's details stay out of the log: they are kept encrypted with the request
+    afterState: { payoutMethod, amount: input?.amount },
   });
 
   const { createPaymobPayout, createIbanPayout, createInstapayPayout, createEWalletPayout } = await import("../payouts/payout.service");

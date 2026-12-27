@@ -1,3 +1,4 @@
+import { jsonForScript } from "@/lib/jsonLd";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProjectDetailPanel } from "@/features/projects/components/ProjectDetailPanel";
@@ -91,11 +92,11 @@ export default async function ProjectPage(props: Props) {
     <div className="container max-w-4xl py-10 mx-auto px-4">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonForScript(jsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonForScript(breadcrumbJsonLd) }}
       />
       <ProjectDetailPanel project={project} loading={false} />
     </div>

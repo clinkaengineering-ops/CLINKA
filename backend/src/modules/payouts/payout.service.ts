@@ -25,6 +25,7 @@ import {
   createPaymobInstantCashin,
   detectWalletIssuerFromMsisdn,
   inquirePaymobPayoutTransactions,
+  isPayoutOutcomeUnknown,
   normalizeEgyptianMsisdn,
   normalizeNationalId,
   type PaymobInstantCashinResult,
@@ -556,7 +557,12 @@ export async function createPaymobPayout(
       error instanceof ApiError
         ? error.message
         : "Paymob payout request failed";
-    await markPayoutSubmissionFailed(withdrawal.id, wallet.id, amount, message);
+    if (isPayoutOutcomeUnknown(error)) {
+      // the balance stays held until an admin checks with Paymob: given back now, it could be paid twice
+      await markPayoutNeedsManualReview(withdrawal.id, message);
+    } else {
+      await markPayoutSubmissionFailed(withdrawal.id, wallet.id, amount, message);
+    }
     throw error;
   }
 

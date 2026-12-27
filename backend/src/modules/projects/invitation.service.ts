@@ -2,6 +2,7 @@ import db from "../../config/db";
 import ApiError from "../../utils/ApiError";
 import { createNotification } from "../../utils/notifications";
 import { assertUserNotBanned } from "../messages/ban.service";
+import { ensureInvitedEngineerBid, INVITED_BID } from "./invitedBid";
 
 export async function inviteEngineerToProject(
   clientId: string,
@@ -201,19 +202,23 @@ export async function respondToInvitation(
         throw new ApiError(409, "Another engineer has already accepted an invitation for this project.");
       }
 
+      // Claimed while it is still open: an old invitation cannot take a project whose client chose someone else.
+      const claimed = await tx.project.updateMany({
+        where: { id: invitation.projectId, status: "OPEN" },
+        data: { status: "AWAITING_PAYMENT" },
+      });
+      if (claimed.count === 0) {
+        throw new ApiError(409, "This project is no longer open.");
+      }
+
       const inv = await tx.projectInvitation.update({
         where: { id: invitationId },
         data: { status: "ACCEPTED" },
       });
+      await ensureInvitedEngineerBid(tx, invitation.projectId);
 
       await tx.invitationEvent.create({
         data: { invitationId, event: "ACCEPTED", actorId: engineerUserId, metadata },
-      });
-
-      // Update project
-      await tx.project.update({
-        where: { id: invitation.projectId },
-        data: { status: "AWAITING_PAYMENT" },
       });
 
       // Cancel other pending
@@ -336,8 +341,14 @@ export async function getProjectInvitations(clientId: string, projectId: string)
   const invitations = await db.projectInvitation.findMany({
     where: { projectId },
     include: {
+      // what the client's page shows, and nothing else of the account
       engineer: {
-        include: { profile: { select: { specialty: true, nationality: true } } }
+        select: {
+          id: true,
+          name: true,
+          avatarUrl: true,
+          profile: { select: { specialty: true, nationality: true } },
+        },
       },
     },
     orderBy: { createdAt: "desc" },
@@ -360,7 +371,24 @@ export async function getProjectInvitations(clientId: string, projectId: string)
   return invitations;
 }
 
+/** Invitations accepted before the bid was written with them (see invitedBid.ts). */
+async function completeAcceptedInvitations() {
+  const without = await db.projectInvitation.findMany({
+    where: {
+      status: "ACCEPTED",
+      project: { status: { notIn: ["OPEN", "CANCELLED"] }, bids: { none: { status: "ACCEPTED" } } },
+    },
+    select: { projectId: true },
+  });
+  for (const { projectId } of without) {
+    await db
+      .$transaction((tx) => ensureInvitedEngineerBid(tx, projectId))
+      .catch((error) => console.error(`Could not complete the accepted invitation of project ${projectId}:`, error));
+  }
+}
+
 export async function expireStaleInvitations() {
+  await completeAcceptedInvitations();
   const now = new Date();
   const stale = await db.projectInvitation.findMany({
     where: { status: "PENDING", expiresAt: { lt: now } },
@@ -390,10 +418,26 @@ export async function expireStaleInvitations() {
   });
 
   for (const inv of awaitingPaymentInvs) {
-    // Has a payment been made? (Just in case the status is stale)
-    const payment = await db.payment.findFirst({ where: { invitationId: inv.id } });
-    if (!payment) {
-      await db.$transaction(async (tx) => {
+    // Paid, or a transfer waiting for the admin to check it: found by the project, a payment does not name the invitation
+    const payment = await db.payment.findUnique({
+      where: { projectId: inv.projectId },
+      select: {
+        status: true,
+        manualSubmissions: { where: { status: { in: ["PENDING", "VERIFIED"] } }, select: { id: true }, take: 1 },
+      },
+    });
+    const paidOrInReview = Boolean(payment && (payment.status !== "PENDING" || payment.manualSubmissions.length > 0));
+    if (!paidOrInReview) {
+      const reopened = await db.$transaction(async (tx) => {
+        const claimed = await tx.project.updateMany({
+          where: { id: inv.projectId, status: "AWAITING_PAYMENT" },
+          data: { status: "OPEN" },
+        });
+        if (claimed.count === 0) return false;
+        // the bid written when the invitation was accepted; the engineer's own bids stay
+        await tx.bid.deleteMany({
+          where: { projectId: inv.projectId, status: "ACCEPTED", description: INVITED_BID },
+        });
         await tx.projectInvitation.update({
           where: { id: inv.id },
           data: { status: "CANCELLED" },
@@ -401,11 +445,9 @@ export async function expireStaleInvitations() {
         await tx.invitationEvent.create({
           data: { invitationId: inv.id, event: "CANCELLED", metadata: { reason: "Payment timeout" } },
         });
-        await tx.project.update({
-          where: { id: inv.projectId },
-          data: { status: "OPEN" },
-        });
+        return true;
       });
+      if (!reopened) continue;
 
       await createNotification(
         inv.clientId,

@@ -64,17 +64,17 @@ export async function getUnifiedTransactionsController(req: Request, res: Respon
       db.paymentLedgerEntry.findMany({
         orderBy: { createdAt: 'desc' },
         take: limit,
-        include: { payment: { include: { project: true, client: true, engineer: { include: { user: true } } } } }
+        include: { payment: { include: { project: true, client: { omit: { password: true } }, engineer: { include: { user: { omit: { password: true } } } } } } }
       }),
       db.walletTransaction.findMany({
         orderBy: { createdAt: 'desc' },
         take: limit,
-        include: { wallet: { include: { user: true } } }
+        include: { wallet: { include: { user: { omit: { password: true } } } } }
       }),
       db.withdrawalRequest.findMany({
         orderBy: { createdAt: 'desc' },
         take: limit,
-        include: { user: true }
+        include: { user: { omit: { password: true } } }
       })
     ]);
 

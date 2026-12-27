@@ -1,3 +1,4 @@
+import { jsonForScript } from "@/lib/jsonLd";
 import type { Metadata } from "next";
 import Script from "next/script";
 import localFont from "next/font/local";
@@ -143,11 +144,11 @@ export default async function RootLayout(props: Readonly<{
       <head>
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: jsonForScript(orgJsonLd) }}
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: jsonForScript(websiteJsonLd) }}
         />
       </head>
       <body>

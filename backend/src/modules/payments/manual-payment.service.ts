@@ -462,8 +462,8 @@ export async function getAdminManualPaymentDetails(submissionId: number) {
       payment: {
         include: {
           project: true,
-          client: true,
-          engineer: { include: { user: true } },
+          client: { omit: { password: true } },
+          engineer: { include: { user: { omit: { password: true } } } },
           manualSubmissions: {
             orderBy: { createdAt: 'desc' }
           }

@@ -8,6 +8,7 @@ import {
 
 import { isTokenRevoked, isUserSessionRevoked } from "../utils/tokenRevocation";
 import generateToken from "../utils/generateToken";
+import { isSessionPayload } from "../utils/purposeToken";
 import { authCookieOptions } from "../config/cookies";
 
 export interface AuthRequest extends Request {
@@ -55,6 +56,8 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
       iat?: number;
       exp?: number;
     };
+
+    if (!isSessionPayload(payload)) throw new ApiError(401, "Invalid or expired token");
 
     if (await isTokenRevoked(token)) {
       throw new ApiError(401, "Token has been revoked");
@@ -105,7 +108,7 @@ export async function optionalAuthenticate(
       exp?: number;
     };
 
-    if (await isTokenRevoked(token)) {
+    if (!isSessionPayload(payload) || await isTokenRevoked(token)) {
       next();
       return;
     }

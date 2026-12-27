@@ -334,6 +334,9 @@ export async function paymobPayoutWebhookController(
     const config = getPaymobPayoutConfig();
     const secrets = [config.hmacSecret, config.hmacSecretPrev].filter(Boolean) as string[];
     
+    if (secrets.length === 0 && process.env.NODE_ENV === "production") {
+      throw new ApiError(503, "Payout webhook is not configured");
+    }
     if (secrets.length > 0 && !verifyPaymobPayoutHmac(req.body, hmac ?? "", secrets)) {
       throw new ApiError(403, "Invalid payout webhook signature");
     }

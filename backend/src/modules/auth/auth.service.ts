@@ -11,7 +11,7 @@ import { getPublicClientUrl } from "../../config/clientUrl";
 import generateToken from "../../utils/generateToken";
 import { revokeAllUserSessions } from "../../utils/tokenRevocation";
 import { sendVerificationEmail } from "../../utils/sendVerificationEmail";
-import jwt from "jsonwebtoken";
+import { passwordFingerprint, signPurposeToken, verifyPurposeToken } from "../../utils/purposeToken";
 import transporter from "../../config/mailer";
 import {
   emailChangeOtpHtml,
@@ -490,9 +490,7 @@ export async function verifyOtp(userId: string, otp: string) {
 export async function verifyEmail(token: string) {
   let payload;
   try {
-    payload = jwt.verify(token, process.env.JWT_SECRET as string) as {
-      userId: string;
-    };
+    payload = verifyPurposeToken(token, "verify-email");
   } catch (error) {
     throw new ApiError(400, "Invalid or expired verification link");
   }
@@ -505,28 +503,25 @@ export async function verifyEmail(token: string) {
     throw new ApiError(400, "Invalid or expired verification link");
   }
 
-  const user =
-    existing.isVerified
-      ? existing
-      : await db.user.update({
-          where: { id: existing.id },
-          data: { isVerified: true },
-        });
+  // The link signs in once, when it verifies the address. Opened again it only says the address is verified.
+  if (existing.isVerified) return { token: null, user: stripPassword(existing) };
 
-  const authToken = generateToken(user.id, user.role);
-  const { password: _, ...userWithoutPassword } = user;
+  const user = await db.user.update({
+    where: { id: existing.id },
+    data: { isVerified: true },
+  });
 
-  return { token: authToken, user: userWithoutPassword };
+  return { token: generateToken(user.id, user.role), user: stripPassword(user) };
 }
 
 export async function forgotPassword(email: string) {
   const user = await db.user.findUnique({ where: { email } });
   if (!user) throw new ApiError(404, "No account found with this email");
 
-  const token = jwt.sign(
-    { userId: user.id },
-    process.env.JWT_SECRET as string,
-    { expiresIn: "15m" },
+  const token = signPurposeToken(
+    "password-reset",
+    { userId: user.id, pwd: passwordFingerprint(user.password) },
+    "15m",
   );
 
   const resetUrl = `${getPublicClientUrl()}/reset-password?token=${token}`;
@@ -545,26 +540,31 @@ export async function forgotPassword(email: string) {
       "Failed to send password reset email:",
       error instanceof Error ? error.message : "Unknown error",
     );
-    console.warn(`Password reset link: ${resetUrl}`);
+    if (process.env.NODE_ENV !== "production") console.warn(`Password reset link: ${resetUrl}`);
   }
 }
 
 export async function resetPassword(token: string, newPassword: string) {
   let payload;
   try {
-    payload = jwt.verify(token, process.env.JWT_SECRET as string) as {
-      userId: string;
-    };
+    payload = verifyPurposeToken(token, "password-reset");
   } catch (error) {
+    throw new ApiError(400, "Invalid or expired password reset link");
+  }
+
+  const user = await db.user.findUnique({ where: { id: payload.userId } });
+  if (!user || payload.pwd !== passwordFingerprint(user.password)) {
     throw new ApiError(400, "Invalid or expired password reset link");
   }
 
   const hashed = await bcrypt.hash(newPassword, 10);
 
-  await db.user.update({
-    where: { id: payload.userId },
+  // only while the password is still the one the link was made for: the same link sent twice at once works once
+  const changed = await db.user.updateMany({
+    where: { id: user.id, password: user.password },
     data: { password: hashed },
   });
+  if (changed.count === 0) throw new ApiError(400, "Invalid or expired password reset link");
   await revokeAllUserSessions(payload.userId);
 }
 
@@ -604,7 +604,7 @@ export async function requestEmailChange(userId: string, newEmail: string) {
     });
   } catch (error) {
     console.warn("Failed to send email-change OTP:", error);
-    console.warn(`OTP for ${newEmail}: ${otp}`);
+    if (process.env.NODE_ENV !== "production") console.warn(`OTP for ${newEmail}: ${otp}`);
   }
 
   return { message: "Verification code sent to your new email address" };

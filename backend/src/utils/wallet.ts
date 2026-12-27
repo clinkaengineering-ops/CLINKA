@@ -27,7 +27,8 @@ export async function settleMaturedWalletTransactions(
   userId: string,
   now = new Date(),
 ) {
-  const wallet = await ensureWallet(tx, userId);
+  // locked first: two requests at once would each read the same earnings and add them twice
+  const wallet = await lockWalletForUpdate(tx, userId);
 
   const matured = await tx.walletTransaction.findMany({
     where: {
@@ -46,10 +47,10 @@ export async function settleMaturedWalletTransactions(
     };
   }
 
-  const maturedAmount = matured.reduce((sum: number, item: any) => sum + item.amount, 0);
+  const maturedAmount = sumMoney(matured.map((item: any) => item.amount));
 
   await tx.walletTransaction.updateMany({
-    where: { id: { in: matured.map((m: any) => m.id) } },
+    where: { id: { in: matured.map((m: any) => m.id) }, status: "PENDING" },
     data: { status: "AVAILABLE" },
   });
 
@@ -73,6 +74,13 @@ export async function lockWalletForUpdate(tx: TxLike, userId: string) {
   await ensureWallet(tx, userId);
   await tx.$executeRaw`SELECT id FROM "Wallet" WHERE "userId" = ${userId} FOR UPDATE`;
   return tx.wallet.findUniqueOrThrow({ where: { userId } });
+}
+
+/**
+ * Adds amounts read from the database. They come as Decimal, and `0 + Decimal` joins text: 100 and 50 gave "010050".
+ */
+export function sumMoney(amounts: Array<number | string | { toString(): string }>): number {
+  return amounts.reduce<number>((cents, a) => cents + Math.round(Number(a) * 100), 0) / 100;
 }
 
 export function roundMoney(amount: number) {

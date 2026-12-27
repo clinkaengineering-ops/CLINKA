@@ -215,6 +215,16 @@ export async function impersonateUserController(
   try {
     const targetUserId = (req.params.userId as string);
     const { user, token } = await impersonateUser(targetUserId);
+    const { logSystemEvent } = await import("../../utils/auditLogger");
+    await logSystemEvent({
+      actorId: req.user!.userId,
+      actorRole: "ADMIN",
+      action: "admin.impersonate",
+      targetType: "User",
+      targetId: targetUserId,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    });
 
     res.cookie("token", token, {
       ...authCookieOptions(req.headers.origin),
