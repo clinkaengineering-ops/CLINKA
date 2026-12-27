@@ -1,6 +1,7 @@
 "use client";
 
 import { sheetProjects } from "../engine/projects";
+import { planBuildings } from "../engine/buildings";
 import { findWings, wingDrawing, withoutWings } from "../engine/wings";
 import { checkStatus } from "../engine/checkStatus";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -185,6 +186,8 @@ interface StateRecord {
   planAck: boolean;
   /** the engineer said the drawing's separate parts are one building (absent in projects saved before the question) */
   oneBuilding?: boolean;
+  /** the engineer said the file's plans are all one building's (absent in projects saved before the question) */
+  onePlanSet?: boolean;
   autoPick: Pick<TypicalPick, "reason" | "confident"> | null;
   groundSheet: number | null;
   reviewTab: string;
@@ -295,6 +298,9 @@ export function StructuralAssistantPage() {
   /** the engineer confirmed that a doubtful drawing (elevation / section?) is a floor plan */
   const [planAck, setPlanAck] = useState(false);
   const [oneBuilding, setOneBuilding] = useState(false);
+  const [onePlanSet, setOnePlanSet] = useState(false);
+  /** the plans set aside with the choice of a building, to bring them back */
+  const [setAside, setSetAside] = useState<number[]>([]);
   /** what the engineer said each layer holds (by layer name), and the plan as the file has it before that */
   const [layerRoles, setLayerRoles] = useState<Record<string, LayerRole>>({});
   const rolesRef = useRef<Record<string, LayerRole>>({});
@@ -422,6 +428,8 @@ export function StructuralAssistantPage() {
     rawOrigRef.current = drawing;
     setRaw({ name, drawing: applyLayerRoles(drawing, rolesRef.current), sheets });
     setRoleOverride({});
+    setOnePlanSet(false);
+    setSetAside([]);
     setFloorCounts({});
     setHallSlab({});
     setPlanFloor("");
@@ -681,6 +689,11 @@ export function StructuralAssistantPage() {
   const roleKey = sheetInfos.map((s) => roleOverride[s.sheet] ?? s.role).join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const planSheets = useMemo(() => sheetInfos.filter((s) => roleOf(s.sheet) === "plan").map((s) => s.sheet), [roleKey]);
+  /** plans that do not look like one building's: the engineer says which building to design */
+  const buildings = useMemo(
+    () => (raw && stage === "sheet" && !onePlanSet && projects.length < 2 ? planBuildings(raw.drawing, raw.sheets, planSheets) : []),
+    [raw, stage, onePlanSet, projects, planSheets],
+  );
   /** the platform's pick; made again among the plans in use when its first one is out (another project of the file was chosen) */
   const planPick = useMemo(() => {
     if (!raw || !pendingPick || planSheets.includes(raw.sheets.indexOf(pendingPick.sheet)) || !planSheets.length) return pendingPick;
@@ -1153,12 +1166,12 @@ export function StructuralAssistantPage() {
       const id = fileId(), now = Date.now();
       saveState(
         { id, name: raw?.name ?? base?.name ?? scan!.name, sheet: loaded?.sheetTitle ?? "", project: project.trim(), savedAt: now },
-        { stage, edits, inputs, roleOverride, refPick, answers, answersKey: answersOf.current, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, autoPick, groundSheet, reviewTab } satisfies StateRecord,
+        { stage, edits, inputs, roleOverride, refPick, answers, answersKey: answersOf.current, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, onePlanSet, autoPick, groundSheet, reviewTab } satisfies StateRecord,
       ).then(() => { setOpenProject(id); setSavedAt(now); }, () => setSavedAt("failed"));
     }, 400);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw, base, scan, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, autoPick, groundSheet, reviewTab, sampleLoaded]);
+  }, [raw, base, scan, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, onePlanSet, autoPick, groundSheet, reviewTab, sampleLoaded]);
   const openSaved = async (id: string) => {
     setRestoringState(true);
     setRestoring(true);
@@ -1186,7 +1199,9 @@ export function StructuralAssistantPage() {
     const again = d.loaded ? savedEdits(editsKey(id, d.plain?.key ?? "0")) ?? v.edits : NO_EDITS;
     setEditsRaw(again); setHistory([]); setFuture([]);
     setInputs(v.inputs); setRoleOverride(v.roleOverride); setRefPick(v.refPick); setAnswers(v.answers); setLayerRoles(v.layerRoles); setHallSlab(v.hallSlab); setFloorCounts(v.floorCounts); setPlanFloor(v.planFloor);
-    setUseArch(v.useArch); setColMode(v.colMode); setFillHoles(v.fillHoles); setProject(v.project); setEngineer(v.engineer); setPlanAck(v.planAck); setOneBuilding(v.oneBuilding ?? false); setAutoPick(v.autoPick); setGroundSheet(v.groundSheet); setReviewTab(v.reviewTab);
+    setUseArch(v.useArch); setColMode(v.colMode); setFillHoles(v.fillHoles); setProject(v.project); setEngineer(v.engineer); setPlanAck(v.planAck); setOneBuilding(v.oneBuilding ?? false); setSetAside([]);
+    // a project designed before the question was asked keeps its floors
+    setOnePlanSet(v.onePlanSet ?? v.stage !== "sheet"); setAutoPick(v.autoPick); setGroundSheet(v.groundSheet); setReviewTab(v.reviewTab);
     if (v.stage === "result") setDesigning(true);
     // let the overlay paint before the calculation holds the page
     window.setTimeout(() => {
@@ -1770,6 +1785,43 @@ export function StructuralAssistantPage() {
               </div>
             </div>
           )}
+          {buildings.length >= 2 && (
+            <div role="status" className="mt-4 rounded-xl border border-violet-300 bg-violet-50 p-4 text-sm text-violet-950 dark:border-violet-700/60 dark:bg-violet-500/10 dark:text-violet-100">
+              <p className="font-semibold">{t("st.bld.title", { n: buildings.length })}</p>
+              <p className="mt-1">{t("st.bld.text")}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {buildings.map((g, k) => (
+                  <Button
+                    key={g.join()}
+                    variant={refSheet !== null && g.includes(refSheet) ? "primary" : "outline"}
+                    onClick={() => {
+                      const out = planSheets.filter((i) => !g.includes(i));
+                      setRoleOverride((o) => ({ ...o, ...Object.fromEntries(out.map((i) => [i, "other" as SheetRole])) }));
+                      setSetAside(out);
+                    }}
+                  >
+                    {t("st.bld.pick", { k: k + 1, n: g.length })}
+                  </Button>
+                ))}
+                <Button variant="ghost" onClick={() => setOnePlanSet(true)}>{t("st.bld.one")}</Button>
+              </div>
+            </div>
+          )}
+          {setAside.length > 0 && buildings.length < 2 && (
+            <p role="status" className="mt-4 text-sm">
+              {t("st.bld.aside", { n: setAside.length })}{" "}
+              <button
+                type="button"
+                className="font-semibold underline"
+                onClick={() => {
+                  setRoleOverride((o) => Object.fromEntries(Object.entries(o).filter(([i, r]) => !(r === "other" && setAside.includes(+i)))));
+                  setSetAside([]);
+                }}
+              >
+                {t("st.bld.back")}
+              </button>
+            </p>
+          )}
           {aiOn && (
             <AiReadingPanel what="sheets" className="mt-5" state={aiSheets} count={aiSheetDiffers.length} onAsk={askAiSheets} onApply={applyAiSheets} applied={aiSheetsApplied} />
           )}
@@ -1778,7 +1830,7 @@ export function StructuralAssistantPage() {
               const info = sheetInfos[i];
               const role = roleOf(i);
               const doubt = info && !info.sure && roleOverride[i] === undefined;
-              const isRef = refSheet === i;
+              const isRef = refSheet === i, group = buildings.findIndex((g) => g.includes(i));
               return (
                 <div
                   key={s.id}
@@ -1794,6 +1846,7 @@ export function StructuralAssistantPage() {
                       <span className="truncate text-sm font-semibold" dir="auto">
                         {s.title || t("st.sheet.untitled", { n: s.id + 1 })}
                       </span>
+                      {group >= 0 && <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-900 dark:bg-violet-500/20 dark:text-violet-100">{t("st.bld.badge", { k: group + 1 })}</span>}
                       {doubt && !s.manual && <span className="shrink-0 text-[11px] font-semibold text-amber-700 dark:text-amber-300">{t("st.sheet.check")}</span>}
                       {s.manual && (
                         <span className="flex shrink-0 items-center gap-1.5">
@@ -1893,11 +1946,12 @@ export function StructuralAssistantPage() {
 
           <p className="mt-4 text-xs text-slate-500">{t("st.sheet.how")}</p>
           {planSheets.length === 0 && <p className="mt-3 text-sm font-semibold text-rose-600">{t("st.sheet.noPlan")}</p>}
+          {buildings.length >= 2 && <p className="mt-3 text-sm font-semibold text-violet-800 dark:text-violet-200">{t("st.bld.wait")}</p>}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
             <Button variant="ghost" onClick={leaveProject}>
               {t("st.back")}
             </Button>
-            <Button size="lg" onClick={confirmSheets} disabled={refSheet === null}>
+            <Button size="lg" onClick={confirmSheets} disabled={refSheet === null || buildings.length >= 2}>
               {t("st.sheet.continue", { n: planSheets.length })}
             </Button>
           </div>

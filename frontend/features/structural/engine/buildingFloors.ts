@@ -286,6 +286,20 @@ export function storeyLevels(d: ParsedDrawing, sheets: Sheet[], indices: number[
 /** two floors with this share of common walls are built the same (a tenth of the walls differing changes the wall loads) */
 export const SAME_FLOOR = 0.9;
 
+const PARTS = new WeakMap<ParsedDrawing, Map<string, { walls: Wall[]; doors: number; cols: Pt[] }>>();
+/** what a sheet's plan is made of; read once for each sheet of a drawing */
+export function planParts(d: ParsedDrawing, s: Pick<Sheet, "min" | "max">): { walls: Wall[]; doors: number; cols: Pt[] } {
+  let of = PARTS.get(d);
+  if (!of) PARTS.set(d, (of = new Map()));
+  const key = [s.min.x, s.min.y, s.max.x, s.max.y].join();
+  let p = of.get(key);
+  if (!p) {
+    const crop = cropToSheet(d, s);
+    of.set(key, (p = { walls: detectWalls(crop), doors: detectDoors(crop).length, cols: findArchColumns(crop).map((c) => c.at) }));
+  }
+  return p;
+}
+
 /**
  * The floor plans of a file, bottom to top, each marked with the first floor
  * it is the same as. Sheets without a readable storey keep the file's order,
@@ -297,10 +311,7 @@ export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: numbe
   let cands = sheets
     .map((s, i) => ({ s, i }))
     .filter(({ s, i }) => (chosen ? chosen.has(i) : !NOT_A_FLOOR.test(s.title)))
-    .map(({ s, i }) => {
-      const crop = cropToSheet(d, s);
-      return { i, title: s.title, walls: detectWalls(crop), doors: detectDoors(crop).length, cols: findArchColumns(crop).map((c) => c.at) };
-    })
+    .map(({ s, i }) => ({ i, title: s.title, ...planParts(d, s) }))
     .filter((c) => c.walls.length >= (chosen ? 3 : 20));
   // an elevation with an unreadable title has "walls" but no door swings
   if (!chosen && cands.some((c) => c.doors > 0)) cands = cands.filter((c) => c.doors > 0);
