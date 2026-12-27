@@ -35,7 +35,7 @@ export interface Loaded {
   walls: Wall[];
   doors: Door[];
   archColumns: ArchColumn[];
-  /** as they were read before P-165, when that was otherwise: a project edited on that reading keeps it */
+  /** as they were read before P-165 and P-166, when that was otherwise: a project edited on that reading keeps it */
   archBefore?: ArchColumn[];
   /** wall lines incl. slanted ones, to tell inside from outside */
   edges: ParsedDrawing["segments"];
@@ -64,12 +64,19 @@ export interface Loaded {
 }
 
 const onlyPart = (cols: ArchColumn[], walls: Wall[]) => cols.length >= 4 && columnsOfPartOnly(cols, walls);
+/** They stand in a corner of what is drawn: a sheet of two plans side by side, the columns filled in one of them alone (P-166) */
+const inOneCorner = (cols: ArchColumn[], walls: Wall[]) => {
+  const run = (v: number[]) => v.reduce((m, x) => Math.max(m, x), -Infinity) - v.reduce((m, x) => Math.min(m, x), Infinity);
+  return cols.length >= 4 && (["x", "y"] as const).some((k) => run(cols.map((c) => c.at[k])) < 0.6 * run(walls.flatMap((w) => [w.a[k], w.b[k]])));
+};
 /** Everything read on one plan. */
 export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawing): Loaded {
   // every stair the plan shows: those between floors, round ones, steps up to an entrance — and what stands on
   // the architect's stairs layer that is none of them
   const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
   const archColumns = findArchColumns(drawing), before = findArchColumns(drawing, true);
+  // none of them was read before P-166: found in one corner of the sheet (what was read then may have been the seats of a table)
+  const onlyNow = archColumns.every((c) => !before.some((o) => Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
   const read = { walls: detectWalls(drawing), edges: outlineEdges(drawing), offAxis: offAxisWalls(drawing) };
   const plot = lessFence(read, archColumns.map((c) => c.at)), windows = namedWindows(drawing).length;
   return {
@@ -78,8 +85,8 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
     ...(plot ? { ...plot, asRead: read } : {}),
     doors: detectDoors(drawing),
     archColumns,
-    ...(before.length !== archColumns.length ? { archBefore: before } : {}),
-    partColumns: onlyPart(archColumns, plot?.walls ?? read.walls),
+    ...(before.length !== archColumns.length || (before.length && onlyNow) ? { archBefore: before } : {}),
+    partColumns: onlyPart(archColumns, plot?.walls ?? read.walls) || (onlyNow && inOneCorner(archColumns, plot?.walls ?? read.walls)),
     openings: findShafts(drawing),
     stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),
     rooms: roomNames(drawing),

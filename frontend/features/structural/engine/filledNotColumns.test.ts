@@ -42,4 +42,36 @@ describe("filled shapes that are no columns", () => {
     expect(ld.archBefore).toHaveLength(12);
     expect(readPlan("x", "", drawing(columns.map((p) => fill(p.x, p.y)))).archBefore).toBeUndefined();
   });
+
+  it("P-166: a concrete wall longer than a column, on the columns' layer, is read; an open outline or a lift's core is not", () => {
+    const box = (x: number, y: number, w: number, h: number, sides = 4) => [seg(x, y, x + w, y), seg(x + w, y, x + w, y + h), seg(x + w, y + h, x, y + h), seg(x, y + h, x, y)].slice(0, sides).map((s) => ({ ...s, layer: "COLUMN" }));
+    const small = columns.flatMap((p) => box(p.x - 150, p.y - 200, 300, 400)), on = (more: Segment[]) => ({ ...drawing([]), segments: [...walls, ...small, ...more], layers: ["A", "COLUMN"] }) as ParsedDrawing;
+    const sizes = (more: Segment[]) => findArchColumns(on(more)).filter((c) => Math.max(c.w, c.h) > 1200).map((c) => `${c.w}x${c.h}`);
+    expect(findArchColumns(on([]))).toHaveLength(12);
+    expect(sizes(box(1000, 2000, 400, 2600))).toEqual(["400x2600"]);
+    expect(sizes(box(1000, 2000, 2140, 200))).toEqual(["2140x200"]);
+    expect(sizes(box(1000, 2000, 3250, 600, 3))).toEqual([]);
+    expect(sizes(box(1000, 2000, 3000, 2800))).toEqual([]);
+    // as it was read before, for a project edited on that reading
+    expect(findArchColumns(on(box(1000, 2000, 400, 2600)), true)).toHaveLength(12);
+  });
+  it("P-166: on a sheet of two plans, the columns of one alone are offered, not taken for both", () => {
+    const right = walls.map((s) => ({ ...s, a: { x: s.a.x + 20000, y: s.a.y }, b: { x: s.b.x + 20000, y: s.b.y } })), bounds = { min: { x: -4000, y: -4000 }, max: { x: 60000, y: 13000 } };
+    const one = drawing(columns.map((p) => fill(p.x, p.y)));
+    const two = readPlan("x", "", { ...one, segments: [...walls, ...right], bounds } as ParsedDrawing);
+    expect([two.archColumns.length, two.partColumns]).toEqual([12, true]);
+    // …where seats were read before them too (a real sheet)
+    const seats = [1500, 2050, 2600, 21500, 22050, 22600].flatMap((x) => [2000, 3000].map((y) => ({ ...fill(x, y, 400, 400), layer: "F" }))), more = [[30000, 8000], [31800, 400]].map(([x, y]) => ({ ...fill(x, y, 400, 900), layer: "F" }));
+    const seated = readPlan("x", "", { ...one, segments: [...walls, ...right], fills: [...one.fills!, ...seats, ...more], layers: ["A", "1", "F"], bounds } as ParsedDrawing);
+    expect([seated.archColumns.length, seated.archBefore?.length, seated.partColumns]).toEqual([12, 14, true]);
+    expect(readPlan("x", "", { ...one, bounds } as ParsedDrawing).partColumns).toBe(false);
+  });
+  it("P-166: filled columns in one corner of a sheet with two plans are read where they stand in the walls", () => {
+    const wide = { min: { x: -4000, y: -4000 }, max: { x: 60000, y: 13000 } }, f = columns.map((p) => fill(p.x, p.y));
+    expect(findArchColumns({ ...drawing(f), bounds: wide } as ParsedDrawing)).toHaveLength(12);
+    // …a layer named for the columns with none on it says nothing
+    expect(findArchColumns({ ...drawing(f), bounds: wide, layers: ["A", "1", "COLUMN"] } as ParsedDrawing)).toHaveLength(12);
+    const free = columns.map((p) => fill(p.x + 1900, p.y + 2200));
+    expect(findArchColumns({ ...drawing(free), bounds: wide } as ParsedDrawing)).toEqual([]);
+  });
 });

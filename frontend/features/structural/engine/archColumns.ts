@@ -57,6 +57,36 @@ export function columnLayers(d: ParsedDrawing): string[] {
 const columnSized = (w: number, h: number) =>
   Math.min(w, h) >= 150 && Math.max(w, h) <= 2000 && Math.max(w, h) / Math.min(w, h) <= 6 && !(w > 1200 && h > 1200);
 
+/**
+ * A concrete wall drawn on the layer named for the columns: longer than a column, and a plain rectangle (P-166). A lift
+ * shaft, a stair's core or a bent wall is not one: its box says nothing of its concrete.
+ */
+const longWall = (w: number, h: number) => {
+  const thick = Math.min(w, h), long = Math.max(w, h);
+  return thick >= 200 && thick <= 700 && long > 1200 && long <= 6000;
+};
+/** four corners and the area of their box: a rectangle, along the axes or (its own sides given) turned */
+const fillsBox = (pts: Pt[], w: number, h: number) => {
+  let a = 0;
+  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; a += (p.x - pts[0].x) * (q.y - pts[0].y) - (q.x - pts[0].x) * (p.y - pts[0].y); });
+  return Math.abs(a / 2) > 0.95 * w * h;
+};
+/** the corners of an outline drawn as separate sides, one after the other; null when they do not make one ring of four */
+function ringOf(g: Segment[]): Pt[] | null {
+  const same = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) < 30, rest = [...g], ring = [g[0].a, g[0].b];
+  rest.shift();
+  while (rest.length) {
+    const end = ring[ring.length - 1], i = rest.findIndex((s) => same(s.a, end) || same(s.b, end));
+    if (i < 0) return null;
+    const [s] = rest.splice(i, 1);
+    ring.push(same(s.a, end) ? s.b : s.a);
+  }
+  // closed: three sides alone are a window beside a column, or a step
+  if (!same(ring[0], ring[ring.length - 1])) return null;
+  ring.pop();
+  return ring.length === 4 ? ring : null;
+}
+
 /** the outer sides of a shape filled in pieces: a side two pieces share (a rectangle filled as two triangles) is inside it */
 function outerSides(rings: Pt[][]): Segment[] {
   const key = (p: Pt) => `${Math.round(p.x / 5)},${Math.round(p.y / 5)}`, by = new Map<string, Segment[]>();
@@ -77,7 +107,7 @@ const NOT_COLUMN_FILL = /text|txt|tag|dim|hatch|axis|grid|furn|fern|fixt|sanit|s
  * this way on a layer named only "1" or "D", so a layer counts when most of its
  * filled shapes are column-sized — not only when its name says "column".
  */
-function fillColumns(d: ParsedDrawing, colLayers: Set<string>, asBefore = false): ArchColumn[] {
+function fillColumns(d: ParsedDrawing, colLayers: Set<string>, asBefore = false, corner = false): ArchColumn[] {
   const fills = d.fills ?? [];
   if (!fills.length) return [];
   // two triangles (or a shape cut in pieces) make one column: merge touching boxes per layer
@@ -96,6 +126,7 @@ function fillColumns(d: ParsedDrawing, colLayers: Set<string>, asBefore = false)
     } else list.push(b);
     boxes.set(f.layer, list);
   }
+  const wallBox = (b: Box) => !asBefore && b.rings.length === 1 && longWall(b.x1 - b.x0, b.y1 - b.y0) && fillsBox(b.rings[0], b.x1 - b.x0, b.y1 - b.y0);
   const toColumn = (b: Box): ArchColumn => {
     // one outline that fills the whole box says it alone (drawn twice, its own sides would look shared); else the pieces together
     const span = (r: Pt[], k: "x" | "y") => Math.max(...r.map((p) => p[k])) - Math.min(...r.map((p) => p[k]));
@@ -108,13 +139,19 @@ function fillColumns(d: ParsedDrawing, colLayers: Set<string>, asBefore = false)
   const out: ArchColumn[] = [];
   // a layer named "column" is trusted as it is
   for (const [layer, list] of boxes) {
-    if (colLayers.has(layer)) out.push(...list.filter((b) => columnSized(b.x1 - b.x0, b.y1 - b.y0)).map(toColumn));
+    if (colLayers.has(layer)) out.push(...list.filter((b) => columnSized(b.x1 - b.x0, b.y1 - b.y0) || wallBox(b)).map(toColumn));
   }
   // otherwise the one layer that looks most like a column layout: enough shapes,
   // mostly column-sized, typically 18–45 cm thick (not kitchen counters or wall
   // pieces), and spread over the building rather than bunched in one corner
   const W = d.bounds.max.x - d.bounds.min.x, H = d.bounds.max.y - d.bounds.min.y;
   let best: Box[] = [], walls: Wall[] | null = null;
+  // `corner`: standing in the walls, nearly all of them, they are columns though they fill one corner of a sheet that
+  // shows more than one plan (P-166)
+  const inWalls = (list: Box[]) => {
+    const all = (walls ??= detectWalls(d));
+    return list.filter((b) => { const p = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }; return all.some((w) => distToWall(p, w) <= w.thickness / 2 + 150); }).length >= 0.8 * list.length;
+  };
   // Filled shapes of a column's size that are none (P-165): the plates behind the texts, when most have one (names, axes' letters: nothing
   // is written on a filled column), and shapes crowded together away from the walls — outside the building the marks of
   // the sections; inside it seats round a table, and then the layer is the furniture's.
@@ -141,7 +178,9 @@ function fillColumns(d: ParsedDrawing, colLayers: Set<string>, asBefore = false)
     const median = thick[Math.floor(thick.length / 2)];
     if (median < 180 || median > 450) continue;
     const xs = cols.map((b) => (b.x0 + b.x1) / 2), ys = cols.map((b) => (b.y0 + b.y1) / 2);
-    if (Math.max(...xs) - Math.min(...xs) < 0.3 * W || Math.max(...ys) - Math.min(...ys) < 0.3 * H) continue;
+    if (Math.max(...xs) - Math.min(...xs) < 0.3 * W || Math.max(...ys) - Math.min(...ys) < 0.3 * H) {
+      if (!corner || !inWalls(cols)) continue;
+    }
     if (cols.length > best.length) best = cols;
   }
   out.push(...best.map(toColumn));
@@ -151,13 +190,16 @@ function fillColumns(d: ParsedDrawing, colLayers: Set<string>, asBefore = false)
 /** fewer than this are not taken for the architect's columns (the page asks for as many) */
 const ENOUGH = 4;
 
-/** `asBefore`: as they were read before P-165, for a project edited on that reading */
+/** `asBefore`: as they were read before P-165 and P-166, for a project edited on that reading */
 export function findArchColumns(d: ParsedDrawing, asBefore = false): ArchColumn[] {
   const named = columnLayers(d), read = columnsOn(d, new Set(named), asBefore);
-  if (named.length || read.length >= ENOUGH) return read;
+  // the last resort, a layer named for them or not: filled ones in one corner of the sheet, where they stand in the walls
+  const corner = () => { const c = asBefore ? [] : fillColumns(d, new Set(), false, true); return c.length >= ENOUGH ? c : read; };
+  if (read.length >= ENOUGH) return read;
+  if (named.length) return corner();
   // no layer named for them and no filled ones: the layer whose outlines are columns (columnOutlines.ts)
   const drawn = outlineColumnLayers(d);
-  if (!drawn.length) return read;
+  if (!drawn.length) return corner();
   const only = drawn.flatMap((l) => l.at), pure = drawn.filter((l) => l.pure).map((l) => l.layer), mixed = drawn.filter((l) => !l.pure).map((l) => l.layer);
   // (where other things are drawn on the layer too, its rectangles and round columns alone)
   const out = [...(pure.length ? columnsOn(d, new Set(pure)) : []), ...(mixed.length ? columnsOn(d, new Set(mixed)).filter((c) => c.round || only.some((p) => Math.hypot(p.x - c.at.x, p.y - c.at.y) < 100)) : [])];
@@ -204,8 +246,8 @@ function columnsOn(d: ParsedDrawing, layers: Set<string>, asBefore = false): Arc
     // a rectangle drawn turned: its own sides and angle, not the box round it
     const turned = turnedRect(g);
     const w = turned ? turned.w : x1 - x0, h = turned ? turned.h : y1 - y0;
-    if (w < 150 || h < 150 || w > 2500 || h > 2500) continue;
-    if (Math.max(w, h) / Math.min(w, h) > 8) continue;
+    const ring = !asBefore && g.length <= 5 && longWall(w, h) ? ringOf(g) : null, wall = !!ring && fillsBox(ring, w, h);
+    if (!wall && (w < 150 || h < 150 || w > 2500 || h > 2500 || Math.max(w, h) / Math.min(w, h) > 8)) continue;
     // a big square on the column layer is an elevator shaft or light well, not a column
     if (w > 1200 && h > 1200) continue;
     out.push({ at: turned ? turned.at : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, w: Math.round(w / 10) * 10, h: Math.round(h / 10) * 10, ...(turned ? { angle: turned.angle } : {}) });
