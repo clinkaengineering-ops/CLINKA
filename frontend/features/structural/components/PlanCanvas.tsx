@@ -437,15 +437,6 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
           )}
         </g>
 
-        {/* windows: a full outline where the architect named them, a dashed one where only the shape says so */}
-        {showArch && L.arch && !!windows.length && (
-          <g pointerEvents="none" fill="rgba(14,165,233,0.18)" stroke="#0284c7" strokeWidth={u * 0.12} data-windows={windows.length}>
-            {windows.map((m, i) => (
-              <rect key={i} x={m.min.x} y={-m.max.y} width={m.max.x - m.min.x} height={m.max.y - m.min.y} strokeDasharray={m.named ? undefined : `${u * 0.4} ${u * 0.25}`} />
-            ))}
-          </g>
-        )}
-
         {/* slab panels */}
         {L.slabs && layout.slabs.map((p) => {
           const x0 = gx[p.xi], x1 = gx[p.xi2], y0 = gy[p.yi], y1 = gy[p.yi2];
@@ -892,6 +883,15 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
               );
             }),
           )}
+
+        {/* windows: a full outline where the architect named them, a dashed one where only the shape says so (over the beams, which run along the same walls) */}
+        {showArch && L.arch && !!windows.length && (
+          <g pointerEvents="none" fill="rgba(14,165,233,0.18)" stroke="#0284c7" strokeWidth={u * 0.12} data-windows={windows.length}>
+            {windows.map((m, i) => (
+              <rect key={i} x={m.min.x} y={-m.max.y} width={m.max.x - m.min.x} height={m.max.y - m.min.y} strokeDasharray={m.named ? undefined : `${u * 0.4} ${u * 0.25}`} />
+            ))}
+          </g>
+        )}
 
         {/* columns */}
         {L.columns && layout.columns.map((c) => {
