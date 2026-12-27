@@ -115,7 +115,7 @@ export function optionsWithPockets(ground: Loaded, above: ParsedDrawing, inputs:
   const first = finishLayout(proposeWithSystems(ground.walls, ground.doors, inputs, opts), ground, inputs);
   const check = checkGroundFloor(above, first, ground.walls);
   if (!check) return opts;
-  return withPockets(opts, first, pocketCorners(first, layoutOnFloor(first, check, inputs).layout, check.walls, check.drawing));
+  return withPockets(opts, first, pocketCorners(first, layoutOnFloor(first, check, inputs).layout, check.walls, check.drawing, { walls: ground.walls, doors: ground.doors }));
 }
 
 /** The axes the edits' keys are read on: the proposal's, with those of the columns drawn off the axes. */

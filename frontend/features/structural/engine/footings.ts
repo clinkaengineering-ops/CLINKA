@@ -1,6 +1,7 @@
 // Preliminary isolated footings (ECP 203): area from the allowable soil
 // pressure, depth from punching shear, bottom mesh from bending; then the
 // same again with the earthquake's moment at the column's foot (footingQuake.ts).
+import { standingPockets } from "./pocketCorner";
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
 import { faceForces, footActions, punchingWithMoment, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
@@ -373,6 +374,10 @@ export function designFootings(
   const out: FootingDesign[] = [];
   const quake = footActions(design, inputs);
   let enlarged = 0;
+  // the corner column under an open yard and the one a metre beside it that goes up (pocketCorner.ts) stand on one
+  // footing: alone, the first carries one slab and the earthquake's moment, and was given a footing for the moment only
+  const together = standingPockets(layout).filter((p) => p.down).map((p) => [p.ends.id, p.column.id]);
+  const pairOf = (id: string) => together.find((p) => p.includes(id));
 
   for (const cd of design.columns) {
     const col = byId.get(cd.id);
@@ -387,7 +392,7 @@ export function designFootings(
     let L = Math.max(1000, up((t0 + 2 * e) * 1000, 50));
     let B = Math.max(1000, up((b0 + 2 * e) * 1000, 50));
     // with the earthquake's moment: longer on the side that needs it, until the soil carries it
-    const act = quake.get(cd.id);
+    const act = pairOf(cd.id) ? undefined : quake.get(cd.id);
     if (act) {
       const L0 = L, B0 = B;
       for (let k = 0; k < 120; k++) {
@@ -498,7 +503,7 @@ export function designFootings(
 
   const puOf = new Map(design.columns.map((c) => [c.id, load(c)]));
   for (const f of out) {
-    const act = quake.get(f.id);
+    const act = pairOf(f.id) ? undefined : quake.get(f.id);
     if (act) f.quake = soilWithQuake(f, puOf.get(f.id)!, f.pWork, act, q);
   }
 
@@ -554,9 +559,32 @@ export function designFootings(
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = ((x1 - x0) * g) / 2, hy = ((y1 - y0) * g) / 2;
       x0 = cx - hx; x1 = cx + hx; y0 = cy - hy; y1 = cy + hy;
     }
-    return { x0, x1, y0, y1 };
+    return members.some((f) => pairOf(f.id)) ? underLoads(members, { x0, x1, y0, y1 }) : { x0, x1, y0, y1 };
   };
-  const sets: FootingDesign[][] = out.map((f) => [f]);
+  /** the earthquake's moments of a joined footing's columns together, along its own sides (L along X) */
+  const quakeOf = (members: FootingDesign[]) => {
+    const acts = members.flatMap((f) => { const a = quake.get(f.id); return a ? [{ f, a }] : []; });
+    return acts.length ? {
+      mL: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mL : k.a.mB), 0), mB: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mB : k.a.mL), 0),
+      n: Math.max(...acts.map((k) => k.a.n)), storey: acts[0].a.storey,
+    } : null;
+  };
+  /** the footing of such a pair: centred under its columns' loads (one carries far more), and wide enough for the earthquake */
+  const underLoads = (members: FootingDesign[], r: R): R => {
+    const w = members.reduce((s, f) => s + f.pWork, 0), h = Math.max(...members.map((f) => f.h));
+    const cx = members.reduce((s, f) => s + f.pWork * f.at.x, 0) / w, cy = members.reduce((s, f) => s + f.pWork * f.at.y, 0) / w;
+    let L = up(2 * Math.max(cx - r.x0, r.x1 - cx), 50), B = up(2 * Math.max(cy - r.y0, r.y1 - cy), 50);
+    const act = quakeOf(members);
+    for (let k = 0; act && k < 120; k++) {
+      const s = soilWithQuake({ L, B, h }, w * WORKING_DIVISOR, w, act, q);
+      if (s.ok) break;
+      if ((s.side === "L" && L < 2 * B) || B >= 2 * L) L += 50;
+      else B += 50;
+    }
+    return { x0: cx - L / 2, x1: cx + L / 2, y0: cy - B / 2, y1: cy + B / 2 };
+  };
+  const sets: FootingDesign[][] = out.filter((f) => !pairOf(f.id)).map((f) => [f]);
+  for (const p of together) sets.push(out.filter((f) => p.includes(f.id)));
   for (let again = true; again; ) {
     again = false;
     const rs = sets.map(around);
@@ -623,11 +651,7 @@ export function designFootings(
     const bottomOf = (o: number) => { const as = steel((qu * o * o) / 2); return as > member.area ? footingBars(as) : member; };
     const bottomX = bottomOf(ox), bottomY = bottomOf(oy);
     // the earthquake's moments of all its columns together, along its own sides
-    const acts = members.flatMap((f) => { const a = quake.get(f.id); return a ? [{ f, a }] : []; });
-    const sum = acts.length ? {
-      mL: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mL : k.a.mB), 0), mB: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mB : k.a.mL), 0),
-      n: Math.max(...acts.map((k) => k.a.n)), storey: acts[0].a.storey,
-    } : null;
+    const sum = quakeOf(members);
     combined.push({
       ...(sum ? { quake: soilWithQuake({ L, B, h }, sumPu, pW, sum, q) } : {}),
       id: members[0].id,

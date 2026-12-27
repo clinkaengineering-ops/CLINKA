@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { buildModel } from "./buildingModel";
 import { designStructure } from "./design";
+import { designFootings, load } from "./footings";
 import { buildDrawingSet } from "./drawings";
 import { NO_EDITS } from "./edits";
 import { layoutOnFloor } from "./floorDesign";
@@ -15,6 +16,7 @@ import { concreteSolids, edgePieces, floorDetail } from "./solids";
 import { proposeWithSystems } from "./systemChoice";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignInputs, Layout, ParsedDrawing, Pt, Wall } from "./types";
+import type { Door } from "./walls";
 
 const inputs = { ...TEST_INPUTS, floors: 3, floorHeight: 3000, buildingType: "residential", system: "solid", maxSpan: 5500, minSpan: 2500 } as DesignInputs;
 const H = (y: number, x0: number, x1: number): Wall => ({ orientation: "H", a: { x: x0, y }, b: { x: x1, y }, thickness: 120 }) as Wall;
@@ -34,8 +36,8 @@ const upper = [H(0, 1000, 8000), H(3000, 0, 8000), H(6500, 0, 8000), H(10000, 0,
 const turn = (ws: Wall[]) => ws.map((w) => ({ ...w, orientation: w.orientation === "H" ? "V" : "H", a: { x: w.a.y, y: w.a.x }, b: { x: w.b.y, y: w.b.x } }) as Wall);
 const at = (l: Layout, p: Pt) => l.columns.find((c) => Math.hypot(c.at.x - p.x, c.at.y - p.y) < 5);
 
-function house(g: Wall[], u: Wall[], given = inputs) {
-  const loaded = { name: "h", sheetTitle: "", drawing: drawing(g), walls: g, doors: [], archColumns: [], edges: segs(g), offAxis: [], openings: [], stairs: [], roundStairs: [], rooms: [], axes: null } as unknown as Loaded;
+function house(g: Wall[], u: Wall[], given = inputs, doors: Door[] = []) {
+  const loaded = { name: "h", sheetTitle: "", drawing: drawing(g), walls: g, doors, archColumns: [], edges: segs(g), offAxis: [], openings: [], stairs: [], roundStairs: [], rooms: [], axes: null } as unknown as Loaded;
   const plain = proposeWithSystems(g, [], given, { edges: segs(g) });
   // the platform's own columns, placed in the walls
   const opts = { edges: segs(g), archColumns: plain.columns.map((c) => ({ at: c.at, w: 250, h: 500 })), settled: { moved: 0 } } as unknown as LayoutOptions;
@@ -74,7 +76,40 @@ describe("a pocket balcony in the corner of the upper floors", () => {
     expect(over(layoutOnFloor(plain, check, inputs).layout)).toBe(false);
   });
 
+  it("P-153: that column goes down to the foundations inside the ground floor's front wall, with no transfer beam", () => {
+    const c = at(h.layout, { x: 1000, y: 0 })!;
+    for (const floors of [2, 3, 5]) {
+      const given = { ...inputs, floors }, r = designStructure(h.layout, given, { otherFloors: [{ title: "first", count: 1, ...h.first }] });
+      expect(r.transfers ?? []).toEqual([]);
+      expect(r.warnings).toContain(`pocket-corner-down:${c.id}`);
+      expect(r.warnings.filter((w) => /^(pocket-corner|transfer-beams):/.test(w))).toEqual([]);
+      const model = buildModel(h.layout, r, given);
+      expect(model.members.filter((m) => m.kind === "column" && m.ref === c.id).map((m) => m.storey)).toContain(0);
+      // it and the corner column, a metre apart, stand on one footing, centred under their loads
+      const { footings } = designFootings(h.layout, r, given, () => "Y", { keepIsolated: true }), corner = at(h.layout, { x: 0, y: 0 })!;
+      const own = footings.filter((f) => f.id === c.id || f.id === corner.id || f.parts?.some((k) => k.id === c.id || k.id === corner.id));
+      expect(own).toHaveLength(1);
+      expect(own[0].parts!.map((k) => k.id)).toEqual(expect.arrayContaining([c.id, corner.id]));
+      const pu = (id: string) => load(r.columns.find((k) => k.id === id)!), all = own[0].parts!.reduce((s, k) => s + pu(k.id), 0);
+      expect(Math.abs(own[0].parts!.reduce((s, k) => s + pu(k.id) * k.dx, 0) / all)).toBeLessThan(30);
+      expect(own[0].quake?.ok ?? true).toBe(true);
+    }
+  });
+
+  it("P-153: over a door or a gap in the ground floor's front wall it stays on the beam", () => {
+    const door = { c: { x: 1500, y: 0 }, r: 900 } as Door;
+    expect(house(ground, upper, inputs, [door]).pocket.pockets![0].down).toBeUndefined();
+    const gap = [H(0, 0, 800), H(0, 3000, 8000), ...ground.slice(1)];
+    const open = house(gap, upper).pocket.pockets;
+    expect(open).toHaveLength(1);
+    expect(open![0].down).toBeUndefined();
+    // a door further along the wall is no reason
+    expect(house(ground, upper, inputs, [{ ...door, c: { x: 2500, y: 0 } }]).pocket.pockets![0].down).toBe(true);
+  });
+
   it("P-144: the beam under that column is designed, in every model, and on its slab's sheet", () => {
+    // (a door of the ground floor is where the column would come down)
+    const h = house(ground, upper, inputs, [{ c: { x: 1000, y: 0 }, r: 900 } as Door]);
     const r = designStructure(h.layout, inputs, { otherFloors: [{ title: "first", count: 1, ...h.first }] });
     const c = at(h.layout, { x: 1000, y: 0 })!;
     expect(r.transfers).toHaveLength(1);
