@@ -75,7 +75,7 @@ const letters = (i: number): string =>
   i < 26 ? String.fromCharCode(65 + i) : letters(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26));
 
 /** Does a ray from p (direction dx,dy — axis aligned) cross segment s? */
-export function rayHits(p: Pt, dx: number, dy: number, s: Segment): boolean {
+export function rayHits(p: Pt, dx: number, dy: number, s: Pick<Segment, "a" | "b">): boolean {
   if (dx !== 0) {
     if ((s.a.y - p.y) * (s.b.y - p.y) > 0 || s.a.y === s.b.y) return false;
     const x = s.a.x + ((p.y - s.a.y) * (s.b.x - s.a.x)) / (s.b.y - s.a.y);
@@ -99,6 +99,43 @@ function enclosedByEdges(p: Pt, edges: Segment[]): boolean {
       return edges.some((s) => rayHits(q, dx, dy, s));
     });
   return look(1, 0) && look(-1, 0) && look(0, 1) && look(0, -1);
+}
+
+/** the four sides a closed cell needs, by lines DRAWN along them near it (a balcony's rail): not a plot's boundary metres away */
+function outlined(x0: number, y0: number, x1: number, y1: number, edges: Segment[]): boolean {
+  const c = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+  const near = (dx: number, dy: number) =>
+    edges.some((s) => {
+      if (Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) < RAIL_MIN || !rayHits(c, dx, dy, s)) return false;
+      const t = dx ? s.a.x + ((c.y - s.a.y) * (s.b.x - s.a.x)) / (s.b.y - s.a.y) - (dx > 0 ? x1 : x0) : s.a.y + ((c.x - s.a.x) * (s.b.y - s.a.y)) / (s.b.x - s.a.x) - (dy > 0 ? y1 : y0);
+      return Math.abs(t) <= RAIL_REACH;
+    });
+  return near(1, 0) && near(-1, 0) && near(0, 1) && near(0, -1);
+}
+
+/**
+ * The drawn lines a floor may end at: without the short marks standing free in front of a façade (the cross of a
+ * window's label, its level's tick), which closed the strip before it as a wall would (P-172). A tick in a wall's own
+ * line is kept — some architects draw their windows so — and any mark that meets another line.
+ */
+function withoutMarks(edges: Segment[], walls: { a: Pt; b: Pt; thickness: number }[]): Segment[] {
+  const length = (s: Segment) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+  const inWallLine = (p: Pt) =>
+    walls.some((w) => {
+      const l = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+      if (l < 1) return false;
+      const ux = (w.b.x - w.a.x) / l, uy = (w.b.y - w.a.y) / l, s = (p.x - w.a.x) * ux + (p.y - w.a.y) * uy;
+      return Math.abs((p.y - w.a.y) * ux - (p.x - w.a.x) * uy) <= w.thickness / 2 + 150 && s >= -MARK_WALL && s <= l + MARK_WALL;
+    });
+  const cells = new Map<string, Segment[]>(), key = (x: number, y: number) => `${Math.floor(x / 1000)},${Math.floor(y / 1000)}`;
+  for (const s of edges) {
+    const n = Math.max(1, Math.ceil(length(s) / 500)), seen = new Set<string>();
+    for (let k = 0; k <= n; k++) seen.add(key(s.a.x + ((s.b.x - s.a.x) * k) / n, s.a.y + ((s.b.y - s.a.y) * k) / n));
+    for (const c of seen) cells.set(c, [...(cells.get(c) ?? []), s]);
+  }
+  const meets = (s: Segment) =>
+    [s.a, s.b].some((p) => [-1, 0, 1].some((i) => [-1, 0, 1].some((j) => (cells.get(key(p.x + i * 1000, p.y + j * 1000)) ?? []).some((o) => o !== s && distToSeg(p, o.a, o.b) <= 20))));
+  return edges.filter((s) => length(s) > MARK_MAX || inWallLine({ x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 }) || meets(s));
 }
 
 /**
@@ -165,6 +202,8 @@ export interface LayoutOptions {
   gridY?: number[];
   /** the architect's columns on the axes they were given before P-162: the project's edits were made on those */
   oldAxes?: boolean;
+  /** the floor as it was read before P-172: the project's edits were made on that */
+  oldFloor?: boolean;
   /** engineer toggled columns: key "xi,yi" → present? */
   columnOverrides?: Record<string, boolean>;
   /**
@@ -244,6 +283,11 @@ function wallLines(walls: Wall[], off: LayoutOptions["offAxisWalls"], edges: Seg
 /** a grid cell with less than this share of its area inside the outline is outside the building */
 const OUTSIDE_SHARE = 0.5;
 const ARCH_SNAP = 450; // mm: an architect's column this close to an intersection sits on it
+const MARK_MAX = 700; // mm: a free mark in front of a façade is shorter
+const MARK_WALL = 3000; // mm: a window's tick lies in the wall's line, this near the wall
+const NOOK = 2500; // mm: what the outside map closes (outside.ts)
+const RAIL_MIN = 1000; // mm: a balcony's rail is longer
+const RAIL_REACH = 700; // mm: and runs this near the cell's side
 const TWIN = 300; // mm: nearer than this two drawn columns are one drawn twice
 // A column moved along its axis onto a sloped edge wall (mm):
 const SLIDE_MIN_RUN = 2500; // a shorter sloped piece is a splay or the side of a stair, not an edge to follow
@@ -277,16 +321,30 @@ const EDGE_STRIP = 700;
  * it "added" so the architect and the engineer agree on it.
  */
 export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions = {}): Layout {
+  const first = proposeOn(walls, doors, inputs, opts);
+  if (!first.warnings.includes("floor-to-walls")) return first;
+  // The columns out there (a fence's, a shade's) hold none of this floor: designed with the building they took its
+  // earthquake with nothing tying them to it. The building is laid out without them, and that is said (P-173).
+  const xs = first.grid.x.map((g) => g.pos), ys = first.grid.y.map((g) => g.pos), arch = opts.archColumns ?? [];
+  const on = arch.filter((c) =>
+    first.inside.some((col, i) => c.at.x >= xs[i] - ARCH_SNAP && c.at.x <= xs[i + 1] + ARCH_SNAP && col.some((v, j) => v && c.at.y >= ys[j] - ARCH_SNAP && c.at.y <= ys[j + 1] + ARCH_SNAP)));
+  if (on.length < 4 || on.length === arch.length) return first;
+  const l = proposeOn(walls, doors, inputs, { ...opts, archColumns: on }, true);
+  l.warnings = [...l.warnings.filter((w) => w !== "floor-to-walls"), "floor-to-walls", `columns-outside:${arch.length - on.length}`];
+  return l;
+}
+
+function proposeOn(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, toWalls = false): Layout {
   const added = new Set<string>();
   const restOn = new Set<string>(); // "X:i,j" — beams along X split at (i, j), resting on the Y beam through it
   const girders = new Set<string>(); // "X:j,i" — grid edges given a beam so that it carries the ones crossing it
   const needs = new Set<string>(); // corners of the floor whose beams nothing else can hold: a column is proposed there
   const lay = (): Layout => {
     const once = () => {
-      let l = layoutOnce(walls, doors, inputs, opts, added, restOn, girders, needs, decide);
+      let l = layoutOnce(walls, doors, inputs, opts, added, restOn, girders, needs, decide, toWalls);
       for (let guard = 0; guard < 8 && needs.size; guard++) {
         needs.forEach((k) => { added.add(k); corners.add(k); });
-        l = layoutOnce(walls, doors, inputs, opts, added, restOn, girders, needs, decide);
+        l = layoutOnce(walls, doors, inputs, opts, added, restOn, girders, needs, decide, toWalls);
       }
       return l;
     };
@@ -394,7 +452,7 @@ function hangingEnds(l: Layout, off: { a: Pt; b: Pt; thickness: number }[]): str
   return [...out];
 }
 
-function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>, restOn: Set<string> = new Set(), girders: Set<string> = new Set(), needs: Set<string> = new Set(), decide: Set<string> = new Set()): Layout {
+function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>, restOn: Set<string> = new Set(), girders: Set<string> = new Set(), needs: Set<string> = new Set(), decide: Set<string> = new Set(), toWalls = false): Layout {
   const warnings: string[] = [];
   // toilet cubicles' partitions load the slab (below) and nothing else: no axis, no beam, no column by them
   const cubicle = cubicleWalls(walls);
@@ -482,6 +540,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   const strips: { min: Pt; max: Pt }[] = [];
   const floorLines = opts.edges?.length ? wallLines(walls, opts.offAxisWalls, opts.edges) : null;
   const om = floorLines ? outsideMap(floorLines) : null;
+  const ends = opts.edges?.length ? (opts.oldFloor ? opts.edges : withoutMarks(opts.edges, [...walls, ...(opts.offAxisWalls ?? [])])) : [];
   let heard = false; // the outside was told from the inside
   const onHosts = new Map([...archByNode].flatMap(([key, c]): [string, ArchColumn][] => {
     const [i, j] = key.split(",").map(Number);
@@ -492,11 +551,28 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   function readFloor(xs: number[], ys: number[], archByNode: Map<string, ArchColumn>, name: (i: number, j: number) => string): boolean[][] {
   const nx = xs.length, ny = ys.length;
   const inside: boolean[][] = [];
+  let wet: ((i: number, j: number) => boolean) | null = null; // the outside reached a drawn column, and was not heard: what it covers
   for (let i = 0; i < nx - 1; i++) {
     inside[i] = [];
     for (let j = 0; j < ny - 1; j++) {
       const c = { x: (xs[i] + xs[i + 1]) / 2, y: (ys[j] + ys[j + 1]) / 2 };
-      inside[i][j] = opts.edges?.length ? enclosedByEdges(c, opts.edges) : enclosed(c, walls);
+      inside[i][j] = opts.edges?.length ? enclosedByEdges(c, ends) : enclosed(c, walls);
+    }
+  }
+  // A terrace with the architect's columns along its front is closed by nothing but such marks, and is floor: what the
+  // marks closed is given back, all of it in one piece, where a drawn column would be left without any.
+  if (arch && opts.edges?.length && ends.length < opts.edges.length) {
+    const all = opts.edges, was = (i: number, j: number) => i >= 0 && j >= 0 && i < nx - 1 && j < ny - 1 && !inside[i][j] && enclosedByEdges({ x: (xs[i] + xs[i + 1]) / 2, y: (ys[j] + ys[j + 1]) / 2 }, all);
+    for (const key of archByNode.keys()) {
+      const [i, j] = key.split(",").map(Number), round = [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]];
+      if (round.some(([a, b]) => inside[a]?.[b])) continue;
+      const back = round.filter(([a, b]) => was(a, b));
+      while (back.length) {
+        const [a, b] = back.pop()!;
+        if (!was(a, b)) continue;
+        inside[a][b] = true;
+        back.push([a - 1, b], [a + 1, b], [a, b - 1], [a, b + 1]);
+      }
     }
   }
   // …and not merely walled on four sides: a cell the outside reaches round the WALLS (outside.ts) is out —
@@ -530,20 +606,61 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
         const round = [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]];
         if (round.some(([a, b]) => wasIn(a, b)) && !round.some(([a, b]) => dryCell(a, b))) { leaked = true; break; }
       }
+      // …or it did not come in at all: the column it reached stands on the plot's boundary, or holds a shade. Floor laid
+      // out to there ends in corners with no column of the architect's; taken away, the corners go with it (P-173).
+      if (leaked && !opts.settled && !opts.oldFloor) {
+        const bareCorners = (f: (i: number, j: number) => boolean) => {
+          let n = 0;
+          for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+            const round = [f(i - 1, j - 1), f(i, j - 1), f(i - 1, j), f(i, j)].filter(Boolean).length;
+            if ((round === 1 || round === 3) && !archByNode.has(`${i},${j}`)) n++;
+          }
+          return n;
+        };
+        const kept = (i: number, j: number) => dryCell(i, j) || (wasIn(i, j) && outlined(xs[i], ys[j], xs[i + 1], ys[j + 1], ends));
+        const before = bareCorners(wasIn), after = bareCorners(kept);
+        if (toWalls || (before >= 5 && before >= 0.2 * archByNode.size && after <= before / 3)) {
+          for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (inside[i][j] && !kept(i, j)) inside[i][j] = false;
+          warnings.push("floor-to-walls");
+        }
+      }
       heard = !leaked;
+      if (leaked) wet = (i, j) => share[i][j] < OUTSIDE_SHARE;
       if (!leaked) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (inside[i][j] && share[i][j] < OUTSIDE_SHARE) inside[i][j] = false;
     }
   }
   // The landing of an entrance's steps, and the strip left between the last wall and an axis just beyond it: drawn lines
   // close them, so they look like rooms, but two sides stand on nothing — no wall, and no column where they meet. A slab
   // and beams were being made there, ending in the air (on a mosque: the west entrance, and 50 cm by the women's door).
-  if (arch && heard) {
+  if (arch && (heard || wet)) {
     const covered = (axis: "X" | "Y", pos: number, lo: number, hi: number) =>
       (axis === "X" ? hWalls : vWalls).reduce((s, w) => {
         const [p, a, b] = axis === "X" ? [w.a.y, w.a.x, w.b.x] : [w.a.x, w.a.y, w.b.y];
         return Math.abs(p - pos) > 200 ? s : s + Math.max(0, Math.min(Math.max(a, b), hi) - Math.max(Math.min(a, b), lo));
       }, 0) >= 0.3 * (hi - lo);
     const isIn = (i: number, j: number) => i >= 0 && j >= 0 && i < nx - 1 && j < ny - 1 && inside[i][j];
+    // The outside map closes gaps up to 2.5 m, and with them the nook between a façade and the side of its balcony. A
+    // corner of the floor there is none when NOTHING is drawn before either of its open sides that near — no wall, rail,
+    // curve or line: over most rooms' corners read without their wall, something is (P-172).
+    const drawnBefore = (x0: number, y0: number, x1: number, y1: number, dx: number, dy: number) => {
+      const lo = dx ? y0 : x0, hi = dx ? y1 : x1, bits = 20, hit = new Set<number>();
+      const [bx0, bx1] = dx ? (dx > 0 ? [x1 - 300, x1 + NOOK] : [x0 - NOOK, x0 + 300]) : [x0, x1], [by0, by1] = dy ? (dy > 0 ? [y1 - 300, y1 + NOOK] : [y0 - NOOK, y0 + 300]) : [y0, y1];
+      for (let k = 0; k < bits; k++) {
+        const c = lo + ((hi - lo) * (k + 0.5)) / bits, p = dx ? { x: dx > 0 ? bx0 : bx1, y: c } : { x: c, y: dy > 0 ? by0 : by1 }, q = dx ? { x: dx > 0 ? bx1 : bx0, y: c } : { x: c, y: dy > 0 ? by1 : by0 };
+        if ([...ends, ...(opts.offAxisWalls ?? [])].some((s) => (dx ? (s.a.y - c) * (s.b.y - c) <= 0 && Math.max(s.a.x, s.b.x) >= bx0 && Math.min(s.a.x, s.b.x) <= bx1 : (s.a.x - c) * (s.b.x - c) <= 0 && Math.max(s.a.y, s.b.y) >= by0 && Math.min(s.a.y, s.b.y) <= by1) && rayHits(p, dx, dy, s) && rayHits(q, -dx, -dy, s))) hit.add(k);
+      }
+      return hit.size >= bits / 2;
+    };
+    const nook = (i: number, j: number) => {
+      if (opts.oldFloor || opts.settled) return false;
+      const x0 = xs[i], y0 = ys[j], x1 = xs[i + 1], y1 = ys[j + 1];
+      if (!wet?.(i, j) && Math.max(x1 - x0, y1 - y0) > NOOK) return false; // (what the outside covers is none at any size)
+      // a wall runs through it, or a sloped line does: the edge of a floor drawn at an angle
+      const sloped = ends.filter((s) => Math.min(Math.abs(s.a.x - s.b.x), Math.abs(s.a.y - s.b.y)) > 100 && Math.hypot(s.a.x - s.b.x, s.a.y - s.b.y) >= RAIL_MIN);
+      if ([...walls, ...(opts.offAxisWalls ?? []), ...sloped].some((w) => clippedLength(w.a, w.b, x0 + 300, y0 + 300, x1 - 300, y1 - 300) > 0)) return false;
+      const open = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).filter(([a, b]) => !isIn(i + a, j + b));
+      return open.length >= 2 && open.every(([a, b]) => !drawnBefore(x0, y0, x1, y1, a, b));
+    };
     const out: string[] = [];
     for (let changed = true; changed; ) {
       changed = false;
@@ -551,7 +668,11 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
         if (!inside[i][j]) continue;
         const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
         const landing = (opts.steps ?? []).some((s) => (Math.min(s.max.x, x1) - Math.max(s.min.x, x0)) > 0 && (Math.min(s.max.y, y1) - Math.max(s.min.y, y0)) > 0 && (Math.min(s.max.x, x1) - Math.max(s.min.x, x0)) * (Math.min(s.max.y, y1) - Math.max(s.min.y, y0)) >= 0.1 * (x1 - x0) * (y1 - y0));
-        if (!landing && Math.min(x1 - x0, y1 - y0) >= EDGE_STRIP) continue;
+        const strip = heard && (landing || Math.min(x1 - x0, y1 - y0) < EDGE_STRIP);
+        if (!strip && !nook(i, j)) continue;
+        // (and no drawn column is left without a floor by it)
+        if (!strip && [0, 1].some((di) => [0, 1].some((dj) => archByNode.has(`${i + di},${j + dj}`) &&
+          [[i + di - 1, j + dj - 1], [i + di, j + dj - 1], [i + di - 1, j + dj], [i + di, j + dj]].filter(([a, b]) => isIn(a, b)).length === 1))) continue;
         if ((opts.offAxisWalls ?? []).some((w) => clippedLength(w.a, w.b, x0, y0, x1, y1) >= 300)) continue;
         const bare = [0, 1].some((di) => [0, 1].some((dj) =>
           !isIn(di ? i + 1 : i - 1, j) && !isIn(i, dj ? j + 1 : j - 1) && !archByNode.has(`${i + di},${j + dj}`) &&

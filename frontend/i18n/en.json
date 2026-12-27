@@ -2013,6 +2013,8 @@
   "st.warn.outside-strips": "The spaces at {id} on the building's edge stand on no wall and no column (the landing of entrance steps, or a narrow strip beyond the last wall): no slab was made there. If one is roofed, draw its slab in the editor.",
   "st.warn.column-corner": "Columns the platform proposed in corners of the floor with no column at: {id} — the corner's beams had nothing to rest on and the architect's nearest column is more than 1.25 m away. Agree them with the architect, or remove them",
   "st.warn.corner-overhang": "Corners of the floor with no column, held by a short overhanging beam from the nearest column at: {id} — it carries the other beam's reaction. Review them",
+  "st.warn.floor-to-walls": "Columns drawn away from the building (a fence or a shade) made the floor run beyond the walls: it now ends at the building's walls. If the floor does reach them, draw its slab in the editor.",
+  "st.warn.columns-outside": "{id} columns drawn outside the floor were not designed, as they carry none of it (a fence or a shade). If they belong to the building, add them in the editor with their slab.",
   "st.warn.corners-many": "The platform proposed {id} columns in corners of the floor: that many usually means the floor's outline was read wrong. Check the slabs on the plan before relying on the design",
   "st.warn.column-added": "Columns the platform added to the architect's at: {id} — the architect's columns left a beam longer than the allowed span. Agree them with the architect, or remove them and deepen the beam",
   "st.auto.picked": "Columns start from the plan “{title}” — {p} floor plans of {n} sheets in the file",
