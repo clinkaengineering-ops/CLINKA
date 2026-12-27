@@ -5,6 +5,7 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import { LAYER_ROLES, guessLayerRoles, type LayerRole } from "../engine/layerRoles";
 import type { ParsedDrawing } from "../engine/types";
+import { farOffset, nearBox } from "./farOrigin";
 
 const COLOR: Record<LayerRole, string> = {
   wall: "#0f172a",
@@ -67,7 +68,9 @@ export function LayersCard({
       minX = Math.min(minX, s.a.x, s.b.x); maxX = Math.max(maxX, s.a.x, s.b.x);
       minY = Math.min(minY, -s.a.y, -s.b.y); maxY = Math.max(maxY, -s.a.y, -s.b.y);
     });
-    return { lines, box: lines.length ? `${minX} ${minY} ${Math.max(1, maxX - minX)} ${Math.max(1, maxY - minY)}` : "0 0 1 1", w: Math.max(1, maxX - minX) };
+    const far = farOffset({ x: minX, y: minY });
+    if (far.x || far.y) for (const l of lines) { l.x1 -= far.x; l.x2 -= far.x; l.y1 -= far.y; l.y2 -= far.y; }
+    return { lines, box: lines.length ? nearBox({ x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) }, far) : "0 0 1 1", w: Math.max(1, maxX - minX) };
   }, [drawing, infos]);
 
   if (infos.length < 2) return null;

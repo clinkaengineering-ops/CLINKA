@@ -7,6 +7,7 @@ import type { Layout, Wall } from "../engine/types";
 import type { Sheet } from "../engine/sheets";
 import { checkGroundFloor, type GroundStatus } from "../engine/groundCheck";
 import type { ParsedDrawing } from "../engine/types";
+import { brought, farOffset, nearBox } from "./farOrigin";
 
 const COLOR: Record<GroundStatus, string> = {
   column: "#16a34a",
@@ -61,7 +62,7 @@ export function GroundCheckPanel({
     const minX = Math.min(...xs) - pad, maxX = Math.max(...xs) + pad, minY = Math.min(...ys) - pad, maxY = Math.max(...ys) + pad;
     const inBox = (x: number, y: number) => x > minX && x < maxX && y > minY && y < maxY;
     const segs = check.drawing.segments.filter((s) => inBox(s.a.x, s.a.y) && inBox(s.b.x, s.b.y)).slice(0, 40000);
-    return { minX, maxX, minY, maxY, segs, u: Math.max(maxX - minX, maxY - minY) / 400 };
+    return { minX, maxX, minY, maxY, segs, far: farOffset({ x: minX, y: -maxY }), u: Math.max(maxX - minX, maxY - minY) / 400 };
   }, [check]);
 
   return (
@@ -113,9 +114,10 @@ export function GroundCheckPanel({
           </div>
           <svg
             className="mt-3 h-[52vh] min-h-[360px] w-full rounded-lg border border-slate-200 bg-white dark:border-slate-800"
-            viewBox={`${view.minX} ${-view.maxY} ${view.maxX - view.minX} ${view.maxY - view.minY}`}
+            viewBox={nearBox({ x: view.minX, y: -view.maxY, w: view.maxX - view.minX, h: view.maxY - view.minY }, view.far)}
             preserveAspectRatio="xMidYMid meet"
           >
+            {brought(<>
             <g stroke="#94a3b8" strokeWidth={view.u * 0.25}>
               {view.segs.map((s, i) => (
                 <line key={i} x1={s.a.x} y1={-s.a.y} x2={s.b.x} y2={-s.b.y} />
@@ -131,6 +133,7 @@ export function GroundCheckPanel({
                 )}
               </g>
             ))}
+            </>, view.far)}
           </svg>
           {check.columns.some((c) => PROBLEM.includes(c.status)) ? (
             <ul className="mt-3 list-disc space-y-1 ps-5 text-sm">

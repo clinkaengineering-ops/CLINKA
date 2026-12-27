@@ -8,6 +8,7 @@ import { buildCadIndex, cadSnap, followLine, nearestSegment, rectAround, type Ca
 import { columnOrientation, columnRect } from "../engine/orientation";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { brought, farOffset, nearBox } from "./farOrigin";
 
 const TEAL = "#196481";
 const COPPER = "#c97a51";
@@ -157,6 +158,8 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
   }, [drawing]);
 
   const [view, setView] = useState<View>(extent);
+  // a drawing far from its origin is drawn near it (farOrigin.ts); the pointer's place is given back as the file has it
+  const far = useMemo(() => farOffset(extent), [extent]);
   // the view starts again for another drawing — not for another floor of the same building, which keeps the place looked at
   const extentKey = [extent.x, extent.y, extent.w, extent.h].map(Math.round).join();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,8 +196,8 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
     const ctm = svg?.getScreenCTM();
     if (!svg || !ctm) return { x: 0, y: 0 };
     const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
-    return { x: p.x, y: -p.y };
-  }, []);
+    return { x: p.x + far.x, y: -(p.y + far.y) };
+  }, [far]);
 
   // Wheel zoom around the pointer (non-passive so the page does not scroll).
   useEffect(() => {
@@ -204,7 +207,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
       e.preventDefault();
       const ctm = svg.getScreenCTM();
       if (!ctm) return;
-      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+      const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()), p = { x: q.x + far.x, y: q.y + far.y };
       const k = e.deltaY > 0 ? 1.15 : 1 / 1.15;
       setView((v) => {
         const w = Math.min(Math.max(v.w * k, extent.w / 20), extent.w * 4);
@@ -214,7 +217,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
     };
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
-  }, [extent]);
+  }, [extent, far]);
 
   const zoom = (k: number) =>
     setView((v) => {
@@ -400,7 +403,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
     <div className="relative h-full w-full">
       <svg
         ref={svgRef}
-        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+        viewBox={nearBox(view, far)}
         className="h-full w-full touch-none select-none bg-[#f7fafb] dark:bg-slate-950"
         style={{ cursor: tool === "addX" ? "col-resize" : tool === "addY" ? "row-resize" : drag?.kind === "pan" && drag.moved ? "grabbing" : DRAWS.includes(tool) ? "crosshair" : tool === "erase" ? "not-allowed" : picking ? "default" : "grab" }}
         onPointerDown={onPointerDown}
@@ -416,6 +419,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         role="img"
         aria-label={t("st.step.result")}
       >
+        {brought(<>
         {/* architectural reference */}
         {showArch && L.arch && (
           <g className="stroke-slate-300 dark:stroke-slate-700" strokeWidth={u * 0.12} fill="none" opacity={archOpacity}>
@@ -1116,6 +1120,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
             </g>
           );
         })()}
+        </>, far)}
       </svg>
 
       <div className="absolute bottom-3 end-3 flex flex-col gap-1">

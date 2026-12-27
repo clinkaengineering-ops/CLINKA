@@ -7,6 +7,7 @@ import { cn } from "@/utils/cn";
 import { addedWall, type Answers, type Ask, type Mark, type ReadingReview as Review } from "../engine/readingReview";
 import type { ParsedDrawing, Pt } from "../engine/types";
 import { wallAt } from "../engine/walls";
+import { brought, farOffset, nearBox } from "./farOrigin";
 
 type View = { x: number; y: number; w: number; h: number };
 export interface ReviewFloor { key: string; title: string; drawing: ParsedDrawing; review: Review }
@@ -66,6 +67,7 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
   }, [floor]);
   const [zoomed, setZoomed] = useState<{ of: View; view: View } | null>(null);
   const view = zoomed && zoomed.of === whole ? zoomed.view : whole;
+  const far = farOffset(whole);
   const show = (v: View | null) => setZoomed(v ? { of: whole, view: v } : null);
   const zoom = (k: number, cx: number, cy: number) => {
     const w = Math.max(whole.w / 60, view.w * k), s = w / view.w;
@@ -84,7 +86,7 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
   }, [floor]);
 
   const zoomRef = useRef(zoom);
-  useEffect(() => { zoomRef.current = zoom; });
+  useEffect(() => { zoomRef.current = (k, x, y) => zoom(k, x + far.x, y + far.y); });
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
@@ -115,7 +117,7 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
   const putAt = (e: { clientX: number; clientY: number }) => {
     const m = svgRef.current?.getScreenCTM();
     if (!adding || !m || drag.current?.moved) return;
-    const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()), p = { x: q.x, y: -q.y };
+    const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()), p = { x: q.x + far.x, y: -(q.y + far.y) };
     if (!adding.from) {
       const w = wallAt(floor.drawing, p, Math.max(150, 8 / m.a));
       if (!w) return setAdding({ from: p });
@@ -192,7 +194,7 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
             role="img"
             aria-label={t("st.chk.title")}
             className="h-[52vh] min-h-[340px] w-full touch-pan-y select-none rounded-lg border border-slate-200 bg-white dark:border-slate-800"
-            viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+            viewBox={nearBox(view, far)}
             preserveAspectRatio="xMidYMid meet"
             onClick={putAt}
             style={adding ? { cursor: "crosshair" } : undefined}
@@ -206,9 +208,11 @@ export function ReadingReview({ floors, active, onActive, answers, onAnswer, flo
               show({ ...d.view, x: d.view.x - dx / m.a, y: d.view.y - dy / m.d });
             }}
           >
+            {brought(<>
             <path d={back} stroke="#cbd5e1" strokeWidth={0.7} fill="none" vectorEffect="non-scaling-stroke" />
             {adding?.from && <circle cx={adding.from.x} cy={-adding.from.y} r={view.w / 120} fill={COLOR.wall} />}
             {[...floor.review.marks, ...added, ...floor.review.asks.flatMap((a) => (a.reason === "missed" && mine[a.mark.id] === undefined ? [a.mark] : []))].sort((a, b) => rank(a) - rank(b)).map(draw)}
+            </>, far)}
           </svg>
           <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
             {([["wall", COLOR.wall], ["partition", COLOR.partition], ["sloped", COLOR.sloped], ["column", COLOR.column], ["void", COLOR.void]] as const).map(([k, c]) => (

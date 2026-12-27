@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import type { ParsedDrawing, Pt } from "../engine/types";
+import { brought, farOffset, nearBox } from "./farOrigin";
 
 type View = { x: number; y: number; w: number; h: number };
 
@@ -50,6 +51,7 @@ export function AreaPicker({
   // the part of the file on screen: the whole of it until the engineer zooms in
   const [zoomView, setZoomView] = useState<{ of: View; view: View } | null>(null);
   const view = zoomView && zoomView.of === whole.view ? zoomView.view : whole.view;
+  const far = farOffset(whole.view);
 
   /** zoom by `k` (<1 in, >1 out) keeping the point (cx, cy) of the picture where it is; never beyond the whole file */
   const zoom = (k: number, cx: number, cy: number) => {
@@ -65,7 +67,7 @@ export function AreaPicker({
     const m = svg?.getScreenCTM();
     if (!svg || !m) return null;
     const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
-    return { x: p.x, y: p.y };
+    return { x: p.x + far.x, y: p.y + far.y };
   };
   // … and drawing coordinates (y up)
   const toDrawing = (e: React.PointerEvent): Pt | null => {
@@ -75,7 +77,7 @@ export function AreaPicker({
 
   // the wheel zooms on the pointer (a native listener: React's wheel handler cannot stop the page from scrolling)
   const zoomRef = useRef(zoom);
-  useEffect(() => { zoomRef.current = zoom; });
+  useEffect(() => { zoomRef.current = (k, x, y) => zoom(k, x + far.x, y + far.y); });
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
@@ -106,7 +108,7 @@ export function AreaPicker({
       <svg
         ref={svgRef}
         className="h-[58vh] min-h-[380px] w-full cursor-crosshair touch-none select-none rounded-lg border border-slate-200 bg-white dark:border-slate-800"
-        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+        viewBox={nearBox(view, far)}
         preserveAspectRatio="xMidYMid meet"
         onPointerDown={(e) => {
           const p = toDrawing(e);
@@ -123,6 +125,7 @@ export function AreaPicker({
         }}
         onPointerUp={() => setDragging(false)}
       >
+        {brought(<>
         <g stroke="#64748b" strokeWidth={0.6}>
           {whole.segs.map((s, i) => (
             <line key={i} x1={s.a.x} y1={-s.a.y} x2={s.b.x} y2={-s.b.y} vectorEffect="non-scaling-stroke" />
@@ -144,6 +147,7 @@ export function AreaPicker({
             vectorEffect="non-scaling-stroke"
           />
         )}
+        </>, far)}
       </svg>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={!big} onClick={() => rect && onPick(rect)}>
