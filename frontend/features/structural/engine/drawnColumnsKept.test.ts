@@ -42,6 +42,15 @@ describe("the columns the architect drew", () => {
     expect(lay([...front, ...back, col(4900, 5000)]).warnings.some((w) => w.startsWith("arch-columns-joined:B"))).toBe(true);
     expect(lay([...front, ...back, col(4600, 5000)]).warnings.some((w) => w.startsWith("arch-columns-joined"))).toBe(false);
   });
+  it("P-164: one alone in the middle of a slab gets a beam through it, held at both ends", () => {
+    const lone = col(2200, 7800), on = (l: Layout) => l.beams.filter((b) => (b.axis === "X" ? b.a.y === lone.at.y && b.a.x <= lone.at.x && b.b.x >= lone.at.x : b.a.x === lone.at.x && b.a.y <= lone.at.y && b.b.y >= lone.at.y));
+    const l = lay([...front, ...back, lone]), beams = on(l);
+    // the shorter way: 4.5 m from axis to axis, not 5 m; two spans meeting on the column
+    expect(beams.map((b) => [b.axis, b.a.x, b.b.x])).toEqual([["X", 0, 2200], ["X", 2200, 4500]]);
+    expect(l.warnings.some((w) => w.startsWith("edge-without-column"))).toBe(false);
+    // a project edited before keeps its beams
+    expect(on(lay([...front, ...back, lone], { oldAxes: true }))).toHaveLength(0);
+  });
 });
 
 describe("a grid beam beside the beam under a sloped façade", () => {

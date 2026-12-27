@@ -965,6 +965,32 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     }
   }
 
+  // A column the architect drew alone on its axes, under a slab, with no beam to it: one is run through it, the shorter
+  // way, from the beam (or the column) before it to the next — both ends rest on something, each span is an allowed one.
+  if (arch && !opts.settled && !opts.oldAxes) {
+    const through = (along: "X" | "Y", i: number, j: number): { lo: number; hi: number; length: number } | null => {
+      const pos = along === "X" ? xs : ys, at = along === "X" ? i : j, line = along === "X" ? j : i;
+      const floor = (k: number) => (along === "X" ? cellIn(k, line - 1) && cellIn(k, line) : cellIn(line - 1, k) && cellIn(line, k));
+      const holds = (k: number) => (along === "X" ? !!colAt[k]?.[line] || (!!beamY[k]?.[line - 1] && !!beamY[k]?.[line]) : !!colAt[line]?.[k] || (!!beamX[k]?.[line - 1] && !!beamX[k]?.[line]));
+      const reach = (step: 1 | -1): number | null => {
+        for (let k = at; ; k += step) {
+          if (k !== at && holds(k)) return k;
+          const cell = step > 0 ? k : k - 1;
+          if (cell < 0 || cell >= pos.length - 1 || !floor(cell) || Math.abs(pos[k + step] - pos[at]) > inputs.maxSpan) return null;
+        }
+      };
+      const lo = reach(-1), hi = reach(1);
+      return lo === null || hi === null ? null : { lo, hi, length: pos[hi] - pos[lo] };
+    };
+    for (const key of archByNode.keys()) {
+      const [i, j] = key.split(",").map(Number);
+      if (!colAt[i]?.[j] || beamX[j]?.[i - 1] || beamX[j]?.[i] || beamY[i]?.[j - 1] || beamY[i]?.[j]) continue;
+      const x = through("X", i, j), y = through("Y", i, j);
+      if (x && (!y || x.length <= y.length)) for (let k = x.lo; k < x.hi; k++) beamX[j][k] = true;
+      else if (y) for (let k = y.lo; k < y.hi; k++) beamY[i][k] = true;
+    }
+  }
+
   holdEnds(); // …and the ends of the beams dividing large panels
 
   // The engineer's word is final: beams added or taken away edge by edge
