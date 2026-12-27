@@ -101,9 +101,27 @@ function enclosedByEdges(p: Pt, edges: Segment[]): boolean {
   return look(1, 0) && look(-1, 0) && look(0, 1) && look(0, -1);
 }
 
-/** Groups nearby positions (mm) into single grid lines. */
-function clusterPositions(values: number[], tol: number): number[] {
+/**
+ * Groups nearby positions (mm) into single grid lines. Each is near the next, so a row that follows a sloped façade
+ * is one long chain: `reach` parts it at its widest gaps until no position is farther than that from its line —
+ * a column farther from it than that was left out of the design, unsaid (P-162).
+ */
+function clusterPositions(values: number[], tol: number, reach = Infinity): number[] {
   const s = [...values].sort((a, b) => a - b);
+  if (reach < Infinity) {
+    const chains: number[][] = [];
+    s.forEach((v, k) => { if (k && v - s[k - 1] <= tol) chains[chains.length - 1].push(v); else chains.push([v]); });
+    const part = (c: number[]): number[] => {
+      const at = Math.round(c.reduce((n, v) => n + v, 0) / c.length / 5) * 5;
+      if (at - c[0] <= reach && c[c.length - 1] - at <= reach) return [at];
+      // the widest gap; of equal ones the one nearest the chain's middle
+      const mid = (c[0] + c[c.length - 1]) / 2, off = (k: number) => Math.abs((c[k] + c[k - 1]) / 2 - mid);
+      let g = 1;
+      for (let k = 2; k < c.length; k++) { const d = c[k] - c[k - 1] - (c[g] - c[g - 1]); if (d > 1 || (d >= -1 && off(k) < off(g))) g = k; }
+      return [...part(c.slice(0, g)), ...part(c.slice(g))];
+    };
+    return chains.flatMap(part);
+  }
   const out: { sum: number; n: number; last: number }[] = [];
   for (const v of s) {
     const g = out[out.length - 1];
@@ -145,6 +163,8 @@ export interface LayoutOptions {
   /** engineer-edited grid positions (mm); replaces the automatic grid */
   gridX?: number[];
   gridY?: number[];
+  /** the architect's columns on the axes they were given before P-162: the project's edits were made on those */
+  oldAxes?: boolean;
   /** engineer toggled columns: key "xi,yi" → present? */
   columnOverrides?: Record<string, boolean>;
   /**
@@ -224,6 +244,7 @@ function wallLines(walls: Wall[], off: LayoutOptions["offAxisWalls"], edges: Seg
 /** a grid cell with less than this share of its area inside the outline is outside the building */
 const OUTSIDE_SHARE = 0.5;
 const ARCH_SNAP = 450; // mm: an architect's column this close to an intersection sits on it
+const TWIN = 300; // mm: nearer than this two drawn columns are one drawn twice
 // A column moved along its axis onto a sloped edge wall (mm):
 const SLIDE_MIN_RUN = 2500; // a shorter sloped piece is a splay or the side of a stair, not an edge to follow
 const SLIDE_MIN = 150; // nearer than this it already stands on the wall
@@ -386,11 +407,12 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   // them); walls still fill in where the axes leave a gap wider than the span.
   const AXIS_WEIGHT = 1e9;
   const axes = !arch && opts.archAxes ? opts.archAxes : null;
+  const columnReach = opts.settled || opts.oldAxes ? Infinity : ARCH_SNAP;
   const xs =
     opts.gridX && opts.gridX.length >= 2
       ? [...opts.gridX].sort((a, b) => a - b)
       : arch
-        ? clusterPositions(arch.map((c) => c.at.x), 450)
+        ? clusterPositions(arch.map((c) => c.at.x), 450, columnReach)
         : chooseLines(
             [...vWalls.map((w) => ({ pos: w.a.x, weight: len(w) })), ...(axes?.x ?? []).map((pos) => ({ pos, weight: AXIS_WEIGHT }))],
             inputs.minSpan,
@@ -400,7 +422,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     opts.gridY && opts.gridY.length >= 2
       ? [...opts.gridY].sort((a, b) => a - b)
       : arch
-        ? clusterPositions(arch.map((c) => c.at.y), 450)
+        ? clusterPositions(arch.map((c) => c.at.y), 450, columnReach)
         : chooseLines(
             [...hWalls.map((w) => ({ pos: w.a.y, weight: len(w) })), ...(axes?.y ?? []).map((pos) => ({ pos, weight: AXIS_WEIGHT }))],
             inputs.minSpan,
@@ -431,10 +453,18 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     const own = arr.findIndex((p, k) => h.guest(k) && Math.abs(p - v) < 1);
     return own >= 0 ? own : h.at.reduce((b, k) => (Math.abs(arr[k] - v) < Math.abs(arr[b] - v) ? k : b), h.at[0] ?? 0);
   };
+  let left = 0;
+  const joined = new Set<string>();
   for (const c of arch ?? []) {
     const i = nearest(gx, xs, c.at.x), j = nearest(gy, ys, c.at.y);
-    if (Math.abs(xs[i] - c.at.x) <= ARCH_SNAP && Math.abs(ys[j] - c.at.y) <= ARCH_SNAP) archByNode.set(`${i},${j}`, c);
+    if (Math.abs(xs[i] - c.at.x) > ARCH_SNAP || Math.abs(ys[j] - c.at.y) > ARCH_SNAP) { left++; continue; }
+    // two drawn so near each other that one crossing takes both (each side of a joint): designed as one, and said
+    const other = archByNode.get(`${i},${j}`);
+    if (other && Math.hypot(other.at.x - c.at.x, other.at.y - c.at.y) >= TWIN) joined.add(`${letters(i)}${j + 1}`);
+    archByNode.set(`${i},${j}`, c);
   }
+  if (!opts.settled && left) warnings.push(`arch-columns-left:${left}`);
+  if (!opts.settled && joined.size) warnings.push(`arch-columns-joined:${[...joined].join("، ")}`);
   const archAt = (x: number, y: number) => archByNode.get(`${xs.indexOf(x)},${ys.indexOf(y)}`);
 
   const grid = {

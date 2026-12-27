@@ -663,6 +663,8 @@ export function StructuralAssistantPage() {
   const holesToFill = architectCols && loaded ? completed.length - loaded.archColumns.length : 0;
   // axes known by their bubbles alone: a project edited before they were read keeps the ones its edits were made on (P-154)
   const keptAxes = !!loaded?.axes?.names && onOldPlacing(edits, 4), archAxes = keptAxes ? undefined : loaded?.axes ?? undefined;
+  // …and one edited before every drawn column had an axis keeps the axes it had (P-162)
+  const oldAxes = onOldPlacing(edits, 5);
   // straight axes that leave a column in a corridor or a slab past the façade: those columns go into the walls (planFit.ts)
   const canSettle = useMemo(
     () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes }, loaded.openings) : null),
@@ -712,10 +714,10 @@ export function StructuralAssistantPage() {
             ...(settled ? { settled: settled.settled } : {}), ...(keptPlaces ? { keptPlaces } : {}),
             edges: loaded.edges,
             offAxisWalls: loaded.offAxis, steps: loaded.steps,
-            archAxes, ...(keptAxes && !architectCols ? { keptAxes } : {}),
+            archAxes, ...(keptAxes && !architectCols ? { keptAxes } : {}), ...(oldAxes ? { oldAxes } : {}),
           }
         : {},
-    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces, archAxes, keptAxes],
+    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces, archAxes, keptAxes, oldAxes],
   );
   // …with the balcony set into a corner of the floors above, when they all have one plan (pocketCorner.ts)
   const baseOpts = useMemo<LayoutOptions>(() => {

@@ -251,6 +251,8 @@ function tiesHall(layout: Layout, bm: Beam): boolean {
 const REACH_EDGE = 1200;
 /** past the sloped beam's centre line by this much, so that the two really cross (inside its width), mm */
 const PAST = 5;
+/** a grid beam that starts at the sloped one and ends no farther from it than this, with no slab beside it, is the same beam twice, mm */
+const APART = 900;
 /** the end of a sloped beam and the grid beam meeting it are one point within this, mm */
 const END_NEAR = 400;
 
@@ -288,11 +290,13 @@ export function fitBeamsToEdges(layout: Layout, runs: { a: Pt; b: Pt }[], keep?:
   // A short beam lying all along the sloped one is the same beam twice also when its ends look held: two of them meeting
   // at a corner with no column under it hold each other, and nothing holds them. All go together, unless a beam that
   // stays rests on one of them.
-  let twins = beams.filter((bm) => !bm.skew && !bm.grid && !kept(bm) && runs.some((r) => toSeg(bm.a, r.a, r.b) < 500 && toSeg(bm.b, r.a, r.b) < 500));
+  // …and one that starts at it and runs a little apart, outside: the sliver between the two holds no slab (P-163)
+  const apart = (bm: Beam) => runs.some((r) => { const [p, q] = [toSeg(bm.a, r.a, r.b), toSeg(bm.b, r.a, r.b)]; return Math.min(p, q) < 500 && Math.max(p, q) < APART; }) && !slabBeside(bm.a, bm.b);
+  let twins = beams.filter((bm) => !bm.skew && !bm.grid && !kept(bm) && (runs.some((r) => toSeg(bm.a, r.a, r.b) < 500 && toSeg(bm.b, r.a, r.b) < 500) || apart(bm)));
   const onCol = (p: Pt) => layout.columns.some((c) => Math.hypot(c.at.x - p.x, c.at.y - p.y) < 150);
   for (let n = -1; n !== twins.length; ) {
     n = twins.length;
-    twins = twins.filter((bm) => !beams.some((o) => !twins.includes(o) && [o.a, o.b].some((p) => toSeg(p, bm.a, bm.b) < 150 && !onCol(p) && !runs.some((r) => toSeg(p, r.a, r.b) < 500))));
+    twins = twins.filter((bm) => !beams.some((o) => !twins.includes(o) && [o.a, o.b].some((p) => toSeg(p, bm.a, bm.b) < 150 && !onCol(p) && !runs.some((r) => toSeg(p, r.a, r.b) < (apart(bm) ? APART : 500)))));
   }
   beams = beams.filter((b) => !twins.includes(b));
   out.push(...twins.map((b) => b.id));
@@ -388,7 +392,11 @@ export function applySlabEdges(layout: Layout, offAxis: OffAxisWall[], edges: Se
   if (fit.fitted.length) warnings.push(`edge-beams-fitted:${fit.fitted.join("، ")}`);
   const brackets = fit.beams.filter((b) => b.onSloped?.a === "holds" || b.onSloped?.b === "holds").map((b) => b.id);
   if (brackets.length) warnings.push(`edge-bracket:${brackets.join("، ")}`);
-  return markOutlines({ ...shaped, beams: fit.fitted.length || fit.out.length ? fit.beams : left, warnings });
+  const beams = fit.fitted.length || fit.out.length ? fit.beams : left;
+  // an end said to have no column under it, where no beam ends any more: nothing is left there to warn of
+  const node = new Map<string, Pt>(layout.grid.x.flatMap((x) => layout.grid.y.map((y) => [`edge-without-column:${x.id}${y.id}`, { x: x.pos, y: y.pos }] as const)));
+  const said = warnings.filter((w) => { const p = node.get(w); return !p || beams.some((b) => [b.a, b.b].some((e) => Math.hypot(e.x - p.x, e.y - p.y) < 150)); });
+  return markOutlines({ ...shaped, beams, warnings: said });
 }
 
 /**
