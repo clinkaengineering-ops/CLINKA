@@ -653,18 +653,18 @@ export function StructuralAssistantPage() {
     () => (!loaded || colMode === "axes" ? [] : colMode === "engineer" ? axisColumns(loaded.walls, { maxSpan: inputs.maxSpan }) : autoColumns(loaded.walls, { maxSpan: inputs.maxSpan })),
     [loaded, inputs.maxSpan, colMode],
   );
-  const architectCols = !!loaded && useArch && loaded.archColumns.length >= 4;
+  // a project edited before every drawn column had an axis keeps the axes it had (P-162), and the columns as they were read (P-165)
+  const oldAxes = onOldPlacing(edits, 5), drawnCols = useMemo(() => (oldAxes ? loaded?.archBefore : undefined) ?? loaded?.archColumns ?? [], [loaded, oldAxes]);
+  const architectCols = !!loaded && useArch && drawnCols.length >= 4;
   // what completing the architect's columns would add (offered, never applied unasked:
   // across 181 plans it would have tripled columns where the architect had drawn them all)
   const completed = useMemo(
-    () => (loaded && architectCols ? completeArchitectColumns(loaded.archColumns, loaded.walls, { maxSpan: inputs.maxSpan }) : []),
-    [loaded, architectCols, inputs.maxSpan],
+    () => (loaded && architectCols ? completeArchitectColumns(drawnCols, loaded.walls, { maxSpan: inputs.maxSpan }) : []),
+    [loaded, architectCols, drawnCols, inputs.maxSpan],
   );
-  const holesToFill = architectCols && loaded ? completed.length - loaded.archColumns.length : 0;
+  const holesToFill = architectCols && loaded ? completed.length - drawnCols.length : 0;
   // axes known by their bubbles alone: a project edited before they were read keeps the ones its edits were made on (P-154)
   const keptAxes = !!loaded?.axes?.names && onOldPlacing(edits, 4), archAxes = keptAxes ? undefined : loaded?.axes ?? undefined;
-  // …and one edited before every drawn column had an axis keeps the axes it had (P-162)
-  const oldAxes = onOldPlacing(edits, 5);
   // straight axes that leave a column in a corridor or a slab past the façade: those columns go into the walls (planFit.ts)
   const canSettle = useMemo(
     () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes }, loaded.openings) : null),
@@ -707,7 +707,7 @@ export function StructuralAssistantPage() {
             archColumns: architectCols
               ? fillHoles && holesToFill > 0
                 ? completed
-                : loaded.archColumns
+                : drawnCols
               : colMode !== "axes" && wallColumns.length >= 4
                 ? wallColumns
                 : settled?.archColumns,
@@ -717,7 +717,7 @@ export function StructuralAssistantPage() {
             archAxes, ...(keptAxes && !architectCols ? { keptAxes } : {}), ...(oldAxes ? { oldAxes } : {}),
           }
         : {},
-    [loaded, architectCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces, archAxes, keptAxes, oldAxes],
+    [loaded, architectCols, drawnCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces, archAxes, keptAxes, oldAxes],
   );
   // …with the balcony set into a corner of the floors above, when they all have one plan (pocketCorner.ts)
   const baseOpts = useMemo<LayoutOptions>(() => {
@@ -1309,9 +1309,9 @@ export function StructuralAssistantPage() {
   const approvedNow = approvedModel === modelNow;
   const qualityCtx = useMemo<QualityContext | null>(() => (layout && design && loaded ? {
     layout, design, inputs, set: drawingSet, bbs,
-    read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? loaded.archColumns : [], traced: !!scan },
+    read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? drawnCols : [], traced: !!scan },
     openAsks, openNotices, bareFloorMeant, doubt: doubt && !planAck ? "not like a floor plan" : null, stale: pending || redesigning, approved: approvedNow,
-  } : null), [layout, design, inputs, drawingSet, bbs, loaded, architectCols, scan, openAsks, openNotices, bareFloorMeant, doubt, planAck, pending, redesigning, approvedNow]);
+  } : null), [layout, design, inputs, drawingSet, bbs, loaded, architectCols, drawnCols, scan, openAsks, openNotices, bareFloorMeant, doubt, planAck, pending, redesigning, approvedNow]);
   const review: ReviewState = {
     done: reviewedModel === modelNow,
     approved: approvedModel === modelNow,
@@ -2119,11 +2119,11 @@ export function StructuralAssistantPage() {
             </p>
           )}
 
-          {loaded.archColumns.length >= 4 && (
+          {drawnCols.length >= 4 && (
             <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-brand-teal/30 bg-brand-teal/5 p-4">
               <input type="checkbox" className="mt-1" checked={useArch} onChange={(e) => setUseArch(e.target.checked)} />
               <span>
-                <span className="block text-sm font-semibold">{t("st.in.archCols", { n: loaded.archColumns.length })}</span>
+                <span className="block text-sm font-semibold">{t("st.in.archCols", { n: drawnCols.length })}</span>
                 <span className="block text-xs text-slate-500">{t(loaded.partColumns ? "st.in.archColsPart" : "st.in.archColsHint")}</span>
               </span>
             </label>
@@ -2278,7 +2278,7 @@ export function StructuralAssistantPage() {
             </p>
             {!shownFloor && mode === "layout" && architectCols && holesToFill >= 4 && (
               <div className="flex flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-sm">
-                <span>{t(fillHoles ? "st.fill.on" : "st.fill.offer", { a: loaded.archColumns.length, n: holesToFill })}</span>
+                <span>{t(fillHoles ? "st.fill.on" : "st.fill.offer", { a: drawnCols.length, n: holesToFill })}</span>
                 <button
                   type="button"
                   onClick={() => {

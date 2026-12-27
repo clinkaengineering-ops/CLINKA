@@ -35,6 +35,8 @@ export interface Loaded {
   walls: Wall[];
   doors: Door[];
   archColumns: ArchColumn[];
+  /** as they were read before P-165, when that was otherwise: a project edited on that reading keeps it */
+  archBefore?: ArchColumn[];
   /** wall lines incl. slanted ones, to tell inside from outside */
   edges: ParsedDrawing["segments"];
   /** sloped and curved walls: no axis for them, their weight goes on the slab */
@@ -67,7 +69,7 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
   // every stair the plan shows: those between floors, round ones, steps up to an entrance — and what stands on
   // the architect's stairs layer that is none of them
   const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
-  const archColumns = findArchColumns(drawing);
+  const archColumns = findArchColumns(drawing), before = findArchColumns(drawing, true);
   const read = { walls: detectWalls(drawing), edges: outlineEdges(drawing), offAxis: offAxisWalls(drawing) };
   const plot = lessFence(read, archColumns.map((c) => c.at)), windows = namedWindows(drawing).length;
   return {
@@ -76,6 +78,7 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
     ...(plot ? { ...plot, asRead: read } : {}),
     doors: detectDoors(drawing),
     archColumns,
+    ...(before.length !== archColumns.length ? { archBefore: before } : {}),
     partColumns: onlyPart(archColumns, plot?.walls ?? read.walls),
     openings: findShafts(drawing),
     stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),

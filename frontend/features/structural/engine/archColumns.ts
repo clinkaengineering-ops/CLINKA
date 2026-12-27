@@ -5,6 +5,8 @@ import { findOpenings } from "./openings";
 import { bowPoints, sweepOf } from "./dxfShapes";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 import { outlineColumnLayers } from "./columnOutlines";
+import { detectWalls, distToWall } from "./walls";
+import type { Wall } from "./types";
 
 export interface ArchColumn {
   at: Pt;
@@ -65,6 +67,8 @@ function outerSides(rings: Pt[][]): Segment[] {
   return [...by.values()].filter((s) => s.length === 1).flat();
 }
 
+/** mm, centre to centre: filled shapes nearer than this to one another, away from the walls, are no columns */
+const CROWDED = 800;
 /** Layers whose filled shapes can never be columns, whatever their size. */
 const NOT_COLUMN_FILL = /text|txt|tag|dim|hatch|axis|grid|furn|fern|fixt|sanit|stair|title|frame|border|نص|اثاث|أثاث/i;
 
@@ -73,7 +77,7 @@ const NOT_COLUMN_FILL = /text|txt|tag|dim|hatch|axis|grid|furn|fern|fixt|sanit|s
  * this way on a layer named only "1" or "D", so a layer counts when most of its
  * filled shapes are column-sized — not only when its name says "column".
  */
-function fillColumns(d: ParsedDrawing, colLayers: Set<string>): ArchColumn[] {
+function fillColumns(d: ParsedDrawing, colLayers: Set<string>, asBefore = false): ArchColumn[] {
   const fills = d.fills ?? [];
   if (!fills.length) return [];
   // two triangles (or a shape cut in pieces) make one column: merge touching boxes per layer
@@ -110,10 +114,28 @@ function fillColumns(d: ParsedDrawing, colLayers: Set<string>): ArchColumn[] {
   // mostly column-sized, typically 18–45 cm thick (not kitchen counters or wall
   // pieces), and spread over the building rather than bunched in one corner
   const W = d.bounds.max.x - d.bounds.min.x, H = d.bounds.max.y - d.bounds.min.y;
-  let best: Box[] = [];
+  let best: Box[] = [], walls: Wall[] | null = null;
+  // Filled shapes of a column's size that are none (P-165): the plates behind the texts, when most have one (names, axes' letters: nothing
+  // is written on a filled column), and shapes crowded together away from the walls — outside the building the marks of
+  // the sections; inside it seats round a table, and then the layer is the furniture's.
+  const notColumns = (list: Box[]): Box[] => {
+    const mid = (b: Box): Pt => ({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 });
+    const bare = list.filter((b) => !d.texts.some((t) => t.at.x >= b.x0 - 20 && t.at.x <= b.x1 + 20 && t.at.y >= b.y0 - 20 && t.at.y <= b.y1 + 20));
+    const plain = bare.length <= 0.5 * list.length ? bare : list; // (a number written over a column or two says nothing of the layer)
+    const crowd = plain.filter((b) => plain.some((o) => o !== b && Math.hypot(mid(o).x - mid(b).x, mid(o).y - mid(b).y) < CROWDED));
+    if (crowd.length < 4) return plain;
+    const all = (walls ??= detectWalls(d));
+    if (!all.length) return plain;
+    const free = crowd.filter((b) => all.every((w) => distToWall(mid(b), w) > w.thickness / 2 + 600));
+    const ex = all.flatMap((w) => [w.a.x, w.b.x]), ey = all.flatMap((w) => [w.a.y, w.b.y]);
+    const inside = free.filter((b) => { const p = mid(b); return p.x > Math.min(...ex) && p.x < Math.max(...ex) && p.y > Math.min(...ey) && p.y < Math.max(...ey); });
+    if (inside.length >= 4 && inside.length >= 0.4 * plain.length) return [];
+    return plain.filter((b) => !free.includes(b) || inside.includes(b));
+  };
   for (const [layer, list] of boxes) {
     if (colLayers.has(layer)) continue;
-    const cols = list.filter((b) => columnSized(b.x1 - b.x0, b.y1 - b.y0));
+    const sized = list.filter((b) => columnSized(b.x1 - b.x0, b.y1 - b.y0));
+    const cols = asBefore ? sized : notColumns(sized);
     if (cols.length < 8 || cols.length < 0.4 * list.length) continue;
     const thick = cols.map((b) => Math.min(b.x1 - b.x0, b.y1 - b.y0)).sort((a, b) => a - b);
     const median = thick[Math.floor(thick.length / 2)];
@@ -129,8 +151,9 @@ function fillColumns(d: ParsedDrawing, colLayers: Set<string>): ArchColumn[] {
 /** fewer than this are not taken for the architect's columns (the page asks for as many) */
 const ENOUGH = 4;
 
-export function findArchColumns(d: ParsedDrawing): ArchColumn[] {
-  const named = columnLayers(d), read = columnsOn(d, new Set(named));
+/** `asBefore`: as they were read before P-165, for a project edited on that reading */
+export function findArchColumns(d: ParsedDrawing, asBefore = false): ArchColumn[] {
+  const named = columnLayers(d), read = columnsOn(d, new Set(named), asBefore);
   if (named.length || read.length >= ENOUGH) return read;
   // no layer named for them and no filled ones: the layer whose outlines are columns (columnOutlines.ts)
   const drawn = outlineColumnLayers(d);
@@ -141,14 +164,14 @@ export function findArchColumns(d: ParsedDrawing): ArchColumn[] {
   return out.filter((c, i) => !out.some((o, j) => j < i && Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
 }
 
-function columnsOn(d: ParsedDrawing, layers: Set<string>): ArchColumn[] {
+function columnsOn(d: ParsedDrawing, layers: Set<string>, asBefore = false): ArchColumn[] {
   const segs = d.segments.filter((s) => layers.has(s.layer));
   // a column with rounded corners or a round end: its curved sides close its outline
   for (const a of d.arcs) if (a.side && layers.has(a.layer) && sweepOf(a) < 300) {
     const pts = bowPoints(a, 45);
     for (let k = 0; k + 1 < pts.length; k++) segs.push({ a: pts[k], b: pts[k + 1], layer: a.layer });
   }
-  if (segs.length < 8) return fillColumns(d, layers);
+  if (segs.length < 8) return fillColumns(d, layers, asBefore);
 
   // union-find over segments sharing an endpoint (snap 20 mm)
   const parent = segs.map((_, i) => i);
@@ -196,7 +219,7 @@ function columnsOn(d: ParsedDrawing, layers: Set<string>): ArchColumn[] {
     const dia = Math.round((2 * a.r) / 50) * 50;
     out.push({ at: { ...a.c }, w: dia, h: dia, round: true });
   }
-  out.push(...fillColumns(d, layers));
+  out.push(...fillColumns(d, layers, asBefore));
   // the same column drawn twice (outline + hatch border) → keep one
   return out.filter((c, i) => !out.some((o, j) => j < i && Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
 }
