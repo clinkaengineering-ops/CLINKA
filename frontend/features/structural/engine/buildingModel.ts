@@ -23,6 +23,7 @@ import type { Beam, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } 
 import { MAX_WELL } from "./openings";
 import { floorSequence, heldAt } from "./floorDesign";
 import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type Ends3, type Frame3Result, type Member3, type Node3, type Strip } from "./frame3d";
+import { bayGroup, liveByBays, livePatternForces } from "./livePatterns";
 import { columnLevels } from "./levels";
 import { roofLayoutOf } from "./design";
 import { cantileverStrips } from "./cantilevers";
@@ -447,6 +448,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       const ribs = sd?.rib?.dir;
       const mode: "two-way" | "one-way-x" | "one-way-y" =
         ribs === "X" ? "one-way-x" : ribs === "Y" ? "one-way-y" : sd?.kind !== "flat" && long / Math.max(1e-9, short) > 2 ? (lx < ly ? "one-way-x" : "one-way-y") : "two-way";
+      const bay = bayGroup(p, vgX, vgY);
       panels.push({ storey: si, panel: p, dead: r2(self), sdl: r2(st.cover), live: st.live, mode, ...(sd ? { slab: sd } : {}) });
       // A panel designed from its own plate analysis (slabPlate.ts) loads the model as it loads its beams in the
       // design: each side sends the share of the panel's load that the plate's reactions give it, spread along
@@ -480,7 +482,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
             for (const c of cover[k]) {
               addStrip("DEAD", c.m, { a: c.t0, b: c.t1, wa: self * per, wb: self * per });
               addStrip("SDL", c.m, { a: c.t0, b: c.t1, wa: st.cover * per, wb: st.cover * per });
-              addStrip("LIVE", c.m, { a: c.t0, b: c.t1, wa: st.live * per, wb: st.live * per });
+              addStrip("LIVE", c.m, { a: c.t0, b: c.t1, wa: st.live * per, wb: st.live * per, bay });
             }
           });
           if (!notes.includes("plate-loaded")) notes.push("plate-loaded");
@@ -540,7 +542,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
             const fa = f(sAt(ta)) * k * cf, fb = f(sAt(tb)) * k * cf;
             addStrip("DEAD", bmm.m, { a: ta, b: tb, wa: self * fa, wb: self * fb });
             addStrip("SDL", bmm.m, { a: ta, b: tb, wa: st.cover * fa, wb: st.cover * fb });
-            addStrip("LIVE", bmm.m, { a: ta, b: tb, wa: st.live * fa, wb: st.live * fb });
+            addStrip("LIVE", bmm.m, { a: ta, b: tb, wa: st.live * fa, wb: st.live * fb, bay });
           }
         }
       }
@@ -623,6 +625,8 @@ export interface ModelResults {
   model: BuildingModel;
   byPattern: Record<Pattern, Frame3Result>;
   combine: (factors: Partial<Record<Pattern, number>>) => { ends: Ends3[]; disp: number[][]; reactions: number[][] };
+  /** the live load on one group of bays at a time (livePatterns.ts); empty when all of it is in one group */
+  live: () => Ends3[][];
 }
 
 export function analyzeModel(model: BuildingModel): ModelResults {
@@ -647,7 +651,8 @@ export function analyzeModel(model: BuildingModel): ModelResults {
       model.nodes.map((_, n) => [0, 1, 2, 3, 4, 5].map((d) => fs.reduce((s, [p, f]) => s + f * pick(byPattern[p])[n][d], 0)));
     return { ends, disp: sum((r) => r.disp), reactions: sum((r) => r.reactions) };
   };
-  return { model, byPattern, combine };
+  let bays: Ends3[][] | null = null;
+  return { model, byPattern, combine, live: () => (bays ??= liveByBays(model, frame)) };
 }
 
 // ------------------------------------------------------------------ comparison with the design
@@ -719,6 +724,7 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
   // beams stay on the gravity combinations (and the note says so).
   const lateral = lateralCombos(design);
   const beamEnvs = [...envs, ...lateral.map((c) => res.combine(c))];
+  const worstLive = livePatternForces(res);
   // columns: axial force at the foot of the lowest storey
   const firstStorey = 0;
   const colDesign = new Map(design.columns.map((c) => [c.id, c]));
@@ -744,6 +750,9 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
         a.neg = Math.max(a.neg, h.i, h.j);
         a.v = Math.max(a.v, Math.abs(e.ends[k].i[1]), Math.abs(e.ends[k].j[1]));
       }
+      // and with the live load on the bays that make each of them largest
+      const w = worstLive?.(k);
+      if (w) { a.pos = Math.max(a.pos, w.pos); a.neg = Math.max(a.neg, w.neg); a.v = Math.max(a.v, w.v); }
       agg.set(m.ref, a);
     });
     for (const [id, a] of agg) {

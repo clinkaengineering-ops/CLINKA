@@ -46,6 +46,8 @@ export interface Strip {
   wb: number;
   /** it stands on the member itself (its own weight, a wall, a balcony): not a panel's load */
   direct?: boolean;
+  /** the live load of one bay: which of the sixteen groups of bays it is in (livePatterns.ts) */
+  bay?: number;
 }
 
 /** member end forces in local axes, acting ON the member: N, Vy, Vz, T, My, Mz at i and j */
