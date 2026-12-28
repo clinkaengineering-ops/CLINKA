@@ -627,7 +627,12 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       }
       heard = !leaked;
       if (leaked) wet = (i, j) => share[i][j] < OUTSIDE_SHARE;
-      if (!leaked) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (inside[i][j] && share[i][j] < OUTSIDE_SHARE) inside[i][j] = false;
+      // (a cell a sloped façade cuts, from one of the architect's columns to another, keeps what lies behind the façade, be
+      // it less than half: the slab is cut along it afterwards, and left out the room's corner had no floor — P-225)
+      const onColumn = (p: Pt) => (opts.archColumns ?? []).some((c) => Math.hypot(c.at.x - p.x, c.at.y - p.y) <= 700);
+      const facades = arch && !opts.oldFloor ? (opts.offAxisWalls ?? []).filter((w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) >= 3000 && onColumn(w.a) && onColumn(w.b)) : [];
+      const behind = (i: number, j: number) => share[i][j] >= 0.15 && facades.some((w) => clippedLength(w.a, w.b, xs[i], ys[j], xs[i + 1], ys[j + 1]) >= 1000);
+      if (!leaked) for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) if (inside[i][j] && share[i][j] < OUTSIDE_SHARE && !behind(i, j)) inside[i][j] = false;
     }
   }
   // The landing of an entrance's steps, and the strip left between the last wall and an axis just beyond it: drawn lines

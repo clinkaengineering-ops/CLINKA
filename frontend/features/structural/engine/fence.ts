@@ -11,7 +11,7 @@
 // Taking a real façade out is far worse than leaving a fence in, so what is not plainly a fence stays: the façade
 // of an open-plan tower is clear too, but its core stands far behind it and its columns stand on it; and a house
 // built on the boundary itself (setbacks on two sides or fewer) keeps its fence with its walls, as before.
-import type { Pt, Segment, Wall } from "./types";
+import type { ParsedDrawing, Pt, Segment, Wall } from "./types";
 
 const ON_LINE = 700; // mm: this near the outermost line a wall lies on it (a plot is seldom square)
 const TOUCH = 500; // a cross wall ending this near the line meets it
@@ -22,6 +22,18 @@ const GATE = 6000; // the widest gate
 const SETBACK = 6000; // the building's façade faces the fence from no farther than this
 const PIER: [number, number] = [300, 1000]; // a gap this long in the outer wall is a column's, not a gate's
 const FACED = 1 / 3; // …along this share of the clear stretch at least (its windows are not walls)
+
+/** a layer the office named for the plot's fence */
+const FENCE_LAYER = /^fnc|fence|سور|أسوار|اسوار|boundary[ _-]*wall/i;
+/**
+ * The drawing without what stands on a layer named for the fence. The shape alone does not always tell it (terraces a
+ * metre from it on two sides leave no long clear stretch), and its name does. The drawing itself, when there is none —
+ * or when that layer is most of what is drawn: then the name says nothing.
+ */
+export function withoutFenceLayer(d: ParsedDrawing): ParsedDrawing {
+  const segments = d.segments.filter((s) => !FENCE_LAYER.test(s.layer));
+  return segments.length === d.segments.length || segments.length < 0.5 * d.segments.length ? d : { ...d, segments };
+}
 
 interface Side { axis: "H" | "V"; at: number; /** towards the inside */ dir: 1 | -1; from: number; to: number }
 export interface Fence { /** the walls that are not the fence */ walls: Wall[]; /** the fence: the clear stretches of the outermost walls */ fence: Wall[] }
@@ -165,6 +177,26 @@ export function withoutFence<T extends Pick<Segment, "a" | "b">>(lines: T[], fen
       at = Math.max(at, q);
     }
     return out;
+  });
+}
+
+/**
+ * The sloped corner of a wall that rings the building from outside — a basement's areaway, a plot's wall no layer names:
+ * both its ends stand clear of all the columns, on straight walls a room's length that are as clear of them, and the
+ * building's own sloped wall runs alongside, from column to column's bay. The slab ends at the building's own (P-225).
+ */
+export function withoutOuterRing<T extends { a: Pt; b: Pt }>(offAxis: T[], walls: Wall[], columns: Pt[]): T[] {
+  if (columns.length < 4 || offAxis.length < 2) return offAxis;
+  const xs = columns.map((c) => c.x), ys = columns.map((c) => c.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const clear = (p: Pt) => p.x < x0 - CLEAR || p.x > x1 + CLEAR || p.y < y0 - CLEAR || p.y > y1 + CLEAR;
+  const outside = walls.filter((w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) >= ROOM && clear(w.a) && clear(w.b) && clear({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }));
+  return offAxis.filter((o) => {
+    if (!clear(o.a) || !clear(o.b) || ![o.a, o.b].every((p) => outside.some((w) => Math.min(Math.hypot(w.a.x - p.x, w.a.y - p.y), Math.hypot(w.b.x - p.x, w.b.y - p.y)) <= TOUCH))) return true;
+    const L = Math.hypot(o.b.x - o.a.x, o.b.y - o.a.y) || 1, ux = (o.b.x - o.a.x) / L, uy = (o.b.y - o.a.y) / L;
+    return !offAxis.some((q) => {
+      const l = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y), away = [q.a, q.b].map((p) => Math.abs((p.x - o.a.x) * -uy + (p.y - o.a.y) * ux));
+      return q !== o && l >= 0.4 * L && !clear(q.a) && !clear(q.b) && Math.abs(away[0] - away[1]) < 0.05 * l && Math.min(...away) >= CLEAR && Math.max(...away) <= SETBACK;
+    });
   });
 }
 

@@ -16,7 +16,7 @@ import { climbingStairs, findStairs, findSteps, findUnreadStairs, groundRise, sp
 import { findDomes, findMinarets, findRoundStairs, roundStairOpenings, type RoundStair } from "./specialElements";
 import { findCantilevers } from "./cantilevers";
 import { applySlabEdges } from "./slabEdges";
-import { offAxisWalls, type OffAxisWall } from "./unread";
+import { glazedFacades, offAxisWalls, type OffAxisWall } from "./unread";
 import { standAlong } from "./orientation";
 import { staleEdits } from "./editIdentity";
 import { beamRuns } from "./slopedBeams";
@@ -25,7 +25,7 @@ import { applySlabCuts } from "./slabCuts";
 import { isEdited, type LayoutEdits } from "./edits";
 import { applySystemChoices, proposeWithSystems } from "./systemChoice";
 import { columnsOfPartOnly } from "./autoColumns";
-import { lessFence } from "./fence";
+import { lessFence, withoutFenceLayer, withoutOuterRing } from "./fence";
 import { gridOfLayout, mergeEdits, onGrid } from "./floorEdits";
 import { storeyHeights } from "./storeys";
 import type { LayoutOptions } from "./layout";
@@ -85,7 +85,8 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
   const core = readCores(drawing, [...stairs, ...roundStairs], allColumns), archColumns = core.archColumns;
   // none of them was read before P-166: found in one corner of the sheet (what was read then may have been the seats of a table)
   const onlyNow = archColumns.every((c) => !before.some((o) => Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
-  const read = { walls: detectWalls(drawing), edges: outlineEdges(drawing), offAxis: offAxisWalls(drawing) };
+  const house = withoutFenceLayer(drawing);
+  const walls = detectWalls(house), at = archColumns.map((c) => c.at), sloped = withoutOuterRing(offAxisWalls(house), walls, at), read = { walls, edges: outlineEdges(house), offAxis: [...sloped, ...glazedFacades(house, at, walls, sloped)] };
   const plot = lessFence(read, archColumns.map((c) => c.at)), windows = namedWindows(drawing).length;
   return {
     name, sheetTitle, drawing,

@@ -371,7 +371,14 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     .map((f) => ({ a: f.a, b: f.b, thickness: f.wall ?? 0, length: dist(f.a, f.b), free: f }))
     .filter((r) => r.length >= 300);
   const runs = [...wallRuns, ...drawn];
-  for (const r of runs) {
+  // From one of the architect's columns to another a sloped wall's beam is one span, as far as the grid's own beams may go
+  // (1.6 of the allowed span): he left the façade between them clear, and a support there would stand in its window. Only
+  // when no section carries that is it given supports in between.
+  const onArch = (p: Pt) => layout.columns.some((c) => c.arch && dist(c.at, p) <= COLUMN_REACH);
+  const clearSpan = (r: SlopedRun & { free?: FreeBeam }) => !r.free && r.length > inputs.maxSpan * 1.05 && r.length <= inputs.maxSpan * 1.6 && onArch(r.a) && onArch(r.b);
+  const settled = new Set<SlopedRun>();
+  for (const { r, whole } of runs.flatMap((r) => (clearSpan(r) ? [{ r, whole: true }, { r, whole: false }] : [{ r, whole: false }]))) {
+    if (settled.has(r)) continue;
     // where it can rest along its way: the two ends, every column standing on its
     // line and every grid beam it crosses; a stretch still longer than the
     // allowed span is divided equally
@@ -395,7 +402,7 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     // A beam under a wall longer than the allowed span is given supports in between (columns to add). A beam the
     // engineer drew is not: its span is the one he drew, between the columns and beams it really meets — an
     // imagined support in its middle would be a change to his drawing. Its depth answers for the span.
-    for (let k = 0; !r.free && k + 1 < stops.length; k++) {
+    for (let k = 0; !r.free && !whole && k + 1 < stops.length; k++) {
       const gap = stops[k + 1] - stops[k];
       const parts = Math.ceil(gap / (inputs.maxSpan * 1.05));
       for (let j = 1; j < parts; j++) stops.splice(k + j, 0, stops[k] + (gap * j) / parts);
@@ -481,6 +488,8 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     }
     if (!res) continue;
     if (!res.deflection.ok) res.ok = false;
+    if (whole && !res.ok) continue; // divided, then
+    settled.add(r);
     const drawnAs = r.free ? { freeUid: r.free.uid, ...(fixedH !== undefined || r.free.width !== undefined ? { fixed: true } : {}) } : {};
     // supports: the two ends and every span's end between them
     const supports: SlopedSupport[] = [];

@@ -11,7 +11,7 @@ import type { DesignInputs, Layout, ParsedDrawing, Pt, Segment, Wall } from "./t
 import type { GroundCheck } from "./groundCheck";
 import { detectDoors, outlineEdges } from "./walls";
 import { noSlabBeside } from "./beamSelf";
-import { offAxisWalls, type OffAxisWall } from "./unread";
+import { glazedFacades, offAxisWalls, type OffAxisWall } from "./unread";
 import { applySlabEdges } from "./slabEdges";
 import { applySystemChoices, proposeWithSystems } from "./systemChoice";
 import type { LayoutEdits } from "./edits";
@@ -20,6 +20,7 @@ import { applySlabCuts } from "./slabCuts";
 import { markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
 import { findShafts } from "./archColumns";
+import { withoutFence, withoutFenceLayer } from "./fence";
 import { readCores } from "./coreReading";
 import { climbingStairs, findStairs, findSteps, stairsWithin } from "./stairs";
 import { boxOpening, openCorners, yardNames } from "./planFit";
@@ -270,7 +271,7 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
       columnOverrides[`${i},${j}`] = here;
       if (c && !here) ended.push(c.id);
     }
-  const d = check.drawing; // already moved onto the design floor
+  const d = withoutFenceLayer(check.drawing); // already moved onto the design floor
   // Laid out the way the design floor was: when its columns are the architect's
   // (beams run column to column, panels between them), this floor's are too —
   // else every grid cell would become its own slab with a beam on every line.
@@ -278,7 +279,9 @@ function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs,
   const archColumns = archMode
     ? design.columns.filter((c) => columnOverrides[`${c.xi},${c.yi}`]).map((c) => ({ at: c.at, w: c.arch?.w ?? 300, h: c.arch?.h ?? 300 }))
     : undefined;
-  let edges = outlineEdges(d), offAxis = offAxisWalls(d), walls = check.walls;
+  const plot = check.fence ?? [];
+  let edges = withoutFence(outlineEdges(d), plot), offAxis = withoutFence(offAxisWalls(d), plot), walls = check.walls;
+  offAxis = [...offAxis, ...glazedFacades(d, check.drawn ?? [], walls, offAxis)];
   if (more.also && more.under) {
     // the edge of the slab over the rooms below is those rooms' own walls — the lines of theirs that run there, less
     // the ones this floor draws again on the same line (a terrace's parapet over the wall)

@@ -156,6 +156,18 @@ function hostEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Segment[],
       let encA = enclosedStrict(centroid(A), edges), encB = enclosedStrict(centroid(B), edges);
       // both sides look enclosed: lines beyond the building (a site boundary) close the far side too — the walls decide
       if (encA && encB && wallLines) { encA = enclosedByWalls(centroid(A), wallLines); encB = enclosedByWalls(centroid(B), wallLines); }
+      // neither side reads as closed (rooms open to each other): a façade from one of the architect's columns to another,
+      // before a corner of the building with no floor beyond it, no column at it and no walls round it, has the building
+      // on its other side (P-225)
+      if (encA === encB && isIn && wallLines) {
+        const drawn = layout.columns.filter((k) => k.arch), on = (p: Pt) => drawn.some((k) => Math.hypot(k.at.x - p.x, k.at.y - p.y) <= 700);
+        const bare = wl >= 3000 && on(best.a) && on(best.b)
+          ? ([[x0, y0, -1, -1], [x1, y0, 1, -1], [x1, y1, 1, 1], [x0, y1, -1, 1]] as const).filter(([x, y, dx, dy]) => !inside(i + dx, j) && !inside(i, j + dy) && !on({ x, y }))
+          : [];
+        const holds = (P: Pt[], [x, y]: readonly [number, number, number, number]) => P.some((p) => Math.hypot(p.x - x, p.y - y) < 1);
+        const a = bare.some((k) => holds(A, k)), b = bare.some((k) => holds(B, k));
+        if (a !== b && !enclosedByWalls(centroid(a ? A : B), wallLines)) { encA = !a; encB = !b; }
+      }
       if (encA === encB) continue; // an inner partition, or an outline the rays cannot read
       const real = encA ? A : B, cut = encA ? B : A;
       const line = { a: best.a, nx: encA ? -uy : uy, ny: encA ? ux : -ux };
@@ -285,6 +297,9 @@ export function fitBeamsToEdges(layout: Layout, runs: { a: Pt; b: Pt }[], keep?:
   };
   /** the sloped beam ends at this point, and no column stands there */
   const endsAt = (p: Pt, r: { a: Pt; b: Pt }) => [r.a, r.b].some((e) => Math.hypot(e.x - p.x, e.y - p.y) <= END_NEAR && !layout.columns.some((c) => Math.hypot(c.at.x - e.x, c.at.y - e.y) <= 800));
+  /** slab on every side of it: a partition's end in the middle of a floor, not the building's edge. A grid beam ending
+   *  free there was run on to it and the two held each other — a bracket 3 m into a room's slab (P-225) */
+  const amid = (p: Pt) => ([[400, 400], [400, -400], [-400, 400], [-400, -400]] as const).every(([dx, dy]) => outlines.some((o) => pointInPolygon({ x: p.x + dx, y: p.y + dy }, o)));
   let beams = [...layout.beams];
   const fitted: string[] = [], out: string[] = [];
   // A short beam lying all along the sloped one is the same beam twice also when its ends look held: two of them meeting
@@ -315,6 +330,7 @@ export function fitBeamsToEdges(layout: Layout, runs: { a: Pt; b: Pt }[], keep?:
       const hit = runs.flatMap((r) => { const s = meets(from, to, r); return s !== null && s > -REACH_EDGE && s < L - 300 ? [{ r, s }] : []; })
         // inward: only when what is cut off has no slab beside it
         .filter(({ s }) => { if (s <= 0) return true; return !slabBeside(from, { x: from.x + ((to.x - from.x) * s) / L, y: from.y + ((to.y - from.y) * s) / L }); })
+        .filter(({ r, s }) => { const p = { x: from.x + ((to.x - from.x) * s) / L, y: from.y + ((to.y - from.y) * s) / L }; return !(endsAt(p, r) && amid(p)); })
         .sort((p, q) => Math.abs(p.s) - Math.abs(q.s))[0];
       if (!hit) continue;
       const s = hit.s - PAST, p = { x: from.x + ((to.x - from.x) * s) / L, y: from.y + ((to.y - from.y) * s) / L };

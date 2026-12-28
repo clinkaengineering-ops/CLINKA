@@ -196,6 +196,35 @@ function shortPieces(d: ParsedDrawing, read: OffAxisWall[]): OffAxisWall[] {
 /** a short piece belongs to a sloped wall no farther from it than this along its line, mm: a window, or a door */
 const SHORT_REACH = 3000;
 
+/** the longest window one sloped wall runs over, mm */
+const WINDOW = 6000;
+/**
+ * Two pieces of one sloped wall with a window drawn right across between them are one wall: the beam over the window runs
+ * from the one to the other. Left apart, each got a beam of its own ending on nothing in the middle of the façade (P-225).
+ */
+function bridgeWindows(d: ParsedDrawing, out: OffAxisWall[]) {
+  let lines: Line[] | null = null;
+  for (let i = 0; i < out.length; i++) for (let j = 0; j < out.length; j++) {
+    const p = out[i], q = out[j];
+    if (i === j || !p || !q || p.curved || q.curved || Math.abs(p.thickness - q.thickness) > 40) continue;
+    const L = Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y) || 1, ux = (p.b.x - p.a.x) / L, uy = (p.b.y - p.a.y) / L;
+    const t = (v: { x: number; y: number }) => (v.x - p.a.x) * ux + (v.y - p.a.y) * uy, o = (v: { x: number; y: number }) => Math.abs((v.x - p.a.x) * -uy + (v.y - p.a.y) * ux);
+    const [near, far] = t(q.a) < t(q.b) ? [q.a, q.b] : [q.b, q.a], gap = t(near) - L;
+    if (o(q.a) > 100 || o(q.b) > 100 || gap < 600 || gap > WINDOW || Math.min(L, Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y)) < 500) continue;
+    lines ??= wallLines(d, 200);
+    // the lines of the window, within the wall's own thickness, from the one piece to the other
+    // (each of them the window's own, no longer than the opening: a pattern's lines run on past it)
+    const spans = lines.filter((l) => [l.s.a, l.s.b].every((v) => o(v) <= p.thickness / 2 + 60 && t(v) >= L - 250 && t(v) <= L + gap + 250)).map((l): [number, number] => { const a = t(l.s.a), b = t(l.s.b); return [Math.max(L, Math.min(a, b)), Math.min(L + gap, Math.max(a, b))]; }).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
+    let drawn = 0, at = L;
+    for (const [a, b] of spans) { drawn += Math.max(0, b - Math.max(a, at)); at = Math.max(at, b); }
+    if (drawn < 0.8 * gap || spans.filter(([a, b]) => b - a >= 0.4 * gap).length < 2) continue;
+    out[i] = { ...p, b: far };
+    out.splice(j, 1);
+    i = -1;
+    break;
+  }
+}
+
 /**
  * The walls the grid does not hold — sloped ones (more than 3° off the axes, where
  * walls.ts stops reading) and curved ones cut into short chords — as centre lines
@@ -205,10 +234,47 @@ export function offAxisWalls(d: ParsedDrawing): OffAxisWall[] {
   const out = pairs(dropPatterns(wallLines(d).filter((l) => offBy(l) > READ_TOL))).pieces;
   // again from what that adds: the next piece along may be a window farther on
   for (let k = 0; k < 3; k++) { const more = shortPieces(d, out); if (!more.length) break; out.push(...more); }
+  bridgeWindows(d, out);
   for (const a of curvedPairs(d)) {
     const steps = Math.max(2, Math.ceil(a.sweep / 10));
     const at = (k: number) => { const g = ((a.start + (a.sweep * k) / steps) * Math.PI) / 180; return { x: a.c.x + a.r * Math.cos(g), y: a.c.y + a.r * Math.sin(g) }; };
     for (let k = 0; k < steps; k++) out.push({ a: at(k), b: at(k + 1), thickness: a.thickness, curved: true });
+  }
+  return out;
+}
+
+/** a glazed façade weighs on its beam no more than a wall this thick, mm */
+const GLAZED = 120;
+/**
+ * A sloped façade that is glass from column to column: no wall is drawn along it, only the window's many lines, which
+ * read as a pattern. The corner behind it was then floor, held by nothing (P-225). It is told by three things together:
+ * two of the architect's columns with a sloped line between them, lines drawn along nearly all of it, and nothing — no
+ * wall, no column — in the corner it cuts off.
+ */
+export function glazedFacades(d: ParsedDrawing, columns: { x: number; y: number }[], walls: { a: { x: number; y: number }; b: { x: number; y: number } }[], known: OffAxisWall[]): OffAxisWall[] {
+  if (columns.length < 4) return [];
+  const far = (p: { x: number; y: number }, w: { a: { x: number; y: number }; b: { x: number; y: number } }) => {
+    const dx = w.b.x - w.a.x, dy = w.b.y - w.a.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / l2));
+    return Math.hypot(p.x - w.a.x - t * dx, p.y - w.a.y - t * dy);
+  };
+  const x0 = Math.min(...columns.map((c) => c.x)), x1 = Math.max(...columns.map((c) => c.x)), y0 = Math.min(...columns.map((c) => c.y)), y1 = Math.max(...columns.map((c) => c.y));
+  const out: OffAxisWall[] = [];
+  let lines: Line[] | null = null;
+  for (let i = 0; i < columns.length; i++) for (let j = i + 1; j < columns.length; j++) {
+    const a = columns[i], b = columns[j], dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
+    if (L < 3000 || L > 10000 || Math.min(Math.abs(dx), Math.abs(dy)) < 1500) continue;
+    // the corner of the building it cuts off, and nothing there
+    const corner = [{ x: a.x, y: b.y }, { x: b.x, y: a.y }].find((p) => Math.min(Math.abs(p.x - x0), Math.abs(p.x - x1)) <= 300 && Math.min(Math.abs(p.y - y0), Math.abs(p.y - y1)) <= 300);
+    if (!corner || walls.some((w) => far(corner, w) < 1000) || columns.some((c) => Math.hypot(c.x - corner.x, c.y - corner.y) < 1000)) continue;
+    const ux = dx / L, uy = dy / L, along = (p: { x: number; y: number }) => (p.x - a.x) * ux + (p.y - a.y) * uy, off = (p: { x: number; y: number }) => Math.abs((p.x - a.x) * -uy + (p.y - a.y) * ux);
+    // (a pier between two of its windows is no wall along it)
+    if (known.filter((w) => off(w.a) < 700 && off(w.b) < 700).reduce((n, w) => n + Math.max(0, Math.min(L, Math.max(along(w.a), along(w.b))) - Math.max(0, Math.min(along(w.a), along(w.b)))), 0) >= 0.3 * L) continue;
+    lines ??= wallLines(d, 300).filter((l) => offBy(l) > READ_TOL);
+    const beside = lines.filter((l) => off(l.s.a) <= 500 && off(l.s.b) <= 500);
+    const spans = beside.map((l): [number, number] => { const p = along(l.s.a), q = along(l.s.b); return [Math.max(0, Math.min(p, q)), Math.min(L, Math.max(p, q))]; }).filter(([p, q]) => q > p).sort((p, q) => p[0] - q[0]);
+    let drawn = 0, at = 0;
+    for (const [p, q] of spans) { drawn += Math.max(0, q - Math.max(p, at)); at = Math.max(at, q); }
+    if (beside.length >= 4 && drawn >= 0.7 * L) out.push({ a: { ...a }, b: { ...b }, thickness: GLAZED });
   }
   return out;
 }

@@ -14,6 +14,7 @@ import { moveSymbols } from "./symbols";
 import type { Layout, ParsedDrawing, Pt, Wall } from "./types";
 import { findArchColumns } from "./archColumns";
 import { detectDoors, detectWalls, distToWall, outlineEdges, type Door } from "./walls";
+import { findFence, withoutFence, withoutFenceLayer } from "./fence";
 
 export type GroundStatus = "column" | "wall" | "facade" | "door" | "space" | "outside";
 
@@ -35,9 +36,15 @@ export interface GroundCheck {
   /** the ground plan moved onto the typical floor (for drawing) */
   drawing: ParsedDrawing;
   walls: Wall[];
+  /** the columns drawn on this floor, moved onto the design floor */
+  drawn?: Pt[];
+  /** the plot's fence, read from its shape: none of the walls */
+  fence?: Wall[];
 }
 
 const MEET = 350; // mm: an architect's column this close is the same column
+/** a column this far past all the columns drawn on a floor is beyond it, mm */
+const BEYOND = 600;
 const BIN = 100; // mm: shifts voted in bins of this size
 
 export function shiftDrawing(d: ParsedDrawing, dx: number, dy: number): ParsedDrawing {
@@ -144,9 +151,10 @@ export function alignOutlines(upper: Wall[], lower: Wall[], also: { dx: number; 
 }
 
 export function checkGroundFloor(ground: ParsedDrawing, layout: Layout, typicalWalls: Wall[]): GroundCheck | null {
-  const gWalls0 = detectWalls(ground);
+  // the plot's fence is no wall of the floor: a column "standing in it" stood on nothing, and went up every storey
+  const house = withoutFenceLayer(ground), gAll = detectWalls(house);
+  const gCols0 = findArchColumns(ground).map((c) => c.at), gWalls0 = findFence(gAll, gCols0)?.walls ?? gAll;
   if (gWalls0.length < 3 || !layout.columns.length) return null;
-  const gCols0 = findArchColumns(ground).map((c) => c.at);
   const upper = layout.columns.filter((c) => c.arch).map((c) => c.at);
   const byCols = alignByColumns(upper.length >= 4 ? upper : layout.columns.map((c) => c.at), gCols0);
   let dx: number, dy: number, method: GroundCheck["method"], matched: number;
@@ -163,11 +171,15 @@ export function checkGroundFloor(ground: ParsedDrawing, layout: Layout, typicalW
     matched = 0;
   }
   const drawing = shiftDrawing(ground, dx, dy);
-  const walls = detectWalls(drawing);
+  const bare = withoutFenceLayer(drawing), all = detectWalls(bare), plot = findFence(all, gCols0.map((p) => ({ x: p.x + dx, y: p.y + dy }))), walls = plot?.walls ?? all;
   const doors: Door[] = detectDoors(drawing);
   const gCols = gCols0.map((p) => ({ x: p.x + dx, y: p.y + dy }));
-  const edges = outlineEdges(drawing);
+  const edges = withoutFence(outlineEdges(bare), plot?.fence ?? []);
   const box = wallsBox(walls);
+  // The architect draws this floor's columns, and nearly all of the building's are among them. One he does not draw here,
+  // beyond all of those, does not stand here for a line that passes by it: the floor below runs on past this one.
+  const knows = method === "columns" && upper.length >= 4 && matched >= 0.6 * upper.length;
+  const beyond = (p: Pt) => knows && (["x", "y"] as const).some((k) => p[k] < Math.min(...gCols.map((c) => c[k])) - BEYOND || p[k] > Math.max(...gCols.map((c) => c[k])) + BEYOND);
   const columns = layout.columns.map((c): GroundColumnCheck => {
     const p = c.at;
     let status: GroundStatus;
@@ -175,10 +187,10 @@ export function checkGroundFloor(ground: ParsedDrawing, layout: Layout, typicalW
     else if (walls.some((w) => distToWall(p, w) <= Math.max(150, w.thickness / 2 + 100))) status = "wall";
     else if (doors.some((d) => Math.hypot(d.c.x - p.x, d.c.y - p.y) <= d.r)) status = "door";
     // on the outline drawn as one line (shop fronts, glazing): it stands in the façade
-    else if (edges.some((e) => distToWall(p, { ...e, thickness: 0, orientation: "H" } as Wall) <= 250)) status = "facade";
+    else if (edges.some((e) => distToWall(p, { ...e, thickness: 0, orientation: "H" } as Wall) <= 250) && !beyond(p)) status = "facade";
     else if (p.x >= box.min.x - 200 && p.x <= box.max.x + 200 && p.y >= box.min.y - 200 && p.y <= box.max.y + 200) status = "space";
     else status = "outside";
     return { id: c.id, at: p, status };
   });
-  return { dx: Math.round(dx), dy: Math.round(dy), method, matched, columns, drawing, walls };
+  return { dx: Math.round(dx), dy: Math.round(dy), method, matched, columns, drawing, walls, drawn: gCols, ...(plot ? { fence: plot.fence } : {}) };
 }
