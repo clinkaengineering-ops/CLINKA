@@ -40,5 +40,12 @@
     "what": "sloped corner",
     "reason": "The factor the code puts on the earthquake of a swaying building (P-Delta) was given to its columns and walls and not to its beams (P-189). The beams are now raised for it; the regular 9-storey building's had 66 % of what they need. Only the beams' numbers of these buildings change.",
     "approvedBy": "the owner, 2026-12-28 (asked for the swaying building's beams to be corrected, told their steel grows)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "test-removed",
+    "what": "with a stair behind the beam: the beam is in torsion — said in the warnings and on the sheet, not designed",
+    "reason": "The platform now designs the beam a balcony twists where no slab stands behind it (P-207), so the sheet no longer says NOT DESIGNED in this case. The test was rewritten to expect the design. Where the torsion cannot be designed, the warning and the sheet still say NOT DESIGNED, and a test of its own holds that.",
+    "approvedBy": "CLINKA, 2026-12-28 (asked in plain words whether the platform should design this beam and the old check change with it: agreed)"
   }
 ]
