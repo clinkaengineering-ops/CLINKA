@@ -597,7 +597,15 @@ export function designFootings(
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = ((x1 - x0) * g) / 2, hy = ((y1 - y0) * g) / 2;
       x0 = cx - hx; x1 = cx + hx; y0 = cy - hy; y1 = cy + hy;
     }
-    return members.some((f) => pairOf(f.id) || f.core) ? underLoads(members, { x0, x1, y0, y1 }) : { x0, x1, y0, y1 };
+    const r = { x0, x1, y0, y1 };
+    // the rectangle stays where it is while the soil carries its harder side; past that it is centred under the loads
+    const edge = ((1.1 * members.reduce((s, f) => s + f.pWork, 0)) / (((x1 - x0) / 1000) * ((y1 - y0) / 1000))) * harderSide(members, r);
+    return members.some((f) => pairOf(f.id) || f.core) || edge > q ? underLoads(members, r) : r;
+  };
+  /** the pressure under a joined footing's harder corner ÷ its average: its columns' loads do not meet at its middle (P-104) */
+  const harderSide = (members: FootingDesign[], r: R) => {
+    const w = members.reduce((s, f) => s + f.pWork, 0), off = (k: "x" | "y", lo: number, hi: number) => (6 * Math.abs(members.reduce((s, f) => s + f.pWork * f.at[k], 0) / w - (lo + hi) / 2)) / (hi - lo);
+    return 1 + off("x", r.x0, r.x1) + off("y", r.y0, r.y1);
   };
   /** the earthquake's moments of a joined footing's columns together, along its own sides (L along X) */
   const quakeOf = (members: FootingDesign[]) => {
@@ -659,7 +667,8 @@ export function designFootings(
     const sumPu = members.reduce((s, f) => s + f.pWork * WORKING_DIVISOR, 0);
     // the earthquake's moments of all its columns together, along its own sides
     const sum = quakeOf(members), walls = members.filter((f) => f.core);
-    const rest = sumPu / ((L / 1000) * (B / 1000));
+    // (bent all over for the pressure of its harder side)
+    const rest = (sumPu / ((L / 1000) * (B / 1000))) * harderSide(members, r);
     // with a lift's or a stair's walls on it their moment presses one side harder: bent for that pressure all over
     const qu = walls.length && sum ? Math.max(rest, soilWithQuake({ L, B, h: Math.max(...members.map((f) => f.h)) }, sumPu, pW, sum, q).q * QUAKE_WORKING) : rest;
     // between the columns the footing hogs (tension on top); beyond the outer
