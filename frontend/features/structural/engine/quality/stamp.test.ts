@@ -59,11 +59,13 @@ describe("P-214: no output says the checks passed while one of them has not", ()
 
 describe("P-216: the schedule's check names what the schedule leaves out", () => {
   it("a flat slab's top mesh; and a solid slab building has nothing left out", () => {
-    const of = (m: ReturnType<typeof make>) => {
+    const of = (m: ReturnType<typeof make>, leave = (_: { bar: string }) => true) => {
       const bbs = barSchedule(m.layout, m.design, m.inputs, m.set.levels, { footings: m.set.raft ? [] : m.set.footings, ties: m.set.ties, raft: m.set.raft });
-      return independentChecks({ ...m, bbs }).find((c) => c.id === "rf-schedule")!;
+      return independentChecks({ ...m, bbs: { ...bbs, rows: bbs.rows.filter(leave) } }).find((c) => c.id === "rf-schedule")!;
     };
-    const flat = of(make({ system: "flat" }));
+    // the schedule has these bars since P-232: taken out of it, the check must say so
+    const building = make({ system: "flat" }), flat = of(building, (r) => r.bar !== "top-x" && r.bar !== "top-y");
+    expect(of(building).verdict).toBe("pass");
     expect(flat.verdict).toBe("review");
     expect(flat.detail).toContain("top mesh");
     expect(of(make({ system: "solid" })).verdict).toBe("pass");

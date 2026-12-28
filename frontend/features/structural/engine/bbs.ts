@@ -13,7 +13,7 @@
 // adjusts them on the final shop drawings.
 import { statusLines, type CheckStatus } from "./checkStatus";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
-import { edgeTops } from "./slabDetailing";
+import { edgeTops, flatStrips, openingTrimmers } from "./slabDetailing";
 import { starterBars } from "./foundationDetailing";
 import { crossTies, extraBars, tieZones } from "./columnDetailing";
 import { columnBarLayout } from "./drawings";
@@ -36,11 +36,11 @@ export interface BbsRow {
   no?: number;
   /** a stirrup or a tie: its two outer sides, mm ("a×b") */
   dims?: string;
-  element: "beam" | "column" | "slab" | "rib" | "stair" | "cantilever" | "wall" | "footing" | "tie-beam";
+  element: "beam" | "column" | "slab" | "rib" | "stair" | "cantilever" | "wall" | "core-wall" | "footing" | "tie-beam";
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
-  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter" | "cross-tie" | "hanger-stirrup";
+  bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter" | "cross-tie" | "hanger-stirrup" | "strip-top" | "strip-bottom" | "trimmer" | "end-vertical" | "horizontal";
   dia: number;
   shape: BarShape;
   /** bars of this row in one member, members of this mark */
@@ -245,6 +245,19 @@ function barScheduleImpl(
       continue;
     }
     const perWidth = (set: BarSet, width: number) => Math.ceil(set.count * width) + 1;
+    if (s.kind === "flat" && s.strips) {
+      // the four steels the sheet writes, both ways: a mesh at the bottom and one on top over the whole panel, and the
+      // column strips' own bars added to them — at the bottom from line to line, on top over the columns (P-216)
+      const st = flatStrips(panel, layout.slabs), over = (lap * 1) / 1000;
+      for (const [d, run, across] of [["x", wx, wy], ["y", wy, wx]] as const) {
+        for (const [bar, m] of [[`bottom-${d}`, s.strips.msBot], [`top-${d}`, s.strips.msTop]] as const)
+          add({ element: "slab", mark: s.id, bar, dia: m.dia, shape: "straight", perMember: perWidth(m, across), members: 1, length: run + over * m.dia });
+        add({ element: "slab", mark: s.id, bar: "strip-bottom", dia: s.strips.csBot.dia, shape: "straight", perMember: Math.ceil((s.strips.csBot.count * st.width) / 1000), members: 1, length: run + over * s.strips.csBot.dia });
+      }
+      for (const t of st.tops)
+        add({ element: "slab", mark: s.id, bar: "strip-top", dia: s.strips.csTop.dia, shape: t.hooked ? "hooked" : "straight", perMember: Math.ceil((s.strips.csTop.count * st.width) / 1000), members: 1, length: t.length / 1000 + (t.hooked ? (2 * HOOK * s.strips.csTop.dia) / 1000 : 0) });
+      continue;
+    }
     add({ element: "slab", mark: s.id, bar: shortIsX ? "bottom-x" : "bottom-y", dia: s.bottomShort.dia, shape: "straight", perMember: perWidth(s.bottomShort, longL), members: 1, length: shortL + (lap * s.bottomShort.dia) / 1000 });
     add({ element: "slab", mark: s.id, bar: shortIsX ? "bottom-y" : "bottom-x", dia: s.bottomLong.dia, shape: "straight", perMember: perWidth(s.bottomLong, shortL), members: 1, length: longL + (lap * s.bottomLong.dia) / 1000 });
     // top bars over each continuous edge, a quarter of the span across it into this panel
@@ -259,6 +272,9 @@ function barScheduleImpl(
     for (const e of edgeTops(panel, s))
       add({ element: "slab", mark: s.id, bar: "top-outer", dia: e.bars.dia, shape: "hooked", perMember: perWidth(e.bars, e.edge / 1000), members: 1, length: e.reach / 1000 + (2 * HOOK * e.bars.dia) / 1000 });
   }
+  // ---- the bars round the openings, top and bottom, as the slab sheet draws them
+  for (const t of openingTrimmers(layout, design.slabs))
+    add({ element: "slab", mark: `OP${t.opening + 1}`, bar: "trimmer", dia: t.dia, shape: "straight", perMember: 2 * t.count, members: 1, length: t.length / 1000 });
   // ---- the drop panels of a flat slab: their bottom mesh, both ways, bent up into the slab at its ends
   for (const p of design.punching ?? []) {
     if (!p.panel) continue;
@@ -316,14 +332,14 @@ function barScheduleImpl(
   const offGrid = new Set((design.slopedBeams ?? []).flatMap((sb) => [sb.id, ...sb.supports.map((s) => `${sb.id}→${s.ref ?? ""}`)]));
   for (const r of rows) if (r.element === "cantilever" || (r.element === "beam" && offGrid.has(r.mark))) r.times = here;
   if (roof) {
-    const rs = barSchedule(roofPlan(layout, design), { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, punching: design.roof!.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, otherFloors: undefined, transfers: undefined }, { ...inputs, floors: 1 }, []);
+    const rs = barSchedule(roofPlan(layout, design), { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, punching: design.roof!.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, otherFloors: undefined, transfers: undefined, lateral: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of rs.rows) rows.push({ ...r, mark: `R-${r.mark}`, times: 1 });
   }
   // each different floor: its own slabs and beams, on as many slabs as it has (marks F1-…, F2-…)
   others.forEach((f, k) => {
     const fs = barSchedule(
       f.layout,
-      { ...design, slabs: f.slabs, beams: f.beams, punching: f.punching, slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, stairs: [], cantilevers: f.cantilevers ?? [], slopedBeams: f.slopedBeams, roof: undefined, basement: undefined, otherFloors: undefined, transfers: undefined },
+      { ...design, slabs: f.slabs, beams: f.beams, punching: f.punching, slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, stairs: [], cantilevers: f.cantilevers ?? [], slopedBeams: f.slopedBeams, roof: undefined, basement: undefined, otherFloors: undefined, transfers: undefined, lateral: undefined },
       { ...inputs, floors: 1 },
       [],
     );
@@ -335,7 +351,7 @@ function barScheduleImpl(
   });
   // the basement: its roof (the ground floor slab) once, and the retaining walls all round
   if (design.basement) {
-    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, basement: undefined, otherFloors: undefined, transfers: undefined }, { ...inputs, floors: 1 }, []);
+    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, basement: undefined, otherFloors: undefined, transfers: undefined, lateral: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of bs.rows) rows.push({ ...r, mark: `BS-${r.mark}`, times: 1 });
     const w = design.basement.wall;
     const P = w.perimeter, H = w.H / 1000;
@@ -428,12 +444,31 @@ function barScheduleImpl(
     if (st.legs > 2) closed(innerStirrup(t.b0, st.legs), st.legs / 2 - 1);
   }
   for (const r of rows.slice(beforeTransfers)) r.times = 1;
+  // the concrete walls round the lifts and stairs, storey by storey from the foundation up (lateral loads sheet): the end
+  // bars and the web's own, spliced at every floor; the web's horizontal bars and the closed ties of the two ends
+  const beforeWalls = rows.length, storeysOf = new Map<number, number>();
+  for (const v of [...(inputs.basement ? [inputs.basement.height] : []), ...storeyHeights(inputs)]) storeysOf.set(v, (storeysOf.get(v) ?? 0) + 1);
+  const wallFoot = foundation?.raft?.h ?? foundation?.footings.find((f) => f.core)?.h;
+  for (const w of design.lateral?.walls ?? []) {
+    const end = /(\d+)Φ(\d+)/.exec(w.ends), web = /Φ(\d+)@(\d+)/.exec(w.web);
+    if (!end || !web) continue;
+    const [n, d, dw, sw] = [+end[1], +end[2], +web[1], +web[2]], between = Math.max(0, w.length - 2 * w.endLength), across = 2 * Math.max(0, Math.ceil(between / sw) - 1);
+    for (const [H, storeys] of storeysOf) {
+      add({ element: "core-wall", mark: w.id, bar: "end-vertical", dia: d, shape: "straight", perMember: 2 * n, members: storeys, length: (H + lap * d) / 1000 });
+      add({ element: "core-wall", mark: w.id, bar: "vertical", dia: dw, shape: "straight", perMember: across, members: storeys, length: (H + lap * dw) / 1000 });
+      add({ element: "core-wall", mark: w.id, bar: "horizontal", dia: dw, shape: "hooked", perMember: 2 * (Math.ceil(H / sw) + 1), members: storeys, length: (w.length - 2 * BEAM_COVER + 2 * HOOK * dw) / 1000 });
+      add({ element: "core-wall", mark: w.id, bar: "tie", dia: 8, shape: "stirrup", perMember: 2 * (Math.ceil(H / 100) + 1), members: storeys, length: (2 * (w.endLength + w.thickness) - 8 * BEAM_COVER + 2 * HOOK * 8) / 1000, dims: `${w.thickness - 2 * BEAM_COVER}×${w.endLength - 2 * BEAM_COVER}` });
+    }
+    // out of the foundation, where the platform designs one under it
+    if (wallFoot) for (const [bars, dia] of [[2 * n, d], [across, dw]]) add({ element: "core-wall", mark: w.id, bar: "starter", dia, shape: "hooked", perMember: bars, members: 1, length: (wallFoot + lap * dia + HOOK * dia) / 1000 });
+  }
+  for (const r of rows.slice(beforeWalls)) r.times = 1;
   // the design floor's bars where no slab of the building has its plan (a mezzanine under a roof): nothing to cut
   for (let i = rows.length - 1; i >= 0; i--) if (rows[i].times === 0) rows.splice(i, 1);
   // bar marks: the rows numbered in the order of the schedule
   rows.forEach((r, i) => { r.no = i + 1; });
   const once = new Set(builtTransfers(design).map((t) => t.id));
-  const floorKg = rows.filter((r) => !once.has(r.mark) && r.element !== "column" && !r.mark.startsWith("R-") && !r.mark.startsWith("BS-") && r.element !== "wall" && r.element !== "footing" && r.element !== "tie-beam").reduce((a, r) => a + r.weight, 0);
+  const floorKg = rows.filter((r) => !once.has(r.mark) && r.element !== "column" && !r.mark.startsWith("R-") && !r.mark.startsWith("BS-") && r.element !== "wall" && r.element !== "core-wall" && r.element !== "footing" && r.element !== "tie-beam").reduce((a, r) => a + r.weight, 0);
   const byDia = new Map<number, number>();
   for (const r of rows) byDia.set(r.dia, (byDia.get(r.dia) ?? 0) + r.weight * (r.times ?? 1));
   const byDiameter = [...byDia].sort((a, b) => a[0] - b[0]).map(([dia, kg]) => ({ dia, kg: Math.round(kg) }));

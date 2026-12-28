@@ -23,7 +23,7 @@ import { builtTransfers } from "./transferBeams";
 import { dropQuantities } from "./punching";
 
 export interface QuantityRow {
-  key: "slabs" | "beams" | "columns" | "stairs" | "balconies" | "footings" | "raft" | "tie-beams" | "basement-walls" | "plain";
+  key: "slabs" | "beams" | "columns" | "stairs" | "balconies" | "footings" | "raft" | "tie-beams" | "basement-walls" | "core-walls" | "plain";
   concrete: number; // m³
   formwork: number; // m²
 }
@@ -133,6 +133,10 @@ export function buildingQuantities(
   let wallC = 0, wallF = 0;
   if (design.basement) { const w = design.basement.wall; wallC = w.perimeter * (w.H / 1000) * (w.t / 1000); wallF = 2 * w.perimeter * (w.H / 1000); }
 
+  // the concrete walls round the lifts and stairs, from the foundation to the roof
+  let coreC = 0, coreF = 0;
+  { const H = (hs.reduce((s, v) => s + v, 0) + (inputs.basement?.height ?? 0)) / 1000; for (const w of design.lateral?.walls ?? []) { coreC += (w.length / 1000) * (w.thickness / 1000) * H; coreF += 2 * (w.length / 1000) * H; } }
+
   // stairs: the waist on its slope and the steps, one stair a storey
   let stairC = 0, stairF = 0;
   for (const s of design.stairs ?? []) {
@@ -161,7 +165,7 @@ export function buildingQuantities(
 
   const rows: QuantityRow[] = ([
     ["slabs", sum.slabC, sum.slabF], ["beams", sum.beamC, sum.beamF], ["columns", colC, colF], ["stairs", stairC, stairF],
-    ["balconies", balC, balF], ["footings", footC, footF], ["raft", raftC, 0], ["tie-beams", tieC, tieF], ["basement-walls", wallC, wallF], ["plain", pc, 0],
+    ["balconies", balC, balF], ["footings", footC, footF], ["raft", raftC, 0], ["tie-beams", tieC, tieF], ["basement-walls", wallC, wallF], ["core-walls", coreC, coreF], ["plain", pc, 0],
   ] as [QuantityRow["key"], number, number][]).filter(([, c]) => c > 0).map(([key, c, f]) => ({ key, concrete: r1(c), formwork: r1(f) }));
   const rc = r1(rows.filter((r) => r.key !== "plain").reduce((s, r) => s + r.concrete, 0));
   const steel = bbs ? { byDiameter: bbs.byDiameter, totalKg: Math.round(bbs.totalKg), perM3: rc > 0 ? Math.round(bbs.totalKg / rc) : 0 } : null;

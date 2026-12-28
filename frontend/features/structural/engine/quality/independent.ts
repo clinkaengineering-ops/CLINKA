@@ -15,6 +15,7 @@ import { BEAM_COVER, TIE_DIA, WORKING_DIVISOR, barCentre, columnFyd, blockDepthR
 import { designFloorIsBuilt, realFloors } from "../floorSet";
 import { load, onGround } from "../footings";
 import { planFit } from "../planFit";
+import { openingTrimmers } from "../slabDetailing";
 import type { Solid } from "../solids";
 import type { DesignInputs, DesignResult, Layout, ParsedDrawing, Pt, Wall } from "../types";
 import type { FloorColumnsDiffer, StoreyDoubt, titlesAgainstLevels } from "../buildingFloors";
@@ -129,11 +130,11 @@ const textsOf = (set: DrawingSet) => set.sheets.flatMap((s) => (s.items as AnyIt
 /** what the platform designs and draws, and has no rows for in the bar schedule */
 function unscheduled(c: QualityContext): string[] {
   const rows = c.bbs!.rows, out: string[] = [], walls = c.design.lateral?.walls ?? [];
-  if (walls.length && !rows.some((r) => walls.some((w) => r.mark.split(" ")[0] === w.id))) out.push(`${walls.length} concrete walls round the lifts and stairs`);
-  if (c.set?.piles && !rows.some((r) => /^P(ILE)?\b/.test(r.mark))) out.push(`${c.set.piles.total} piles`);
+  if (walls.length && !walls.every((w) => rows.some((r) => r.element === "core-wall" && r.mark === w.id))) out.push(`${walls.length} concrete walls round the lifts and stairs`);
+  if (c.set?.piles && !rows.some((r) => /^P(ILE)?\b/.test(r.mark))) out.push(`${c.set.piles.total} piles (each ${c.set.piles.pileBars}, spiral ${c.set.piles.pileSpiral}; their length is the soil report's)`);
   const flat = realFloors(c.layout, c.design, c.inputs).filter((f) => f.design.system === "flat").flatMap((f) => f.design.slabs.filter((s) => s.kind === "flat"));
   if (flat.length && !rows.some((r) => r.element === "slab" && (r.bar === "top-x" || r.bar === "top-y"))) out.push("the flat slabs' top mesh and strips");
-  if ((c.layout.openings ?? []).length && !rows.some((r) => /^OP/.test(r.mark))) out.push("the bars round the openings");
+  if (realFloors(c.layout, c.design, c.inputs).some((f) => openingTrimmers(f.layout, f.design.slabs).length) && !rows.some((r) => r.bar === "trimmer")) out.push("the bars round the openings");
   return out;
 }
 const has3d = "no 3-D analysis of this design";

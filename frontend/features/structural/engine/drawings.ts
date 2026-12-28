@@ -20,7 +20,7 @@ import { designTieBeams, type TieBeamDesign } from "./tieBeams";
 import { pointInPolygon } from "./polygon";
 import { boxOpening } from "./planFit";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
-import { edgeTops } from "./slabDetailing";
+import { TRIMMER_PAST, edgeTops, flatStrips, openingTrimmers } from "./slabDetailing";
 import { CRACK_LIMIT } from "./crackWidth";
 import { barsAcross, FOOTING_COVER, starterBars } from "./foundationDetailing";
 import { mixedCodeLines } from "./codes/methods";
@@ -925,6 +925,8 @@ function slabSheet(
       const ex = { x: cx, y: a.y + wy * 0.22 };
       pen.text({ x: ex.x, y: ex.y + fs0 * 0.8 }, fs0, `COLUMN STRIP extra top ${s.strips.csTop.label}`, `شريحة الأعمدة: علوي ${arLabel(s.strips.csTop.label)}`, "SLAB-TOP");
       pen.text({ x: ex.x, y: ex.y - fs0 * 1.2 }, fs0, `bottom ${s.strips.csBot.label}`, `سفلي ${arLabel(s.strips.csBot.label)}`, "SLAB-BOT");
+      const fst = flatStrips(p, layout.slabs), mt = (v: number) => (v / 1000).toFixed(2);
+      pen.text({ x: ex.x, y: ex.y - fs0 * 2.7 }, fs0 * 0.85, `strip ${mt(fst.width)} m; top L = ${mt(fst.reach.x)} (X), ${mt(fst.reach.y)} (Y) m each side of the axis`, `عرض الشريحة ${mt(fst.width)} م؛ طول العلوي من المحور ${mt(fst.reach.x)} (X) و${mt(fst.reach.y)} (Y) م لكل ناحية`, "TEXT");
       pen.label({ x: a.x + wx * 0.15, y: b.y - Math.min(4, wy * 0.2) }, Math.min(2.4, wy / 7), p.id, "TEXT");
       // one symbol per mesh, as the engineers draw it, in a panel clear of openings
       const meshKey = `${s.strips.msTop.label}|${s.strips.msBot.label}|${s.thickness}`;
@@ -1097,7 +1099,8 @@ function slabSheet(
   // light wells / shafts: an opening with an X, and trimmer bars ("فواتير") on every
   // side no beam runs along — they carry the slab bars the opening cuts: half the cut
   // steel on each side, at least 2Φ12, running 50 cm past each corner
-  for (const o of layout.openings ?? []) {
+  const trimmers = openingTrimmers(layout, design.slabs);
+  for (const [oi, o] of (layout.openings ?? []).entries()) {
     const x0 = o.at.x - o.w / 2, x1 = o.at.x + o.w / 2, y0 = o.at.y - o.h / 2, y1 = o.at.y + o.h / 2;
     const a = m.P({ x: x0, y: y0 }), b = m.P({ x: x1, y: y1 });
     pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "TEXT");
@@ -1135,37 +1138,14 @@ function slabSheet(
     const eye =(layout.stairs ?? []).some((st) => o.at.x > st.min.x && o.at.x < st.max.x && o.at.y > st.min.y && o.at.y < st.max.y);
     pen.text({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 1.8 }, 2.2, eye ? "STAIR WELL" : well && !o.lift ? "LIGHT WELL" : "LIFT SHAFT", eye ? "فتحة السلم" : well && !o.lift ? "منور" : "بئر مصعد", "TEXT", { bold: true });
     if (eye) continue; // the flights frame the stair eye: no slab is cut there
-    // the slab around: its bottom steel per metre, cut over the opening width
-    const host = layout.slabs.find((p) => o.at.x > p.min.x - o.w && o.at.x < p.max.x + o.w && o.at.y > p.min.y - o.h && o.at.y < p.max.y + o.h);
-    const hs = host && sd.get(host.id);
-    const perM = hs?.bottomShort?.area ?? 0;
-    if (!perM) continue; // no slab next to it (a void panel between beams): nothing is cut
-    const onBeam = (horizontal: boolean, at: number, from: number, to: number) =>
-      layout.beams.some((bm) =>
-        horizontal
-          ? bm.axis === "X" && Math.abs(bm.a.y - at) < 250 && Math.min(bm.a.x, bm.b.x) <= from + 250 && Math.max(bm.a.x, bm.b.x) >= to - 250
-          : bm.axis === "Y" && Math.abs(bm.a.x - at) < 250 && Math.min(bm.a.y, bm.b.y) <= from + 250 && Math.max(bm.a.y, bm.b.y) >= to - 250,
-      );
-    const trimmer = (cutWidth: number) => {
-      const as = Math.max(2 * 113, (perM * cutWidth) / 1000 / 2);
-      const dia = as / 79 <= 4 ? 10 : 12;
-      return `${Math.max(2, Math.ceil(as / (dia === 10 ? 79 : 113)))}Φ${dia}`;
-    };
-    const ext = 500;
-    const sides: { horizontal: boolean; at: number; from: number; to: number; out: number }[] = [
-      { horizontal: true, at: y0, from: x0, to: x1, out: -1 },
-      { horizontal: true, at: y1, from: x0, to: x1, out: 1 },
-      { horizontal: false, at: x0, from: y0, to: y1, out: -1 },
-      { horizontal: false, at: x1, from: y0, to: y1, out: 1 },
-    ];
-    for (const s of sides) {
-      if (onBeam(s.horizontal, s.at, s.from, s.to)) continue;
+    // the bars round it, where no beam runs (slabDetailing.ts: what the bar schedule counts)
+    for (const s of trimmers.filter((q) => q.opening === oi)) {
       const off = s.at + s.out * 100;
-      const p = s.horizontal ? m.P({ x: s.from - ext, y: off }) : m.P({ x: off, y: s.from - ext });
-      const q = s.horizontal ? m.P({ x: s.to + ext, y: off }) : m.P({ x: off, y: s.to + ext });
+      const p = s.horizontal ? m.P({ x: s.from - TRIMMER_PAST, y: off }) : m.P({ x: off, y: s.from - TRIMMER_PAST });
+      const q = s.horizontal ? m.P({ x: s.to + TRIMMER_PAST, y: off }) : m.P({ x: off, y: s.to + TRIMMER_PAST });
       pen.line(p, q, "SLAB-BOT");
       // bars across the opening width are cut by it: the side along X takes the Y bars
-      const bars = trimmer(s.horizontal ? x1 - x0 : y1 - y0);
+      const bars = `${s.count}Φ${s.dia}`;
       const at = s.horizontal ? { x: (p.x + q.x) / 2, y: p.y + s.out * -1.4 } : { x: p.x + s.out * 1.4, y: (p.y + q.y) / 2 };
       pen.text(at, 1.9, `${bars} TRIMMER`, `${bars} فواتير`, "SLAB-BOT", s.horizontal ? {} : { rot: 90 });
     }
@@ -1808,7 +1788,7 @@ function quantitiesSheet(meta: SheetMeta, q: BuildingQuantities, no: string): Dr
   const v = (en: string, ar: string) => ({ en, ar });
   const name: Record<string, { en: string; ar: string }> = {
     slabs: v("Slabs", "البلاطات"), beams: v("Beams (below the slab)", "الكمرات (أسفل البلاطة)"), columns: v("Columns", "الأعمدة"), stairs: v("Stairs", "السلالم"),
-    balconies: v("Balconies", "البلكونات"), "basement-walls": v("Basement walls", "حوائط البدروم"), footings: v("Footings", "القواعد المسلحة"), raft: v("Raft", "اللبشة المسلحة"), "tie-beams": v("Tie beams", "الميدات"), plain: v("Plain concrete", "الخرسانة العادية"),
+    balconies: v("Balconies", "البلكونات"), "basement-walls": v("Basement walls", "حوائط البدروم"), "core-walls": v("Lift and stair walls", "حوائط المصعد والسلم"), footings: v("Footings", "القواعد المسلحة"), raft: v("Raft", "اللبشة المسلحة"), "tie-beams": v("Tie beams", "الميدات"), plain: v("Plain concrete", "الخرسانة العادية"),
   };
   const x = AREA.x0 + 10, w = 250;
   let y = AREA.y1 - 6;
@@ -1841,7 +1821,7 @@ function quantitiesSheet(meta: SheetMeta, q: BuildingQuantities, no: string): Dr
     v("Slabs by their real area × thickness (a ribbed slab: its topping and ribs); every floor slab is counted with its own plan.", "البلاطات بمساحتها الحقيقية × السُمك (الهوردي: البلاطة العلوية والأعصاب)؛ وكل سقف محسوب بمسقطه."),
     v("Beams by what hangs below the slab; columns by their section × the storey height, through the slab.", "الكمرات بما يسقط أسفل البلاطة؛ والأعمدة بقطاعها × ارتفاع الدور مارّة خلال البلاطة."),
     v("Formwork: slab soffits; sides and soffit of dropped beams; the four faces of columns; sides of footings and tie beams.", "الشدة: بطنيات البلاطات؛ جوانب وبطنيات الكمرات الساقطة؛ أوجه الأعمدة الأربعة؛ جوانب القواعد والميدات."),
-    v("Openings in the slabs are not deducted and nothing is added for waste. Shear walls and special elements are not in this table.", "لا تُخصم فتحات البلاطات ولا تُضاف نسبة هالك. حوائط القص والعناصر الخاصة خارج هذا الجدول."),
+    v("Openings in the slabs are not deducted and nothing is added for waste. Piles and special elements are not in this table.", "لا تُخصم فتحات البلاطات ولا تُضاف نسبة هالك. الخوازيق والعناصر الخاصة خارج هذا الجدول."),
     v("Measured quantities of the design as it stands, for a first estimate — not a contractor's bill of quantities.", "كميات مقيسة للتصميم كما هو، لتقدير أولي — وليست مقايسة مقاول."),
   ];
   notes.forEach((n, i) => pen.text({ x, y: yLow - 6 - i * 6.5 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + w + 170 }));
