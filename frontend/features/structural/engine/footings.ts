@@ -5,7 +5,9 @@ import { standingPockets } from "./pocketCorner";
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
 import { faceForces, footActions, punchingWithMoment, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
-import { WORKING_DIVISOR, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
+import { family, WORKING_DIVISOR, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
+import { crackWidth } from "./crackWidth";
+import { FOOTING_COVER } from "./foundationDetailing";
 import { raftMoments, subgradeModulus, type RaftColumn } from "./raftSprings";
 import { CASTABLE, coreAction, coreFootings, clearInside } from "./coreFooting";
 import { coreLoads } from "./coreSupport";
@@ -97,6 +99,8 @@ export interface RaftDesign {
     /** part of it that lifts off the soil */
     lifted: number;
   };
+  /** its widest crack under the working loads, where the concrete does crack (crackWidth.ts): a check, it changes no steel */
+  crack?: { w: number; stress: number; at: "under" | "field" | "top" };
   /** raft area, m² (the building outline grown by the projection) */
   area: number;
   /** edges of the raft and of the plain concrete under it (mm) */
@@ -368,6 +372,15 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   if (rm && !all) rm = solve() ?? rm;
   const springs = rm ? { ks: rm.ks, under: demand.under, field: demand.field, top: demand.top, qPeak: Math.max(qWork, qAverage * rm.peak), lifted: rm.lifted } : undefined;
   const pc = grow(projection + PC_PROJECTION);
+  const topMesh = mesh(steel(demand.top));
+  let crack: RaftDesign["crack"];
+  if (rm) {
+    const most = extra.reduce<BarSet | null>((a, x) => (!a || x.bars.area > a.area ? x.bars : a), null), fck = family === "ECP" ? 0.8 * inputs.fcu : inputs.fcu;
+    for (const [at, m, as, dia] of [["under", demand.under, bottom.area + (most?.area ?? 0), Math.max(bottom.dia, most?.dia ?? 0)], ["field", demand.field, bottom.area, bottom.dia], ["top", demand.top, topMesh.area, topMesh.dia]] as const) {
+      const c = crackWidth(m / WORKING_DIVISOR, 1000, h, d, as, dia, FOOTING_COVER, fck);
+      if (!c.whole && c.w > (crack?.w ?? 0)) crack = { w: Math.round(c.w * 100) / 100, stress: Math.round(c.stress), at };
+    }
+  }
   // the whole building overturned by the earthquake or the wind: 6M ÷ (A·side) more at the edge, working level
   let qQuake: number | undefined;
   if (design.lateral) {
@@ -376,7 +389,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     const mx = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wx, 1)), my = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wy, 1));
     qQuake = qWork + Math.max((6 * mx) / (A * ((u.box.x1 - u.box.x0) / 1000)), (6 * my) / (A * ((u.box.y1 - u.box.y0) / 1000)));
   }
-  const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: mesh(steel(demand.top)), extra, ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
+  const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: topMesh, extra, ...(crack ? { crack } : {}), ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
   RAFT_MODELS.set(made, { rects: plate, cols: onRaft, E, ks: subgradeModulus(Math.max(50, inputs.soilBearing)) });
   return made;
 }

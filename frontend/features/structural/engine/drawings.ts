@@ -18,6 +18,7 @@ import { designTieBeams, type TieBeamDesign } from "./tieBeams";
 import { pointInPolygon } from "./polygon";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { edgeTops } from "./slabDetailing";
+import { CRACK_LIMIT } from "./crackWidth";
 import { barsAcross, FOOTING_COVER, starterBars } from "./foundationDetailing";
 import { mixedCodeLines } from "./codes/methods";
 import { TEMPORARY_SOIL } from "./footingQuake";
@@ -3323,6 +3324,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   // only at its heavier edge is to be centred under the loads first (the sheet says so)
   const raftFails = !!raft && raft.qAverage > inputs.soilBearing;
   if (raft && !raftFails && raft.qWork > inputs.soilBearing) warnings.push(`raft-eccentric:${Math.round(raft.qWork)}/${Math.round(inputs.soilBearing)}`);
+  if (raft && !raftFails && (raft.crack?.w ?? 0) > CRACK_LIMIT) warnings.push(`raft-crack:${raft.crack!.w}/${CRACK_LIMIT}`);
   if (raft && !raftFails && raft.qWork <= inputs.soilBearing && (raft.qQuake ?? 0) > TEMPORARY_SOIL * inputs.soilBearing) warnings.push(`raft-quake:${Math.round(raft.qQuake!)}/${Math.round(TEMPORARY_SOIL * inputs.soilBearing)}`);
   // the isolated footings' own notes about the earthquake do not concern a raft
   if (raft) warnings.splice(0, warnings.length, ...warnings.filter((w) => !w.startsWith("footings-quake")));
