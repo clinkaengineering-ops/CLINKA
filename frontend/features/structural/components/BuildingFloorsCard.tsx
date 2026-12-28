@@ -3,7 +3,7 @@
 import { Button, Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
-import { storeysShown, type ColumnsThroughFloors, type FloorPlan } from "../engine/buildingFloors";
+import { storeysShown, type ColumnsThroughFloors, type FloorPlan, type StoreyDoubt } from "../engine/buildingFloors";
 import type { OtherFloorDesign } from "../engine/types";
 
 /**
@@ -23,6 +23,8 @@ export function BuildingFloorsCard({
   onCount,
   results = [],
   storeys,
+  doubt,
+  titles = [],
 }: {
   floors: FloorPlan[];
   /** the floor being designed (index in `floors`), -1 when it is not one of them */
@@ -42,6 +44,10 @@ export function BuildingFloorsCard({
   results?: OtherFloorDesign[];
   /** the number of storeys the engineer entered */
   storeys?: number;
+  /** the file's sheets say another number of storeys, or another height */
+  doubt?: StoreyDoubt | null;
+  /** plans whose titles and written levels go against each other */
+  titles?: { below: string; above: string; levels: [number, number] }[];
 }) {
   const { t } = useI18n();
   if (floors.length < 2) return null;
@@ -59,6 +65,16 @@ export function BuildingFloorsCard({
       {storeys !== undefined && shown > storeys && (
         <p role="alert" className="mt-3 rounded-xl border border-amber-300/70 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
           ⚠️ {t("st.floors.moreStoreys", { n: shown, m: storeys })}
+        </p>
+      )}
+      {storeys !== undefined && doubt && !(shown > storeys) && (
+        <p role="alert" className="mt-3 rounded-xl border border-amber-300/70 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+          ⚠️ {doubt.from === "levels" ? t("st.floors.doubt.levels", { n: doubt.storeys, h: (doubt.height ?? 0).toFixed(2), m: storeys }) : t("st.floors.doubt.plans", { n: doubt.storeys, m: storeys })}
+        </p>
+      )}
+      {titles.length > 0 && (
+        <p role="alert" className="mt-3 rounded-xl border border-amber-300/70 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+          ⚠️ {t("st.floors.doubt.titles", { a: titles[0].below, la: titles[0].levels[0].toFixed(2), b: titles[0].above, lb: titles[0].levels[1].toFixed(2) })}
         </p>
       )}
       {through && through.planted.length > 0 && (

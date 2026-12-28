@@ -67,7 +67,7 @@ import { StairStoreyNote } from "./StairStoreyNote";
 import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
-import { classifySheets, columnsThroughFloors, listFloors, repeatedFloor, storeyLevels, type SheetRole } from "../engine/buildingFloors";
+import { classifySheets, columnsAgainstPlans, columnsThroughFloors, listFloors, repeatedFloor, storeyDoubt, storeyLevels, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
 import { floorSequence, layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
 import { openHall } from "../engine/openHalls";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
@@ -779,11 +779,15 @@ export function StructuralAssistantPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const previewLayout = useMemo<Layout | null>(() => (pending ? layoutOf(edits) : null), [pending, loaded, auto, edits, inputs, baseOpts]);
   /** storey heights read from the level marks of the elevations and sections (a suggestion only) */
-  const levelHint = useMemo(
+  const levelsRead = useMemo(
     () => (raw ? storeyLevels(raw.drawing, raw.sheets, sheetInfos.filter((s) => ["elevation", "section"].includes(roleOf(s.sheet))).map((s) => s.sheet)) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [raw, roleKey],
   );
+  /** …less the ceiling of the rooms on the roof, which is no storey (the plans tell it apart) */
+  const levelHint = useMemo(() => (levelsRead ? withoutRoofRooms(levelsRead, floors) : null), [levelsRead, floors]);
+  const storeysDoubt = useMemo(() => (floors.length > 1 || levelsRead ? storeyDoubt(inputs, levelsRead, floors) : null), [inputs, levelsRead, floors]);
+  const titlesDoubt = useMemo(() => (raw ? titlesAgainstLevels(raw.drawing, raw.sheets, floors, levelsRead) : []), [raw, floors, levelsRead]);
   /** the steps drawn ask for another storey height: offered beside the height's question and with the remarks */
   const stairHint = useMemo(() => storeyFromStairs(layout?.stairs ?? (loaded ? climbingStairs(loaded.stairs ?? [], Math.min(...storeyHeights(inputs))).stairs : undefined), inputs, levelHint ? levelHint.height * 1000 : null), [layout, loaded, inputs, levelHint]);
   const stairNote = stairHint ? <StairStoreyNote hint={stairHint} onUse={(floorHeight) => setInputs((s) => ({ ...s, floorHeight }))} /> : null;
@@ -875,7 +879,7 @@ export function StructuralAssistantPage() {
       const voids = hall && !hallSlab[f.sheet] ? [hall] : [];
       const one = { sheet: f.sheet, title: f.title, below, hall, under: { drawing: check.drawing, walls: check.walls } };
       // the first floor above the design floor is the ceiling of its rooms too, those beside it included
-      const under = !below && !above && loaded ? { walls: loaded.walls, edges: loaded.edges, offAxis: loaded.offAxis } : undefined;
+      const under = !below && !above && floors[designFloor].kind !== "basement" && loaded ? { walls: loaded.walls, edges: loaded.edges, offAxis: loaded.offAxis } : undefined;
       if (!below) above = true;
       const makeWith = (u: typeof under) => (edits?: Edits) => layoutOnFloor(layout, check, inputs, { voids, under: u, edits });
       const make = makeWith(under), lay = make();
@@ -1334,7 +1338,8 @@ export function StructuralAssistantPage() {
   const approvedNow = approvedModel === modelNow;
   const qualityCtx = useMemo<QualityContext | null>(() => (layout && design && loaded ? {
     layout, design, inputs, set: drawingSet, bbs,
-    read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? drawnCols : [], traced: !!scan },
+    read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? drawnCols : [], traced: !!scan,
+      ...(floors.length > 1 ? { file: { storeys: storeysDoubt, told: !!levelsRead || floors.some((f) => f.kind === "upper"), titles: titlesDoubt, columns: through ? columnsAgainstPlans(layout, through.floors) : [], compared: through?.floors.filter((f) => f.check?.method === "columns" && (f.check.drawn?.length ?? 0) >= 4).length ?? 0 } } : {}) },
     openAsks, openNotices, bareFloorMeant, doubt: doubt && !planAck ? "not like a floor plan" : null, stale: pending || redesigning, approved: approvedNow,
   } : null), [layout, design, inputs, drawingSet, bbs, loaded, architectCols, drawnCols, scan, openAsks, openNotices, bareFloorMeant, doubt, planAck, pending, redesigning, approvedNow]);
   // what the quality system found goes on every output: the sheets are stamped again, and nothing leaves before it is
@@ -1944,6 +1949,7 @@ export function StructuralAssistantPage() {
               <span>
                 <span className="block font-semibold">{t("st.sheet.levels.title", { n: levelHint.storeys, h: levelHint.height.toFixed(2) })}</span>
                 <span className="block text-xs text-slate-500" dir="ltr">{levelHint.levels.map((v) => (v >= 0 ? "+" : "") + v.toFixed(2)).join("  ·  ")}</span>
+                {levelHint.roofRooms !== undefined && <span className="block text-xs text-slate-500">{t("st.sheet.levels.roofRooms", { l: levelHint.roofRooms.toFixed(2) })}</span>}
                 <span className="block text-xs text-slate-500">{t("st.sheet.levels.note")}</span>
               </span>
               <Button
@@ -2751,6 +2757,8 @@ export function StructuralAssistantPage() {
             onCount={(sheet, count) => setFloorCounts((c) => ({ ...c, [sheet]: count }))}
             results={design?.otherFloors?.filter((f) => f.count > 0)}
             storeys={inputs.floors}
+              doubt={storeysDoubt}
+              titles={titlesDoubt}
             onView={(sheet) => {
               setGroundFile(null);
               setGroundSheet(sheet);

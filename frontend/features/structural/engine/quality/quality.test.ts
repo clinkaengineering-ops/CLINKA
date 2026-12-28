@@ -36,7 +36,7 @@ const solids = concreteSolids(buildModel(layout, design, inputs), set.footings, 
 const withColumns = { ...layout, columns: layout.columns.map((c, i) => (i ? c : { ...c, arch: true })) } as typeof layout;
 const sound: QualityContext = {
   layout: withColumns, design, inputs, set, bbs, solids,
-  read: { drawing: loaded.drawing, walls: loaded.walls, doors: [{ r: 900 }, { r: 800 }, { r: 900 }], archColumns: [{ at: layout.columns[0].at }] },
+  read: { drawing: loaded.drawing, walls: loaded.walls, doors: [{ r: 900 }, { r: 800 }, { r: 900 }], archColumns: [{ at: layout.columns[0].at }], file: { storeys: null, told: true, titles: [], columns: [], compared: 2 } },
   openAsks: 0, openNotices: 0, approved: true,
 };
 const of = (c: QualityContext, id: string): CheckVerdict => independentChecks(c).find((x) => x.id === id)!.verdict;
@@ -48,6 +48,8 @@ const inSet = (s: object): QualityContext => ({ ...sound, set: { ...set, ...s } 
 const bareFloor = (share: number): QualityContext => ({ ...sound, design: { ...design, geometry: { ...design.geometry!, items: design.geometry!.items.map((i) => (i.id === "slab-gaps" ? { ...i, share } : i)) } } });
 const BROKEN: Record<string, QualityContext> = {
   "floor-covered": bareFloor(0.4),
+  "storeys-file": { ...sound, read: { ...sound.read!, file: { ...sound.read!.file!, storeys: { from: "levels", storeys: 5, height: 3.2 } } } },
+  "columns-floors": { ...sound, read: { ...sound.read!, file: { ...sound.read!.file!, columns: [{ title: "first", missing: [{ x: 0, y: 0 }], undrawn: ["C1"] }] } } },
   "plan-fit": { ...sound, layout: { ...withColumns, openings: [{ at: { x: (layout.beams[0].a.x + layout.beams[0].b.x) / 2, y: (layout.beams[0].a.y + layout.beams[0].b.y) / 2 }, w: 1500, h: 1500 }] } },
   "stair-well": { ...sound, solids: [...solids.filter((s) => s.kind !== "stair"), ...solids.filter((s) => s.kind === "slab" && s.storey === 0).slice(0, 1).map((s) => ({ ...s, kind: "stair" as const, label: "ST9 150 mm", sx: 2, sy: 3, poly: undefined, holes: undefined }))] },
   "in-plan": { ...sound, doubt: "elevation" },

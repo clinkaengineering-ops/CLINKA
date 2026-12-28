@@ -17,6 +17,7 @@ import { load, onGround } from "../footings";
 import { planFit } from "../planFit";
 import type { Solid } from "../solids";
 import type { DesignInputs, DesignResult, Layout, ParsedDrawing, Pt, Wall } from "../types";
+import type { FloorColumnsDiffer, StoreyDoubt, titlesAgainstLevels } from "../buildingFloors";
 import type { CheckVerdict, GateId, QualityCheck } from "./types";
 
 export interface QualityContext {
@@ -34,6 +35,8 @@ export interface QualityContext {
     archColumns: { at: Pt }[];
     /** drawn by the engineer over a picture: there are no lines to hold it against */
     traced?: boolean;
+    /** what the file's other sheets say of this building (buildingFloors.ts); absent for a file of one plan */
+    file?: { storeys: StoreyDoubt | null; /** the sections or the plans say how many storeys there are */ told: boolean; titles: ReturnType<typeof titlesAgainstLevels>; columns: FloorColumnsDiffer[]; /** floors whose own columns could be compared */ compared: number };
   };
   /** what the engineer still has to answer about the reading, and about unusual results */
   openAsks?: number;
@@ -187,7 +190,11 @@ export const RULES: Rule[] = [
     id: "plan-fit", gate: "geometry", title: { en: "The columns, beams and slab edges fit the architect's plan", ar: "الأعمدة والكمرات وحدود البلاطة منطبقة على مسقط المعماري" },
     run: (c) => {
       if (!c.read) return notRun("no plan was read");
-      if (c.read.archColumns.length >= 4) return { verdict: "pass", detail: "the columns are the architect's own" };
+      if (c.read.archColumns.length >= 4) {
+        // (said of all of them however many the platform had added: P-222)
+        const own = c.layout.columns.filter((k) => !k.arch);
+        return own.length ? { verdict: "review", detail: `columns the architect did not draw: ${list(own.map((k) => k.id))}`, elements: own.map((k) => k.id), at: own.map((k) => k.at) } : { verdict: "pass", detail: "the columns are the architect's own" };
+      }
       const own = c.layout.settled ? { ...c.layout, columns: c.layout.columns.map((k) => ({ ...k, arch: undefined })) } : c.layout;
       const f = planFit(own, c.read.walls), beams = new Map(c.layout.beams.map((b) => [b.id, b]));
       const across = f.across.length ? [`beams across an opening: ${list(f.across)}`] : [];
@@ -196,6 +203,32 @@ export const RULES: Rule[] = [
       const at = [...f.across, ...f.beyond.map((b) => b.id)].map((id) => beams.get(id)!).map((b) => ({ x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 }));
       if (across.length || beyond.length) return { verdict: "review", detail: [...across, ...beyond, ...off].join("; "), elements: [...f.across, ...f.beyond.map((b) => b.id), ...f.off], at };
       return off.length ? { verdict: "warn", detail: off[0], elements: f.off } : { verdict: "pass", detail: `${c.layout.columns.length} columns in the walls` };
+    },
+  },
+  {
+    // the number of storeys and their height, against what the sections (or, without them, the plans) say
+    id: "storeys-file", gate: "input", title: { en: "The storeys entered are those the file shows", ar: "عدد الأدوار وارتفاعها المُدخلان كما في الملف" },
+    run: (c) => {
+      const f = c.read?.file;
+      if (!f) return notNeeded("one plan only: nothing to compare with");
+      const wrong = f.titles.map((x) => `"${x.below}" is marked ${x.levels[0].toFixed(2)} and "${x.above}" ${x.levels[1].toFixed(2)}`);
+      const d = f.storeys, said = d ? [`entered ${c.inputs.floors} storeys of ${(c.inputs.floorHeight / 1000).toFixed(2)} m; the ${d.from === "levels" ? "levels written on the sections" : "plans of the file"} show ${d.storeys}${d.height ? ` of ${d.height.toFixed(2)} m` : ""}`] : [];
+      if (said.length || wrong.length) return { verdict: "review", detail: [...said, ...wrong].join("; ") };
+      return f.told ? { verdict: "pass", detail: `${c.inputs.floors} storeys` } : notRun("neither the sections nor the plans tell how many storeys there are");
+    },
+  },
+  {
+    // every floor's own drawn columns, against the columns the model stands on it
+    id: "columns-floors", gate: "geometry", title: { en: "Every floor has the columns drawn on its own plan", ar: "أعمدة كل دور هي المرسومة في مسقطه" },
+    run: (c) => {
+      const f = c.read?.file;
+      if (!f) return notNeeded("one plan only: nothing to compare with");
+      if (!f.compared) return notRun("no other floor's plan draws the building's columns");
+      if (!f.columns.length) return { verdict: "pass", detail: `${f.compared} floors compared` };
+      return {
+        verdict: "review", elements: [...new Set(f.columns.flatMap((x) => x.undrawn))], at: f.columns.flatMap((x) => x.missing),
+        detail: f.columns.map((x) => `${x.title}: ${[x.undrawn.length ? `in the model and not drawn ${list(x.undrawn)}` : "", x.missing.length ? `drawn and not in the model ${x.missing.length}` : ""].filter(Boolean).join(", ")}`).join("; "),
+      };
     },
   },
   {

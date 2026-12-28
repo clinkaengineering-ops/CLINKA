@@ -324,13 +324,16 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
       if (floor && [[0, 0], [600, 0], [-600, 0], [0, 600], [0, -600]].every(([dx, dy]) => !floor.inside({ x: c.at.x + dx, y: c.at.y + dy }))) { outside.push(c.id); at.push(c.at); }
     }
     add(
-      "column-places", "Columns: none repeated, each framed by a beam, each within the floor", "الأعمدة: لا تكرار، وكل عمود متصل بكمرة وداخل حدود الدور",
+      "column-places", floor ? "Columns: none repeated, each framed by a beam, each within the floor" : "Columns: none repeated, each framed by a beam (within the floor or not: not checked)",
+      floor ? "الأعمدة: لا تكرار، وكل عمود متصل بكمرة وداخل حدود الدور" : "الأعمدة: لا تكرار، وكل عمود متصل بكمرة (وقوعها داخل حدود الدور لم يُفحص)",
       twice.length ? "fail" : alone.length || outside.length ? "review" : "pass",
       `${cols.length} columns; repeated ${twice.length}${twice.length ? ` [${few(twice)}]` : ""}; touching no beam ${alone.length}${alone.length ? ` [${few(alone)}]` : ""}; outside the walls ${outside.length}${outside.length ? ` [${few(outside)}]` : ""}${floor ? "" : " (not checked: floor unknown)"}`,
       [...twice, ...alone, ...outside], at,
       { en: "Remove the repeated column; a column outside the walls or framed by no beam is to be confirmed or removed", ar: "احذف العمود المكرر؛ والعمود الخارج عن الحوائط أو غير المتصل بكمرة يُؤكَّد أو يُحذف" },
     );
   }
+
+  if (!floor) notChecked.push("columns within the floor: the floor inside the walls is not known for this layout");
 
   // ---- 7. columns up the building: the other floors' columns over this floor's, by their coordinates
   if (ctx.floors?.length) {

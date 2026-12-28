@@ -153,7 +153,8 @@ const DETAIL_TITLE = /جدول|جول|نماذج|نموذج|تسليح|تفاص�
  */
 export const LEVEL_LINE_TITLE = /\bln\b\.?|\bline\b|\bfloor\s+level\b(?!.*plan)|منسوب/i;
 /** a level mark as elevations and sections carry them: +3.50, ±0.00, -1.20 (m) */
-const LEVEL_MARK = /^([+±-])\s?(\d{1,2}[.,]\d{1,2})\s*(م|m)?$/i;
+// (some offices write no zero before the point: +.90 — and it is the ground floor's, without which no level can be told)
+const LEVEL_MARK = /^([+±-])\s?(\d{0,2}[.,]\d{1,2})\s*(م|m)?$/i;
 
 /** What a sheet's title alone says it is; null when the title does not settle it (or there is none). */
 export function roleFromTitle(title: string): SheetRole | null {
@@ -283,6 +284,46 @@ export function storeyLevels(d: ParsedDrawing, sheets: Sheet[], indices: number[
   return { levels, storeys: levels.length - 1, height, groundHeight: gaps[0], heights: gaps };
 }
 
+/** the plans name every storey one by one: no "typical" one, and none whose storey is not known */
+const namedOneByOne = (floors: Pick<FloorPlan, "kind" | "sameAs">[]) => floors.some((f) => f.kind === "ground") && !floors.some((f, i) => f.kind === "typical" || (f.kind === "unknown" && f.sameAs === i));
+
+/**
+ * The levels of the sections without the ceiling of the rooms on the roof (the stair's, a laundry): one level more than
+ * the plans have storeys, in a file with a roof plan. It is no storey of the building's size: counted as one, the columns
+ * and the foundations carry a whole floor that is not there.
+ */
+export function withoutRoofRooms(l: StoreyLevels, floors: FloorPlan[]): StoreyLevels & { roofRooms?: number } {
+  if (!floors.some((f) => f.kind === "roof") || !namedOneByOne(floors) || l.storeys !== storeysShown(floors) + 1 || l.storeys < 2) return l;
+  const heights = l.heights.slice(0, -1), sorted = [...heights].sort((a, b) => a - b);
+  return { ...l, levels: l.levels.slice(0, -1), storeys: l.storeys - 1, heights, height: sorted[Math.floor((sorted.length - 1) / 2)], roofRooms: l.levels[l.levels.length - 1] };
+}
+
+/** What the file's own sheets say of the storeys, where it is not what was entered. Never applied: the engineer is asked. */
+export interface StoreyDoubt { from: "levels" | "plans"; storeys: number; /** metres, from the levels */ height?: number }
+export function storeyDoubt(entered: { floors: number; floorHeight: number }, levels: StoreyLevels | null, floors: FloorPlan[]): StoreyDoubt | null {
+  if (levels) {
+    const l = withoutRoofRooms(levels, floors);
+    return l.storeys !== entered.floors || Math.abs(l.height * 1000 - entered.floorHeight) > 50 ? { from: "levels", storeys: l.storeys, height: l.height } : null;
+  }
+  const shown = storeysShown(floors);
+  return namedOneByOne(floors) && shown >= 2 && shown < entered.floors ? { from: "plans", storeys: shown } : null;
+}
+
+/**
+ * Plans whose titles and written levels go against each other: "first floor" marked +7.30 and "second" +4.10. Each plan's
+ * level is the storey level written on it most often. Which of the two is right is the engineer's to say.
+ */
+export function titlesAgainstLevels(d: ParsedDrawing, sheets: Sheet[], floors: FloorPlan[], levels: StoreyLevels | null): { below: string; above: string; levels: [number, number] }[] {
+  if (!levels) return [];
+  const at = floors.filter((f) => f.level !== null && (f.kind === "ground" || f.kind === "upper") && sheets[f.sheet]).flatMap((f) => {
+    const n = new Map<number, number>();
+    for (const m of levelMarks(cropToSheet(d, sheets[f.sheet]))) { const l = levels.levels.find((v) => Math.abs(v - m) <= 0.1); if (l !== undefined) n.set(l, (n.get(l) ?? 0) + 1); }
+    const by = [...n].sort((p, q) => q[1] - p[1]);
+    return by.length && by[0][1] !== by[1]?.[1] ? [{ title: f.title, floor: f.level!, level: by[0][0] }] : [];
+  });
+  return at.flatMap((p) => at.filter((q) => q.floor > p.floor && q.level < p.level - 0.1).map((q) => ({ below: p.title, above: q.title, levels: [p.level, q.level] as [number, number] })));
+}
+
 /** two floors with this share of common walls are built the same (a tenth of the walls differing changes the wall loads) */
 export const SAME_FLOOR = 0.9;
 
@@ -369,7 +410,8 @@ export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: numbe
 export function repeatedFloor(floors: Pick<FloorPlan, "kind" | "sameAs">[], design: number): number | null {
   const d = floors[design];
   const above = (f: Pick<FloorPlan, "kind">) => f.kind === "upper" || f.kind === "typical";
-  if (!d || d.kind !== "ground" || floors.some((f) => above(f) && f.sameAs === d.sameAs)) return null;
+  // (a basement's plan is no upper floor either: its garage may run on past the building above it)
+  if (!d || (d.kind !== "ground" && d.kind !== "basement") || floors.some((f) => above(f) && f.sameAs === d.sameAs)) return null;
   const own = floors.map((f, i) => (f.sameAs === i && above(f) ? i : -1)).filter((i) => i >= 0);
   return own.find((i) => floors.some((f) => f.sameAs === i && f.kind === "typical")) ?? own[own.length - 1] ?? null;
 }
@@ -403,6 +445,25 @@ export interface ColumnsThroughFloors {
   conflicts: string[];
   /** floors that could not be checked */
   unchecked: string[];
+}
+
+/** A floor whose drawn columns are not the model's: drawn there and missing, or standing there and not drawn. */
+export interface FloorColumnsDiffer { title: string; /** drawn on the floor's plan, and no column of the model there */ missing: Pt[]; /** in the model on this floor, and not drawn on its plan */ undrawn: string[] }
+/**
+ * Each floor's own drawn columns against the ones the model stands on it. Said, never applied: a column the architect
+ * moved, dropped or added between two plans is his mistake or his intention, and only he knows which.
+ */
+export function columnsAgainstPlans(layout: Layout, floors: FloorColumnCheck[]): FloorColumnsDiffer[] {
+  const SAME = 350;
+  return floors.flatMap((f) => {
+    const c = f.check, drawn = c?.drawn;
+    // (only where the plan draws the building's columns: many plans leave them out altogether)
+    if (!c || !drawn || c.method !== "columns" || drawn.length < 4 || c.matched < 0.6 * Math.min(drawn.length, layout.columns.length)) return [];
+    const at = new Map(layout.columns.map((k) => [k.id, k.at])), here = c.columns.filter((k) => k.status !== "outside" && at.has(k.id)).map((k) => ({ id: k.id, at: at.get(k.id)! }));
+    const near = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) <= SAME;
+    const undrawn = here.filter((k) => !drawn.some((p) => near(p, k.at))).map((k) => k.id), missing = drawn.filter((p) => !here.some((k) => near(p, k.at)));
+    return undrawn.length || missing.length ? [{ title: f.title, missing, undrawn }] : [];
+  });
 }
 
 const present = (s: GroundStatus | undefined) => s !== undefined && s !== "outside";
