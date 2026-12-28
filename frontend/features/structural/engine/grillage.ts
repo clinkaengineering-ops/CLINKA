@@ -18,7 +18,7 @@ import { buildModel } from "./buildingModel";
 import type { BuildingModel, Pattern } from "./buildingModel";
 import { beamOwn } from "./beamSelf";
 import { cantileverStrips } from "./cantilevers";
-import { concreteE, DEAD_FACTOR, ribShearQcu, withCode } from "./codes/active";
+import { concreteE, DEAD_FACTOR, LIVE_FACTOR, ribShearQcu, withCode } from "./codes/active";
 import { flexureSteel } from "./design";
 import { blocksFrom, LEAST_BLOCKS, ribDir, RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING } from "./hourdi";
 import { pointInPolygon, polygonArea } from "./polygon";
@@ -47,6 +47,8 @@ export interface RibLine {
 
 export interface RibFloor {
   lines: RibLine[];
+  /** the same ribs with the live load on some of the bays only (`arrangements`): what the ribs are checked for as well */
+  arranged?: RibLine[];
   /** columns' reactions ÷ load */
   equilibrium: number;
   /** kN */
@@ -60,7 +62,8 @@ const NEAR = 100, NODES = 6000;
 
 /** a floor to be solved: its panels with their load (kN/m²), its beams with what stands on them (kN/m, factored), its columns' turning stiffness (kN·m) */
 export interface RibGrid {
-  panels: { panel: SlabPanel; slab?: SlabDesign; q: number }[];
+  /** `live`: the part of `q` that comes and goes */
+  panels: { panel: SlabPanel; slab?: SlabDesign; q: number; live?: number }[];
   beams: { id: string; a: Pt; b: Pt; w: number; h: number; on: Strip[] }[];
   posts: { at: Pt; kx: number; ky: number; held: boolean }[];
   /** kN/m² */
@@ -88,7 +91,7 @@ export function ribFloor(model: BuildingModel, inputs: DesignInputs, storey: num
     posts.set(key, post);
   }
   return solveRibs({
-    panels: model.panels.filter((q) => q.storey === storey).map((s) => ({ panel: s.panel, slab: s.slab, q: s.dead * (factors.DEAD ?? 0) + s.sdl * (factors.SDL ?? 0) + s.live * (factors.LIVE ?? 0) })),
+    panels: model.panels.filter((q) => q.storey === storey).map((s) => ({ panel: s.panel, slab: s.slab, q: s.dead * (factors.DEAD ?? 0) + s.sdl * (factors.SDL ?? 0) + s.live * (factors.LIVE ?? 0), live: s.live * (factors.LIVE ?? 0) })),
     beams: model.members.flatMap((m, k) => (m.kind !== "beam" || m.storey !== storey ? [] : [{
       id: m.ref, a: mm(m.i), b: mm(m.j), w: m.b, h: m.h,
       on: given.flatMap(([p, f]) => (model.loads[p]?.strips.get(k) ?? []).filter((t) => t.direct && f).map((t) => ({ ...t, wa: t.wa * f, wb: t.wb * f }))),
@@ -103,7 +106,7 @@ export function ribGridOf(layout: Layout, d: { beams: BeamDesign[]; columns: Col
   const balcony = new Map<string, Strip[]>();
   for (const s of cantileverStrips(layout, o.t, inputs)) balcony.set(s.beamId, [...(balcony.get(s.beamId) ?? []), { a: s.from / 1000, b: s.to / 1000, wa: s.w, wb: s.w }]);
   return {
-    panels: layout.slabs.map((panel) => ({ panel, slab: by.get(panel.id), q: o.panelWu(panel) })),
+    panels: layout.slabs.map((panel) => ({ panel, slab: by.get(panel.id), q: o.panelWu(panel), live: Math.min(o.panelWu(panel), LIVE_FACTOR * inputs.liveLoad) })),
     beams: layout.beams.flatMap((b) => {
       const m = beam.get(b.id);
       if (!m) return [];
@@ -119,6 +122,16 @@ export function ribGridOf(layout: Layout, d: { beams: BeamDesign[]; columns: Col
     E, thickness: o.t, openings: layout.openings ?? [],
   };
 }
+
+/**
+ * The live load's arrangements that matter to a rib (P-209), by the place of a bay along the two directions: every other
+ * bay as a chessboard and in strips both ways (the span between empty ones sags most), and two strips side by side with
+ * two empty (the most hogging over the beam between them, and shear beside it).
+ */
+const arrangements: ((i: number, j: number) => boolean)[] = [
+  ...[0, 1].flatMap((k) => [(i: number, j: number) => (i + j) % 2 === k, (i: number) => i % 2 === k, (_: number, j: number) => j % 2 === k]),
+  ...[0, 1, 2, 3].flatMap((k) => [(i: number) => (i + k) % 4 < 2, (_: number, j: number) => (j + k) % 4 < 2]),
+];
 
 /**
  * `sloped`: a sloped side is followed by the cells whose middle is in the slab, each panel keeping its own whole load; a
@@ -237,9 +250,15 @@ export function solveRibs(g: RibGrid, sloped = false): RibFloor | NoRibs {
       bars.push({ alongX, s, l, p: n(s, l), q: n(s + 1, l), L, EI, ribs: ((runs(lo) ? wlo : 0) + (runs(hi) ? whi : 0)) / (RIB_SPACING / 1000), panel: runs(hi) ? hi : runs(lo) ? lo : -1 });
     }
   }
+  // the bays' places, by the lines their panels start on, and each group's own live load (four by four in turn)
+  const starts = (v: number[]) => v.sort((a, b) => a - b).filter((x, i, l) => i === 0 || x - l[i - 1] > NEAR);
+  const gx = starts(ps.map((p) => p.min.x)), gy = starts(ps.map((p) => p.min.y));
+  const group = ps.map((p) => (near(gx, p.min.x) % 4) * 4 + (near(gy, p.min.y) % 4)), lives = new Map<number, Float64Array>();
   for (let i = 0; i + 1 < nx; i++) for (let j = 0; j + 1 < ny; j++) {
     const k = own[id(i, j)];
     if (k < 0) continue;
+    const l = ((panels[k].live ?? 0) * scale[k] * (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j])) / 4e6;
+    if (l > 0) { const g = lives.get(group[k]) ?? new Float64Array(3 * N); for (const n of [id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)]) g[3 * n] += l; lives.set(group[k], g); }
     const w = (panels[k].q * scale[k] * (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j])) / 4e6;
     for (const n of [id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)]) push(n, w);
   }
@@ -269,10 +288,14 @@ export function solveRibs(g: RibGrid, sloped = false): RibFloor | NoRibs {
   };
   let bw = 0;
   for (const b of bars) { const r = dofs(b).map((d) => rank[d]).filter((v) => v >= 0); if (r.length > 1) bw = Math.max(bw, Math.max(...r) - Math.min(...r)); }
-  const K = new Float64Array(n * (bw + 1)), u = new Float64Array(n);
+  const K = new Float64Array(n * (bw + 1));
+  /** loads at the crossings → the unknowns' own, and the answer */
+  const answer = (g: Float64Array) => { const u = new Float64Array(n); for (let d = 0; d < 3 * N; d++) if (rank[d] >= 0) u[rank[d]] = g[d]; substitute(K, u, n, bw); return u; };
   for (const b of bars) { const d = dofs(b), k = ke(b); d.forEach((p, i) => d.forEach((q, j) => { const a = rank[p], c = rank[q]; if (a >= 0 && c >= 0 && c <= a) K[a * (bw + 1) + c - a + bw] += k[i][j]; })); }
-  for (let d = 0; d < 3 * N; d++) if (rank[d] >= 0) { K[rank[d] * (bw + 1) + bw] += spring[d]; u[rank[d]] = f[d]; }
-  if (!solveBand(K, u, n, bw)) return { why: "failed" };
+  for (let d = 0; d < 3 * N; d++) if (rank[d] >= 0) { K[rank[d] * (bw + 1) + bw] += spring[d]; }
+  if (!factorise(K, n, bw)) return { why: "failed" };
+  /** the ribs' and the beams' forces under the loads `f` ( `load` in all) that move the floor by `u` */
+  const forces = (u: Float64Array, f: Float64Array, load: number): RibFloor | NoRibs => {
   const U = (d: number) => (rank[d] >= 0 ? u[rank[d]] : 0);
 
   // forces: at a bar's start the moment is minus the turning the bar needs there (sagging positive)
@@ -316,10 +339,26 @@ export function solveRibs(g: RibGrid, sloped = false): RibFloor | NoRibs {
     run.next = b.s + 1;
   });
   return out;
+  };
+  const all = answer(f), out = forces(all, f, load);
+  if ("why" in out || lives.size < 2) return out;
+  const moves = new Map([...lives].map(([k, g]) => [k, answer(g)]));
+  out.arranged = [];
+  for (const on of arrangements) {
+    const empty = [...lives.keys()].filter((k) => !on(k >> 2, k & 3));
+    if (!empty.length || empty.length === lives.size) continue;
+    const u = all.slice(), left = f.slice();
+    let sum = load;
+    for (const k of empty) { const m = moves.get(k)!, g = lives.get(k)!; for (let d = 0; d < n; d++) u[d] -= m[d]; for (let d = 0; d < 3 * N; d += 3) { left[d] -= g[d]; sum -= g[d]; } }
+    const part = forces(u, left, sum);
+    if ("why" in part) return part;
+    out.arranged.push(...part.lines);
+  }
+  return out;
 }
 
-/** Cholesky of a symmetric band (row i holds columns i − bw … i) and the answer in `b`; false for a mechanism. */
-function solveBand(K: Float64Array, b: Float64Array, n: number, bw: number): boolean {
+/** Cholesky of a symmetric band (row i holds columns i − bw … i), in place; false for a mechanism. */
+function factorise(K: Float64Array, n: number, bw: number): boolean {
   const W = bw + 1;
   for (let i = 0; i < n; i++) {
     const lo = Math.max(0, i - bw), ri = i * W + bw - i;
@@ -332,9 +371,13 @@ function solveBand(K: Float64Array, b: Float64Array, n: number, bw: number): boo
       else { if (!(s > 1e-12 * Math.abs(was) + 1e-18)) return false; K[ri + i] = Math.sqrt(s); }
     }
   }
+  return true;
+}
+/** the answer to `b`, in place, by the factorised band */
+function substitute(K: Float64Array, b: Float64Array, n: number, bw: number): void {
+  const W = bw + 1;
   for (let i = 0; i < n; i++) { let s = b[i]; for (let k = Math.max(0, i - bw); k < i; k++) s -= K[i * W + bw - i + k] * b[k]; b[i] = s / K[i * W + bw]; }
   for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let k = i + 1; k <= Math.min(n - 1, i + bw); k++) s -= K[k * W + bw - k + i] * b[k]; b[i] = s / K[i * W + bw]; }
-  return true;
 }
 
 const valueAt = (l: RibLine, x: number) => { let k = 1; while (k < l.m.length - 1 && l.m[k].x < x) k++; const a = l.m[k - 1], b = l.m[k]; return a.v + ((b.v - a.v) * (x - a.x)) / (b.x - a.x || 1); };
@@ -360,7 +403,7 @@ export const ribWeb = (thickness: number, inputs: DesignInputs) => (ribShearQcu(
 /** What each panel's ribs must take, from their own analysis: moments (kN·m per rib) and how far out the floor must be solid for the shear (mm). */
 export function ribNeeds(floor: RibFloor, slabs: SlabDesign[], inputs: DesignInputs, use = 1): Map<string, { pos: number; neg: number; strip: number }> {
   const by = new Map(slabs.map((s) => [s.id, s])), out = new Map<string, { pos: number; neg: number; strip: number }>();
-  for (const l of floor.lines) {
+  for (const l of [...floor.lines, ...(floor.arranged ?? [])]) {
     const s = by.get(l.panel);
     if (!s?.rib || l.solid || l.point) continue;
     const r = ribForces(l, s.rib.solidStrip), n = out.get(l.panel) ?? { pos: 0, neg: 0, strip: 0 }, web = ribWeb(s.thickness, inputs) * use;
@@ -385,7 +428,7 @@ export interface RibCheck {
 /** Each panel's ribs, each way they run: what the analysis asks (ultimate loads) against the design's own bars. */
 export function ribChecks(floor: RibFloor, slabs: SlabDesign[], inputs: DesignInputs): RibCheck[] {
   const by = new Map(slabs.map((s) => [s.id, s])), out = new Map<string, RibCheck>();
-  for (const l of floor.lines) {
+  for (const l of [...floor.lines, ...(floor.arranged ?? [])]) {
     const s = by.get(l.panel);
     if (!s?.rib || l.solid || l.point) continue;
     const r = ribForces(l, s.rib.solidStrip), key = `${l.panel}|${l.dir}`, c = out.get(key) ?? { panel: l.panel, dir: l.dir, pos: 0, neg: 0, shear: 0, bottom: 0, top: 0, web: 0 };
