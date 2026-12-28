@@ -29,7 +29,8 @@ import { roofLayoutOf } from "./design";
 import { cantileverStrips } from "./cantilevers";
 import { BASEMENT, BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, WIND_FACTOR, concreteE, family, gravityUltimate, shearQmax, withCode } from "./codes/active";
 import { shearDepth, beamStirrups, mostStirrups } from "./stirrups";
-import { ACCIDENTAL_ECCENTRICITY } from "./codes/assumptions";
+import { ARM_STIFF, wallFramePlan } from "./wallFrame";
+import { ACCIDENTAL_ECCENTRICITY, CRACKED } from "./codes/assumptions";
 
 export type Pattern = "DEAD" | "SDL" | "LIVE" | "EQX" | "EQY" | "WX" | "WY" | "TQX" | "TQY";
 export const PATTERNS: Pattern[] = ["DEAD", "SDL", "LIVE", "EQX", "EQY", "WX", "WY", "TQX", "TQY"];
@@ -60,7 +61,8 @@ export interface ModelNode extends Node3 {
 
 export interface ModelMember extends Member3 {
   id: string; // "C1-F1", "B4-F2-1" …
-  kind: "column" | "beam";
+  /** "wall", "arm": the concrete walls and the stiff arms joining them (wallFrame.ts), only when they are asked into the frame */
+  kind: "column" | "beam" | "wall" | "arm";
   ref: string; // the layout's column / beam id
   storey: number; // floor index (beams) / storey index below that floor (columns)
   /** section, mm: columns dx (along X) × dy (along Y); beams b × h */
@@ -80,6 +82,8 @@ export interface BuildingModel {
   nodes: ModelNode[];
   members: ModelMember[];
   diaphragms: Diaphragm[];
+  /** the concrete walls are in the frame: the earthquake and the wind are shared by the analysis itself */
+  walled?: boolean;
   /** E, G (kN/m²), concrete strength (MPa) and unit weight (kN/m³) */
   material: { E: number; G: number; fc: number; unit: number; name: string };
   loads: Record<Pattern, { strips: Map<number, Strip[]>; nodal: Map<number, number[]> }>;
@@ -289,6 +293,31 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       // a column the architect drew turned stands turned: its section's axes go with it (frame3d: roll)
       const turn = c.arch && !c.arch.round && c.arch.angle ? c.arch.angle : 0;
       members.push({ id: `${c.id}-${st.name}`, kind: "column", ref: c.id, storey: si, b: dx, h: dy, section: `C${dx}X${dy}`, iMod: CRACK.column, i, j, E, G, ...s, wz: CONCRETE_UNIT * (dx / 1000) * (dy / 1000), ...(turn ? { angle: turn, roll: (turn * Math.PI) / 180 } : {}) });
+    });
+  }
+
+  // --- the concrete walls round the lifts and stairs, tied to the floors sideways (wallFrame.ts)
+  const walls = inputs.wallsInFrame ? design.lateral?.walls ?? [] : [];
+  if (walls.length) {
+    // only walls drawn as concrete act as one round their corners: of a shaft known by its opening alone nobody said how
+    // its sides are joined, nor where its door is
+    const drawn = new Set(walls.filter((w) => (layout.cores ?? []).some((c) => { const x = (w.a.x + w.b.x) / 2, y = (w.a.y + w.b.y) / 2; return x > c.min.x && x < c.max.x && y > c.min.y && y < c.max.y; })).map((w) => w.id));
+    const plan3 = wallFramePlan(walls, drawn), at = plan3.legs.map((l) => add({ id: `N${nodes.length + 1}`, x: l.at.x / 1000, y: l.at.y / 1000, z: 0, plan: l.id, storey: -1, fix: [true, true, true, true, true, true] }));
+    storeys.forEach((st, si) => {
+      const node = (p: { x: number; y: number }, label: string) => { const i = add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: st.z, plan: label, storey: si }); diaphragms[si].slaves.push(i); return i; };
+      plan3.legs.forEach((l, k) => {
+        const [dx, dy] = l.dir === "X" ? [l.length, l.t] : [l.t, l.length], j = node(l.at, l.id);
+        members.push({ id: `${l.id}-${st.name}`, kind: "wall", ref: l.id, storey: si, b: dx, h: dy, section: `W${dx}X${dy}`, iMod: CRACKED.wall, i: at[k], j, E, G, ...cracked(rectSection(dy / 1000, dx / 1000), CRACKED.wall) });
+        at[k] = j;
+      });
+      plan3.corners.forEach((c, q) => {
+        const end = c.own !== undefined ? at[c.own] : node(c.at, `K${q + 1}`);
+        // (no twisting stiffness of their own: the legs have the walls' already, and with it a U turned a third too little)
+        for (const k of c.from) {
+          const t = plan3.legs[k].t, h = st.height * 1000, s = rectSection(t / 1000, st.height);
+          members.push({ id: `K${q + 1}-${plan3.legs[k].id}-${st.name}`, kind: "arm", ref: plan3.legs[k].id, storey: si, b: t, h, section: `A${t}X${h}`, iMod: 1, i: at[k], j: end, E, G, ...s, A: ARM_STIFF * s.A, Iz: ARM_STIFF * s.Iz, J: s.J / 1000 });
+        }
+      });
     });
   }
 
@@ -610,6 +639,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     nodes,
     members,
     diaphragms,
+    ...(walls.length ? { walled: true } : {}),
     material: { E, G, fc: inputs.fcu, unit: CONCRETE_UNIT, name: `CONC${inputs.fcu}` },
     loads,
     combos,
@@ -693,9 +723,9 @@ const ratio = (d: number, m: number) => (m > 1e-6 ? Math.round((d / m) * 1000) /
  * The earthquake is multiplied by the second-order factor when the storeys' stability asked for one, and comes with
  * the torque of its accidental eccentricity, either way.
  */
-export function lateralCombos(design: DesignResult): Partial<Record<Pattern, number>>[] {
+export function lateralCombos(design: DesignResult, walled = false): Partial<Record<Pattern, number>>[] {
   const L = design.lateral;
-  if (!L || L.walls.length) return [];
+  if (!L || (L.walls.length && !walled)) return [];
   const out: Partial<Record<Pattern, number>>[] = [];
   const add = (dl: number, ll: number, lat: Partial<Record<Pattern, number>>) => out.push({ DEAD: dl, SDL: dl, ...(ll ? { LIVE: ll } : {}), ...lat });
   const eq = L.baseShearSeismic > 0, sds = L.sbc?.sds ?? 0;
@@ -722,7 +752,8 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
   // The beams of a building held by its frames alone also carry the earthquake's and the wind's moments. With shear
   // walls the walls take them, and the walls are not in this model: its frames would be given all of it, so then the
   // beams stay on the gravity combinations (and the note says so).
-  const lateral = lateralCombos(design);
+  // With the walls in it (`walled`) they are in the envelope again.
+  const lateral = lateralCombos(design, model.walled);
   const beamEnvs = [...envs, ...lateral.map((c) => res.combine(c))];
   const worstLive = livePatternForces(res);
   // columns: axial force at the foot of the lowest storey

@@ -746,7 +746,7 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
         model={model}
         top={top}
         onFloor={(k) => { setUpTo(k); setSpot(null); setPanelOn(null); }}
-        chosen={onMap ? (panelOn ? { kind: "slab", id: panelOn } : null) : pk >= 0 ? { kind: model.members[pk].kind, id: model.members[pk].id } : null}
+        chosen={onMap ? (panelOn ? { kind: "slab", id: panelOn } : null) : pk >= 0 ? { kind: model.members[pk].kind === "column" || model.members[pk].kind === "wall" ? "column" : "beam", id: model.members[pk].id } : null}
         onMember={(id) => { if (onMap) { setShow("structure"); setView("iso"); } setPicked(id); }}
         onSlab={(id) => { if (show !== "slabMap") { setShow("slabMap"); setView("top"); } setSpot(null); setPanelOn(id); }}
       />
