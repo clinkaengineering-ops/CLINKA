@@ -67,9 +67,12 @@ describe("the transfer beam under a planted column", () => {
     expect(d.transfers).toHaveLength(1);
     expect(d.warnings).toContain(`transfer-beams:${mid.id}`);
     expect(r.transfers).toBeUndefined();
-    // the column itself is designed as before: for the whole height, on the safe side
+    // the column itself is designed for the whole height, on the safe side; from the 3-D analysis its beam's end can ask more of it, never less
     const own = (q: typeof r) => q.columns.find((c) => c.id === mid.id)!;
-    expect([own(d).b, own(d).t]).toEqual([own(r).b, own(r).t]);
+    expect(own(d).b).toBe(own(r).b);
+    expect(own(d).t).toBeGreaterThanOrEqual(own(r).t);
+    const simple = { ...inputs, columnsFromModel: false }, was = [designStructure(L, simple, { planted: [{ id: mid.id, share: 0.75 }] }), designStructure(L, simple)].map(own);
+    expect([was[0].b, was[0].t]).toEqual([was[1].b, was[1].t]);
     expect(own(d).pu).toBeGreaterThanOrEqual(own(r).pu);
   });
 });
