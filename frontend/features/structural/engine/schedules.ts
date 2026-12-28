@@ -2,6 +2,7 @@
 import { checkStatus, statusLines } from "./checkStatus";
 import { columnPlans, realFloors, storeyRange } from "./floorSet";
 import type { ColumnTypeLevels } from "./levels";
+import { builtTransfers } from "./transferBeams";
 import type { BeamDesign, ColumnDesign, DesignInputs, DesignResult, Layout } from "./types";
 
 export interface ColumnRow extends ColumnDesign {
@@ -85,6 +86,7 @@ export function buildingSchedulesCsv(layout: Layout, design: DesignResult, input
     rows.push([label("st.col.type"), label("st.col.size"), label("st.col.count"), label("st.col.span"), label("st.col.bottom"), label("st.col.top"), label("st.col.stirrups")]);
     for (const b of beamSchedule(d)) rows.push([b.type, `${b.b}x${b.h}`, b.count, (b.maxLength / 1000).toFixed(2), b.bottom.label, b.top.label, b.stirrups]);
     for (const b of d.slopedBeams ?? []) rows.push([b.id, `${b.b0}x${b.h}`, 1, (b.length / 1000).toFixed(2), b.bottom.label, b.top.label, b.stirrups]);
+    if (f.kind !== "roof") for (const b of builtTransfers(design)) if (f.slabs.includes(b.below)) rows.push([b.id, `${b.b0}x${b.h}`, 1, (b.span / 1000).toFixed(2), b.bottom.label, b.top.label, b.stirrups]);
     rows.push([`${label("st.sch.slabs")} — ${name}`]);
     rows.push([label("st.col.panel"), label("st.col.dims"), label("st.col.kind"), label("st.fl.t"), label("st.col.short"), label("st.col.long"), label("st.col.top")]);
     for (const s of d.slabs) rows.push([s.id, `${(s.la / 1000).toFixed(2)} x ${(s.lb / 1000).toFixed(2)}`, label(`st.slab.${s.type}`), s.thickness, s.bottomShort.label, s.bottomLong.label, s.top.label]);

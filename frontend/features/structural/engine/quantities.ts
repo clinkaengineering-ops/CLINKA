@@ -19,6 +19,7 @@ import type { BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign } from 
 import { storeyHeights } from "./storeys";
 import { columnsStanding, realFloors } from "./floorSet";
 import { ribbedConcrete } from "./hourdi";
+import { builtTransfers } from "./transferBeams";
 import { dropQuantities } from "./punching";
 
 export interface QuantityRow {
@@ -100,6 +101,12 @@ export function buildingQuantities(
       const below = Math.max(0, sb.h - d.slabThickness) / 1000, L = sb.length / 1000, w = sb.b0 / 1000;
       f.beamC += w * below * L;
       f.beamF += (2 * below + w) * L;
+    }
+    // a transfer beam is in one slab of the building only
+    if (fl.kind !== "roof") for (const t of builtTransfers(design)) if (fl.slabs.includes(t.below)) {
+      const below = Math.max(0, t.h - d.slabThickness) / 1000, L = t.span / 1000, w = t.b0 / 1000;
+      f.beamC += (w * below * L) / times;
+      f.beamF += ((2 * below + w) * L) / times;
     }
     let bc = 0, bf = 0;
     for (const c of d.cantilevers ?? []) { const a = (c.projection / 1000) * (c.length / 1000); bc += a * (c.t / 1000); bf += a; }

@@ -77,6 +77,16 @@ export interface TransferBeamDesign {
   below: number;
 }
 
+/** the transfer beams that are in a slab of the building: drawn, scheduled and counted */
+export const builtTransfers = (design: Pick<DesignResult, "transfers">) => (design.transfers ?? []).filter((t) => t.ok && t.below > 0);
+
+/**
+ * How far its long bars run past the support, mm: the anchorage length into the columns. A cantilever's top bars run back
+ * past its column by its own length at least, into the floor behind it.
+ */
+export const transferAnchor = (t: Pick<TransferBeamDesign, "cantilever" | "span">, dia: number, lap: number, face: "top" | "bottom") =>
+  Math.max(lap * dia, t.cantilever && face === "top" ? t.span : 0);
+
 /** what the 3-D analysis finds in a transfer beam: the design takes no less */
 export interface TransferForces { pos: number; neg: number; v: number }
 

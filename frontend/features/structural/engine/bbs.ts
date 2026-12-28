@@ -21,6 +21,7 @@ import { storeyHeights } from "./storeys";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { BEAM_COVER, withCode } from "./codes/active";
 import { parseStirrups } from "./stirrups";
+import { builtTransfers, transferAnchor } from "./transferBeams";
 import { columnsStanding, roofPlan } from "./floorSet";
 import type { ColumnTypeLevels } from "./levels";
 import type { FootingDesign, RaftDesign } from "./footings";
@@ -315,14 +316,14 @@ function barScheduleImpl(
   const offGrid = new Set((design.slopedBeams ?? []).flatMap((sb) => [sb.id, ...sb.supports.map((s) => `${sb.id}→${s.ref ?? ""}`)]));
   for (const r of rows) if (r.element === "cantilever" || (r.element === "beam" && offGrid.has(r.mark))) r.times = here;
   if (roof) {
-    const rs = barSchedule(roofPlan(layout, design), { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, punching: design.roof!.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, otherFloors: undefined }, { ...inputs, floors: 1 }, []);
+    const rs = barSchedule(roofPlan(layout, design), { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, punching: design.roof!.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, otherFloors: undefined, transfers: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of rs.rows) rows.push({ ...r, mark: `R-${r.mark}`, times: 1 });
   }
   // each different floor: its own slabs and beams, on as many slabs as it has (marks F1-…, F2-…)
   others.forEach((f, k) => {
     const fs = barSchedule(
       f.layout,
-      { ...design, slabs: f.slabs, beams: f.beams, punching: f.punching, slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, stairs: [], cantilevers: f.cantilevers ?? [], slopedBeams: f.slopedBeams, roof: undefined, basement: undefined, otherFloors: undefined },
+      { ...design, slabs: f.slabs, beams: f.beams, punching: f.punching, slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, stairs: [], cantilevers: f.cantilevers ?? [], slopedBeams: f.slopedBeams, roof: undefined, basement: undefined, otherFloors: undefined, transfers: undefined },
       { ...inputs, floors: 1 },
       [],
     );
@@ -334,7 +335,7 @@ function barScheduleImpl(
   });
   // the basement: its roof (the ground floor slab) once, and the retaining walls all round
   if (design.basement) {
-    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, basement: undefined, otherFloors: undefined }, { ...inputs, floors: 1 }, []);
+    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, basement: undefined, otherFloors: undefined, transfers: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of bs.rows) rows.push({ ...r, mark: `BS-${r.mark}`, times: 1 });
     const w = design.basement.wall;
     const P = w.perimeter, H = w.H / 1000;
@@ -411,11 +412,28 @@ function barScheduleImpl(
     }
     for (const r of rows.slice(before)) r.times = 1;
   }
+  // the transfer beams, each once in the slab it is in: long bars its whole length, side bars, closed stirrups
+  const beforeTransfers = rows.length;
+  for (const t of builtTransfers(design)) {
+    const L = t.span / 1000, st = stirrupOf(t.stirrups), count = Math.ceil(st.perM * L) + 1, tall = t.h - 2 * BEAM_COVER, wide = t.b0 - 2 * BEAM_COVER;
+    for (const [bar, set] of [["bottom", t.bottom], ["top", t.top]] as const) {
+      // between two columns: anchored in both; a cantilever: anchored past its column only
+      const run = supplied(L + ((t.cantilever ? 1 : 2) * transferAnchor(t, set.dia, lap, bar)) / 1000 + (2 * HOOK * set.dia) / 1000, (lap * set.dia) / 1000);
+      add({ element: "beam", mark: t.id, bar, dia: set.dia, shape: "hooked", perMember: set.count * run.pieces, members: 1, length: run.each });
+    }
+    const side = sideBarsOf(t.h);
+    if (side) { const s = supplied(L + (lap * side.dia) / 1000, (lap * side.dia) / 1000); add({ element: "beam", mark: t.id, bar: "side", dia: side.dia, shape: "straight", perMember: side.count * s.pieces, members: 1, length: s.each }); }
+    const closed = (w: number, per: number) => add({ element: "beam", mark: t.id, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: per * count, members: 1, length: (2 * (w + tall)) / 1000 + (2 * HOOK * st.dia) / 1000, dims: `${w}×${tall}` });
+    closed(wide, 1);
+    if (st.legs > 2) closed(innerStirrup(t.b0, st.legs), st.legs / 2 - 1);
+  }
+  for (const r of rows.slice(beforeTransfers)) r.times = 1;
   // the design floor's bars where no slab of the building has its plan (a mezzanine under a roof): nothing to cut
   for (let i = rows.length - 1; i >= 0; i--) if (rows[i].times === 0) rows.splice(i, 1);
   // bar marks: the rows numbered in the order of the schedule
   rows.forEach((r, i) => { r.no = i + 1; });
-  const floorKg = rows.filter((r) => r.element !== "column" && !r.mark.startsWith("R-") && !r.mark.startsWith("BS-") && r.element !== "wall" && r.element !== "footing" && r.element !== "tie-beam").reduce((a, r) => a + r.weight, 0);
+  const once = new Set(builtTransfers(design).map((t) => t.id));
+  const floorKg = rows.filter((r) => !once.has(r.mark) && r.element !== "column" && !r.mark.startsWith("R-") && !r.mark.startsWith("BS-") && r.element !== "wall" && r.element !== "footing" && r.element !== "tie-beam").reduce((a, r) => a + r.weight, 0);
   const byDia = new Map<number, number>();
   for (const r of rows) byDia.set(r.dia, (byDia.get(r.dia) ?? 0) + r.weight * (r.times ?? 1));
   const byDiameter = [...byDia].sort((a, b) => a[0] - b[0]).map(([dia, kg]) => ({ dia, kg: Math.round(kg) }));

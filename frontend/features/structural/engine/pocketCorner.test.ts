@@ -120,7 +120,8 @@ describe("a pocket balcony in the corner of the upper floors", () => {
     const agree = checkModelsAgree(h.layout, r, model, concreteSolids(model, [], null, h.layout.openings ?? [], (f) => edgePieces(h.layout, r, f), floorDetail(h.layout, r, inputs), h.layout));
     expect(agree.items.filter((i) => i.status === "missing" || i.status === "differs")).toEqual([]);
     const set = buildDrawingSet(h.layout, r, ground, inputs, { project: "p", date: "2026-01-01" } as never);
-    expect(set.sheets.filter((s) => JSON.stringify(s).includes("TRANSFER BEAM"))).toHaveLength(1);
+    expect(set.sheets.filter((s) => JSON.stringify(s).includes("is a TRANSFER BEAM"))).toHaveLength(1); // named on its slab's sheet
+    expect(set.sheets.filter((s) => s.title.en.startsWith("TRANSFER BEAMS DETAILS"))).toHaveLength(1); // and detailed once (P-105)
   });
 
   it("P-144: the same in a corner the other way round", () => {
