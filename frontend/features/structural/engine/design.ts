@@ -21,6 +21,7 @@ import type {
   SlabPanel,
 } from "./types";
 import { floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
+import { punchEveryFloor } from "./punching";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
 import { noSlabBeside, beamOwn } from "./beamSelf";
@@ -50,7 +51,7 @@ import { BASEMENT, BEAM_COVER, TIE_DIA, codeNames, family, governing, gravityUlt
 /** Columns are widened at most this much (mm) to control drift before asking for walls. */
 const MAX_DRIFT_ENLARGE = 300;
 
-const STEEL_DENSITY = 7.85; // t/m³
+export const STEEL_DENSITY = 7.85; // t/m³
 // mild steel stirrups (240) under ECP; deformed 420 under ACI / SBC
 
 const area = (d: number) => (Math.PI * d * d) / 4;
@@ -845,6 +846,11 @@ export function failedUnderTransfers(columns: ColumnDesign[], inputs: DesignInpu
 
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
 export function designStructure(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}) : DesignResult {
+  // (a flat slab's punching is checked last, on every floor, with the columns the building ended with)
+  return punchEveryFloor(layout, designWhole(layout, inputs, building), inputs);
+}
+
+function designWhole(layout: Layout, inputs: DesignInputs, building: BuildingFloors): DesignResult {
   const r = withCode(inputs.profile, () => designStructureImpl(layout, inputs, building));
   // …and the columns of the pocket balconies: down to the foundations, or on the ground floor's beam (pocketCorner.ts)
   const n = Math.max(1, inputs.floors), given = building.planted ?? [];
@@ -934,6 +940,7 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       slabs: g.slabs,
       beams: g.beams,
       quantities: g.quantities,
+      ...(g.punching ? { punching: g.punching } : {}),
       floorLoad: Math.round(g.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
       columnLoads,
       ended: o.ended,
@@ -1009,6 +1016,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
         slabThickness: groundSlab.slabThickness,
         slabs: groundSlab.slabs,
         beams: groundSlab.beams,
+        ...(groundSlab.punching ? { punching: groundSlab.punching } : {}),
         floorLoad: Math.round(groundSlab.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
         columnLoads: Object.fromEntries(basementLoad ?? []),
         wall,
@@ -1027,6 +1035,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
         ...(under && topPlan !== null ? { layout: overLay, ids: under.ids, floor: topPlan } : {}),
         slabs: roofDesign.slabs,
         beams: roofDesign.beams,
+        ...(roofDesign.punching ? { punching: roofDesign.punching } : {}),
         quantities: roofDesign.quantities,
         floorLoad: Math.round(roofDesign.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
         columnLoads: Object.fromEntries(roofLoad ?? []),

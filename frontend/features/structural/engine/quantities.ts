@@ -19,6 +19,7 @@ import type { BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign } from 
 import { storeyHeights } from "./storeys";
 import { columnsStanding, realFloors } from "./floorSet";
 import { ribbedConcrete } from "./hourdi";
+import { dropQuantities } from "./punching";
 
 export interface QuantityRow {
   key: "slabs" | "beams" | "columns" | "stairs" | "balconies" | "footings" | "raft" | "tie-beams" | "basement-walls" | "plain";
@@ -93,6 +94,8 @@ export function buildingQuantities(
   for (const fl of realFloors(layout, design, inputs, parts.levels)) {
     const times = fl.slabs.length, d = fl.design;
     const f = floor(d.slabs, d.beams);
+    const drops = dropQuantities(d.punching); // the drop panels under a flat slab
+    f.slabC += drops.concrete; f.slabF += drops.sides;
     for (const sb of d.slopedBeams ?? []) {
       const below = Math.max(0, sb.h - d.slabThickness) / 1000, L = sb.length / 1000, w = sb.b0 / 1000;
       f.beamC += w * below * L;

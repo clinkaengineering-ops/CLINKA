@@ -480,6 +480,7 @@ function drawBeams(pen: Pen, layout: Layout, design: DesignResult, m: ReturnType
   for (const bm of layout.beams) {
     if (under(bm)) continue;
     const bd = d.get(bm.id);
+    if (!bd && design.system === "flat") continue; // a flat slab has no beam on its inner lines: none is drawn
     const hw = (bd?.b ?? 250) / 2;
     const off = bm.axis === "X" ? { x: 0, y: hw } : { x: hw, y: 0 };
     const a1 = m.P({ x: bm.a.x - off.x, y: bm.a.y - off.y }), b1 = m.P({ x: bm.b.x - off.x, y: bm.b.y - off.y });
@@ -1101,6 +1102,17 @@ function slabSheet(
       if (acrossX) pen.text({ x: mid.x, y: mid.y + 0.7 }, 1.7, en, ar, "SLAB-TOP", { ltr: true });
       else pen.text({ x: mid.x + 2.2, y: mid.y }, 1.7, en, ar, "SLAB-TOP", { rot: 90, ltr: true });
     }
+  }
+  // the drop panels of a flat slab: their outline under the slab (dashed), their size and what they add to its thickness
+  for (const p of design.punching ?? []) {
+    if (!p.panel) continue;
+    const q = p.panel, a = m.P(q.min), b = m.P(q.max);
+    pen.line({ x: a.x, y: a.y }, { x: b.x, y: a.y }, "BEAM", true);
+    pen.line({ x: b.x, y: a.y }, { x: b.x, y: b.y }, "BEAM", true);
+    pen.line({ x: b.x, y: b.y }, { x: a.x, y: b.y }, "BEAM", true);
+    pen.line({ x: a.x, y: b.y }, { x: a.x, y: a.y }, "BEAM", true);
+    const size = `${((q.max.x - q.min.x) / 1000).toFixed(2)}×${((q.max.y - q.min.y) / 1000).toFixed(2)}`;
+    pen.text({ x: (a.x + b.x) / 2, y: a.y - 2.2 }, 1.6, `DROP ${size} +${q.extra / 10} cm`, `سقوط ${size} +${q.extra / 10} سم`, "BEAM");
   }
   // light wells / shafts: an opening with an X, and trimmer bars ("فواتير") on every
   // side no beam runs along — they carry the slab bars the opening cuts: half the cut
@@ -2757,19 +2769,49 @@ function ribDetail(pen: Pen, design: DesignResult, x: number, top: number, w: nu
   return y0 - 18;
 }
 
-/** Flat slab: punching shear check at each column type. */
+/** Flat slab: punching shear at the columns, the worst first, and the section of a drop panel. */
 function punchingTable(pen: Pen, design: DesignResult, x: number, top: number, w: number): number {
-  const rows = (design.punching ?? []).slice(0, 12);
+  const all = [...(design.punching ?? [])].sort((a, b) => b.ratio - a.ratio), rows = all.slice(0, 12);
   if (!rows.length) return top;
   const typeOf = new Map(design.columns.map((c) => [c.id, c.type]));
   const h = pen.table(
     x, top,
-    [w * 0.25, w * 0.25, w * 0.25, w * 0.25],
-    [{ en: "COLUMN", ar: "العمود" }, { en: "RATIO", ar: "نسبة الإجهاد" }, { en: "DROP PANEL", ar: "سقوط" }, { en: "CHECK", ar: "التحقق" }],
-    rows.map((p) => [typeOf.get(p.id) ?? p.id, p.ratio.toFixed(2), p.drop ? { en: "yes", ar: "نعم" } : { en: "no", ar: "لا" }, p.ok ? { en: "OK", ar: "آمن" } : { en: "ENLARGE", ar: "يُكبَّر" }]),
+    [w * 0.24, w * 0.16, w * 0.16, w * 0.28, w * 0.16],
+    [{ en: "COLUMN", ar: "العمود" }, { en: "LOAD kN", ar: "الحمل كن" }, { en: "RATIO", ar: "نسبة الإجهاد" }, { en: "DROP PANEL m", ar: "السقوط م" }, { en: "CHECK", ar: "التحقق" }],
+    rows.map((p) => [
+      `${p.id} (${typeOf.get(p.id) ?? "-"})`, `${p.v}`, p.ratio.toFixed(2),
+      p.panel ? `${((p.panel.max.x - p.panel.min.x) / 1000).toFixed(2)}×${((p.panel.max.y - p.panel.min.y) / 1000).toFixed(2)} +${(p.panel.extra / 1000).toFixed(2)}` : { en: "no", ar: "لا" },
+      p.ok ? { en: "OK", ar: "آمن" } : { en: "ENLARGE", ar: "يُكبَّر" },
+    ]),
     { en: `PUNCHING SHEAR (${codeNames().concrete})`, ar: "التحقق من القص الثاقب" },
   );
-  return top - h;
+  let y = top - h;
+  const drops = all.filter((p) => p.panel).length;
+  pen.text({ x: x + 2, y: y - 4 }, 2.2, `${rows.length} of ${all.length} columns shown, the highest ratio first; ${drops} with a drop panel. With a drop: the larger of the ratio at the column and outside the drop's edge.`, `يعرض الجدول ${rows.length} من ${all.length} عمود، الأعلى نسبة أولاً؛ منها ${drops} بسقوط. مع السقوط: الأكبر من النسبة عند العمود وخارج حافة السقوط.`, "TEXT", { align: "l", arRight: x + w - 2 });
+  y -= 7;
+  const q = all.find((p) => p.panel)?.panel;
+  if (!q) return y;
+  // the section, not to scale along the slab: slab, drop, column, the drop's mesh bent up into the slab
+  pen.text({ x: x + w / 2, y: y - 4 }, 3.2, "SECTION IN A DROP PANEL (N.T.S.)", "قطاع في السقوط (بدون مقياس)", "TEXT", { bold: true });
+  const W = Math.min(w - 40, 110), x0 = x + (w - W) / 2, ts = 8, te = 4, yt = y - 11, dw = W * 0.5, xd = x0 + (W - dw) / 2, cw = W * 0.12, xc = x0 + (W - cw) / 2;
+  pen.solidRect(x0, yt - ts, W, ts); // the slab, and the drop under it
+  pen.solidRect(xd, yt - ts - te, dw, te);
+  pen.line({ x: x0, y: yt }, { x: x0 + W, y: yt }, "BEAM");
+  pen.line({ x: x0, y: yt - ts }, { x: xd, y: yt - ts }, "BEAM");
+  pen.line({ x: xd + dw, y: yt - ts }, { x: x0 + W, y: yt - ts }, "BEAM");
+  for (const px of [xd, xd + dw]) pen.line({ x: px, y: yt - ts }, { x: px, y: yt - ts - te }, "BEAM");
+  pen.line({ x: xd, y: yt - ts - te }, { x: xc, y: yt - ts - te }, "BEAM");
+  pen.line({ x: xc + cw, y: yt - ts - te }, { x: xd + dw, y: yt - ts - te }, "BEAM");
+  for (const px of [xc, xc + cw]) pen.line({ x: px, y: yt - ts - te }, { x: px, y: yt - ts - te - 10 }, "COLUMN");
+  pen.line({ x: x0 + 2, y: yt - 1.2 }, { x: x0 + W - 2, y: yt - 1.2 }, "SLAB-TOP");
+  pen.line({ x: x0 + 2, y: yt - ts + 1.2 }, { x: x0 + W - 2, y: yt - ts + 1.2 }, "SLAB-BOT");
+  pen.line({ x: xd + 1.2, y: yt - ts - te + 1.2 }, { x: xd + dw - 1.2, y: yt - ts - te + 1.2 }, "STEEL");
+  for (const px of [xd + 1.2, xd + dw - 1.2]) pen.line({ x: px, y: yt - ts - te + 1.2 }, { x: px, y: yt - 2 }, "STEEL");
+  const tag = (yy: number, v: number) => pen.text({ x: x0 + W + 2, y: yy }, 2.2, `${v / 10} cm`, `${v / 10} سم`, "DIM", { align: "l" });
+  tag(yt - ts / 2 - 0.8, design.slabThickness);
+  tag(yt - ts - te + 0.4, q.extra);
+  pen.text({ x: x + w / 2, y: yt - ts - te - 14 }, 2.3, `Drop bottom mesh ${q.mesh.label} both ways, bent up into the slab; the slab's own steel goes on through the drop`, `شبكة سفلية للسقوط ${arLabel(q.mesh.label)} في الاتجاهين تُثنى داخل البلاطة، ويستمر تسليح البلاطة داخل السقوط`, "STEEL");
+  return yt - ts - te - 18;
 }
 
 function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, part: number, types: ReturnType<typeof beamSchedule>, floor?: { en: string; ar: string }, layout?: Layout): DrawingSheet {

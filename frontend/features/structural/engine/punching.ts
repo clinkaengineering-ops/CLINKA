@@ -1,0 +1,251 @@
+// Flat slab: punching shear at every column of every floor, and the drop panels (سقوط) it asks for.
+//
+// What is checked at a column:
+//  1. at d/2 from the column's face, with the slab's depth;
+//  2. where that is not enough, a drop panel is put under the slab: again at d/2 from the column's face with the
+//     drop's depth, AND at d/2 outside the drop's edge with the slab's own depth (the crack can pass round the drop).
+// The force is what the floor really puts on the column: its tributary area, raised where the equivalent frames
+// give the column more than its area (the first column inside an edge takes about a tenth more). Openings and stair
+// wells near the column take away the part of the perimeter that faces them.
+// The strength and the perimeter's shape term are the active code's (codes/): nothing of a code is written here.
+import type { BarSet, Beam, BeamDesign, Column, ColumnDesign, DesignInputs, DesignResult, Layout } from "./types";
+import type { GravityAnalysis } from "./frameAnalysis";
+import { CONCRETE_UNIT, punchingQcup, slabMinSteel, withCode } from "./codes/active";
+import { OPENING_REACH } from "./codes/assumptions";
+import { slabBars } from "./design";
+import { realFloors, type RealFloor } from "./floorSet";
+import { columnLevels } from "./levels";
+
+/** cover + half a bar each way, mm: what the slab's depth loses */
+const COVER = 30;
+const MOMENT = { interior: 1.15, edge: 1.3, corner: 1.5 } as const;
+const ALPHA = { interior: 4, edge: 3, corner: 2 } as const;
+type Kind = keyof typeof MOMENT;
+
+export interface DropPanel {
+  /** its outline on the plan, mm */
+  min: { x: number; y: number };
+  max: { x: number; y: number };
+  /** what hangs below the slab, mm */
+  extra: number;
+  /** punching at d/2 outside its edge, with the slab's own depth */
+  outside: number;
+  /** its bottom mesh, both ways, per metre */
+  mesh: BarSet;
+}
+export interface PunchingCheck {
+  id: string;
+  kind: Kind;
+  /** the floor's load on the column, kN (ultimate) */
+  v: number;
+  /** v over the load of the column's area alone */
+  share: number;
+  /** the governing ratio: at the column, or outside the drop */
+  ratio: number;
+  drop: boolean;
+  /** the drop panel, where one is needed */
+  panel?: DropPanel;
+  /** part of the perimeter lost to openings, 0–1 */
+  lost?: number;
+  ok: boolean;
+}
+
+interface Box { x0: number; x1: number; y0: number; y1: number }
+const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
+
+/** where the slab is round a column: the four quarters */
+function quarters(layout: Layout, c: Column) {
+  const cell = (i: number, j: number) => !!layout.inside[i]?.[j];
+  const lb = cell(c.xi - 1, c.yi - 1), rb = cell(c.xi, c.yi - 1), lt = cell(c.xi - 1, c.yi), rt = cell(c.xi, c.yi);
+  const n = [lb, rb, lt, rt].filter(Boolean).length;
+  const kind: Kind = n >= 4 ? "interior" : n >= 2 ? "edge" : "corner";
+  return { kind, left: lb || lt, right: rb || rt, down: lb || rb, up: lt || rt };
+}
+
+/** Share of a rectangle's perimeter round `at` that faces an opening no farther than `reach` from the column's face. */
+export function lostPerimeter(at: { x: number; y: number }, half: { x: number; y: number }, holes: Box[], face: number, reach: number): number {
+  const near = holes.filter((h) => {
+    const dx = Math.max(h.x0 - at.x, 0, at.x - h.x1), dy = Math.max(h.y0 - at.y, 0, at.y - h.y1);
+    return Math.hypot(dx, dy) - face <= reach;
+  });
+  if (!near.length) return 0;
+  const N = 60; // points a side
+  let lost = 0;
+  for (let k = 0; k < 4 * N; k++) {
+    const u = ((k % N) + 0.5) / N * 2 - 1, side = Math.floor(k / N);
+    const p = side === 0 ? { x: u * half.x, y: -half.y } : side === 1 ? { x: half.x, y: u * half.y } : side === 2 ? { x: u * half.x, y: half.y } : { x: -half.x, y: u * half.y };
+    if (near.some((h) => facing(at, p, h))) lost += side % 2 ? half.y : half.x;
+  }
+  return lost / (2 * N * (half.x + half.y));
+}
+/** does the ray from `at` towards p meet the box (a column standing in the box: is the point in it) */
+function facing(at: { x: number; y: number }, p: { x: number; y: number }, h: Box): boolean {
+  if (at.x > h.x0 + 1 && at.x < h.x1 - 1 && at.y > h.y0 + 1 && at.y < h.y1 - 1) return at.x + p.x > h.x0 && at.x + p.x < h.x1 && at.y + p.y > h.y0 && at.y + p.y < h.y1;
+  let lo = 0, hi = Infinity;
+  for (const [o, d, a, b] of [[at.x, p.x, h.x0, h.x1], [at.y, p.y, h.y0, h.y1]] as const) {
+    if (Math.abs(d) < 1e-9) { if (o <= a || o >= b) return false; continue; }
+    const s = (a - o) / d, t = (b - o) / d;
+    lo = Math.max(lo, Math.min(s, t)); hi = Math.min(hi, Math.max(s, t));
+  }
+  return hi > lo + 1e-6;
+}
+
+/** openings and stair wells of a floor */
+const holesOf = (layout: Layout): Box[] => [
+  ...(layout.openings ?? []).map((o) => ({ x0: o.at.x - o.w / 2, x1: o.at.x + o.w / 2, y0: o.at.y - o.h / 2, y1: o.at.y + o.h / 2 })),
+  ...(layout.stairs ?? []).map((s) => ({ x0: s.min.x, x1: s.max.x, y0: s.min.y, y1: s.max.y })),
+];
+
+/**
+ * What the equivalent frames give each column over its own area's load, ≥ 1: the shears at the two ends of the
+ * strips meeting there (half the span's load, and the difference of its end moments over the span), against half
+ * the load of those strips. Both directions raise it; no relief is taken.
+ */
+export function frameShares(layout: Layout, strips: Beam[], designs: BeamDesign[], analysis: GravityAnalysis | null): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!analysis) return out;
+  const w = new Map(designs.map((d) => [d.id, d.wu]));
+  for (const c of layout.columns) {
+    let share = 1;
+    for (const dir of ["X", "Y"] as const) {
+      let got = 0, area = 0;
+      for (const s of strips) {
+        if (s.axis !== dir || s.line !== (dir === "X" ? c.yi : c.xi)) continue;
+        const at = dir === "X" ? c.xi : c.yi, start = s.from === at, end = s.to === at;
+        const f = analysis.beams.get(s.id), load = w.get(s.id), L = s.length / 1000;
+        if ((!start && !end) || !f || !load || !(L > 0)) continue;
+        const own = Math.abs(start ? f.mNegStart : f.mNegEnd), far = Math.abs(start ? f.mNegEnd : f.mNegStart);
+        got += (load * L) / 2 + (own - far) / L;
+        area += (load * L) / 2;
+      }
+      if (area > 0) share += Math.max(0, got / area - 1);
+    }
+    out.set(c.id, share);
+  }
+  return out;
+}
+
+/** one column on one floor */
+function checkColumn(
+  layout: Layout, c: Column, size: { b: number; t: number }, v: number, share: number, t: number, wu: number, inputs: DesignInputs, holes: Box[],
+): PunchingCheck {
+  const q = quarters(layout, c), alpha = ALPHA[q.kind], beta = MOMENT[q.kind], d = t - COVER;
+  const round = !!c.arch?.round;
+  let worstLost = 0;
+  const atColumn = (dd: number) => {
+    const { b, t: h } = size;
+    // (which way an edge column stands is not settled here: the shorter of the two perimeters)
+    const full = q.kind === "interior" ? 2 * (b + dd + h + dd) * (round ? Math.PI / 4 : 1)
+      : q.kind === "edge" ? 2 * (Math.min(b, h) + dd / 2) + Math.max(b, h) + dd
+      : b + dd / 2 + h + dd / 2;
+    const m = (Math.max(b, h) + dd) / 2;
+    const lost = lostPerimeter(c.at, { x: m, y: m }, holes, Math.max(b, h) / 2, OPENING_REACH * t);
+    worstLost = Math.max(worstLost, lost);
+    const b0 = full * onSlab(q.kind, lost);
+    if (b0 <= 0) return 9.99;
+    const vu = Math.max(0, v - wu * ((b + dd) / 1000) * ((h + dd) / 1000)) * beta;
+    return (vu * 1000) / (b0 * dd) / punchingQcup(inputs.fcu, Math.min(b, h), Math.max(b, h), alpha, dd, b0);
+  };
+  const r2 = (x: number) => Math.round(Math.min(9.99, x) * 100) / 100;
+  const bare = atColumn(d);
+  const row = (ratio: number, extra: Partial<PunchingCheck>): PunchingCheck => ({
+    id: c.id, kind: q.kind, v: Math.round(v), share: Math.round(share * 100) / 100, ratio: r2(ratio), drop: false,
+    ...(worstLost > 0.005 ? { lost: r2(worstLost) } : {}), ok: ratio <= 1, ...extra,
+  });
+  if (bare <= 1) return row(bare, {});
+  // the drop: half the slab's depth more, a sixth of the longer span each side of the column — more where the check
+  // outside it asks, up to a quarter
+  const span = spansAt(layout, c), extra = up(t / 2, 10), D = Math.round(t * 1.5) - COVER;
+  const withDrop = atColumn(D);
+  let best: { panel: DropPanel; outside: number } | null = null;
+  for (const part of [1 / 6, 1 / 5, 1 / 4]) {
+    const hx = up(span.x * part, 50), hy = up(span.y * part, 50), face = Math.min(size.b, size.t) / 2; // (it stops at the slab's edge)
+    const min = { x: c.at.x - (q.left ? hx : face), y: c.at.y - (q.down ? hy : face) }, max = { x: c.at.x + (q.right ? hx : face), y: c.at.y + (q.up ? hy : face) };
+    const X = max.x - min.x, Y = max.y - min.y;
+    const full = q.kind === "interior" ? 2 * (X + d + Y + d)
+      : q.kind === "edge" ? Math.min(2 * (X + d / 2) + Y + d, 2 * (Y + d / 2) + X + d)
+      : X + d / 2 + Y + d / 2;
+    const lost = lostPerimeter(c.at, { x: hx + d / 2, y: hy + d / 2 }, holes, Math.max(size.b, size.t) / 2, OPENING_REACH * t);
+    const b0 = full * onSlab(q.kind, lost);
+    const vu = Math.max(0, v - wu * ((X + d) / 1000) * ((Y + d) / 1000)) * beta;
+    const outside = b0 > 0 ? (vu * 1000) / (b0 * d) / punchingQcup(inputs.fcu, Math.min(X, Y), Math.max(X, Y), alpha, d, b0) : 9.99;
+    const mesh = slabBars(slabMinSteel(inputs.fy, 1000, D, undefined, inputs.fcu));
+    best = { outside, panel: { min, max, extra, outside: r2(outside), mesh } };
+    if (outside <= 1) break;
+  }
+  return row(Math.max(withDrop, best!.outside), { drop: true, panel: best!.panel });
+}
+/** an opening is lost from the whole round of the column; an edge column has only part of it, so it loses a larger share of what it has */
+const onSlab = (kind: Kind, lost: number) => Math.max(0, 1 - lost * (kind === "interior" ? 1 : kind === "edge" ? 4 / 3 : 2));
+
+/** the longer span each way at a column, mm */
+function spansAt(layout: Layout, c: Column) {
+  const near = (axis: "x" | "y") => {
+    const line = layout.columns.filter((o) => (axis === "x" ? o.yi === c.yi : o.xi === c.xi) && o.id !== c.id).map((o) => o.at[axis] - c.at[axis]);
+    const gaps = [Math.min(...line.filter((g) => g > 0)), Math.min(...line.filter((g) => g < 0).map((g) => -g))].filter(Number.isFinite);
+    return gaps.length ? Math.min(12000, Math.max(...gaps)) : 0;
+  };
+  const x = near("x"), y = near("y");
+  return { x: x || y || 4000, y: y || x || 4000 };
+}
+
+/** Punching at the columns of one floor, from the load of their areas and the frames' shares. */
+export function floorPunching(layout: Layout, columns: ColumnDesign[], shares: Map<string, number>, t: number, wu: number, inputs: DesignInputs): PunchingCheck[] {
+  const holes = holesOf(layout), at = new Map(layout.columns.map((c) => [c.id, c]));
+  return columns.flatMap((cd) => {
+    const c = at.get(cd.id), share = shares.get(cd.id) ?? 1;
+    return c ? [checkColumn(layout, c, cd, cd.tribArea * wu * share, share, t, wu, inputs, holes)] : [];
+  });
+}
+
+/** concrete of the drops below the slab, m³; their sides, m² (the soffit is the slab's own, lower) */
+export function dropQuantities(rows: PunchingCheck[] | undefined): { concrete: number; sides: number; steel: number } {
+  let concrete = 0, sides = 0, steel = 0;
+  for (const p of rows ?? []) {
+    if (!p.panel) continue;
+    const X = (p.panel.max.x - p.panel.min.x) / 1000, Y = (p.panel.max.y - p.panel.min.y) / 1000, e = p.panel.extra / 1000;
+    concrete += X * Y * e; sides += 2 * (X + Y) * e; steel += (2 * p.panel.mesh.area * X * Y) / 1e6;
+  }
+  return { concrete, sides, steel };
+}
+/** the drops' own weight spread over the floor, kN/m² (not factored) */
+export const dropWeight = (rows: PunchingCheck[], area: number) => (area > 0 ? (dropQuantities(rows).concrete * CONCRETE_UNIT) / area : 0);
+
+/**
+ * Every flat floor of the finished building checked again with the columns that really stand under it: the sections
+ * step down going up, and a floor with a plan of its own, the roof and the slab over a basement have their own loads.
+ */
+export function punchEveryFloor(layout: Layout, design: DesignResult, inputs: DesignInputs): DesignResult {
+  if (inputs.system !== "flat" || !design.punching) return design;
+  return withCode(inputs.profile, () => {
+    const levels = columnLevels(layout, design, inputs), byType = new Map(levels.map((l) => [l.type, l.levels]));
+    const again = (f: RealFloor): PunchingCheck[] | undefined => {
+      const rows = f.design.punching, wu = f.design.slabs[0]?.wu;
+      if (!rows || !wu) return rows;
+      const at = new Map(f.layout.columns.map((c) => [c.id, c])), sec = new Map(f.design.columns.map((c) => [c.id, c])), holes = holesOf(f.layout), top = f.slabs[f.slabs.length - 1];
+      return rows.flatMap((r) => {
+        const c = at.get(r.id), cd = sec.get(r.id);
+        if (!c || !cd) return []; // a column that does not reach this floor
+        const l = top > 1 ? byType.get(cd.type)?.find((k) => top >= k.fromFloor && top <= k.toFloor) : undefined;
+        const size = l ? { b: l.b, t: l.t } : { b: cd.b, t: cd.t };
+        return [checkColumn(f.layout, c, size, r.v, r.share, f.design.slabThickness, wu, inputs, holes)];
+      });
+    };
+    const out: DesignResult = { ...design, ...(design.otherFloors ? { otherFloors: [...design.otherFloors] } : {}) };
+    const all: PunchingCheck[] = [];
+    for (const f of realFloors(layout, design, inputs, levels)) {
+      const rows = again(f);
+      if (!rows) continue;
+      all.push(...rows);
+      if (f.kind === "ground" && out.basement) out.basement = { ...out.basement, punching: rows };
+      else if (f.kind === "roof" && out.roof) out.roof = { ...out.roof, punching: rows };
+      else if (f.kind === "other" && f.other !== undefined && out.otherFloors) out.otherFloors[f.other] = { ...out.otherFloors[f.other], punching: rows };
+      else out.punching = rows;
+    }
+    const warnings = design.warnings.filter((w) => w !== "flat-drop-panels" && w !== "flat-punching-failed" && w !== "flat-opening-near-column");
+    if (all.some((p) => p.drop)) warnings.push("flat-drop-panels");
+    if (all.some((p) => !p.ok)) warnings.push("flat-punching-failed");
+    if (all.some((p) => (p.lost ?? 0) >= 0.05)) warnings.push("flat-opening-near-column");
+    return { ...out, warnings };
+  });
+}

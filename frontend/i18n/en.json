@@ -1935,6 +1935,7 @@
   "st.warn.rib-shear": "The shear in some slabs' ribs is more than the rib web takes alone, so the blocks stop further from the beams: the solid zone's width is worked out per slab, drawn and written on the hourdi sheet (\"SOLID … cm FROM BEAMS\").",
   "st.warn.flat-drop-panels": "Some columns need drop panels for punching shear",
   "st.warn.flat-punching-failed": "Some columns fail punching even with drop panels — enlarge them",
+  "st.warn.flat-opening-near-column": "Openings or stairs stand near flat slab columns: the part of the punching perimeter facing them was taken off; check the rule in the project's code",
   "st.warn.flat-span-long": "Column spacing is too large for a flat slab — hourdi or solid suits this building better",
   "st.res.system": "System",
   "home.st.badge": "New — beta",

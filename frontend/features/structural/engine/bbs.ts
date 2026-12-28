@@ -258,6 +258,13 @@ function barScheduleImpl(
     for (const e of edgeTops(panel, s))
       add({ element: "slab", mark: s.id, bar: "top-outer", dia: e.bars.dia, shape: "hooked", perMember: perWidth(e.bars, e.edge / 1000), members: 1, length: e.reach / 1000 + (2 * HOOK * e.bars.dia) / 1000 });
   }
+  // ---- the drop panels of a flat slab: their bottom mesh, both ways, bent up into the slab at its ends
+  for (const p of design.punching ?? []) {
+    if (!p.panel) continue;
+    const X = (p.panel.max.x - p.panel.min.x) / 1000, Y = (p.panel.max.y - p.panel.min.y) / 1000, m = p.panel.mesh, ends = (2 * p.panel.extra) / 1000 + (lap * m.dia) / 1000;
+    add({ element: "slab", mark: `DP-${p.id}`, bar: "bottom-x", dia: m.dia, shape: "bent", perMember: Math.ceil(m.count * Y) + 1, members: 1, length: X + ends });
+    add({ element: "slab", mark: `DP-${p.id}`, bar: "bottom-y", dia: m.dia, shape: "bent", perMember: Math.ceil(m.count * X) + 1, members: 1, length: Y + ends });
+  }
   // ---- hanger stirrups where a beam off the grid rests on a beam: closed, the size of the carrying beam
   for (const sb of design.slopedBeams ?? []) for (const s of sb.supports) {
     if (!s.hangers) continue;
@@ -308,14 +315,14 @@ function barScheduleImpl(
   const offGrid = new Set((design.slopedBeams ?? []).flatMap((sb) => [sb.id, ...sb.supports.map((s) => `${sb.id}→${s.ref ?? ""}`)]));
   for (const r of rows) if (r.element === "cantilever" || (r.element === "beam" && offGrid.has(r.mark))) r.times = here;
   if (roof) {
-    const rs = barSchedule(roofPlan(layout, design), { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, otherFloors: undefined }, { ...inputs, floors: 1 }, []);
+    const rs = barSchedule(roofPlan(layout, design), { ...design, slabs: design.roof!.slabs, beams: design.roof!.beams, punching: design.roof!.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, otherFloors: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of rs.rows) rows.push({ ...r, mark: `R-${r.mark}`, times: 1 });
   }
   // each different floor: its own slabs and beams, on as many slabs as it has (marks F1-…, F2-…)
   others.forEach((f, k) => {
     const fs = barSchedule(
       f.layout,
-      { ...design, slabs: f.slabs, beams: f.beams, slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, stairs: [], cantilevers: f.cantilevers ?? [], slopedBeams: f.slopedBeams, roof: undefined, basement: undefined, otherFloors: undefined },
+      { ...design, slabs: f.slabs, beams: f.beams, punching: f.punching, slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, stairs: [], cantilevers: f.cantilevers ?? [], slopedBeams: f.slopedBeams, roof: undefined, basement: undefined, otherFloors: undefined },
       { ...inputs, floors: 1 },
       [],
     );
@@ -327,7 +334,7 @@ function barScheduleImpl(
   });
   // the basement: its roof (the ground floor slab) once, and the retaining walls all round
   if (design.basement) {
-    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, basement: undefined, otherFloors: undefined }, { ...inputs, floors: 1 }, []);
+    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, basement: undefined, otherFloors: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of bs.rows) rows.push({ ...r, mark: `BS-${r.mark}`, times: 1 });
     const w = design.basement.wall;
     const P = w.perimeter, H = w.H / 1000;

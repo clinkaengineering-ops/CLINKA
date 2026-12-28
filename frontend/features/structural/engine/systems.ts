@@ -19,15 +19,17 @@ import {
   designSlab,
   flexureSteel,
   partitionLoad,
+  STEEL_DENSITY,
   floorQuantities,
   slabBars,
   standardizeBeams,
   standardizeColumns,
 } from "./design";
-import { CONCRETE_UNIT, LIVE_FACTOR, SPAN_DEPTH, family, factoredSum, gravityUltimate, punchingQcup, ribShearQcu, slabMinSteel } from "./codes/active";
-import { PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
+import { CONCRETE_UNIT, LIVE_FACTOR, SPAN_DEPTH, family, factoredSum, gravityUltimate, ribShearQcu, slabMinSteel } from "./codes/active";
+import { PRACTICE_MIN_COLUMN_LENGTH, PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
 import { RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING, hollowWeight, ribbedConcrete, ribbedWeight, ribDir, ribGoesOn, solidShare, type Runs, type Side } from "./hourdi";
 import { balconyRib, designCantilever, panelsBehind } from "./cantilevers";
+import { dropQuantities, dropWeight, floorPunching, frameShares, type PunchingCheck } from "./punching";
 
 const area = (d: number) => (Math.PI * d * d) / 4;
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
@@ -299,7 +301,8 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
 
 // ---------------------------------------------------------------- flat slab
 
-export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
+/** `dropDead`: the drop panels' own weight spread over the floor, kN/m² (found by the first pass) */
+export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}, dropDead = 0): DesignResult {
   const warnings: string[] = [];
   // interior beams are not built: only edge beams on the outline
   const edgeBeams = layout.beams.filter((bm) => isPerimeterBeam(layout, bm));
@@ -324,8 +327,8 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
     .filter((bm) => bm.carriesWall && !isPerimeterBeam(layout, bm))
     .reduce((s, bm) => s + (bm.wallThickness / 1000) * Math.max(0, inputs.floorHeight / 1000 - t / 1000) * (bm.length / 1000) * inputs.wallUnitWeight, 0);
   const partitions = area > 0 ? wallsOnSlab / area : 0; // kN/m²
-  const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions, inputs.liveLoad);
-  const wuSum = factoredSum((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions, inputs.liveLoad); // the beams and columns look at 1.4 D on their whole load
+  const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions + dropDead, inputs.liveLoad);
+  const wuSum = factoredSum((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions + dropDead, inputs.liveLoad); // the beams and columns look at 1.4 D on their whole load
   const d = t - 30;
 
   const fits = (m: number) => flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) !== null;
@@ -393,27 +396,19 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
   standardizeColumns(columns);
   standardizeBeams(beams, 6);
 
-  // punching shear at each column (ECP 203), per floor
-  const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
-  const punching = columns.map((cd) => {
-    const col = layout.columns.find((c) => c.id === cd.id)!;
-    const around = [cellIn(col.xi - 1, col.yi - 1), cellIn(col.xi, col.yi - 1), cellIn(col.xi - 1, col.yi), cellIn(col.xi, col.yi)].filter(Boolean).length;
-    const kind = around >= 4 ? "interior" : around >= 2 ? "edge" : "corner";
-    const check = (dd: number) => {
-      const a = cd.b + dd, b = cd.t + dd;
-      const b0 = kind === "interior" ? 2 * (a + b) : kind === "edge" ? 2 * (cd.b + dd / 2) + b : cd.b + dd / 2 + cd.t + dd / 2;
-      const vu = Math.max(0, cd.tribArea * wu - wu * (a / 1000) * (b / 1000)) * (kind === "interior" ? 1.15 : kind === "edge" ? 1.3 : 1.5);
-      const alpha = kind === "interior" ? 4 : kind === "edge" ? 3 : 2;
-      const qcup = punchingQcup(inputs.fcu, cd.b, cd.t, alpha, dd, b0);
-      return (vu * 1000) / (b0 * dd) / qcup;
-    };
-    let ratio = check(d), drop = false;
-    if (ratio > 1) {
-      drop = true; // drop panel: 1.5 × slab depth around the column
-      ratio = check(Math.round(t * 1.5) - 30);
-    }
-    return { id: cd.id, ratio: Math.round(ratio * 100) / 100, drop, ok: ratio <= 1 };
-  });
+  // punching shear at each column, and the drop panels it asks for (punching.ts)
+  const shares = frameShares(layout, stripLayout.beams, stripDesigns, analysis);
+  const punching = floorPunching(layout, columns, shares, t, wu, inputs);
+  // the drops' own weight is on the floor too: the floor designed again with it, until no more drops are
+  // asked for (the weight only grows, and every column can have one drop).
+  // The columns get shorter going up (levels.ts) and more of them then need a drop: the weight is that of the drops
+  // round the shortest section each could have.
+  {
+    const steps = inputs.floors > 1 && Math.round(inputs.floorsPerGroup || inputs.floors) < inputs.floors, at = new Map(layout.columns.map((c) => [c.id, c]));
+    const least = steps ? columns.map((c) => { const a = at.get(c.id)?.arch; return { ...c, t: Math.min(c.t, Math.max(c.b, a ? up(Math.max(a.w, a.h), 50) : PRACTICE_MIN_COLUMN_LENGTH)) }; }) : columns;
+    const heavy = dropWeight(floorPunching(layout, least, shares, t, wu, inputs), area);
+    if (heavy > dropDead + 0.01) return designFlatSlab(layout, inputs, floors, heavy);
+  }
   if (punching.some((p) => p.drop)) warnings.push("flat-drop-panels");
   if (punching.some((p) => !p.ok)) warnings.push("flat-punching-failed");
 
@@ -422,12 +417,18 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
     slabs,
     beams,
     columns,
-    quantities: floorQuantities(slabs, beams, columns, inputs, (s) => s.thickness / 1000),
+    quantities: withDrops(floorQuantities(slabs, beams, columns, inputs, (s) => s.thickness / 1000), punching),
     warnings,
     system: "flat",
     punching,
     analysis: analysis ? { frames: analysis.frames, solves: analysis.solves } : undefined,
   };
+}
+
+/** one floor's quantities with its drop panels */
+function withDrops(q: { concrete: number; steel: number }, punching: PunchingCheck[]) {
+  const d = dropQuantities(punching);
+  return d.concrete > 0 ? { concrete: Math.round((q.concrete + d.concrete) * 10) / 10, steel: Math.round((q.steel + d.steel * STEEL_DENSITY) * 100) / 100 } : q;
 }
 
 /**

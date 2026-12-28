@@ -7,6 +7,7 @@ import { flightRisers, groundRise, type Stair, type Steps } from "./stairs";
 import type { Cantilever } from "./cantilevers";
 import { pointInPolygon } from "./polygon";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
+import type { DropPanel } from "./punching";
 import type { FootingDesign, RaftDesign } from "./footings";
 
 export type SolidKind = "column" | "beam" | "slab" | "footing" | "stair" | "balcony" | "core";
@@ -47,6 +48,8 @@ export interface FloorDetail {
   stairs: (st: ModelStorey) => { stair: Stair; t: number }[];
   /** the balconies of this storey's slab, and where the floor stands out past the axes, with their thickness, mm */
   balconies: (st: ModelStorey) => { c: Cantilever; t: number }[];
+  /** the drop panels under this storey's slab (flat slabs) */
+  drops: (st: ModelStorey) => { id: string; panel: DropPanel }[];
   /** the entrance's steps: on the ground, once in the building */
   entrance: Steps[];
   /** the ground floor above the foot of the entrance's steps, mm; null: not known */
@@ -74,6 +77,9 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
       if (!m) maps.set(st.name, (m = new Map(slabsOf(st).map((s) => [s.id, s.thickness]))));
       return m.get(panel);
     },
+    drops: (st) =>
+      ((st.kind === "ground" ? design.basement?.punching : st.kind === "roof" && design.roof ? design.roof.punching : st.floor !== undefined ? others[st.floor]?.punching : design.punching) ?? [])
+        .flatMap((p) => (p.panel ? [{ id: p.id, panel: p.panel }] : [])),
     // a roof nobody uses is not reached by the stair
     stairs: (st) => (st.kind === "roof" && inputs.roofAccessible === false ? [] : (layout.stairs ?? []).flatMap((s) => { const t = waist.get(s.id); return t && on(st, s) ? [{ stair: s, t }] : []; })),
     balconies: (st) => {
@@ -258,6 +264,13 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
         out.push({ kind: "slab", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: st.z - t / 2, sx: x1 - x0, sy: y1 - y0, sz: t, rot: 0, storey, label: `${q.panel} ${tmm} mm`, poly: q.poly.map((c) => ({ x: c.x / 1000, y: c.y / 1000 })) });
       }
     });
+  // the drop panels hang under the slab, round their columns
+  if (detail) model.storeys.forEach((st, storey) => {
+    for (const { id, panel: q } of detail.drops(st)) {
+      const e = q.extra / 1000;
+      out.push({ kind: "slab", cx: (q.min.x + q.max.x) / 2000, cy: (q.min.y + q.max.y) / 2000, cz: st.z - st.slabThickness / 1000 - e / 2, sx: (q.max.x - q.min.x) / 1000, sy: (q.max.y - q.min.y) / 1000, sz: e, rot: 0, storey, label: `DP-${id} +${q.extra} mm` });
+    }
+  });
   // the entrance's steps stand on the ground: under the first floor of the building, and nowhere else; that floor's
   // stair starts where they end
   const gf = model.storeys.findIndex((st) => st.kind !== "ground"), rise = (detail?.rise?.rise ?? 0) / 1000;

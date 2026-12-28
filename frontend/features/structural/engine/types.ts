@@ -492,6 +492,8 @@ export interface OtherFloorDesign {
   quantities: { concrete: number; steel: number };
   /** total ultimate load of this floor reaching the columns, kN */
   floorLoad: number;
+  /** punching at its columns, with the drop panels (punching.ts); flat slabs only */
+  punching?: import("./punching").PunchingCheck[];
   /** its load on each column of the building (by the design floor's column id), kN */
   columnLoads: Record<string, number>;
   /** columns of the building this floor does not reach (a set-back) */
@@ -543,6 +545,8 @@ export interface DesignResult {
     floor?: number;
     /** total ultimate load of the roof floor reaching the columns, kN (for the checks) */
     floorLoad: number;
+    /** punching at its columns, with the drop panels (punching.ts); flat slabs only */
+    punching?: import("./punching").PunchingCheck[];
     /** the roof's load on each column, kN */
     columnLoads: Record<string, number>;
   };
@@ -559,6 +563,8 @@ export interface DesignResult {
     beams: BeamDesign[];
     floorLoad: number;
     columnLoads: Record<string, number>;
+    /** punching at its columns, with the drop panels (punching.ts); flat slabs only */
+    punching?: import("./punching").PunchingCheck[];
     wall: import("./basement").RetainingWallDesign;
     /** high water table only: floating check and the floor slab under the water */
     uplift?: import("./basement").UpliftCheck;
@@ -570,7 +576,7 @@ export interface DesignResult {
   /** gravity frame analysis: plane frames and solves (absent: code coefficients) */
   analysis?: { frames: number; solves: number };
   /** flat slab punching checks per column */
-  punching?: { id: string; ratio: number; drop: boolean; ok: boolean }[];
+  punching?: import("./punching").PunchingCheck[];
   /** earthquake + wind (ECP 201) and core shear walls */
   lateral?: import("./lateral").LateralResult;
   /** every calculation step with the code rule it comes from */

@@ -24,7 +24,11 @@ export const ASSUMPTIONS = {
   beamPractice: a("beams.practice", "Least depth of a dropped beam as offices build it", "أقل عمق للكمرة الساقطة وفق الممارسة المعتادة في المكاتب", "h ≥ 500 mm (nine designed projects: 25×50 to 25×70), and h ≥ L/14 – L/10 by continuity"),
   ribPractice: a("ribs.practice", "Least rib bars as offices build them", "أقل تسليح للعصب وفق الممارسة المعتادة في المكاتب", "two bars of at least Φ12 per rib (Egyptian office 1Φ16 + 1Φ16, Saudi office 2Φ12–2Φ16)"),
   columnPractice: a("columns.practice", "Least column size as offices build it", "أقل مقاس للعمود وفق الممارسة المعتادة في المكاتب", "long side ≥ 500 mm when the architect drew no column (designed projects: 20×50 to 40×60)"),
+  punchingOpening: a("punching.opening", "Openings near a flat slab's column", "الفتحات القريبة من عمود الفلات سلاب", "openings within 10 slab thicknesses of the column take away the part of the punching perimeter facing them (platform rule; the project's code to be checked)"),
 } as const;
+
+/** how far from a column an opening still cuts its punching perimeter, in slab thicknesses: a platform rule on the safe side */
+export const OPENING_REACH = 10;
 
 /** Least depth of a dropped beam, mm: practice, deeper than the span/depth rule asks for short spans. */
 export const PRACTICE_MIN_BEAM_DEPTH = 500;

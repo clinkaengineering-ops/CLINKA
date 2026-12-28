@@ -75,7 +75,7 @@ export function otherFloorAsDesign(design: DesignResult, f: OtherFloorDesign): D
   return {
     ...design,
     slabs: f.slabs, beams: f.beams, columns: columnsByIds(design.columns, f.layout, f.ids),
-    slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, quantities: f.quantities,
+    slabThickness: f.slabThickness, thinSlabThickness: f.thinSlabThickness, system: f.system, quantities: f.quantities, punching: f.punching,
     stairs: [], cantilevers: f.cantilevers ?? [], slopedBeams: f.slopedBeams,
     roof: undefined, basement: undefined, otherFloors: undefined,
   };
@@ -102,7 +102,7 @@ export function realFloors(layout: Layout, design: DesignResult, inputs: DesignI
     if (design.basement)
       out.push({
         key: "GF", kind: "ground", slabs: [0], title: slabTitle([0], n), levels: [0], layout,
-        design: { ...bare, slabs: design.basement.slabs, beams: design.basement.beams, slabThickness: design.basement.slabThickness, stairs: [], cantilevers: [], slopedBeams: undefined },
+        design: { ...bare, slabs: design.basement.slabs, beams: design.basement.beams, slabThickness: design.basement.slabThickness, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined },
         live: Math.max(inputs.basement?.groundLive ?? 0, BASEMENT.groundLiveMin), finishes: inputs.floorCover,
       });
     // the floor slabs, neighbours with the same plan together
@@ -123,7 +123,7 @@ export function realFloors(layout: Layout, design: DesignResult, inputs: DesignI
       key: "R", kind: "roof", slabs: [n], title: slabTitle([n], n), levels: [z[n - 1]], layout: roofLay,
       design: roof && n > 1
         ? {
-            ...bare, slabs: roof.slabs, beams: roof.beams, slabThickness: roof.slabThickness, thinSlabThickness: roof.thinSlabThickness, quantities: roof.quantities,
+            ...bare, slabs: roof.slabs, beams: roof.beams, slabThickness: roof.slabThickness, thinSlabThickness: roof.thinSlabThickness, quantities: roof.quantities, punching: roof.punching,
             columns: roof.ids ? columnsByIds(top, roofLay, roof.ids) : top, stairs: [],
             ...(roof.floor !== undefined ? { slopedBeams: others[roof.floor]?.slopedBeams, cantilevers: others[roof.floor]?.cantilevers ?? [], system: others[roof.floor]?.system } : {}),
           }
