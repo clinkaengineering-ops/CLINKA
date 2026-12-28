@@ -2686,7 +2686,7 @@ export function StructuralAssistantPage() {
                   <h4 className="mb-1 font-semibold">{t("st.upl.title")}</h4>
                   <p className="mb-2 text-slate-500">{t("st.upl.hint")}</p>
                   <Table
-                    head={[t("st.upl.uplift"), t("st.upl.weight"), t("st.upl.fs"), t("st.upl.floor"), t("st.upl.steel")]}
+                    head={[t("st.upl.uplift"), t("st.upl.weight"), t("st.upl.fs"), t("st.upl.floor"), t("st.upl.steel"), t("st.upl.punch")]}
                     rows={[
                       [
                         design.basement.uplift.uplift.toLocaleString(),
@@ -2694,6 +2694,7 @@ export function StructuralAssistantPage() {
                         design.basement.uplift.ok ? `${design.basement.uplift.fs} ✓` : `${design.basement.uplift.fs} ⚠`,
                         design.basement.uplift.floorT,
                         `${design.basement.uplift.top.label} ${t("st.upl.eachFace")}`,
+                        design.basement.uplift.punch ? `${design.basement.uplift.punch.ratio.toFixed(2)} (${design.basement.uplift.punch.id})` : "—",
                       ],
                     ]}
                   />

@@ -341,6 +341,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     kDist = SBC.distributionK(T);
     sbc = { sds: Math.round(acc.sds * 1000) / 1000, sd1: Math.round(acc.sd1 * 1000) / 1000, sdc, system: sys.name, Cd: sys.Cd, cs: Math.round(cs * 10000) / 10000, given };
     if (sdc === "D") warnings.push("sbc-special-detailing");
+    else if (sdc === "C") warnings.push("detailing-not-drawn"); // (P-229)
     // the equivalent lateral force procedure: regular buildings, T < 3.5 Ts
     if (acc.sds > 0 && T > 3.5 * (acc.sd1 / acc.sds)) reasons.push("period");
     if (n > 12) reasons.push("height");
@@ -349,6 +350,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     ag = ECP201.ag[String(opts.zone)];
     gI = ECP201.importance[inputs.buildingType];
     R = ECP201.R;
+    warnings.push("detailing-not-drawn"); // R = 5 counts on a ductility whose details are not drawn (P-229)
     sd = Math.max(
       designSpectrum(T, ag, gI, R, ECP201.spectrum[1][opts.soil]),
       designSpectrum(T, ag, gI, R, ECP201.spectrum[2][opts.soil]),

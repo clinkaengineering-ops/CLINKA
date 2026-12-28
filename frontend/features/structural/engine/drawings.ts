@@ -2285,8 +2285,9 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
       [v("Water uplift", "ضغط المياه إلى الأعلى"), `${u.uplift} kN`],
       [v("Permanent weight", "وزن المبنى الدايم"), `${u.weight} kN`],
       [v("Safety factor (≥ 1.1)", "معامل الأمان (≥ 1.1)"), `${u.fs}${u.ok ? "" : " !"}`],
-      [v("Basement floor (raft) thickness", "سُمك أرضية البدروم (لبشة)"), `${u.floorT / 10} cm`],
+      [v("Basement floor thickness, not less than", "سُمك أرضية البدروم، لا يقل عن"), `${u.floorT / 10} cm`],
       [v("Floor steel, top and bottom, each way", "حديد الأرضية فوق وتحت في الاتجاهين"), u.top.label],
+      ...(u.punch ? [[v("Punching round the worst column (≤ 1)", "الاختراق حول أسوأ عمود (≤ 1)"), `${u.punch.ratio.toFixed(2)} (${u.punch.id})`] as [{ en: string; ar: string }, string]] : []),
     ], v("WATER UPLIFT", "ضغط المياه تحت البدروم"));
   }
   const notes = [
@@ -2296,9 +2297,10 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
     v("Backfill in layers and only after the ground-floor slab is cast.", "الردم على طبقات، وبعد صب سقف البدروم فقط."),
   ];
   if (!w.ok) notes.unshift(v("Wall needs review: steel or shear exceeds the limits at this thickness.", "الجدار يحتاج إلى مراجعة: التسليح أو القص أكبر من المسموح بهذا السُمك."));
+  if (u) notes.push(v("Where the foundations are a raft, the raft is this floor: its own sheet gives its thickness and steel, and the greater of the two is built.", "إذا كان الأساس لبشة فهي نفسها أرضية البدروم: سُمكها وتسليحها في لوحتها، وينفَّذ الأكبر من الاثنين."));
   if (u?.needsAnchors) notes.unshift(v("NOT SAFE AGAINST FLOATING: tension piles or ground anchors required (geotechnical design).", "غير آمن ضد الطفو: تلزم خوازيق شد أو مثبّتات أرضية (تصميم جيوتقني)."));
   else if (u && !u.ok) notes.unshift(v("Weight below 1.1 × water uplift: thicken the floor or add tension piles.", "الوزن أقل من 1.1 × ضغط المياه: زِد سُمك الأرضية أو نفّذ خوازيق شد."));
-  notes.forEach((n, i) => pen.text({ x, y: y - 4 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + panelW, bold: (!w.ok || (!!u && !u.ok)) && i === 0 }));
+  wrapNotes(pen, x, y - 4, panelW, notes, 2.6, { boldFirst: !w.ok || (!!u && !u.ok) });
   return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
 }
 

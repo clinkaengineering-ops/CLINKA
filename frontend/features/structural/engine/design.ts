@@ -20,7 +20,7 @@ import type {
   SlabDesign,
   SlabPanel,
 } from "./types";
-import { floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
+import { blocksApart, floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
 import { settleFlat } from "./flatPlate";
 import { settleTwist } from "./balconyBeams";
 import { settleRibs } from "./grillage";
@@ -1033,7 +1033,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     const storeys = n > 1
       ? (n - 1) * r.quantities.concrete + (roofDesign?.quantities.concrete ?? r.quantities.concrete) + groundSlab.quantities.concrete
       : r.quantities.concrete + groundSlab.quantities.concrete;
-    const uplift = checkUplift(bm, inputs, layout, { floors: storeys, wall });
+    const uplift = checkUplift(bm, inputs, layout, { floors: storeys, wall, columns: r.columns });
     r = {
       ...r,
       basement: {
@@ -1195,6 +1195,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const slopedBeams = skip.size ? everySloped.filter((b) => b.freeUid || !skip.has(slopedKey(b))) : everySloped;
   if (slopedBeams.length < everySloped.length) warnings.push(`sloped-beam-removed:${everySloped.filter((b) => !slopedBeams.includes(b)).map((b) => b.id).join("، ")}`);
   const underWalls = slopedBeams.filter((b) => !b.freeUid).length, drawnBeams = slopedBeams.filter((b) => b.freeUid);
+  // a small building beside this one on the same plan (P-230): it is still designed as part of it, floor over floor — said
+  for (const ids of blocksApart([layout, ...(r.otherFloors ?? []).map((f) => f.layout)])) warnings.push(`block-apart:${ids.join("، ")}`);
   // sloped walls standing beside the building (a minaret's base): not this floor's, no beam — said
   const detached = layout.slopedWalls?.length ? detachedSlopedWalls(layout, layout.slopedWalls) : [];
   if (detached.length) warnings.push(`sloped-detached:${detached.length}`);

@@ -66,6 +66,35 @@ export function standsApart(lay: Layout, at: { x: number; y: number }): boolean 
   });
 }
 
+/**
+ * The columns of whatever is built beside the building on the same plan (a guard room, a gate): the slabs, beams and
+ * columns of all the floors are gathered into groups that touch, and every group but the one with the most floor is
+ * apart. Two parts on either side of an expansion joint stand closer than a metre, and are one group. A column with
+ * neither slab nor beam is standsApart's.
+ */
+export function blocksApart(plans: Layout[], near = 1000): string[][] {
+  type Box = { x0: number; y0: number; x1: number; y1: number; area: number };
+  const boxes: Box[] = plans.flatMap((l) => [
+    ...l.slabs.map((s) => ({ x0: s.min.x, y0: s.min.y, x1: s.max.x, y1: s.max.y, area: (s.max.x - s.min.x) * (s.max.y - s.min.y) })),
+    ...[...l.beams, ...(l.freeBeams ?? [])].map(({ a, b }) => ({ x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y), area: 0 })),
+  ]);
+  const of = boxes.map((_, i) => i), root = (i: number): number => (of[i] === i ? i : (of[i] = root(of[i])));
+  const touch = (p: Box, q: Box) => p.x0 < q.x1 + near && q.x0 < p.x1 + near && p.y0 < q.y1 + near && q.y0 < p.y1 + near;
+  for (let i = 0; i < boxes.length; i++) for (let j = 0; j < i; j++) if (root(i) !== root(j) && touch(boxes[i], boxes[j])) of[root(i)] = root(j);
+  const area = new Map<number, number>();
+  boxes.forEach((b, i) => area.set(root(i), (area.get(root(i)) ?? 0) + b.area));
+  if (area.size < 2) return [];
+  const main = [...area].sort((p, q) => q[1] - p[1])[0][0], out = new Map<number, string[]>();
+  for (const c of plans[0].columns) {
+    const at = { x0: c.at.x, y0: c.at.y, x1: c.at.x, y1: c.at.y, area: 0 };
+    const groups = new Set(boxes.flatMap((b, i) => (touch(at, b) ? [root(i)] : [])));
+    if (!groups.size || groups.has(main)) continue;
+    const g = [...groups][0];
+    out.set(g, [...(out.get(g) ?? []), c.id]);
+  }
+  return [...out.values()];
+}
+
 export function heldAt(lay: Layout, at: { x: number; y: number }): boolean {
   const near = (a: { x: number; y: number }, b: { x: number; y: number }) => {
     const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;

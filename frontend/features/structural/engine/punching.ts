@@ -18,7 +18,7 @@ import { columnLevels } from "./levels";
 
 /** cover + half a bar each way, mm: what the slab's depth loses */
 const COVER = 30;
-const MOMENT = { interior: 1.15, edge: 1.3, corner: 1.5 } as const;
+export const MOMENT = { interior: 1.15, edge: 1.3, corner: 1.5 } as const;
 const ALPHA = { interior: 4, edge: 3, corner: 2 } as const;
 type Kind = keyof typeof MOMENT;
 
@@ -54,7 +54,7 @@ interface Box { x0: number; x1: number; y0: number; y1: number }
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
 
 /** where the slab is round a column: the four quarters */
-function quarters(layout: Layout, c: Column) {
+export function quarters(layout: Layout, c: Column) {
   const cell = (i: number, j: number) => !!layout.inside[i]?.[j];
   const lb = cell(c.xi - 1, c.yi - 1), rb = cell(c.xi, c.yi - 1), lt = cell(c.xi - 1, c.yi), rt = cell(c.xi, c.yi);
   const n = [lb, rb, lt, rt].filter(Boolean).length;
