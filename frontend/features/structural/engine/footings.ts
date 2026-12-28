@@ -112,6 +112,13 @@ export interface RaftDesign {
   core?: number;
 }
 
+/** more columns than this on one footing: it is solved as a small raft on soil springs, not by the hand rule for a pair */
+const PAD_COLUMNS = 6;
+/** a group that large asks for a raft under the whole building only when the footings take more than this part of the floor */
+const PAD_FLOOR = 0.4;
+/** cells of a small raft, mm */
+const PAD_CELL = 300;
+
 type Rect = { x0: number; y0: number; x1: number; y1: number };
 /** what a raft was solved from (its plate, its columns' ultimate loads, the soil's estimated spring), for its result maps */
 export interface RaftModel { rects: Rect[]; cols: RaftColumn[]; E: number; ks: number }
@@ -553,8 +560,10 @@ export function designFootings(
   //    footings (a stair core, two columns 1 m apart), and the rest stay
   //    isolated;
   //  · a raft, too, when joining them leaves little soil between: the joined
-  //    footings cover more than 55 % of the floor, one of them gathers more
-  //    than six columns, or most of the columns end up in combined footings.
+  //    footings cover more than 55 % of the floor (40 % when one of them gathers
+  //    more than six columns), or most of the columns end up in combined
+  //    footings. A large group on an otherwise open floor has a small raft of
+  //    its own (P-212).
   // Only the reinforced concrete counts: plain concrete under two footings is
   // simply cast as one. (The old rule — a raft as soon as half the footings
   // touched — put rafts under five-storey buildings whose soil was loaded to a
@@ -600,6 +609,7 @@ export function designFootings(
     const r = { x0, x1, y0, y1 };
     // the rectangle stays where it is while the soil carries its harder side; past that it is centred under the loads
     const edge = ((1.1 * members.reduce((s, f) => s + f.pWork, 0)) / (((x1 - x0) / 1000) * ((y1 - y0) / 1000))) * harderSide(members, r);
+    if (members.length > PAD_COLUMNS) return towardsLoads(members, r);
     return members.some((f) => pairOf(f.id) || f.core) || edge > q ? underLoads(members, r) : r;
   };
   /** the pressure under a joined footing's harder corner ÷ its average: its columns' loads do not meet at its middle (P-104) */
@@ -629,6 +639,28 @@ export function designFootings(
     }
     return { x0: cx - L / 2, x1: cx + L / 2, y0: cy - B / 2, y1: cy + B / 2 };
   };
+  /** the soil under a rectangle with its columns' loads where they are, and the earthquake's moments of them all */
+  const soilUnder = (members: FootingDesign[], r: R) => {
+    const w = members.reduce((s, f) => s + f.pWork, 0), h = Math.max(...members.map((f) => f.h)), act = quakeOf(members);
+    const e = (k: "x" | "y", mid: number) => (members.reduce((s, f) => s + f.pWork * f.at[k], 0) / w - mid) / 1000, ex = e("x", (r.x0 + r.x1) / 2), ey = e("y", (r.y0 + r.y1) / 2);
+    const off = { mL: Math.abs(ex) * w * QUAKE_WORKING, mB: Math.abs(ey) * w * QUAKE_WORKING };
+    const box = { L: r.x1 - r.x0, B: r.y1 - r.y0, h }, all = soilWithQuake(box, w * WORKING_DIVISOR, w, { mL: off.mL + (act?.mL ?? 0), mB: off.mB + (act?.mB ?? 0), n: act?.n ?? 0, storey: act?.storey ?? 3 }, q);
+    const still = ((1.1 * w) / ((box.L / 1000) * (box.B / 1000))) * harderSide(members, r);
+    return { ...all, ok: all.ok && still <= q * 1.001, ex, ey };
+  };
+  /** a larger group's rectangle: made longer on the side its loads lean to, until the soil carries it (centring it would run it into its neighbours) */
+  const towardsLoads = (members: FootingDesign[], r: R): R => {
+    const g = { ...r };
+    for (let k = 0; k < 240; k++) {
+      const s = soilUnder(members, g);
+      if (s.ok) break;
+      const e = s.side === "L" ? s.ex : s.ey, [lo, hi] = s.side === "L" ? (["x0", "x1"] as const) : (["y0", "y1"] as const);
+      if (e > 0.025) g[hi] += 50;
+      else if (e < -0.025) g[lo] -= 50;
+      else { g[lo] -= 25; g[hi] += 25; }
+    }
+    return g;
+  };
   const sets: FootingDesign[][] = out.filter((f) => !pairOf(f.id)).map((f) => [f]);
   for (const p of together) sets.push(out.filter((f) => p.includes(f.id)));
   for (let again = true; again; ) {
@@ -646,7 +678,7 @@ export function designFootings(
   if (sets.every((s) => s.length === 1)) return { footings: out, warnings };
   const joinedArea = sets.map(around).reduce((s, r) => s + ((r.x1 - r.x0) / 1000) * ((r.y1 - r.y0) / 1000), 0);
   const inJoined = sets.filter((s) => s.length > 1).reduce((s, m) => s + m.length, 0);
-  const tooJoined = (floorArea > 0 && joinedArea > 0.55 * floorArea) || sets.some((s) => s.length > 6) || inJoined > 0.6 * out.length;
+  const tooJoined = (floorArea > 0 && joinedArea > 0.55 * floorArea) || (sets.some((s) => s.length > PAD_COLUMNS) && joinedArea > PAD_FLOOR * floorArea) || inJoined > 0.6 * out.length;
   if (tooJoined && opts.keepIsolated && !crowded) warnings.push(`isolated-crowded:${Math.round((100 * joinedArea) / Math.max(1, floorArea))}`);
   if (tooJoined && !opts.keepIsolated) {
     warnings.push("raft-recommended");
@@ -666,11 +698,11 @@ export function designFootings(
     const at = { x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 };
     const sumPu = members.reduce((s, f) => s + f.pWork * WORKING_DIVISOR, 0);
     // the earthquake's moments of all its columns together, along its own sides
-    const sum = quakeOf(members), walls = members.filter((f) => f.core);
+    const sum = quakeOf(members), walls = members.filter((f) => f.core), big = members.length > PAD_COLUMNS;
     // (bent all over for the pressure of its harder side)
     const rest = (sumPu / ((L / 1000) * (B / 1000))) * harderSide(members, r);
     // with a lift's or a stair's walls on it their moment presses one side harder: bent for that pressure all over
-    const qu = walls.length && sum ? Math.max(rest, soilWithQuake({ L, B, h: Math.max(...members.map((f) => f.h)) }, sumPu, pW, sum, q).q * QUAKE_WORKING) : rest;
+    const qu = (walls.length || big) && sum ? Math.max(rest, soilWithQuake({ L, B, h: Math.max(...members.map((f) => f.h)) }, sumPu, pW, sum, q).q * QUAKE_WORKING) : rest;
     // between the columns the footing hogs (tension on top); beyond the outer
     // columns it cantilevers each way (tension at the bottom)
     let s = 0;
@@ -687,26 +719,49 @@ export function designFootings(
     // deep enough for its members' punching (their own depth), for the bending
     // each way without compression steel, and for the shear of the cantilevers
     let h = Math.max(...members.map((f) => f.h));
+    // a column's own moment from the earthquake, into the footing round it: its punching, and the bending over c + 3h
+    const turned = big ? members.flatMap((f) => { const a = quake.get(f.id), cd = design.columns.find((c) => c.id === f.id); return a && cd ? [{ f, a, cd }] : []; }) : [];
+    const holds = (d: number) => turned.every(({ f, a, cd }) => Math.max(punchingWithMoment(quakeAxial(f.pWork * WORKING_DIVISOR, a), a.mL, cd.t, cd.b, d), punchingWithMoment(quakeAxial(f.pWork * WORKING_DIVISOR, a), a.mB, cd.b, cd.t, d)) <= punchingQcupFooting(inputs.fcu, cd.b, cd.t, d));
+    const local = (dir: "X" | "Y") => Math.max(0, ...turned.map(({ f, a, cd }) => { const alongL = (f.orient === "X") === (dir === "X"); return (alongL ? a.mL : a.mB) / (((alongL ? cd.b : cd.t) + 3 * h) / 1000); }));
     for (; h < 2000; h += 50) {
       const d = h - 70;
       const bend = [(qu * (s / 1000) ** 2) / 10, (qu * ox * ox) / 2, (qu * oy * oy) / 2].every((m) => { const as = flexureSteel(m, 1000, d, inputs.fcu, inputs.fy); return as !== null && (!walls.length || as <= CASTABLE); }); // (under walls: bars no closer than can be cast)
       const rho = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), flexureSteel((qu * Math.max(ox, oy) ** 2) / 2, 1000, d, inputs.fcu, inputs.fy) ?? 0) / (1000 * d);
       const shear = (qu * Math.max(0, Math.max(ox, oy) - d / 1000)) / d <= shearQcu(inputs.fcu, d, rho); // N/mm² (kN/m ÷ mm)
-      if (bend && shear) break;
+      if ((bend || big) && shear && (!big || holds(d))) break;
+    }
+    // a small raft: its bending on soil springs, each load at its own place; under the earthquake raised by the pressure of its harder side
+    let pad: { X: number; Y: number; top: number } | null = null;
+    if (big) {
+      const box2 = { x0: at.x - L / 2, x1: at.x + L / 2, y0: at.y - B / 2, y1: at.y + B / 2 }, A = (L / 1000) * (B / 1000);
+      const loads: RaftColumn[] = members.flatMap((f) => {
+        const p = f.pWork * WORKING_DIVISOR;
+        if (f.core && f.parts) { const all = f.parts.reduce((m, k) => m + k.w * k.d, 0); return f.parts.map((k, i) => ({ id: `${f.id}-${i}`, at: { x: f.at.x + k.dx, y: f.at.y + k.dy }, w: k.w, d: k.d, p: (p * k.w * k.d) / all })); }
+        const cd = design.columns.find((c) => c.id === f.id)!, long = Math.max(cd.b, cd.t), short = Math.min(cd.b, cd.t);
+        return [{ id: f.id, at: f.at, w: f.orient === "X" ? long : short, d: f.orient === "X" ? short : long, p }];
+      });
+      const near = Math.max(...loads.map((a) => Math.min(...loads.filter((b) => b !== a).map((b) => Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y)))));
+      for (; h <= 2000; h += 50) {
+        const rm = raftMoments([box2], A, h, concreteE(inputs.fcu) * 1000, q, loads, near, undefined, PAD_CELL);
+        if (!rm) break;
+        const up1 = sum ? Math.max(1, (soilWithQuake({ L, B, h }, sumPu, pW, sum, q).q * QUAKE_WORKING * A) / sumPu) : 1, dirM = (dir: "X" | "Y") => up1 * Math.max(rm.bottomField, ...rm.under.filter((k) => k.dir === dir).map((k) => k.m)) + local(dir);
+        pad = { X: dirM("X"), Y: dirM("Y"), top: up1 * rm.topField + Math.max(local("X"), local("Y")) };
+        if ([pad.X, pad.Y, pad.top].every((m) => { const as = flexureSteel(m, 1000, h - 70, inputs.fcu, inputs.fy); return as !== null && as <= Math.min(CASTABLE, 0.009 * 1000 * (h - 70)); })) break;
+      }
     }
     const d = h - 70;
     const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
     const steel = (m: number) => Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
-    const asTop = steel((qu * (s / 1000) ** 2) / 10);
+    const asTop = steel(pad ? pad.top : (qu * (s / 1000) ** 2) / 10 + Math.max(local("X"), local("Y")));
     const heaviest = (k: "meshL" | "meshB") => members.reduce((m, f) => (f[k].area > m.area ? f[k] : m), members[0][k]);
     const mL = heaviest("meshL"), mB = heaviest("meshB");
     const member = mL.area >= mB.area ? mL : mB;
     // bottom steel along X (the footing's L) and along Y
-    const bottomOf = (o: number) => { const as = steel((qu * o * o) / 2); return as > member.area ? footingBars(as) : member; };
-    const bottomX = bottomOf(ox), bottomY = bottomOf(oy);
+    const bottomOf = (o: number, dir: "X" | "Y") => { const as = steel(pad ? pad[dir] : (qu * o * o) / 2 + local(dir)); return as > member.area ? footingBars(as) : member; };
+    const bottomX = bottomOf(ox, "X"), bottomY = bottomOf(oy, "Y");
     combined.push({
       ...(walls.length ? { core: walls.reduce((m, f) => m + f.core!, 0) } : {}),
-      ...(sum ? { quake: soilWithQuake({ L, B, h }, sumPu, pW, sum, q) } : {}),
+      ...(sum ? { quake: big ? soilUnder(members, { x0: at.x - L / 2, x1: at.x + L / 2, y0: at.y - B / 2, y1: at.y + B / 2 }) : soilWithQuake({ L, B, h }, sumPu, pW, sum, q) } : {}),
       id: members[0].id,
       type: "",
       at,

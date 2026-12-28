@@ -51,6 +51,20 @@ export function floorSequence(n: number, others: { count: number; below?: boolea
 }
 
 /** A column is held at a floor when a beam of that floor reaches it, or a slab panel of it stands round it. */
+/**
+ * A column with no slab and no beam of the floor within a metre of it: read from something drawn beside the building, or a
+ * post of its own. The floor does not move it, so the building's earthquake is not its business. (Real mosque: one 28 m
+ * away was tied to the slab, and the building's twist gave it 227 kN·m on a load of 38 kN.)
+ */
+export function standsApart(lay: Layout, at: { x: number; y: number }): boolean {
+  const near = 1000;
+  if (lay.slabs.some((s) => at.x > s.min.x - near && at.x < s.max.x + near && at.y > s.min.y - near && at.y < s.max.y + near)) return false;
+  return ![...lay.beams, ...(lay.freeBeams ?? [])].some(({ a, b }) => {
+    const dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / Math.max(1, dx * dx + dy * dy)));
+    return Math.hypot(a.x + t * dx - at.x, a.y + t * dy - at.y) < near;
+  });
+}
+
 export function heldAt(lay: Layout, at: { x: number; y: number }): boolean {
   const near = (a: { x: number; y: number }, b: { x: number; y: number }) => {
     const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;

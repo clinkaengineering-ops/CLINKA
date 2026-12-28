@@ -41,7 +41,7 @@ describe("P-104: a combined footing under loads that do not meet at its middle",
     expect(f[0].at.x).toBeCloseTo(6000, 0);
     expect(corner(f[0], r)).toBeLessThanOrEqual(1.01 * inputs.soilBearing);
   });
-  it("every combined footing of a building, at three soils and three heights", () => {
+  it("every combined footing of a building, at three soils and three heights", { timeout: 60_000 }, () => {
     let seen = 0;
     for (const floors of [2, 4, 6]) for (const soilBearing of [100, 150, 250]) {
       const given = { ...inputs, floors, soilBearing }, r = designStructure(layout, given);

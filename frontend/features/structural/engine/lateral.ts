@@ -12,6 +12,7 @@
 //    approximately.
 // Every code coefficient is in the ECP201 table below so it can be checked
 // line by line against the printed code.
+import { standsApart } from "./floorDesign";
 import { blocksWeight } from "./hourdi";
 import { slabLevels, storeyHeights } from "./storeys";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
@@ -388,7 +389,12 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   // Column stiffness in each direction. The architect's columns tell us which
   // way the long side runs; for the others we take the average of the two.
   const archOf = new Map(layout.columns.map((c) => [c.id, c.arch]));
+  // one that stands clear of the building takes none of its earthquake
+  const apart = new Set(layout.columns.filter((c) => [layout, ...(design.otherFloors ?? []).map((f) => f.layout)].every((l) => standsApart(l, c.at))).map((c) => c.id));
+  if (apart.size && apart.size < design.columns.length) warnings.push(`column-apart:${[...apart].join("، ")}`);
+  else apart.clear();
   const colI = design.columns.map((c) => {
+    if (apart.has(c.id)) return { c, x: 0, y: 0, strongDir: null as "X" | "Y" | null };
     const lo = Math.min(c.b, c.t) / 1000, hi = Math.max(c.b, c.t) / 1000;
     const strong = (lo * hi * hi * hi) / 12, weak = (hi * lo * lo * lo) / 12;
     const a = archOf.get(c.id);
@@ -511,7 +517,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
       const eX = [cm.y - cr.y + accY, cm.y - cr.y - accY]; // a force along X, its arms about the centre of stiffness
       const eY = [cm.x - cr.x + accX, cm.x - cr.x - accX];
       let worst = { id: "", factor: 1 };
-      for (const k of colI) {
+      for (const k of colI.filter((q) => !apart.has(q.c.id))) {
         const dx = pos(k.c.id).x - cr.x, dy = pos(k.c.id).y - cr.y;
         const ownX = Math.max(1, ...eX.map((e) => 1 + (sumIc.X * e * dy) / J)), ownY = Math.max(1, ...eY.map((e) => 1 + (sumIc.Y * e * dx) / J));
         const crossY = Math.max(...eX.map((e) => Math.abs((k.y * e * dx) / J))), crossX = Math.max(...eY.map((e) => Math.abs((k.x * e * dy) / J)));

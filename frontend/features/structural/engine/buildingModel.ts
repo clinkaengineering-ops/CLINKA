@@ -21,7 +21,7 @@ import { storeyHeights } from "./storeys";
 import { platePanel } from "./slabPlate";
 import type { Beam, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
 import { MAX_WELL } from "./openings";
-import { floorSequence, heldAt } from "./floorDesign";
+import { floorSequence, heldAt, standsApart } from "./floorDesign";
 import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type Ends3, type Frame3Result, type Member3, type Node3, type Strip } from "./frame3d";
 import { bayGroup, liveByBays, livePatternForces } from "./livePatterns";
 import { columnLevels } from "./levels";
@@ -445,6 +445,9 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     const lay = others[st.floor].layout;
     diaphragms[si].slaves = diaphragms[si].slaves.filter((s) => heldAt(lay, { x: nodes[s].x * 1000, y: nodes[s].y * 1000 }));
   });
+  // nor does any floor hold a column that stands clear of the building
+  const plans = [layout, ...others.map((f) => f.layout)], alone = layout.columns.filter((c) => plans.every((l) => standsApart(l, c.at)));
+  if (alone.length) for (const d of diaphragms) d.slaves = d.slaves.filter((s) => !alone.some((c) => Math.hypot(nodes[s].x * 1000 - c.at.x, nodes[s].y * 1000 - c.at.y) < 1));
   for (const d of diaphragms) {
     d.slaves = d.slaves.filter((s) => used.has(s));
     if (!d.slaves.length) nodes[d.master].fix = [true, true, true, true, true, true];

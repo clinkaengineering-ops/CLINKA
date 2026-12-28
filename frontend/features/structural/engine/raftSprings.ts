@@ -121,11 +121,12 @@ export function gridMoments(xs: number[], ys: number[], triOf: Int32Array, r: Pl
   return out;
 }
 
-export function solveRaft(rects: Rect[], h: number, E: number, ks: number, cols: RaftColumn[]): RaftField | null {
+/** `cell`: the size of its cells, mm (a pad under a few columns takes smaller ones) */
+export function solveRaft(rects: Rect[], h: number, E: number, ks: number, cols: RaftColumn[], cell = CELL): RaftField | null {
   if (!rects.length || !cols.length) return null;
   const x0 = Math.min(...rects.map((r) => r.x0)), x1 = Math.max(...rects.map((r) => r.x1));
   const y0 = Math.min(...rects.map((r) => r.y0)), y1 = Math.max(...rects.map((r) => r.y1));
-  const size = Math.max(CELL, Math.sqrt(((x1 - x0) * (y1 - y0)) / MAX_CELLS));
+  const size = Math.max(cell, Math.sqrt(((x1 - x0) * (y1 - y0)) / MAX_CELLS));
   // columns on many different lines: the lines nearest each other are made one, until the raft is quick to solve
   const lines = (near: number) => [
     gridLines(x0, x1, [...rects.flatMap((r) => [r.x0, r.x1]), ...cols.flatMap((c) => [c.at.x - c.w / 2, c.at.x + c.w / 2])], size, near),
@@ -223,10 +224,10 @@ export interface RaftMoments {
 }
 
 /** The design moments of a raft: the worst of the soils (half the estimated stiffness, it, twice it) at every section. */
-export function raftMoments(rects: Rect[], area: number, h: number, E: number, qa: number, cols: RaftColumn[], span: number, soils = [0.5, 1, 2]): RaftMoments | null {
+export function raftMoments(rects: Rect[], area: number, h: number, E: number, qa: number, cols: RaftColumn[], span: number, soils = [0.5, 1, 2], cell = CELL): RaftMoments | null {
   const ks0 = subgradeModulus(qa), ks = soils.map((s) => s * ks0);
   const fields: RaftField[] = [];
-  for (const k of ks) { const f = solveRaft(rects, h, E, k, cols); if (!f) return null; fields.push(f); }
+  for (const k of ks) { const f = solveRaft(rects, h, E, k, cols, cell); if (!f) return null; fields.push(f); }
   const total = cols.reduce((s, c) => s + c.p, 0);
   // the spacing round a column each way, from its neighbours; its strip is a quarter of the smaller one each side
   const spacing = (c: RaftColumn, k: "x" | "y") => {
