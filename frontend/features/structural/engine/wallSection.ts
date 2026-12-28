@@ -80,7 +80,7 @@ function surface(f: ReturnType<typeof fibres>, fcu: number, fy: number): Limit[]
 }
 
 /** the part of the strength a force uses (1: at the limit; Infinity: the axial load alone is too much) */
-function useOf(s: Limit[][], force: SectionForce): number {
+function ratioOf(s: Limit[][], force: SectionForce): number {
   const ring: { mx: number; my: number }[] = [];
   for (const row of s) {
     if (row[0].n > force.n || row[row.length - 1].n < force.n) return Infinity;
@@ -103,7 +103,7 @@ function useOf(s: Limit[][], force: SectionForce): number {
   return reach === Infinity ? Infinity : M / reach;
 }
 
-export const sectionUse = (legs: SectionLeg[], bars: EndBars[], force: SectionForce, fcu: number, fy: number): number => useOf(surface(fibres(legs, bars), fcu, fy), force);
+export const sectionUse = (legs: SectionLeg[], bars: EndBars[], force: SectionForce, fcu: number, fy: number): number => ratioOf(surface(fibres(legs, bars), fcu, fy), force);
 
 /** the end bars a leg can hold, least first: from 1 % of its end, no closer than 100 mm */
 export function barChoices(l: SectionLeg): EndBars[] {
@@ -121,7 +121,7 @@ export function designSection(legs: SectionLeg[], forces: SectionForce[], fcu: n
       const lo = l[0].n * barArea(l[0].d), hi = l[l.length - 1].n * barArea(l[l.length - 1].d), want = lo + ((hi - lo) * k) / STEPS;
       return l.find((q) => q.n * barArea(q.d) >= want - 1e-6) ?? l[l.length - 1];
     });
-    const s = surface(fibres(legs, bars), fcu, fy), use = Math.max(0, ...forces.map((q) => useOf(s, q)));
+    const s = surface(fibres(legs, bars), fcu, fy), use = Math.max(0, ...forces.map((q) => ratioOf(s, q)));
     last = { bars, use, ok: use <= 1 };
     if (last.ok) return last;
   }
