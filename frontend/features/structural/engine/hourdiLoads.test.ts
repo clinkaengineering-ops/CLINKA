@@ -143,7 +143,11 @@ describe("a balcony in front of a hourdi floor", () => {
     // with nothing behind its beam: torsion, said for that floor too
     const bare = { ...up, slabs: up.slabs.slice(1) };
     const q = designStructure(lay, inputs, { otherFloors: [{ layout: bare, ids, ended: [], title: "upper", count: 1 }] });
-    expect(q.warnings.some((w) => /^balcony-torsion(-designed)?:F1-K1/.test(w))).toBe(true);
+    expect(q.warnings.some((w) => w.startsWith("balcony-torsion-designed:F1-K1"))).toBe(true);
+    // …and that floor's own beam is the one designed for it
+    const k = q.otherFloors![0].cantilevers![0];
+    expect(k.twisted).toBe(true);
+    expect(q.otherFloors![0].beams.find((b) => b.id === k.beamId)!.twist!.t).toBeGreaterThan(0);
   });
 
   it("P-185: a short balcony in the middle of its beam loads it by where it stands, and the total is kept", () => {
