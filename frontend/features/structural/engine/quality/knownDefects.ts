@@ -30,7 +30,7 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   fixed("P-012", "footings", "405c5bd", "Raft steel wrong by a rule of thumb", "one coefficient on the largest span, for every strip", "raftSprings.test.ts", "OpenSees: a regular raft of 5 × 4.6 m bays"),
   fixed("P-013", "buildingModel", "edf9ece", "One loose beam stopped the whole 3-D analysis", "the model could not be solved with a mechanism in it", "buildingModel.test.ts", "a beam resting on nothing is left out of the 3-D model, and the rest is analysed"),
   fixed("P-101", "layout", "4956597", "The automatic layout left beam ends with nothing under them", "beams followed walls to where the wall stopped, and floor corners without a column were left", "beamEnds.test.ts", "a beam under a wall that stops inside the floor is run on to the next beam"),
-  open("P-102", "buildingModel", "Live load is on every span at once in the 3-D analysis", "no pattern loading"),
+  fixed("P-102", "buildingModel", "457789d", "Live load is on every span at once in the 3-D analysis", "no pattern loading", "livePatterns.test.ts", "three equal spans: the handbook's coefficients"),
   open("P-103", "frame3d", "Deep beams come out a little too stiff", "shear deformation is not in the 3-D frame"),
   open("P-104", "footings", "Combined footings take the resultant at their centre", "eccentricity along the footing is not solved"),
   open("P-105", "drawings", "Transfer beams have no detail on the sheets", "designed as preliminary only"),
@@ -134,4 +134,5 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   open("P-205", "flatPlate", "A flat slab floor with a panel cut by a side whose outline is not known is not checked as one plate (11 of 93 real floors; 23 before sloped sides were followed): it has no map and no deflection. The 3-D view says so", "the panel keeps a share of its area and no outline. A round side has not been compared with another program, and a beam along a sloped side gives its load and no stiffness"),
   fixed("P-207", "design", "3bafd48", "A beam twisted by a balcony with no slab behind it was not designed for torsion, nor its columns for the moment it brings them", "it was named and left to the engineer", "balconyBeams.test.ts", "P-207: its beam is given closed stirrups and bars for the whole torque, on its final section and shear"),
   fixed("P-208", "cantilevers", "3bafd48", "A balcony's top bars could stop in the slab behind where its top is still in tension", "they ran back a length and a half of the balcony, whatever the slab weighs", "balconyBeams.test.ts", "P-208: its top bars run back past the point where the slab's own weight has turned the moment"),
+  open("P-209", "grillage", "The ribs' grid, the flat slab's plate and the columns' moments in the 3-D analysis still take live load on every bay at once", "only the 3-D beams were given the arrangements of live load"),
 ];
