@@ -10,6 +10,8 @@ export interface Opening {
   h: number;
   /** "shaft": an elevator (core walls around it); "well": a light well or service opening */
   kind?: "shaft" | "well";
+  /** a "well" that is a lift's, read from its car: open like any other, its walls not known to be concrete (liftCar.ts) */
+  lift?: boolean;
 }
 
 /** a diagonal line by its two ends, a.x ≤ b.x */

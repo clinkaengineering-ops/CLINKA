@@ -18,6 +18,7 @@ import { checkDesignInputs } from "./codes/basis";
 import { BEAM_COVER, TIE_BEAM, TIE_DIA, stairLiveMin, codeNames, family, tieSpacingRule, lapDiameters as codeLap, withCode } from "./codes/active";
 import { designTieBeams, type TieBeamDesign } from "./tieBeams";
 import { pointInPolygon } from "./polygon";
+import { boxOpening } from "./planFit";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { edgeTops } from "./slabDetailing";
 import { CRACK_LIMIT } from "./crackWidth";
@@ -904,7 +905,7 @@ function slabSheet(
     }));
     if (stairCover > 0.5) continue;
     if (s.kind === "ribbed") {
-      drawRibbedPanel(pen, m, p, s, layout.openings ?? [], beamHalves(layout, design, p));
+      drawRibbedPanel(pen, m, p, s, [...(layout.openings ?? []), ...(layout.stairs ?? []).map(boxOpening)], beamHalves(layout, design, p));
       continue;
     }
     if (s.notes.includes("wet-lowered")) {
@@ -971,17 +972,27 @@ function slabSheet(
       return best;
     };
     // a bar line never crosses an opening: try other places in the panel
+    // (nor the stair that climbs through part of it: its box is as open as a well)
+    const wells = (layout.stairs ?? []).map((st) => { const u = m.P(st.min), v = m.P(st.max); return { x0: Math.min(u.x, v.x), x1: Math.max(u.x, v.x), y0: Math.min(u.y, v.y), y1: Math.max(u.y, v.y) }; }).filter((r) => r.x1 > a.x + 0.5 && r.x0 < b.x - 0.5 && r.y1 > a.y + 0.5 && r.y0 < b.y - 0.5);
     const holes = openingRects.filter((r) => r.x1 > a.x && r.x0 < b.x && r.y1 > a.y && r.y0 < b.y);
     const clearX = (y: number) => !holes.some((r) => y > r.y0 - 1 && y < r.y1 + 1);
     const clearY = (x: number) => !holes.some((r) => x > r.x0 - 1 && x < r.x1 + 1);
     // …and, in a panel with an outline of its own, where the outline leaves it a good length (a third of the panel)
     const longX = (y: number) => { const c = chord(y, true); return !!c && c[1] - c[0] >= 0.34 * wx; };
     const longY = (x: number) => { const c = chord(x, false); return !!c && c[1] - c[0] >= 0.34 * wy; };
-    const yBar = [-0.12, -0.3, 0.3, -0.4, 0.4, 0, 0.18, -0.2].map((f) => cy + f * wy).find((y) => clearX(y) && longX(y));
-    const xBar = [0.15, -0.15, 0.32, -0.32, 0.42, 0, 0.24, -0.24].map((f) => cx + f * wx).find((x) => clearY(x) && longY(x));
+    /** the bar's line cut at the stairs it meets: the longest stretch left */
+    const beside = (c: [number, number], v: number, alongX: boolean): [number, number] =>
+      wells.reduce<[number, number]>((q, r) => {
+        const [lo, hi, s0, s1] = alongX ? [r.y0, r.y1, r.x0, r.x1] : [r.x0, r.x1, r.y0, r.y1];
+        if (v < lo || v > hi || s1 <= q[0] || s0 >= q[1]) return q;
+        return s0 - q[0] >= q[1] - s1 ? [q[0], s0] : [s1, q[1]];
+      }, c);
+    const offStair = (v: number, alongX: boolean) => !wells.some((r) => (alongX ? v > r.y0 - 1 && v < r.y1 + 1 : v > r.x0 - 1 && v < r.x1 + 1));
+    const yAt = [-0.12, -0.3, 0.3, -0.4, 0.4, 0, 0.18, -0.2].map((f) => cy + f * wy).filter((y) => clearX(y) && longX(y)), yBar = yAt.find((y) => offStair(y, true)) ?? yAt[0];
+    const xAt = [0.15, -0.15, 0.32, -0.32, 0.42, 0, 0.24, -0.24].map((f) => cx + f * wx).filter((x) => clearY(x) && longY(x)), xBar = xAt.find((x) => offStair(x, false)) ?? xAt[0];
     // bottom bar along X
     if (yBar !== undefined) {
-      const [c0, c1] = chord(yBar, true)!, in0 = c0 + (c1 - c0) * 0.08, in1 = c1 - (c1 - c0) * 0.08;
+      const [c0, c1] = beside(chord(yBar, true)!, yBar, true), in0 = c0 + (c1 - c0) * 0.08, in1 = c1 - (c1 - c0) * 0.08;
       pen.line({ x: in0, y: yBar + hook }, { x: in0, y: yBar }, "SLAB-BOT");
       pen.line({ x: in0, y: yBar }, { x: in1, y: yBar }, "SLAB-BOT");
       pen.line({ x: in1, y: yBar }, { x: in1, y: yBar + hook }, "SLAB-BOT");
@@ -990,7 +1001,7 @@ function slabSheet(
     // bottom bar along Y
     const hk = Math.min(1.6, wx * 0.1);
     if (xBar !== undefined) {
-      const [c0, c1] = chord(xBar, false)!, in0 = c0 + (c1 - c0) * 0.08, in1 = c1 - (c1 - c0) * 0.08;
+      const [c0, c1] = beside(chord(xBar, false)!, xBar, false), in0 = c0 + (c1 - c0) * 0.08, in1 = c1 - (c1 - c0) * 0.08;
       pen.line({ x: xBar - hk, y: in0 }, { x: xBar, y: in0 }, "SLAB-BOT");
       pen.line({ x: xBar, y: in0 }, { x: xBar, y: in1 }, "SLAB-BOT");
       pen.line({ x: xBar, y: in1 }, { x: xBar - hk, y: in1 }, "SLAB-BOT");
@@ -1122,7 +1133,7 @@ function slabSheet(
     }
     const well = o.kind === "well";
     const eye =(layout.stairs ?? []).some((st) => o.at.x > st.min.x && o.at.x < st.max.x && o.at.y > st.min.y && o.at.y < st.max.y);
-    pen.text({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 1.8 }, 2.2, eye ? "STAIR WELL" : well ? "LIGHT WELL" : "LIFT SHAFT", eye ? "فتحة السلم" : well ? "منور" : "بئر مصعد", "TEXT", { bold: true });
+    pen.text({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 1.8 }, 2.2, eye ? "STAIR WELL" : well && !o.lift ? "LIGHT WELL" : "LIFT SHAFT", eye ? "فتحة السلم" : well && !o.lift ? "منور" : "بئر مصعد", "TEXT", { bold: true });
     if (eye) continue; // the flights frame the stair eye: no slab is cut there
     // the slab around: its bottom steel per metre, cut over the opening width
     const host = layout.slabs.find((p) => o.at.x > p.min.x - o.w && o.at.x < p.max.x + o.w && o.at.y > p.min.y - o.h && o.at.y < p.max.y + o.h);

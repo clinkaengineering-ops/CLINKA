@@ -2,6 +2,7 @@
 // they do, the structural proposal starts from them instead of guessing.
 import type { ParsedDrawing, Pt, Segment } from "./types";
 import { findOpenings } from "./openings";
+import { findLiftCars } from "./liftCar";
 import { bowPoints, sweepOf } from "./dxfShapes";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 import { outlineColumnLayers } from "./columnOutlines";
@@ -271,9 +272,9 @@ function columnsOn(d: ParsedDrawing, layers: Set<string>, asBefore = false): Arc
  * every rectangle the architect crossed with its two diagonals (light wells,
  * shafts — the "X" of every plan, dashed or solid).
  */
-export function findShafts(d: ParsedDrawing): { at: Pt; w: number; h: number; kind: "shaft" | "well" }[] {
+export function findShafts(d: ParsedDrawing): { at: Pt; w: number; h: number; kind: "shaft" | "well"; lift?: boolean }[] {
   // drawn on the column layer: an elevator shaft (its core walls carry the earthquake)
-  const out: { at: Pt; w: number; h: number; kind: "shaft" | "well" }[] = findColumnLayerShafts(d).map((o) => ({ ...o, kind: "shaft" }));
+  const out: { at: Pt; w: number; h: number; kind: "shaft" | "well"; lift?: boolean }[] = findColumnLayerShafts(d).map((o) => ({ ...o, kind: "shaft" }));
   // crossed with an X: a light well, unless the architect wrote "elevator" in it
   const kc = fileUsesKeyCodedArabic(d.texts);
   const lift = /أسانسير|اسانسير|مصعد|elevator|lift/i;
@@ -282,6 +283,8 @@ export function findShafts(d: ParsedDrawing): { at: Pt; w: number; h: number; ki
     const named = d.texts.some((t) => Math.abs(t.at.x - o.at.x) < o.w / 2 + 300 && Math.abs(t.at.y - o.at.y) < o.h / 2 + 300 && lift.test(decodeArabic(t.text, kc)));
     out.push({ ...o, kind: named ? "shaft" : "well" });
   }
+  // drawn by its car and counterweight alone: a hole in the floor, and no core walls (nothing says they are concrete)
+  for (const o of findLiftCars(d)) if (!out.some((p) => Math.abs(p.at.x - o.at.x) < (p.w + o.w) / 2 && Math.abs(p.at.y - o.at.y) < (p.h + o.h) / 2)) out.push({ ...o, kind: "well", lift: true });
   return out;
 }
 

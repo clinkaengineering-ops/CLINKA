@@ -538,7 +538,7 @@ export function markWetPanels(layout: Layout, rooms: { at: { x: number; y: numbe
   const readable = rooms.some((r) => WET.test(r.text) || ROOM.test(r.text));
   // (the eye between two flights is not a light well)
   const inStair = (o: { at: { x: number; y: number } }) => (layout.stairs ?? []).some((s) => o.at.x > s.min.x && o.at.x < s.max.x && o.at.y > s.min.y && o.at.y < s.max.y);
-  const wells = readable ? [] : (layout.openings ?? []).filter((o) => o.kind === "well" && !inStair(o));
+  const wells = readable ? [] : (layout.openings ?? []).filter((o) => o.kind === "well" && !o.lift && !inStair(o));
   const besideWell = (p: Layout["slabs"][number]) => {
     const area = ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000);
     if (area > 15) return false;

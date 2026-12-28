@@ -659,7 +659,7 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
               onClick={(e) => picking && onPick?.({ kind: "opening", id: key }, e.shiftKey)}
               onContextMenu={(e) => menu(e, { kind: "opening", id: key })}
             >
-              <title>{`${t(o.uid ? "st.lg.openDrawn" : o.kind === "shaft" ? "st.lg.shaft" : "st.lg.openRead")} — ${(o.w / 1000).toFixed(2)} × ${(o.h / 1000).toFixed(2)} m`}</title>
+              <title>{`${t(o.uid ? "st.lg.openDrawn" : o.kind === "shaft" ? "st.lg.shaft" : o.lift ? "st.lg.liftRead" : "st.lg.openRead")} — ${(o.w / 1000).toFixed(2)} × ${(o.h / 1000).toFixed(2)} m`}</title>
               <rect x={x0} y={y0} width={o.w} height={o.h} fill={sel ? "rgba(245,158,11,0.3)" : "rgba(255,255,255,0.75)"} stroke={sel ? PICK : o.uid ? "#be123c" : "#475569"} strokeWidth={u * (sel ? 0.25 : 0.12)} strokeDasharray={o.uid ? undefined : `${u * 0.5} ${u * 0.3}`} />
               <path d={`M${x0} ${y0} l${o.w} ${o.h} M${x0 + o.w} ${y0} l${-o.w} ${o.h}`} stroke={o.uid ? "#be123c" : "#475569"} strokeWidth={u * 0.08} fill="none" />
             </g>
