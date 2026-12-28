@@ -33,7 +33,7 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   fixed("P-102", "buildingModel", "457789d", "Live load is on every span at once in the 3-D analysis", "no pattern loading", "livePatterns.test.ts", "three equal spans: the handbook's coefficients"),
   fixed("P-103", "frame3d", "965b9b1", "Deep beams come out a little too stiff", "shear deformation is not in the 3-D frame", "shearFrame.test.ts", "a deep cantilever's tip: P·L³/3EI + P·L/GAs"),
   fixed("P-104", "footings", "cd8c061", "Combined footings take the resultant at their centre", "eccentricity along the footing is not solved", "combinedFootings.test.ts", "a heavy column joined with a light one: no corner presses the soil beyond what it allows"),
-  open("P-105", "drawings", "Transfer beams have no detail on the sheets", "designed as preliminary only"),
+  fixed("P-105", "drawings", "8b28f9c", "Transfer beams have no detail on the sheets", "designed as preliminary only", "transferDetails.test.ts", "one sheet, in the slab it is in, with its bars, its column and its supports; none without such a beam"),
   open("P-106", "buildingModel", "Shear walls are not in the 3-D frame", "their share is worked out apart"),
   open("P-107", "floorDesign", "A corner of an upper floor with its own plan can hang where the building has no column below", "a column there must start at the foundations: the engineer decides"),
   fixed("P-108", "slopedBeams", "f36beb6", "A beam under a sloped wall could end on nothing", "it stopped where its wall stops; its supports were looked for only among what was already there", "slopedEnds.test.ts", "run on along the wall's own line to the next beam"),
