@@ -36,6 +36,8 @@ import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type Gr
 import { FrameError } from "./frame2d";
 import { afterWallsLimit, beamDeflection } from "./deflection";
 import { designStair } from "./stairs";
+import { designSite } from "./siteWorks";
+import type { Stair } from "./stairs";
 import { FOOT_ON, stairLoadsOnGrid, stairSupports } from "./stairSupports";
 import { cantileverBeamLoads, designBalconies } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
@@ -882,6 +884,9 @@ function designWhole(layout: Layout, inputs: DesignInputs, building: BuildingFlo
   if (down.length) r.warnings = [...r.warnings, `pocket-corner-down:${down.join(",")}`];
   const onBeam = pockets.filter((p) => !p.down && !given.some((q) => q.id === p.column.id)).map((p) => ({ id: p.column.id, share: (n - 1) / n }));
   if (onBeam.length) building = { ...building, planted: [...given, ...onBeam] };
+  // …and the corners of the rooms on the roof
+  const posts = n < 2 ? [] : layout.columns.filter((c) => c.roofPost).map((c) => ({ id: c.id, share: 1 / n }));
+  if (posts.length) building = { ...building, planted: [...(building.planted ?? []), ...posts] };
   // a column that starts in mid-air: the beam that must carry it to the columns that go down (transferBeams.ts)
   if (!building.planted?.length) return r;
   let transfers = designTransferBeams(layout, r, inputs, building.planted);
@@ -1020,8 +1025,10 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const room = roofRoomLoads(layout, inputs);
   // the special elements: a dome over the hall on the columns round it (every storey below)
   const special = specialElements(layout, inputs);
+  // the boundary wall, the ramp, the entrances' slabs, the pool: the pool's beams stand on the building's columns
+  const site = designSite(layout, inputs);
   const roofExtras: Record<string, number> = { ...(room?.perColumn ?? {}) };
-  for (const [id, kN] of Object.entries(special?.perColumn ?? {})) roofExtras[id] = (roofExtras[id] ?? 0) + kN;
+  for (const [id, kN] of [...Object.entries(special?.perColumn ?? {}), ...Object.entries(site?.pool?.perColumn ?? {})]) roofExtras[id] = (roofExtras[id] ?? 0) + kN;
   const extraLoad = mergeLoads(mergeLoads(basementLoad, Object.keys(roofExtras).length ? roofExtras : undefined), other?.change);
   const below = { extraLoad, extraHeight: bm?.height };
   // columns of a hall open to the floor below pass the gallery's level unheld: their unbraced height is the storeys together
@@ -1075,6 +1082,17 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // so that it is not taken as part of the design (a mosque: ground plan + mezzanine plan, floors = 1)
   else if ((building.otherFloors ?? []).some((o) => o.layout.slabs.length > 0)) r = { ...r, warnings: [...r.warnings, `other-floors-left:${(building.otherFloors ?? []).filter((o) => o.layout.slabs.length > 0).map((o) => o.title).join("، ")}`] };
   if (room) r = { ...r, roofRoom: room, warnings: [...r.warnings, `roof-room:${Object.keys(room.perColumn).join(",")}`] };
+  if (site) {
+    const seen: NonNullable<DesignResult["floorStairs"]> = [], centre = (s: Stair) => ({ x: (s.min.x + s.max.x) / 2, y: (s.min.y + s.max.y) / 2 }), same = (a: Stair, b: Stair) => Math.hypot(centre(a).x - centre(b).x, centre(a).y - centre(b).y) < 1200;
+    for (const o of building.otherFloors ?? []) for (const s of o.layout.stairs ?? []) {
+      if ((layout.stairs ?? []).some((q) => same(q, s))) continue;
+      const was = seen.find((q) => same(q.stair, s));
+      if (was) { was.count += o.count; continue; }
+      const id = `ST${(layout.stairs?.length ?? 0) + seen.length + 1}`;
+      seen.push({ stair: { ...s, id }, design: { ...designStair(s, inputs), id }, count: o.count });
+    }
+    r = { ...r, site, ...(seen.length ? { floorStairs: seen } : {}), warnings: [...r.warnings, ...site.notes] };
+  }
   if (special) {
     r = { ...r, special: special.result };
     if (special.result.dome) r = { ...r, warnings: [...r.warnings, special.result.dome.columns.length ? `special-dome:${special.result.dome.columns.length}` : "special-dome-unplaced"] };

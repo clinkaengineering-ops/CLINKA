@@ -5,12 +5,13 @@ import { standingPockets } from "./pocketCorner";
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
 import { faceForces, footActions, punchingWithMoment, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
-import { family, WORKING_DIVISOR, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
-import { crackWidth } from "./crackWidth";
+import { DEAD_FACTOR, family, WORKING_DIVISOR, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
+import { CRACK_LIMIT, crackWidth } from "./crackWidth";
 import { FOOTING_COVER } from "./foundationDetailing";
 import { raftMoments, subgradeModulus, type RaftColumn } from "./raftSprings";
 import { CASTABLE, coreAction, coreFootings, clearInside } from "./coreFooting";
 import { coreLoads } from "./coreSupport";
+import { plotRects } from "./siteWorks";
 
 export interface FootingDesign {
   id: string; // column id it carries
@@ -208,12 +209,14 @@ function filled(rects: Rect[], box: Rect): Rect[] {
  * for a 635 m² floor). Depth: punching at every column and one-way (wide
  * beam) shear between columns, concrete only.
  */
-export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: DesignInputs, orient?: (c: Column) => "X" | "Y"): RaftDesign {
+export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: DesignInputs, orient?: (c: Column) => "X" | "Y", more = 1): RaftDesign {
   const { layout, design } = onGround(whole, wholeDesign);
   const cols = layout.columns;
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
-  const cells: Rect[] = [];
-  for (let i = 0; i + 1 < xs.length; i++)
+  // the plot's boundary wall stands on the raft: it runs to that wall, and never under the neighbour (P-236)
+  const plot = inputs.site ? plotRects(inputs.site.outer) : null;
+  const cells: Rect[] = plot ? [...plot] : [];
+  if (!plot) for (let i = 0; i + 1 < xs.length; i++)
     for (let j = 0; j + 1 < ys.length; j++) if (layout.inside[i]?.[j]) cells.push({ x0: xs[i], y0: ys[j], x1: xs[i + 1], y1: ys[j + 1] });
   if (!cells.length) {
     const bx = cols.map((c) => c.at.x), by = cols.map((c) => c.at.y);
@@ -221,7 +224,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   }
   // every column stands on the raft, even one outside the floor cells
   const cores = coreLoads(whole, wholeDesign, inputs);
-  const colRects: Rect[] = [...cols.map((c) => ({ x0: c.at.x, y0: c.at.y, x1: c.at.x, y1: c.at.y })), ...cores.map((k) => ({ x0: k.core.min.x, y0: k.core.min.y, x1: k.core.max.x, y1: k.core.max.y }))];
+  const colRects: Rect[] = plot ? [] : [...cols.map((c) => ({ x0: c.at.x, y0: c.at.y, x1: c.at.x, y1: c.at.y })), ...cores.map((k) => ({ x0: k.core.min.x, y0: k.core.min.y, x1: k.core.max.x, y1: k.core.max.y }))];
   const grow = (p: number) => rectUnion([...cells, ...colRects].map((r) => ({ x0: r.x0 - p, y0: r.y0 - p, x1: r.x1 + p, y1: r.y1 + p })));
   // largest spacing between neighbouring columns on a grid line
   let span = 0;
@@ -237,7 +240,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   along("xi", "y");
   span = Math.min(span || 5000, 9000);
   // the columns already carry every floor whole: the walls add their own weight
-  const coreSelf = cores.reduce((s, k) => s + k.self, 0);
+  const coreSelf = cores.reduce((s, k) => s + k.self, 0) + (wholeDesign.site ? DEAD_FACTOR * wholeDesign.site.wallWeight : 0);
   const sumPu = design.columns.reduce((s, c) => s + load(c), 0) + coreSelf;
   const maxHalf = Math.max(0, ...design.columns.map((c) => Math.max(c.b, c.t) / 2));
   const minSide = Math.min(...design.columns.map((c) => Math.min(c.b, c.t)), 1000);
@@ -261,11 +264,11 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   };
   // the edge at least 1 m beyond the column lines and d/2 + 25 cm beyond the
   // widest column's face (whole punching perimeter inside the raft)
-  let projection = Math.max(1000, maxHalf + 500);
+  let projection = plot ? 0 : Math.max(1000, maxHalf + 500);
   let u = grow(projection);
   let h = depthFor(sumPu / u.area);
   const need = Math.max(1000, maxHalf + (h - 80) / 2 + 250);
-  if (need > projection) {
+  if (!plot && need > projection) {
     projection = Math.ceil(need / 50) * 50;
     u = grow(projection);
     h = depthFor(sumPu / u.area);
@@ -289,6 +292,12 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     px += load(c) * k.x; py += load(c) * k.y; pSum += load(c);
   }
   for (const k of cores) { px += k.self * k.at.x; py += k.self * k.at.y; pSum += k.self; }
+  // the boundary wall's weight, along the boundary
+  if (inputs.site && wholeDesign.site) {
+    const ring = inputs.site.outer.map((a, i, all) => { const b = all[(i + 1) % all.length]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, l: Math.hypot(b.x - a.x, b.y - a.y) }; }), l = ring.reduce((s, q) => s + q.l, 0), w = DEAD_FACTOR * wholeDesign.site.wallWeight;
+    for (const q of ring) { px += (w * q.l * q.x) / l; py += (w * q.l * q.y) / l; }
+    pSum += w;
+  }
   const ex = pSum > 0 && cellArea > 0 ? px / pSum - centroid.x : 0, ey = pSum > 0 && cellArea > 0 ? py / pSum - centroid.y : 0;
   const factor = 1 + (6 * Math.abs(ex)) / Math.max(1, u.box.x1 - u.box.x0) + (6 * Math.abs(ey)) / Math.max(1, u.box.y1 - u.box.y0);
   const qWork = qAverage * factor;
@@ -329,7 +338,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   }
   const d = h - 80;
   const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
-  const steel = (m: number) => Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
+  const steel = (m: number) => Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin) * more;
   const mesh = (v: number) => {
     // no closer than 12.5 cm: a heavy raft takes Φ28 or Φ32 rather than Φ25 at 8 cm
     for (const dia of [16, 18, 20, 22, 25, 28, 32]) {
@@ -378,7 +387,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   }
   if (rm && !all) rm = solve() ?? rm;
   const springs = rm ? { ks: rm.ks, under: demand.under, field: demand.field, top: demand.top, qPeak: Math.max(qWork, qAverage * rm.peak), lifted: rm.lifted } : undefined;
-  const pc = grow(projection + PC_PROJECTION);
+  const pc = grow(plot ? 0 : projection + PC_PROJECTION);
   const topMesh = mesh(steel(demand.top));
   let crack: RaftDesign["crack"];
   if (rm) {
@@ -388,6 +397,8 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
       if (!c.whole && c.w > (crack?.w ?? 0)) crack = { w: Math.round(c.w * 100) / 100, stress: Math.round(c.stress), at };
     }
   }
+  // (a raft under a whole plot is open to the yard's rain: bars are added until the crack is within its limit)
+  if (plot && crack && crack.w > CRACK_LIMIT && more < 2) return designRaft(whole, wholeDesign, inputs, orient, more * 1.1);
   // the whole building overturned by the earthquake or the wind: 6M ÷ (A·side) more at the edge, working level
   let qQuake: number | undefined;
   if (design.lateral) {

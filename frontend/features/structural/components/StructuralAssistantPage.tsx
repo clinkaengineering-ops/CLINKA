@@ -18,6 +18,10 @@ import { cropToSheet, findSheets, plansApart, type Sheet, sheetOfArea } from "..
 import { pickDesignFloor } from "../engine/groundFirst";
 import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { GroundCheckPanel } from "./GroundCheckPanel";
+import { SiteCard } from "./SiteCard";
+import { readSite } from "../engine/siteRead";
+import type { GroundCheck } from "../engine/groundCheck";
+import type { Opening } from "../engine/openings";
 import { AreaPicker } from "./AreaPicker";
 import { ScanStep } from "./ScanStep";
 import { isPicture, loadPicture, loadScannedPage } from "./scanLoad";
@@ -33,6 +37,7 @@ import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { FoundationCard } from "./FoundationCard";
+import { roofOverRooms, withRoofPosts } from "../engine/roofRooms";
 import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
 import { ReadingReview, groupAsks, type ReviewFloor } from "./ReadingReview";
@@ -67,8 +72,8 @@ import { StairStoreyNote } from "./StairStoreyNote";
 import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
-import { classifySheets, columnsAgainstPlans, columnsThroughFloors, listFloors, repeatedFloor, storeyDoubt, storeyLevels, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
-import { floorSequence, layoutOnFloor, shareFloorSlabs } from "../engine/floorDesign";
+import { classifySheets, columnsAgainstPlans, columnsThroughFloors, levelMarks, listFloors, repeatedFloor, storeyDoubt, storeyLevels, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
+import { floorSequence, byLevel, layoutOnFloor, shareFloorSlabs, underRoomsAbove } from "../engine/floorDesign";
 import { openHall } from "../engine/openHalls";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
 import { FloorPlan, FloorsDesignCard, floorId } from "./FloorsDesignCard";
@@ -774,7 +779,12 @@ export function StructuralAssistantPage() {
   const applyEdits = () => setAppliedState({ of: loaded, edits });
   const layoutOf = (e: Edits): Layout | null => (loaded && auto ? layoutWithEdits(loaded, auto, e, inputs, baseOpts) : null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const layout = useMemo<Layout | null>(() => layoutOf(deferredEdits), [loaded, auto, deferredEdits, inputs, baseOpts]);
+  const plainLayout = useMemo<Layout | null>(() => layoutOf(deferredEdits), [loaded, auto, deferredEdits, inputs, baseOpts]);
+  /** …with the corners of the rooms on its roof, where the building has a storey for them (roofRooms.ts) */
+  const layout = useMemo<Layout | null>(() => {
+    const top = inputs.site?.rooms ? floors.find((f) => f.kind === "roof") : undefined;
+    return plainLayout && top && raw && loaded ? withRoofPosts(plainLayout, loaded.walls, cropToSheet(raw.drawing, raw.sheets[top.sheet]), inputs) : plainLayout;
+  }, [plainLayout, floors, raw, loaded, inputs]);
   /** the plan with the edits that are not applied yet: its geometry only (quick), for the canvas */
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const previewLayout = useMemo<Layout | null>(() => (pending ? layoutOf(edits) : null), [pending, loaded, auto, edits, inputs, baseOpts]);
@@ -847,8 +857,9 @@ export function StructuralAssistantPage() {
         const same = f.sameAs === kind;
         return { title: f.title, same, drawing: same ? null : applyAnswers(cropToSheet(raw.drawing, raw.sheets[f.sheet]), answers[String(f.sheet)]) };
       }),
+      inputs.site,
     );
-  }, [raw, loaded, layout, floors, checkedFloors, designFloor, answers]);
+  }, [raw, loaded, layout, floors, checkedFloors, designFloor, answers, inputs.site]);
   /**
    * The floors designed from their own plan: the first of each kind that differs
    * from the design floor and carries a suspended slab (not the ground floor or
@@ -862,37 +873,51 @@ export function StructuralAssistantPage() {
   const otherFloors = useMemo(() => {
     if (!through || !layout || designFloor < 0) return [];
     const kind = floors[designFloor].sameAs;
-    const out: { sheet: number; title: string; count: number; below: boolean; lay: ReturnType<typeof layoutOnFloor>; make: FloorSource["make"]; under: { drawing: ParsedDrawing; walls: Wall[] }; hall: { w: number; h: number } | null }[] = [];
+    const out: { check: GroundCheck; voids: Opening[]; sheet: number; title: string; count: number; below: boolean; lay: ReturnType<typeof layoutOnFloor>; make: FloorSource["make"]; under: { drawing: ParsedDrawing; walls: Wall[] }; hall: { w: number; h: number } | null }[] = [];
+    // (over a basement open to a sunken yard the ground floor's slab is the first of the building's: its own plan, P-226)
+    const standsOnGround = (f: { kind: string }) => f.kind === "basement" || (f.kind === "ground" && !inputs.site);
     // the columns start from the ground floor's plan: the floors above repeat the upper floor's, not the ground's
     const repeats = repeatedFloor(floors, designFloor), size = (i: number) => floorCounts[floors[i].sheet] ?? floors.filter((o) => o.sameAs === i).length;
-    const rest = repeats === null ? 0 : inputs.floors - 1 - checkedFloors.reduce((a, f) => { const i = floors.indexOf(f); return a + (i !== repeats && f.sameAs === i && i !== designFloor && f.kind !== "ground" && f.kind !== "basement" ? size(i) : 0); }, 0);
+    const rest = repeats === null ? 0 : inputs.floors - 1 - checkedFloors.reduce((a, f) => { const i = floors.indexOf(f); return a + (i !== repeats && f.sameAs === i && i !== designFloor && !standsOnGround(f) ? size(i) : 0); }, 0);
     let above = false; // a different floor above the design floor was met: the next ones stand on it, not on the design floor
     checkedFloors.forEach((f, k) => {
       const index = floors.indexOf(f);
       const check = through.floors[k]?.check;
-      if (f.sameAs !== index || f.sameAs === kind || f.kind === "ground" || f.kind === "basement" || !check) return;
+      if (f.sameAs !== index || f.sameAs === kind || standsOnGround(f) || !check) return;
       const members = floors.filter((o) => o.sameAs === index).length;
       // the floors are listed bottom to top: before the design floor means below it
       const count = floorCounts[f.sheet] ?? (index === repeats ? Math.max(members, rest) : members), below = index < designFloor;
       // a mezzanine's hall that its drawing does not cross with an X: taken open, said, and corrected with one click
       const hall = f.kind === "mezzanine" ? openHall(layoutOnFloor(layout, check, inputs).layout, outlineEdges(check.drawing)) : null;
       const voids = hall && !hallSlab[f.sheet] ? [hall] : [];
-      const one = { sheet: f.sheet, title: f.title, below, hall, under: { drawing: check.drawing, walls: check.walls } };
+      const one = { check, voids, sheet: f.sheet, title: f.title, below, hall, under: { drawing: check.drawing, walls: check.walls } };
       // the first floor above the design floor is the ceiling of its rooms too, those beside it included
-      const under = !below && !above && floors[designFloor].kind !== "basement" && loaded ? { walls: loaded.walls, edges: loaded.edges, offAxis: loaded.offAxis } : undefined;
+      const under = !below && !above && (inputs.site || floors[designFloor].kind !== "basement") && loaded ? { walls: loaded.walls, edges: loaded.edges, offAxis: loaded.offAxis } : undefined;
       if (!below) above = true;
       const makeWith = (u: typeof under) => (edits?: Edits) => layoutOnFloor(layout, check, inputs, { voids, under: u, edits });
       const make = makeWith(under), lay = make();
       if ((lay.terrace || lay.closedYard) && count > 1) out.push({ ...one, count: 1, lay, make }, { ...one, count: count - 1, lay: makeWith(undefined)(), make: makeWith(undefined) });
       else out.push({ ...one, count, lay, make });
     });
-    return out;
+    return inputs.site ? underRoomsAbove(layout, byLevel(out), inputs) : out;
   }, [through, layout, loaded, floors, checkedFloors, designFloor, floorCounts, hallSlab, inputs]);
   /** the floors as built: each with the engineer's edits of that floor (floorEdits.ts) */
   const editedFloors = useMemo(
     () => (layout && loaded && auto ? applyFloorEdits(inputs.floors, layout, otherFloors, deferredEdits, (e) => layoutWithEdits(loaded, auto, deferredEdits, inputs, baseOpts, e)) : null),
     [layout, loaded, auto, otherFloors, deferredEdits, inputs, baseOpts],
   );
+  /** the works around a building whose lowest storey, the design floor, stands in an open yard (siteRead.ts) */
+  const siteFound = useMemo(() => {
+    const low = floors[designFloor];
+    if (low?.kind !== "basement" || !raw || !layout) return null;
+    const d = cropToSheet(raw.drawing, raw.sheets[low.sheet]);
+    return readSite(d, layout.columns.map((c) => c.at), levelMarks(d));
+  }, [floors, designFloor, raw, layout]);
+  /** the last storey is the rooms on the roof: their ceiling is the highest slab (roofRooms.ts) */
+  const roomsRoof = useMemo(() => {
+    const top = inputs.site?.rooms ? floors.find((f) => f.kind === "roof") : undefined;
+    return top && raw && loaded && layout ? roofOverRooms(layout, loaded.walls, cropToSheet(raw.drawing, raw.sheets[top.sheet]), inputs) : null;
+  }, [floors, raw, loaded, layout, inputs]);
   /** while edits wait: the floor open in the editor with them (its geometry only) */
   const previewFloor = useMemo(() => {
     const from = previewLayout ?? layout;
@@ -913,12 +938,12 @@ export function StructuralAssistantPage() {
         return { id, share: Math.min(1, Math.max(1 / Math.max(1, inputs.floors), 1 - (top + 1) / total)) };
       });
       // (the beams under sloped walls are designed by the engine itself, from the layout's own sloped walls: design.ts)
-      return timedDesign(layout, inputs, { otherFloors: editedFloors?.others ?? [], ...(editedFloors?.roof ? { roof: editedFloors.roof } : {}), planted });
+      return timedDesign(layout, inputs, { otherFloors: editedFloors?.others ?? [], ...(editedFloors?.roof ? { roof: editedFloors.roof } : roomsRoof ? { roof: roomsRoof } : {}), planted });
     } catch (e) {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;
     }
-  }, [layout, inputs, editedFloors, through]);
+  }, [layout, inputs, editedFloors, roomsRoof, through]);
   const edited = isEdited(edits);
   // how long this design took decides whether the next edit is designed at once
   useEffect(() => {
@@ -952,7 +977,7 @@ export function StructuralAssistantPage() {
       const src = k < inputs.floors ? otherFloors[seq[k - 1] ?? -1] : undefined;
       return f ? [{
         id: String(k),
-        title: k === inputs.floors ? { en: `Roof slab (over the ${storeyName(k).en})`, ar: `بلاطة السطح (سقف ${storeyName(k).ar})` } : { en: `Slab over the ${storeyName(k).en}`, ar: `سقف ${storeyName(k).ar}` },
+        title: k === inputs.floors ? { en: `Roof slab (over the ${storeyName(k, inputs).en})`, ar: `بلاطة السطح (سقف ${storeyName(k, inputs).ar})` } : { en: `Slab over the ${storeyName(k, inputs).en}`, ar: `سقف ${storeyName(k, inputs).ar}` },
         level: f.levels[f.slabs.indexOf(k)],
         layout: f.layout, design: f.design,
         drawing: src?.under?.drawing ?? loaded.drawing, walls: src?.under?.walls ?? loaded.walls,
@@ -2736,6 +2761,7 @@ export function StructuralAssistantPage() {
           </div>
 
           <div className={cn("space-y-5", resultTab !== "found" && "hidden")}>
+          {layout && <SiteCard found={siteFound} layout={layout} inputs={inputs} design={design?.site} roofRooms={floors.some((f) => f.kind === "roof")} setInputs={setInputs} />}
           {drawingSet && <FoundationCard set={drawingSet} layout={layout} inputs={inputs} setInputs={setInputs} />}
 
           <SpecialElements inputs={inputs} design={design} minaretDiameter={layout?.minarets?.[0] ? Math.round((2 * layout.minarets[0].r) / 100) / 10 : undefined} onChange={(sp) => setInputs((i) => ({ ...i, special: sp }))} />

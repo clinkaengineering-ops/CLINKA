@@ -10,6 +10,7 @@
 //    footings and tie beams;
 //  · openings in slabs are NOT deducted, and nothing is added for waste.
 // These are measured quantities of the design as it stands, for a first estimate — not a contractor's bill.
+import { siteConcrete } from "./siteWorks";
 import type { BarSchedule } from "./bbs";
 import type { ColumnTypeLevels } from "./levels";
 import type { FootingDesign, RaftDesign } from "./footings";
@@ -23,7 +24,7 @@ import { builtTransfers } from "./transferBeams";
 import { dropQuantities } from "./punching";
 
 export interface QuantityRow {
-  key: "slabs" | "beams" | "columns" | "stairs" | "balconies" | "footings" | "raft" | "tie-beams" | "basement-walls" | "core-walls" | "plain";
+  key: "slabs" | "beams" | "columns" | "stairs" | "balconies" | "footings" | "raft" | "tie-beams" | "basement-walls" | "core-walls" | "site" | "plain";
   concrete: number; // m³
   formwork: number; // m²
 }
@@ -139,10 +140,10 @@ export function buildingQuantities(
 
   // stairs: the waist on its slope and the steps, one stair a storey
   let stairC = 0, stairF = 0;
-  for (const s of design.stairs ?? []) {
+  for (const { s, n: times } of [...(design.stairs ?? []).map((q) => ({ s: q, n: n - (inputs.site?.rooms ? 1 : 0) })), ...(design.floorStairs ?? []).map((q) => ({ s: q.design, n: q.count }))]) {
     const run = s.span / 1000, w = s.width / 1000, slope = Math.hypot(1, s.riser / s.going);
-    stairC += (run * slope * (s.t / 1000) + (s.risers * (s.going / 1000) * (s.riser / 1000)) / 2) * w * n;
-    stairF += run * slope * w * n;
+    stairC += (run * slope * (s.t / 1000) + (s.risers * (s.going / 1000) * (s.riser / 1000)) / 2) * w * times;
+    stairF += run * slope * w * times;
   }
   // foundations
   let footC = 0, footF = 0, pc = 0, raftC = 0;
@@ -165,7 +166,7 @@ export function buildingQuantities(
 
   const rows: QuantityRow[] = ([
     ["slabs", sum.slabC, sum.slabF], ["beams", sum.beamC, sum.beamF], ["columns", colC, colF], ["stairs", stairC, stairF],
-    ["balconies", balC, balF], ["footings", footC, footF], ["raft", raftC, 0], ["tie-beams", tieC, tieF], ["basement-walls", wallC, wallF], ["core-walls", coreC, coreF], ["plain", pc, 0],
+    ["balconies", balC, balF], ["footings", footC, footF], ["raft", raftC, 0], ["tie-beams", tieC, tieF], ["basement-walls", wallC, wallF], ["core-walls", coreC, coreF], ["site", ...siteConcrete(design.site)], ["plain", pc, 0],
   ] as [QuantityRow["key"], number, number][]).filter(([, c]) => c > 0).map(([key, c, f]) => ({ key, concrete: r1(c), formwork: r1(f) }));
   const rc = r1(rows.filter((r) => r.key !== "plain").reduce((s, r) => s + r.concrete, 0));
   const steel = bbs ? { byDiameter: bbs.byDiameter, totalKg: Math.round(bbs.totalKg), perM3: rc > 0 ? Math.round(bbs.totalKg / rc) : 0 } : null;

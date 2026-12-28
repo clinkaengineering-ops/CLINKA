@@ -8,7 +8,7 @@
 import { BASEMENT, ROOF, withCode } from "./codes/active";
 import { floorSequence } from "./floorDesign";
 import { columnLevels, type ColumnTypeLevels } from "./levels";
-import { slabLevels, storeyHeights } from "./storeys";
+import { siteDatum, slabLevels, storeyHeights } from "./storeys";
 import { roofLayoutOf } from "./design";
 import type { DesignInputs, DesignResult, Layout, OtherFloorDesign } from "./types";
 
@@ -38,23 +38,28 @@ export interface RealFloor {
 
 const AR = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر"];
 const EN = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
-/** the storey numbered k: 1 is the ground floor, 0 the basement */
-export const storeyName = (k: number): { en: string; ar: string } =>
-  k <= 0 ? { en: "basement", ar: "البدروم" }
+type Named = Pick<DesignInputs, "floors" | "site">;
+/**
+ * The storey numbered k: 1 is the ground floor, 0 the basement. With the site works the lowest storey, in its open
+ * yard, is number 1 and the ground floor number 2; the last may be the rooms on the roof (`of`: that building).
+ */
+export const storeyName = (k: number, of?: Named): { en: string; ar: string } =>
+  of?.site ? (of.site.rooms && k === of.floors ? { en: "rooms on the roof", ar: "غرف السطح" } : storeyName(k - 1))
+  : k <= 0 ? { en: "basement", ar: "البدروم" }
   : k === 1 ? { en: "ground floor", ar: "الدور الأرضي" }
   : { en: `${EN[k - 2] ?? `floor ${k - 1}`}${EN[k - 2] ? " floor" : ""}`, ar: `الدور ${AR[k - 2] ?? k - 1}` };
 
 /** storeys from–to in words: "الدور الأرضي", "من الدور الأرضي إلى الدور الثالث" */
-export function storeyRange(from: number, to: number): { en: string; ar: string } {
-  const a = storeyName(from), b = storeyName(to);
+export function storeyRange(from: number, to: number, of?: Named): { en: string; ar: string } {
+  const a = storeyName(from, of), b = storeyName(to, of);
   return from === to ? a : { en: `${a.en} to ${b.en}`, ar: `من ${a.ar} إلى ${b.ar}` };
 }
 
-const slabTitle = (slabs: number[], n: number): { en: string; ar: string } => {
+const slabTitle = (slabs: number[], n: number, of?: Named): { en: string; ar: string } => {
   const lo = slabs[0], hi = slabs[slabs.length - 1];
   if (lo === 0) return { en: "Slab over the basement (ground floor level)", ar: "سقف البدروم (أرضية الدور الأرضي)" };
-  if (lo === n) return { en: `Roof slab (over the ${storeyName(n).en})`, ar: `بلاطة السطح (سقف ${storeyName(n).ar})` };
-  const r = storeyRange(lo, hi);
+  if (lo === n) return { en: `Roof slab (over the ${storeyName(n, of).en})`, ar: `بلاطة السطح (سقف ${storeyName(n, of).ar})` };
+  const r = storeyRange(lo, hi, of);
   return lo === hi ? { en: `Slab over the ${r.en}`, ar: `سقف ${r.ar}` } : { en: `Slabs over the ${r.en}`, ar: `الأسقف ${r.ar}` };
 };
 
@@ -93,7 +98,7 @@ export function realFloors(layout: Layout, design: DesignResult, inputs: DesignI
     if (!design.slabs.length && !design.otherFloors?.length) return [];
     const n = Math.max(1, inputs.floors);
     const levels = given ?? columnLevels(layout, design, inputs);
-    const z = slabLevels(inputs);
+    const z = slabLevels(inputs).map((v) => v + siteDatum(inputs));
     const others = n > 1 ? design.otherFloors ?? [] : [];
     const seq = floorSequence(n, others);
     const bare = { ...design, otherFloors: undefined, roof: undefined, basement: undefined };
@@ -111,7 +116,7 @@ export function realFloors(layout: Layout, design: DesignResult, inputs: DesignI
       const slabs = [k];
       while (k + slabs.length < n && (seq[k + slabs.length - 1] ?? null) === of) slabs.push(k + slabs.length);
       const cols = columnsInStorey(design, levels, k);
-      const common = { slabs, title: slabTitle(slabs, n), levels: slabs.map((s) => z[s - 1]), live: inputs.liveLoad, finishes: inputs.floorCover };
+      const common = { slabs, title: slabTitle(slabs, n, inputs), levels: slabs.map((s) => z[s - 1]), live: inputs.liveLoad, finishes: inputs.floorCover };
       if (of === null) out.push({ key: "F", kind: "typical", ...common, layout, design: { ...bare, columns: cols } });
       else out.push({ key: `O${of + 1}`, kind: "other", ...common, plan: others[of].title.trim() || undefined, other: of, layout: others[of].layout, design: otherFloorAsDesign({ ...design, columns: cols }, others[of]) });
       k += slabs.length;
@@ -120,7 +125,7 @@ export function realFloors(layout: Layout, design: DesignResult, inputs: DesignI
     const roof = design.roof;
     const roofLay = n > 1 ? roofPlan(layout, design) : layout;
     out.push({
-      key: "R", kind: "roof", slabs: [n], title: slabTitle([n], n), levels: [z[n - 1]], layout: roofLay,
+      key: "R", kind: "roof", slabs: [n], title: slabTitle([n], n, inputs), levels: [z[n - 1]], layout: roofLay,
       design: roof && n > 1
         ? {
             ...bare, slabs: roof.slabs, beams: roof.beams, slabThickness: roof.slabThickness, thinSlabThickness: roof.thinSlabThickness, quantities: roof.quantities, punching: roof.punching,
@@ -139,7 +144,7 @@ export const designFloorIsBuilt = (floors: RealFloor[]) => floors.some((f) => f.
 
 /** the storeys' names with their heights, bottom to top: 0 is the basement */
 export function storeyList(inputs: DesignInputs): { storey: number; name: { en: string; ar: string }; height: number }[] {
-  const hs = storeyHeights(inputs).map((h, i) => ({ storey: i + 1, name: storeyName(i + 1), height: h }));
+  const hs = storeyHeights(inputs).map((h, i) => ({ storey: i + 1, name: storeyName(i + 1, inputs), height: h }));
   return inputs.basement ? [{ storey: 0, name: storeyName(0), height: inputs.basement.height }, ...hs] : hs;
 }
 
@@ -188,7 +193,7 @@ export function builtFloors(design: DesignResult, inputs: DesignInputs): { key: 
     const of = seq[k - 1] ?? null, slabs = [k];
     while (k + slabs.length < n && (seq[k + slabs.length - 1] ?? null) === of) slabs.push(k + slabs.length);
     const src = of === null ? design : others[of];
-    out.push({ key: of === null ? "F" : `O${of + 1}`, title: slabTitle(slabs, n), slabs: src.slabs, beams: src.beams, cantilevers: src.cantilevers ?? [], slabThickness: src.slabThickness, ...floor });
+    out.push({ key: of === null ? "F" : `O${of + 1}`, title: slabTitle(slabs, n, inputs), slabs: src.slabs, beams: src.beams, cantilevers: src.cantilevers ?? [], slabThickness: src.slabThickness, ...floor });
     k += slabs.length;
   }
   const roof = n > 1 ? design.roof : undefined, src = roof ?? design;

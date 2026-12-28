@@ -12,6 +12,8 @@
 //      (a set-back), or start in mid-air (a planted column on a transfer beam)?
 //
 // This file reads and checks. It designs nothing by itself.
+import { withoutPlotWall } from "./siteRead";
+import type { SiteInputs } from "./siteWorks";
 import { rebarMarks, STRUCTURAL_MARKS } from "./rebarMarks";
 import { sheetReading } from "./sheetReading";
 import { cropToSheet, type Sheet } from "./sheets";
@@ -477,8 +479,16 @@ export function columnsThroughFloors(
   layout: Layout,
   designWalls: Wall[],
   floors: { title: string; drawing: ParsedDrawing | null; same: boolean }[],
+  /** the plot's boundary wall, read on the design floor's plan: every plan draws it, and it is no wall of any floor (P-235) */
+  site?: Pick<SiteInputs, "outer" | "inner">,
 ): ColumnsThroughFloors {
-  const checks = floors.map((f) => (f.same || !f.drawing ? null : checkGroundFloor(f.drawing, layout, designWalls)));
+  const checks = floors.map((f) => {
+    if (f.same || !f.drawing) return null;
+    const c = checkGroundFloor(f.drawing, layout, designWalls);
+    if (!c || !site) return c;
+    const bare = withoutPlotWall(c.drawing, site);
+    return bare.segments.length === c.drawing.segments.length ? c : checkGroundFloor(bare, layout, designWalls) ?? c;
+  });
   // status of each column on each floor; on the design floor (and its twins) every column is there
   const status = (k: number, id: string): GroundStatus | undefined =>
     floors[k].same ? "column" : checks[k]?.columns.find((c) => c.id === id)?.status;

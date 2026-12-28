@@ -122,6 +122,8 @@ export interface DesignInputs {
   roofRoom?: import("./roofRoom").RoofRoomInputs;
   /** special elements the engineer added to the project (dome, minaret, steel truss), in the units of their inputs */
   special?: import("./special/link").SpecialInputs;
+  /** the structure outside the building: its lowest storey stands open in a yard sunk behind the plot's boundary wall (siteWorks.ts) */
+  site?: import("./siteWorks").SiteInputs;
   /** a basement under the building */
   basement?: import("./basement").BasementInputs;
   /** slab system: solid slab on dropped beams, hollow-block ribbed (هوردي) with hidden beams, flat slab */
@@ -214,6 +216,8 @@ export interface Column {
   manual?: boolean;
   /** added by the platform where the architect's columns left too long a beam (needs agreement) */
   added?: boolean;
+  /** a corner of the rooms on the roof with no column under it: it stands on the terrace slab's beam, for one storey (roofRooms.ts) */
+  roofPost?: boolean;
   /** drawn by the architect: size along X (w) and Y (h), mm */
   arch?: { w: number; h: number; round?: boolean; /** drawn turned by this angle, degrees (archColumns.ts): w and h are then its own sides */ angle?: number };
   /** moved along its axis off the grid's corner, onto the sloped wall at the building's edge */
@@ -591,6 +595,10 @@ export interface DesignResult {
   };
   /** stair room and tanks on the roof, and the core columns carrying them */
   roofRoom?: import("./roofRoom").RoofRoomLoads;
+  /** the boundary wall, the ramp, the entrances' slabs, the roof's pool (siteWorks.ts) */
+  site?: import("./siteWorks").SiteDesign;
+  /** stairs the other floors' plans show and the design floor's does not, on how many storeys each (with `site` only, as yet) */
+  floorStairs?: { stair: Stair; design: import("./stairs").StairDesign; count: number }[];
   /** the special elements designed with the building and the columns they load */
   special?: import("./special/link").SpecialResult;
   /** gravity frame analysis: plane frames and solves (absent: code coefficients) */

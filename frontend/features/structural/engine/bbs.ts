@@ -290,7 +290,9 @@ function barScheduleImpl(
     add({ element: "beam", mark: `${sb.id}→${s.ref ?? ""}`, bar: "hanger-stirrup", dia: s.hangers.dia, shape: "stirrup", perMember: s.hangers.count, members: 1, length: (2 * (cb + ch) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * s.hangers.dia) / 1000, dims: `${cb - 2 * BEAM_COVER}×${ch - 2 * BEAM_COVER}` });
   }
   // ---- the stairs' landing beams: bottom and top bars its whole span, stirrups along it
-  for (const st of design.stairs ?? []) {
+  // (those only other floors have: once in the whole building's schedule, each on its own storeys)
+  const more = foundation ? design.floorStairs ?? [] : [], stairs = [...(design.stairs ?? []), ...more.map((q) => q.design)];
+  for (const st of stairs) {
     const lb = st.landingBeam;
     if (!lb?.ok) continue;
     const L = lb.span / 1000, anchor = (dia: number) => (lap * dia) / 1000, mark = `${st.id}-LB`;
@@ -300,8 +302,8 @@ function barScheduleImpl(
     add({ element: "stair", mark, bar: "stirrup", dia: sq.dia, shape: "stirrup", perMember: Math.ceil(sq.perM * L) + 1, members: 1, length: (2 * (lb.b + lb.h) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * sq.dia) / 1000, dims: `${lb.b - 2 * BEAM_COVER}×${lb.h - 2 * BEAM_COVER}` });
   }
   // ---- stairs: per flight, main bars along the slope, distribution across, top at both ends
-  for (const st of design.stairs ?? []) {
-    const stair = layout.stairs?.find((k) => k.id === st.id);
+  for (const st of stairs) {
+    const stair = layout.stairs?.find((k) => k.id === st.id) ?? more.find((q) => q.stair.id === st.id)?.stair;
     const flights = stair?.flights.length ?? 1;
     const slopeLen = Math.hypot(st.span, (st.riser * st.span) / Math.max(1, st.going)) / 1000; // m along the waist
     const W = st.width / 1000;
@@ -325,7 +327,7 @@ function barScheduleImpl(
   // floors that differ from the design floor take their share of the floor slabs
   const others = roof ? design.otherFloors ?? [] : [];
   const otherSlabs = others.reduce((s, f) => s + f.count, 0);
-  for (const r of rows) r.times = r.element === "column" ? 1 : r.element === "stair" ? floors : roof ? Math.max(0, floors - 1 - otherSlabs) : floors;
+  for (const r of rows) r.times = r.element === "column" ? 1 : r.element === "stair" ? more.find((q) => q.design.id === r.mark.replace("-LB", ""))?.count ?? floors - (inputs.site?.rooms ? 1 : 0) : roof ? Math.max(0, floors - 1 - otherSlabs) : floors;
   // the beams off the grid and the balconies are on every floor with this plan — the roof too, when it is built on this plan
   // (it has no rows of its own for them)
   const roofOn = design.roof?.floor, here = Math.max(0, floors - otherSlabs - (roof && roofOn !== undefined ? 1 : 0));
@@ -360,6 +362,40 @@ function barScheduleImpl(
     add({ element: "wall", mark: "W", bar: "vertical", dia: w.inside.dia, shape: "hooked", perMember: Math.ceil(w.inside.count * P), members: 1, length: H + (lap * w.inside.dia) / 1000 + (2 * HOOK * w.inside.dia) / 1000 });
     // horizontal bars on both faces, a lap every 12 m bar
     add({ element: "wall", mark: "W", bar: "bottom-x", dia: w.horizontal.dia, shape: "straight", perMember: 2 * Math.ceil(w.horizontal.count * H), members: 1, length: P * (1 + (lap * w.horizontal.dia) / 1000 / 12) });
+    for (const r of rows.slice(before)) r.times = 1;
+  }
+  // the site works, once
+  if (foundation && design.site) {
+    const S = design.site, before = rows.length, bent = (dia: number) => (lap * dia + 2 * HOOK * dia) / 1000, long = (L: number, dia: number) => L * (1 + (lap * dia) / 1000 / 12);
+    const mat = (element: "wall" | "slab", mark: string, bar: "vertical" | "bottom" | "top", b: { count: number; dia: number }, spread: number, length: number) => add({ element, mark, bar, dia: b.dia, shape: "hooked", perMember: Math.ceil(b.count * spread) + 1, members: 1, length });
+    for (const w of S.walls) {
+      mat("wall", w.mark, "vertical", w.earth, w.length, w.Hw / 1000 + bent(w.earth.dia)); mat("wall", w.mark, "vertical", w.inner, w.length, w.Hw / 1000 + bent(w.inner.dia));
+      add({ element: "wall", mark: w.mark, bar: "bottom-x", dia: w.horizontal.dia, shape: "straight", perMember: 2 * (Math.ceil((w.horizontal.count * w.Hw) / 1000) + 1), members: 1, length: long(w.length, w.horizontal.dia) });
+    }
+    const slab = (mark: string, s: { span: number; main: BarSet; top: BarSet; spread: BarSet }, wide: number) => {
+      const L = s.span / 1000 + 0.25;
+      mat("slab", mark, "bottom", s.main, wide, L); mat("slab", mark, "top", s.top, wide, L);
+      add({ element: "slab", mark, bar: "bottom-x", dia: s.spread.dia, shape: "straight", perMember: 2 * (Math.ceil(s.spread.count * L) + 1), members: 1, length: long(wide, s.spread.dia) });
+    };
+    const beam = (g: NonNullable<typeof S.pool>["beams"][number]) => {
+      const L = g.span / 1000, sq = stirrupOf(g.stirrups);
+      for (const [bar, b] of [["bottom", g.bottom], ["top", g.top]] as const) add({ element: "beam", mark: g.mark, bar, dia: b.dia, shape: "hooked", perMember: b.count, members: 1, length: L + bent(b.dia) });
+      add({ element: "beam", mark: g.mark, bar: "stirrup", dia: sq.dia, shape: "stirrup", perMember: Math.ceil(sq.perM * L) + 1, members: 1, length: (2 * (g.b + g.h) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * sq.dia) / 1000, dims: `${g.b - 2 * BEAM_COVER}×${g.h - 2 * BEAM_COVER}` });
+    };
+    if (S.ramp) {
+      const on = Math.hypot(S.ramp.length, S.ramp.drop) / 1000, H = S.ramp.drop / 2000;
+      slab("RS1", S.ramp, on);
+      add({ element: "wall", mark: "RW3", bar: "vertical", dia: S.ramp.walls.bars.dia, shape: "hooked", perMember: 2 * (Math.ceil((S.ramp.walls.bars.count * S.ramp.length) / 1000) + 1), members: 1, length: H + bent(S.ramp.walls.bars.dia) });
+      add({ element: "wall", mark: "RW3", bar: "bottom-x", dia: S.ramp.walls.bars.dia, shape: "straight", perMember: 2 * (Math.ceil(S.ramp.walls.bars.count * H) + 1), members: 1, length: long(S.ramp.length / 1000, S.ramp.walls.bars.dia) });
+    }
+    for (const b of S.bridges) { slab(b.mark, b, b.width / 1000); slab(`${b.mark}-ST`, { ...b, span: b.steps * 300 + 300 }, b.width / 1000); if (b.beam) beam(b.beam); }
+    if (S.pool) {
+      const round = (2 * (S.pool.lx + S.pool.ly)) / 1000 + 0.8, H = (S.pool.wall.h + S.pool.base.t) / 1000;
+      slab("PS1", S.pool.base, S.pool.ly / 1000 + 0.4);
+      add({ element: "wall", mark: "PW1", bar: "vertical", dia: S.pool.wall.bars.dia, shape: "hooked", perMember: 2 * (Math.ceil(S.pool.wall.bars.count * round) + 1), members: 1, length: H + bent(S.pool.wall.bars.dia) });
+      add({ element: "wall", mark: "PW1", bar: "bottom-x", dia: S.pool.wall.horizontal.dia, shape: "straight", perMember: 2 * (Math.ceil((S.pool.wall.horizontal.count * S.pool.wall.h) / 1000) + 1), members: 1, length: long(round, S.pool.wall.horizontal.dia) });
+      S.pool.beams.forEach(beam);
+    }
     for (const r of rows.slice(before)) r.times = 1;
   }
   // the foundations, once: footing meshes (legs bent up half the depth at both

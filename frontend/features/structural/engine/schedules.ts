@@ -77,7 +77,7 @@ export function buildingSchedulesCsv(layout: Layout, design: DesignResult, input
   rows.push([st.ar], [st.en], []);
   const plans = columnPlans(layout, design, inputs, levels);
   rows.push([label("st.sch.columns")]);
-  rows.push([label("st.col.type"), label("st.col.load"), ...plans.map((p) => storeyRange(p.from, p.to)[lang]), label("st.col.ties")]);
+  rows.push([label("st.col.type"), label("st.col.load"), ...plans.map((p) => storeyRange(p.from, p.to, inputs)[lang]), label("st.col.ties")]);
   for (const c of columnSchedule(design)) rows.push([c.type, Math.round(c.maxPu), ...plans.map((p) => { const cs = p.columns.filter((q) => q.type === c.type); return cs.length ? `${cs[0].b}x${cs[0].t} ${cs[0].bars.label} (${cs.length})` : "—"; }), c.ties]);
   for (const f of realFloors(layout, design, inputs, levels)) {
     const name = f.title[lang], d = f.design;

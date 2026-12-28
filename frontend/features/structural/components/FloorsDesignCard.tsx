@@ -125,7 +125,7 @@ export function FloorsDesignCard({ layout, design, inputs, levels, walls, select
         <h4 className="mb-1 text-sm font-semibold">{t("st.fl.cols")}</h4>
         <p className="mb-2 text-sm text-slate-500">{t("st.fl.cols.hint")}</p>
         <Rows
-          head={[t("st.col.type"), t("st.col.load"), ...plans.map((p) => name(storeyRange(p.from, p.to))), t("st.col.ties")]}
+          head={[t("st.col.type"), t("st.col.load"), ...plans.map((p) => name(storeyRange(p.from, p.to, inputs))), t("st.col.ties")]}
           rows={types.map((type) => {
             const cs = design.columns.filter((c) => c.type === type);
             return [type, Math.round(Math.max(...cs.map((c) => c.pu))), ...plans.map((_, k) => cellOf(type, k)), cs[0].ties];

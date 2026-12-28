@@ -1,0 +1,147 @@
+// A building whose lowest storey stands in an open yard inside a boundary wall: reading that wall, the ramp and the
+// entrances, and designing them. The drawing here is made up; the hand sums beside each figure are the check.
+import { describe, expect, it } from "vitest";
+import { buildDrawingSet } from "./drawings";
+import { barSchedule } from "./bbs";
+import { columnLevels } from "./levels";
+import { designStructure } from "./design";
+import { columnsThroughFloors } from "./buildingFloors";
+import { byLevel, layoutOnFloor } from "./floorDesign";
+import { realFloors, storeyName } from "./floorSet";
+import { proposeLayout } from "./layout";
+import { withSite, withoutSite } from "./siteInputs";
+import { readSite, withoutPlotWall } from "./siteRead";
+import { designSite, siteConcrete, type SiteInputs } from "./siteWorks";
+import { TEST_INPUTS } from "./testInputs";
+import type { DesignInputs, ParsedDrawing, Pt, Segment } from "./types";
+import { detectDoors, detectWalls } from "./walls";
+
+const INPUTS: DesignInputs = { ...TEST_INPUTS, floors: 3, floorHeight: 3200 };
+const seg = (x1: number, y1: number, x2: number, y2: number, layer = "WALL"): Segment => ({ a: { x: x1, y: y1 }, b: { x: x2, y: y2 }, layer }) as Segment;
+const ring = (x0: number, y0: number, x1: number, y1: number, layer = "WALL") => [seg(x0, y0, x1, y0, layer), seg(x1, y0, x1, y1, layer), seg(x1, y1, x0, y1, layer), seg(x0, y1, x0, y0, layer)];
+const wall = (x0: number, y0: number, x1: number, y1: number) => ring(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
+
+/** a building of 10 × 12 m in a plot of 16 × 18 m, its wall 250 mm thick, a ramp on the right */
+function plan(plot = true): ParsedDrawing {
+  const segments = [
+    ...wall(0, 0, 10000, 250), ...wall(0, 11750, 10000, 12000), ...wall(0, 0, 250, 12000), ...wall(9750, 0, 10000, 12000), ...wall(0, 5875, 10000, 6125), ...wall(4875, 0, 5125, 12000),
+    ...(plot ? [...ring(-2500, -3000, 13500, 15000), ...ring(-2250, -2750, 13250, 14750), seg(10250, 2750, 11750, 14750, "RAMP"), seg(13250, 2750, 11750, 14750, "RAMP"), seg(10250, 2750, 13250, 2750, "RAMP"), seg(10250, 2750, 10250, 14750, "RAMP")] : []),
+  ];
+  const all = segments.flatMap((s) => [s.a, s.b]), xs = all.map((p) => p.x), ys = all.map((p) => p.y);
+  return { segments, arcs: [], circles: [], texts: [], polylines: [], inserts: [], layers: ["WALL", "RAMP"], unitScale: 1, bounds: { min: { x: Math.min(...xs), y: Math.min(...ys) }, max: { x: Math.max(...xs), y: Math.max(...ys) } }, min: { x: Math.min(...xs), y: Math.min(...ys) }, max: { x: Math.max(...xs), y: Math.max(...ys) } } as unknown as ParsedDrawing;
+}
+const COLUMNS: Pt[] = [125, 5000, 9875].flatMap((x) => [125, 6000, 11875].map((y) => ({ x, y })));
+const layoutOf = () => { const d = plan(false); return proposeLayout(detectWalls(d), detectDoors(d), INPUTS); };
+const design1 = (l: ReturnType<typeof layoutOf>, s: SiteInputs) => designSite(l, { ...INPUTS, site: s })!;
+const site = (): SiteInputs => ({ ...readSite(plan(), COLUMNS, [-2.4, 0.9])!, ground: 900 });
+
+describe("reading the works round a building in an open yard", () => {
+  it("takes the boundary wall as the plot's, not the building's (P-235)", () => {
+    const s = readSite(plan(), COLUMNS, [-2.4, 0.9])!;
+    expect(s.t).toBe(250);
+    expect(s.yard).toBe(2400);
+    expect(s.outer).toHaveLength(4);
+    expect(Math.min(...s.outer.map((p) => p.x))).toBeCloseTo(-2500, 0);
+    const left = withoutPlotWall(plan(), s).segments;
+    expect(left.some((q) => q.a.x === -2500 && q.b.x === -2500)).toBe(false);
+    expect(left.filter((q) => q.layer === "WALL").length).toBe(plan(false).segments.length);
+  });
+  it("is not lost for one proposed column past the boundary, and is for two of eleven", () => {
+    const many = [...COLUMNS, { x: 2500, y: 125 }], past = { x: 13700, y: 6000 };
+    expect(readSite(plan(), [...many, past], [-2.4])?.t).toBe(250);
+    expect(readSite(plan(), [...COLUMNS, past, { x: -2700, y: 6000 }], [-2.4])).toBeNull();
+  });
+  it("reads nothing where there is no wall round the plot, or no sunken yard", () => {
+    expect(readSite(plan(false), COLUMNS, [-2.4])).toBeNull();
+    expect(readSite(plan(), COLUMNS, [0, 0.9])).toBeNull();
+  });
+});
+
+describe("designing them", () => {
+  it("a free wall stands as a cantilever under earth at rest and the street's load", () => {
+    const w = design1(layoutOf(), site()).walls.find((q) => q.kind === "free")!;
+    // the earth alone: 1.6 × ½ × K0 18 H² × H/3, K0 0.5, H = 2.5 m → 37.5 kN·m/m; the street and the fence add to it
+    expect(w.H).toBe(2500);
+    expect(w.m).toBeGreaterThan(37.5);
+    expect(w.m).toBeLessThan(110);
+    // d ≈ 250 − 50 − 8: As ≥ M / (0.87 fy × 0.95 d)
+    expect(w.earth.area).toBeGreaterThan((w.m * 1e6) / (0.87 * 360 * 0.95 * 192) * 0.95);
+    expect(w.crack).toBeLessThanOrEqual(0.3);
+    expect(w.ok).toBe(true);
+  });
+  it("says a ramp is too steep, and how long it should be", () => {
+    const s = site(), d = design1(layoutOf(), { ...s, ramp: { min: { x: 10250, y: 4750 }, max: { x: 13250, y: 14750 }, high: "N", drop: 2400 } });
+    expect(d.ramp!.slope).toBeCloseTo(0.24, 3);
+    expect(d.ramp!.steep).toBe(true);
+    expect(d.ramp!.need[0]).toBeCloseTo(2400 / 0.18, -1);
+    expect(d.notes.some((n) => n.startsWith("site-ramp-steep:24"))).toBe(true);
+  });
+  it("carries an entrance on a beam of its own between two columns", () => {
+    const d = design1(layoutOf(), { ...site(), bridges: [{ a: { x: 1000, y: 14750 }, b: { x: 4000, y: 14750 }, span: 2000 }] }), b = d.bridges[0];
+    expect(b.steps).toBe(5);
+    expect(b.beam?.span).toBeGreaterThan(4000);
+    expect(b.beam?.ok).toBe(true);
+  });
+  it("puts all of a roof pool's weight on the columns", () => {
+    const l = layoutOf(), d = design1(l, { ...site(), pool: { min: { x: 600, y: 600 }, max: { x: 4400, y: 4600 }, depth: 1200 } });
+    // 1.6 × water 10 × 1.2 × 3.8 × 4.0 = 292 kN, and its concrete over it
+    const sum = Object.values(d.pool!.perColumn).reduce((a, b) => a + b, 0);
+    expect(sum).toBeGreaterThan(292 + 1.4 * 25 * 0.2 * 4.2 * 4.4);
+    expect(sum).toBeLessThan(1200);
+    // its floor: the water with 1.6, not 1.4, and the bars for a cover of 40 mm
+    const b = d.pool!.base, wu = 1.4 * ((b.t / 1000) * 25 + 1.5) + 1.6 * 12;
+    expect(Math.abs(b.wu - wu)).toBeLessThan(0.1);
+    expect(b.main.area).toBeGreaterThanOrEqual((b.mu * 1e6) / ((360 / 1.15) * 0.97 * (b.t - 46)));
+  });
+});
+
+describe("in the building's design", () => {
+  it("keeps the raft inside the plot, and draws, schedules and counts what was designed (P-236)", () => {
+    const s = { ...site(), bridges: [{ a: { x: 1000, y: 14750 }, b: { x: 4000, y: 14750 }, span: 2000 }] }, inputs: DesignInputs = { ...INPUTS, foundation: "raft", site: s }, layout = layoutOf(), design = designStructure(layout, inputs);
+    const set = buildDrawingSet(layout, design, detectWalls(plan(false)), inputs, { project: "T" } as never);
+    expect(set.raft!.projection).toBe(0);
+    expect(set.raft!.area).toBeCloseTo(16 * 18, 0);
+    const titles = set.sheets.map((q) => q.title.en);
+    for (const want of ["SITE WORKS PLAN", "BOUNDARY RETAINING WALLS", "ENTRANCE SLABS"]) expect(titles).toContain(want);
+    const marks = new Set(barSchedule(layout, design, inputs, columnLevels(layout, design, inputs), { footings: set.footings, ties: [], raft: set.raft }).rows.map((r) => r.mark));
+    for (const want of ["RW1", "EB1", "DB1"]) expect(marks.has(want)).toBe(true);
+    expect(siteConcrete(design.site)[0]).toBeGreaterThan((68 * 2.5 * 0.25) * 0.8);
+  });
+  it("changes nothing of a project that does not ask for it", () => {
+    const layout = layoutOf(), a = designStructure(layout, INPUTS);
+    expect(a.site).toBeUndefined();
+    expect(a.floorStairs).toBeUndefined();
+  });
+  it("turns on and off, giving the project back as it was", () => {
+    const was: DesignInputs = { ...INPUTS, floors: 5, basement: { height: 3350, groundLive: 5, water: false } as never }, on = withSite(was, site(), true);
+    expect(on.floors).toBe(7);
+    expect(on.storeyHeights).toEqual([3350, 3200, 3200, 3200, 3200, 3200, 3000]);
+    expect(on.basement).toBeUndefined();
+    expect(withoutSite(on)).toEqual({ ...was, storeyHeights: undefined, foundation: undefined });
+  });
+  it("gives the levels from the street, and names the storeys from the ground floor (P-239)", () => {
+    const layout = layoutOf(), plain = realFloors(layout, designStructure(layout, INPUTS), INPUTS);
+    const inputs: DesignInputs = { ...INPUTS, foundation: "raft", site: { ...site(), rooms: true } }, on = realFloors(layout, designStructure(layout, inputs), inputs);
+    expect(on[0].levels[0]).toBeCloseTo(plain[0].levels[0] - 2.4, 2);
+    expect([1, 2, 3].map((k) => storeyName(k, inputs).en)).toEqual(["basement", "ground floor", "rooms on the roof"]);
+    expect([1, 2, 3].map((k) => storeyName(k, INPUTS).en)).toEqual(["ground floor", "first floor", "second floor"]);
+  });
+  it("covers a recess that has rooms of the storey above over it (P-237)", () => {
+    // this storey stands back at one corner, the one above does not
+    const back = plan(false);
+    back.segments = [
+      ...wall(0, 0, 10000, 250), ...wall(0, 11750, 5125, 12000), ...wall(0, 0, 250, 12000), ...wall(9750, 0, 10000, 6125), ...wall(0, 5875, 10000, 6125), ...wall(4875, 0, 5125, 12000),
+    ];
+    const layout = layoutOf(), inputs: DesignInputs = { ...INPUTS, site: site() }, checks = columnsThroughFloors(layout, detectWalls(plan(false)), [back, plan(false)].map((drawing, i) => ({ title: String(i), drawing, same: false })), inputs.site).floors.map((q) => q.check!);
+    const covered = (l: { layout: { inside: boolean[][] } }) => l.layout.inside.flat().filter(Boolean).length;
+    const alone = layoutOnFloor(layout, checks[0], inputs), under = layoutOnFloor(layout, checks[0], inputs, { above: checks[1] });
+    expect(covered(alone)).toBeLessThan(layout.inside.flat().filter(Boolean).length);
+    expect(covered(under)).toBe(layout.inside.flat().filter(Boolean).length);
+  });
+  it("puts the storeys in the order of their own levels when two titles are swapped (P-238)", () => {
+    const at = (m: string) => ({ drawing: { ...plan(false), texts: [1, 2].map(() => ({ at: { x: 0, y: 0 }, text: m, height: 200 })) } }) as never;
+    const list = [{ n: "first", check: at("+7.30") }, { n: "second", check: at("+4.10") }];
+    expect(byLevel(list).map((q) => q.n)).toEqual(["second", "first"]);
+    expect(byLevel([list[0], { n: "?", check: at("room") }, list[1]]).map((q) => q.n)).toEqual(["second", "?", "first"]);
+  });
+});
