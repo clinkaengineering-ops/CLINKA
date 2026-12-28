@@ -12,6 +12,8 @@ import type { DesignInputs, DesignResult, Layout, Pt } from "../engine/types";
 import type { RaftDesign } from "../engine/footings";
 import { ribChecks, ribFloor } from "../engine/grillage";
 import { RibResults } from "./RibResults";
+import { flatChecks, flatDeflection, flatGridOf, punchingOf, solveFlat } from "../engine/flatPlate";
+import { FlatResults } from "./FlatResults";
 import { mapBands, mapLevels, raftMap, sampleAt, slabMap, SOILS, type MapKind } from "../engine/resultMaps";
 import { bandColors, MapLegend, MapPanels, MapPoint, MAP_UNIT } from "./ResultMapPanel";
 import { ModelExplorer } from "./ModelExplorer";
@@ -177,11 +179,24 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
     try {
       if (show === "raftMap") return raft ? raftMap(raft, soil) : null;
       const f = model.storeys[top].floor, lay = f === undefined ? layout : design.otherFloors?.[f]?.layout ?? layout;
-      return slabMap(model, inputs, top, factorsOf(mapLoad, model), lay.openings ?? []);
+      return slabMap(model, inputs, top, factorsOf(mapLoad, model), lay.openings ?? [], punchingOf(design, model.storeys[top].kind, f));
     } catch {
       return null;
     }
   }, [model, onMap, show, raft, soil, top, layout, design, inputs, mapLoad]);
+  /** a flat floor's strips, deflection and punching, beside its map */
+  const flat = useMemo(() => {
+    if (!model || show !== "slabMap" || !map?.flat || !map.tris.length) return null;
+    try {
+      const f = model.storeys[top].floor, lay = f === undefined ? layout : design.otherFloors?.[f]?.layout ?? layout, punching = punchingOf(design, model.storeys[top].kind, f);
+      const grid = (by: Parameters<typeof flatGridOf>[3]) => flatGridOf(model, inputs, top, by, punching, lay.openings ?? []);
+      const g = grid(factorsOf(mapLoad, model)), floor = solveFlat(g), sag = flatDeflection(grid, inputs, lay.beams.some((b) => b.carriesWall));
+      if ("why" in floor) return null;
+      return { checks: flatChecks(g, floor, inputs), slabs: map.panels.flatMap((p) => (p.design ? [p.design] : [])), sag: "why" in sag ? null : sag, punching, reactions: floor.reactions };
+    } catch {
+      return null;
+    }
+  }, [model, show, map, top, layout, design, inputs, mapLoad]);
   const ribs = useMemo(() => {
     if (!model || !onRibs) return null;
     try {
@@ -762,7 +777,8 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
           <MapLegend kind={kind} levels={levels} map={map} dark={dark} raft={show === "raftMap"} />
           {spot && reading && <MapPoint at={spot} reading={reading} panel={map.panels[reading.panel] ?? null} onClose={() => { setSpot(null); setPanelOn(null); }} />}
         </>
-      ) : <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.map.none")}</p>)}
+      ) : <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t(map?.flat ? `st.flat.why.${map.skipped[0]?.why === "failed" ? "failed" : "outline"}` : "st.map.none")}</p>)}
+      {flat && <FlatResults floor={flat} ultimate={mapLoad === "ULS"} />}
       {ribs && <RibResults floor={ribs.floor} checks={ribs.checks} slabs={ribs.slabs} ultimate={mapLoad === "ULS"} />}
       {onMap && map && <MapPanels map={map} chosen={panelOn} onPick={(id) => { setSpot(null); setPanelOn(id); }} raft={show === "raftMap"} />}
       {pk >= 0 && !onMap && <MemberData model={model} design={design} k={pk} ends={forces?.[pk] ?? null} loadName={t(`st.m3d.load.${load}`)} onClose={() => setPicked(null)} />}

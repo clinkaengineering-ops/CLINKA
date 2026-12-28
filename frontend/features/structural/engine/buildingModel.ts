@@ -439,7 +439,8 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     const vgX = v.lay.grid.x.map((g) => g.pos), vgY = v.lay.grid.y.map((g) => g.pos);
     for (const p of v.lay.slabs) {
       const sd = byId.get(p.id);
-      const dead = slabDead(sd, st.live, (st.slabThickness / 1000) * CONCRETE_UNIT + st.cover);
+      // (the walls a flat slab's design spreads over the floor stand here on their own lines, below: not twice)
+      const dead = slabDead(sd, st.live, (st.slabThickness / 1000) * CONCRETE_UNIT + st.cover) - (sd?.walls ?? 0);
       const self = Math.max(0, dead - st.cover);
       const lx = (p.max.x - p.min.x) / 1000, ly = (p.max.y - p.min.y) / 1000;
       const short = Math.min(lx, ly), long = Math.max(lx, ly);

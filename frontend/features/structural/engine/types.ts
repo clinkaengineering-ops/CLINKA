@@ -125,6 +125,8 @@ export interface DesignInputs {
   /** where the soil pressure comes from */
   /** not an input: what the ribs of a panel must take by the finished building's own analysis, given back to the design (grillage.ts) */
   ribNeeds?: Record<string, { pos: number; neg: number; strip: number }>;
+  /** what the analysis of the whole flat floor asked for (flatPlate.ts): the least thickness (mm), the strips' steel per panel (mm² a metre) and the share of its area's load each column takes */
+  flatNeeds?: { t: number; strips: Record<string, { csTop: number; csBot: number; msTop: number; msBot: number }>; shares: Record<string, number> };
   soilSource?: "report" | "sand" | "clay" | "fill" | "rock";
   /**
    * the foundation system: left to the platform (isolated footings, a raft when
@@ -396,6 +398,8 @@ export interface SlabDesign {
     /** ribs added across the panel's own behind a balcony, where they stand along the ribs' direction, mm */
     crossAt?: number[];
   };
+  /** flat slab: the walls standing on it, spread over the floor in its load, kN/m² (not factored) */
+  walls?: number;
   /** flat slab: column strip / middle strip steel per metre */
   strips?: { csTop: BarSet; csBot: BarSet; msTop: BarSet; msBot: BarSet };
 }

@@ -7,13 +7,17 @@
 //   differ — as a hand calculation and SAFE do. A panel that is not a rectangle is solved alone on its own outline
 //   (slabPlate.ts), and so is each group of panels of one thickness: where the slab runs on past a side that is not in
 //   the same plate, it is taken fixed there.
+// · A flat slab floor is one plate on its columns (flatPlate.ts): what its strips, its punching and its thickness were
+//   checked with. The slab over a column's own section is not on the map: its moment is taken at the column's face.
 // · The raft is the plate on soil springs its steel was designed from (raftSprings.ts), one soil at a time.
 //
 // What the maps are not, and the page says so: the beams do not deflect; the concrete is uncracked and does not creep;
-// ribbed and flat slabs are not in them (they are designed by ribs and by strips); balconies and the pieces of slab
+// ribbed slabs are not in them (grillage.ts has their ribs); balconies and the pieces of slab
 // outside the grid neither; a spring's displacement is not the settlement of the soil.
 import type { BuildingModel, Pattern } from "./buildingModel";
 import { concreteE } from "./codes/active";
+import { flatGridOf, flatMoments, solveFlat } from "./flatPlate";
+import type { PunchingCheck } from "./punching";
 import { raftModelOf, type RaftDesign } from "./footings";
 import { solvePlate, type PlateMesh } from "./plate";
 import { polygonArea } from "./polygon";
@@ -44,6 +48,8 @@ export interface ResultMap {
   of: number[];
   panels: PanelResult[];
   skipped: Skipped[];
+  /** a flat slab floor: it is on columns, with no beams inside */
+  flat?: boolean;
   /** supports' reactions ÷ load, the furthest from 1 of the analyses in the map */
   equilibrium: number;
 }
@@ -185,7 +191,9 @@ function outline(p: SlabPanel, finer: number): Outline | null {
 }
 
 /** The solid slabs of a storey under the model's load patterns times `factors`. */
-export function slabMap(model: BuildingModel, inputs: DesignInputs, storey: number, factors: Partial<Record<Pattern, number>>, openings: NonNullable<Layout["openings"]> = []): ResultMap {
+export function slabMap(model: BuildingModel, inputs: DesignInputs, storey: number, factors: Partial<Record<Pattern, number>>, openings: NonNullable<Layout["openings"]> = [], punching: PunchingCheck[] = []): ResultMap {
+  const flat = model.members?.length ? flatMap(model, inputs, storey, factors, openings, punching) : null;
+  if (flat) return flat;
   const map = empty(), E = concreteE(inputs.fcu) * 1000, rects = new Map<number, Item[]>(), own: { item: Item; t: number }[] = [];
   const failed = (ids: string[]) => map.skipped.push(...ids.map((id) => ({ id, why: "failed" as const })));
   for (const s of model.panels.filter((q) => q.storey === storey)) {
@@ -203,6 +211,27 @@ export function slabMap(model: BuildingModel, inputs: DesignInputs, storey: numb
   for (const [t, items] of rects) if (!solveGrid(map, items, t, E, openings)) failed(items.map((s) => s.p.id));
   ranges(map);
   return map;
+}
+
+/** a flat slab floor; null where the floor is not one */
+function flatMap(model: BuildingModel, inputs: DesignInputs, storey: number, factors: Partial<Record<Pattern, number>>, openings: NonNullable<Layout["openings"]>, punching: PunchingCheck[]): ResultMap | null {
+  const g = flatGridOf(model, inputs, storey, factors, punching, openings), f = solveFlat(g), map = empty();
+  if ("why" in f) {
+    if (f.why === "none") return null;
+    const why = f.why;
+    return { ...map, flat: true, skipped: g.panels.map(({ panel }) => ({ id: panel.id, why })) };
+  }
+  for (const { panel: p, slab, q } of g.panels) map.panels.push({ id: p.id, thickness: g.t, load: q, ...(slab ? { design: slab } : {}), range: {} });
+  const rows = f.ys.length - 1, of: number[] = [], tris: [number, number, number][] = [];
+  f.own.forEach((panel, c) => {
+    if (panel < 0) return;
+    const x = (f.xs[Math.floor(c / rows)] + f.xs[Math.floor(c / rows) + 1]) / 2, y = (f.ys[c % rows] + f.ys[(c % rows) + 1]) / 2;
+    if (g.columns.some((k) => Math.abs(x - k.at.x) < k.w / 2 && Math.abs(y - k.at.y) < k.d / 2)) return;
+    for (const t of [f.mesh.triOf[c], f.mesh.triOf[c] + 1]) { tris.push(f.mesh.mesh.tris[t]); of.push(panel); }
+  });
+  add(map, f.mesh.mesh.nodes, tris, (k) => of[k], { w: f.result.w, ...atCorners(f.xs, f.ys, f.mesh.nodeOf, f.mesh.mesh.nodes.length, flatMoments(f)) }, f.equilibrium);
+  ranges(map);
+  return { ...map, flat: true };
 }
 
 function ranges(map: ResultMap) {

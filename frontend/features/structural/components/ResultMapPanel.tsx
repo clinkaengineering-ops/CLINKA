@@ -49,7 +49,7 @@ export function MapLegend({ kind, levels, map, dark, raft }: { kind: MapKind; le
         </p>
       </div>
       <p>{t("st.map.click")}{(kind === "mx" || kind === "my") && ` ${t("st.map.sign")}`}{kind === "mxy" && ` ${t("st.map.signMxy")}`}</p>
-      <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t(raft ? "st.map.note.raft" : "st.map.note.slab")}</p>
+      <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t(raft ? "st.map.note.raft" : map.flat ? "st.map.note.flat" : "st.map.note.slab")}</p>
     </div>
   );
 }
@@ -61,8 +61,9 @@ export function MapPoint({ at, reading, panel, onClose }: { at: Pt; reading: { v
   const rows: [string, string][] = [
     ...KINDS.filter((k) => reading.values[k] !== undefined).map((k) => [t(!panel && k === "w" ? "st.map.wRaft" : `st.map.${k}`), `${num(reading.values[k]!, k)} ${MAP_UNIT[k]}`] as [string, string]),
     ...(panel ? ([[t("st.map.thickness"), `${panel.thickness} mm`], [t("st.map.load"), `${panel.load.toFixed(2)} kN/m²`]] as [string, string][]) : []),
-    ...(d ? ([[t("st.map.steel.short"), d.bottomShort.label], [t("st.map.steel.long"), d.bottomLong.label], [t("st.map.steel.top"), d.top.label]] as [string, string][]) : []),
+    ...(d && !d.strips ? ([[t("st.map.steel.short"), d.bottomShort.label], [t("st.map.steel.long"), d.bottomLong.label], [t("st.map.steel.top"), d.top.label]] as [string, string][]) : []),
   ];
+  if (d?.strips) rows.push(...(["csTop", "csBot", "msTop", "msBot"] as const).map((k) => [t(`st.flat.${k}`), d.strips![k].label] as [string, string]));
   return (
     <div className="rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-800" data-testid="map-point">
       <div className="flex items-center justify-between gap-3">

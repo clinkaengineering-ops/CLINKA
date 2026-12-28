@@ -353,7 +353,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
     if (nextY) longest = Math.max(longest, nextY.at.y - c.at.y);
   }
   longest = Math.min(longest, 12000);
-  const t = Math.max(160, up(longest / 32, 10));
+  const t = Math.max(160, up(longest / 32, 10), inputs.flatNeeds?.t ?? 0);
   if (longest > 8000) warnings.push("flat-span-long");
   // No interior beams: the walls they would have carried stand on the slab.
   // Spread their weight over the floor as an equivalent partition load (found by
@@ -368,7 +368,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
   const d = t - 30;
 
   const fits = (m: number) => flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) !== null;
-  const strip = (m: number) => slabBars(Math.max(flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu) * 3, slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu)));
+  const strip = (m: number, more = 0) => slabBars(Math.max(more, flexureSteel(m, 1000, d, inputs.fcu, inputs.fy) ?? slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu) * 3, slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu)));
 
   // Equivalent frames: the slab strip on every column line (half the panels
   // either side wide) with the columns above and below, solved like the beam
@@ -420,11 +420,12 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
       cs = { top: Math.max(cs.top, (0.75 * negT) / csW), bot: Math.max(cs.bot, (0.6 * posT) / csW) };
       ms = { top: Math.max(ms.top, (0.25 * negT) / msW), bot: Math.max(ms.bot, (0.4 * posT) / msW) };
     }
-    const strips = { csTop: strip(cs.top), csBot: strip(cs.bot), msTop: strip(ms.top), msBot: strip(ms.bot) };
+    const more = inputs.flatNeeds?.strips[p.id];
+    const strips = { csTop: strip(cs.top, more?.csTop), csBot: strip(cs.bot, more?.csBot), msTop: strip(ms.top, more?.msTop), msBot: strip(ms.bot, more?.msBot) };
     return {
       id: p.id, la: s.la, lb: s.lb, ...(p.area !== undefined ? { area: p.area } : {}), type: "two-way", thickness: t, wu,
       bottomShort: strips.csBot, bottomLong: strips.msBot, top: strips.csTop,
-      ok: [cs.top, cs.bot, ms.top, ms.bot].every(fits), notes: [], kind: "flat", strips,
+      ok: [cs.top, cs.bot, ms.top, ms.bot].every(fits), notes: [], kind: "flat", strips, ...(partitions > 0 ? { walls: partitions } : {}),
     };
   });
 
@@ -434,6 +435,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
 
   // punching shear at each column, and the drop panels it asks for (punching.ts)
   const shares = frameShares(layout, stripLayout.beams, stripDesigns, analysis);
+  for (const [id, s] of Object.entries(inputs.flatNeeds?.shares ?? {})) shares.set(id, Math.max(shares.get(id) ?? 1, s));
   const punching = floorPunching(layout, columns, shares, t, wu, inputs);
   // the drops' own weight is on the floor too: the floor designed again with it, until no more drops are
   // asked for (the weight only grows, and every column can have one drop).
