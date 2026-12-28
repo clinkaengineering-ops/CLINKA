@@ -47,5 +47,26 @@
     "what": "with a stair behind the beam: the beam is in torsion — said in the warnings and on the sheet, not designed",
     "reason": "The platform now designs the beam a balcony twists where no slab stands behind it (P-207), so the sheet no longer says NOT DESIGNED in this case. The test was rewritten to expect the design. Where the torsion cannot be designed, the warning and the sheet still say NOT DESIGNED, and a test of its own holds that.",
     "approvedBy": "CLINKA, 2026-12-28 (asked in plain words whether the platform should design this beam and the old check change with it: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "villa EG",
+    "reason": "The members of the 3-D frame now deform in shear as well as in bending (P-103), as ETABS and SAP2000 take it; without it the frame was stiffer than it is. Here: largest beam moment 92.23 to 89.58 kN·m.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the three buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "regular 9 floors",
+    "reason": "The members of the 3-D frame now deform in shear as well as in bending (P-103), as ETABS and SAP2000 take it; without it the frame was stiffer than it is. Here: largest beam moment 298.09 to 299.58 and top moment 413.61 to 414.68 kN·m, largest shear 217.65 to 218.18 kN, beam steel 51874 to 52678 mm².",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the three buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "narrower back",
+    "reason": "The members of the 3-D frame now deform in shear as well as in bending (P-103), as ETABS and SAP2000 take it; without it the frame was stiffer than it is. Here: largest beam top moment 120.45 to 119.9 kN·m.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the three buildings before and after, and the drawbacks: agreed)"
   }
 ]

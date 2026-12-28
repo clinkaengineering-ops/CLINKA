@@ -31,7 +31,7 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   fixed("P-013", "buildingModel", "edf9ece", "One loose beam stopped the whole 3-D analysis", "the model could not be solved with a mechanism in it", "buildingModel.test.ts", "a beam resting on nothing is left out of the 3-D model, and the rest is analysed"),
   fixed("P-101", "layout", "4956597", "The automatic layout left beam ends with nothing under them", "beams followed walls to where the wall stopped, and floor corners without a column were left", "beamEnds.test.ts", "a beam under a wall that stops inside the floor is run on to the next beam"),
   fixed("P-102", "buildingModel", "457789d", "Live load is on every span at once in the 3-D analysis", "no pattern loading", "livePatterns.test.ts", "three equal spans: the handbook's coefficients"),
-  open("P-103", "frame3d", "Deep beams come out a little too stiff", "shear deformation is not in the 3-D frame"),
+  fixed("P-103", "frame3d", "965b9b1", "Deep beams come out a little too stiff", "shear deformation is not in the 3-D frame", "shearFrame.test.ts", "a deep cantilever's tip: P·L³/3EI + P·L/GAs"),
   open("P-104", "footings", "Combined footings take the resultant at their centre", "eccentricity along the footing is not solved"),
   open("P-105", "drawings", "Transfer beams have no detail on the sheets", "designed as preliminary only"),
   open("P-106", "buildingModel", "Shear walls are not in the 3-D frame", "their share is worked out apart"),
