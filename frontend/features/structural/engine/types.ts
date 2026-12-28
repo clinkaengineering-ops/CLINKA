@@ -301,7 +301,7 @@ export interface Layout {
   slabs: SlabPanel[];
   warnings: string[];
   /** elevator shafts / light wells: openings in the slab ("shaft": an elevator with core walls; "well": a light well or service opening) */
-  openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well"; /** drawn by the engineer (freeElements.ts) */ uid?: string }[];
+  openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well"; /** a lift read from its car alone (liftCar.ts) */ lift?: boolean; /** drawn by the engineer (freeElements.ts) */ uid?: string }[];
   /** the bent concrete walls of the lifts and stairs, as drawn (coreShapes.ts); absent on a plan read before they were */
   cores?: import("./coreShapes").CoreShape[];
   /** the columns were moved off the straight axes into the walls (planFit.ts) */
@@ -443,6 +443,8 @@ export interface BeamDesign {
   twist?: { t: number; v: number; along: number };
   /** long-term deflection under service loads, mm, against L/250 */
   deflection?: { total: number; allowed: number; ok: boolean };
+  /** no section tried carries it: the last one tried, what it had to carry, and what stopped it */
+  failed?: { by: "bending" | "shear"; b: number; h: number; mu: number; vu: number };
 }
 
 export interface ColumnDesign {

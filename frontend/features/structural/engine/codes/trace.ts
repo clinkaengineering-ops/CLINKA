@@ -5,7 +5,7 @@
 import type { DesignInputs, DesignResult } from "../types";
 import type { CalcRecord } from "./types";
 import { ECP203_RULES } from "./ecp203";
-import { BEAM_COVER, STAIR, balconySpanDepth, upliftSafety, columnAxial, concreteE, family, fyd, lapDiameters, profileId, shearQmax, stressBlock, withCode } from "./active";
+import { BEAM_COVER, STAIR, balconySpanDepth, upliftSafety, columnAxial, concreteE, family, fyd, lapDiameters, profileId, shearQmax, stressBlock, blockDepthRatio, cMaxRatio, withCode } from "./active";
 import { ACI318_RULES, ACI_OWN_RULES, SBC304_RULES, SBC_OWN_RULES, type OwnKey } from "./aci318";
 import { ASCE7_RULES, SBC301_RULES } from "./sbc301";
 import { EN1992_RULES } from "./en1992";
@@ -26,7 +26,7 @@ const method = (k: MethodKey) => {
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 import { builtFloors } from "../floorSet";
-import { shearCapacity, shearDepth } from "../stirrups";
+import { beamStirrups, shearCapacity, shearDepth } from "../stirrups";
 import { designTwist } from "../torsion";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -156,7 +156,23 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
 
   // Beams: shear stress against the code maximum
   const qmax = shearQmax(inputs.fcu);
-  for (const f of floors) for (const b of worstOfType(f.beams, (k) => k.vu)) {
+  // a beam no section carries has no forces of its own: said for what stopped it, with what the last section tried had to
+  // carry. (It was written as a shear stress of 0 against the maximum, "failing": P-221.)
+  for (const f of floors) for (const b of f.beams.filter((k) => k.failed && !k.ok)) {
+    const x = b.failed!, d = shearDepth(x.h), shear = x.by === "shear", dd = x.h - BEAM_COVER - 18, a = blockDepthRatio(inputs.fcu) * cMaxRatio(inputs.fy) * dd;
+    // the most the stirrups may carry at their closest: often below the concrete's own maximum
+    let q = qmax;
+    while (shear && q > 0.1 && beamStirrups(q, x.b, d, inputs.fcu) === null) q -= 0.02;
+    const most = shear ? (q * x.b * d) / 1000 : (stressBlock(inputs.fcu) * x.b * a * (dd - a / 2)) / 1e6;
+    out.push({
+      rule: shear ? pick(ECP203_RULES.shearQmax, "shear") : pick(ECP203_RULES.stressBlock, "flexure"),
+      subject: { en: `beam ${b.id}: no section carries it (${x.by}) — ${f.title.en}`, ar: `الكمرة ${b.id}: لا يكفيها أي قطاع (${shear ? "قص" : "عزم انحناء"}) — ${f.title.ar}` },
+      inputs: { b: x.b, h: x.h, L: b.length, fcu: inputs.fcu },
+      output: { "Mu kN·m": r2(x.mu), "Vu kN": r2(x.vu) },
+      check: { demand: r2(shear ? x.vu : x.mu), capacity: r2(most), unit: shear ? "kN" : "kN·m", ok: false },
+    });
+  }
+  for (const f of floors) for (const b of worstOfType(f.beams.filter((k) => !k.failed || k.ok), (k) => k.vu)) {
     const d = shearDepth(b.h);
     const qu = (b.vu * 1000) / (b.b * d);
     out.push({

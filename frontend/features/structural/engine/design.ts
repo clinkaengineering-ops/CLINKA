@@ -385,6 +385,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       sizes.splice(0, sizes.length, ...(fit.length ? fit : [{ b: twist.b, h: twist.h }]));
     }
 
+    let failed: BeamDesign["failed"];
     for (const { b, h } of sizes) {
       const self = DEAD_FACTOR * beamOwn({ b, h, bare, fill }, t);
       const wall = bm.carriesWall
@@ -407,7 +408,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       // the stirrups (stirrups.ts): a section that needs them closer than 10 cm is too small, like one past qu,max
       const sheared = qu > quMax ? null : beamStirrups(qu, b, dv, inputs.fcu);
       const stirrups = sheared !== null && twist ? mostStirrups([sheared, twist.stirrups]) : sheared;
-      if (asPos === null || asNeg === null || stirrups === null) continue; // deepen
+      if (asPos === null || asNeg === null || stirrups === null) { failed = { by: asPos === null || asNeg === null ? "bending" : "shear", b, h, mu: Math.max(mPos, mNeg), vu }; continue; } // deepen
 
       const asMin = beamMinSteel(inputs.fcu, inputs.fy, b, d);
       // the code minimum, or 1.3 × the need — never below the absolute least steel (ECP 203-2025 §4-2-1-2-ح)
@@ -463,7 +464,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const last = sizes[sizes.length - 1] ?? { b: b0, h: h0 };
       return {
         id: bm.id, type: "", b: last.b, h: last.h, length: bm.length, wu: slabLoad, mPos: 0, mNeg: 0, vu: 0,
-        bottom: beamBars(0, last.b), top: beamBars(0, last.b), stirrups: "-", ok: false, notes: ["span-too-long"], hidden,
+        bottom: beamBars(0, last.b), top: beamBars(0, last.b), stirrups: "-", ok: false, notes: ["span-too-long"], hidden, ...(failed ? { failed } : {}),
       };
     }
     if (bm.carriesWall) notes.push("carries-wall");
