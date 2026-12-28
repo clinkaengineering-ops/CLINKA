@@ -215,7 +215,7 @@ export function slabMap(model: BuildingModel, inputs: DesignInputs, storey: numb
 
 /** a flat slab floor; null where the floor is not one */
 function flatMap(model: BuildingModel, inputs: DesignInputs, storey: number, factors: Partial<Record<Pattern, number>>, openings: NonNullable<Layout["openings"]>, punching: PunchingCheck[]): ResultMap | null {
-  const g = flatGridOf(model, inputs, storey, factors, punching, openings), f = solveFlat(g), map = empty();
+  const g = flatGridOf(model, inputs, storey, factors, punching, openings), f = solveFlat(g, undefined, 1, true), map = empty();
   if ("why" in f) {
     if (f.why === "none") return null;
     const why = f.why;

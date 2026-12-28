@@ -103,11 +103,15 @@ export function flatGridOf(model: BuildingModel, inputs: DesignInputs, storey: n
   };
 }
 
-/** `soft`: per cell, what is left of its stiffness (1: uncracked). `fine`: this many times as many cells. */
-export function solveFlat(g: FlatGrid, soft?: Float64Array, fine = 1): FlatFloor | NoPlate {
+/**
+ * `soft`: per cell, what is left of its stiffness (1: uncracked). `fine`: this many times as many cells.
+ * `stepped`: a sloped or a round side is followed by the cells whose middle is in the slab, each panel keeping its own
+ * whole load; a beam along it gives its load and no stiffness.
+ */
+export function solveFlat(g: FlatGrid, soft?: Float64Array, fine = 1, stepped = false): FlatFloor | NoPlate {
   const { panels, columns, beams } = g;
   if (!panels.length || !panels.every((q) => q.slab?.kind === "flat") || !columns.length) return { why: "none" };
-  if (panels.some(({ panel: p }) => isCut(p) && !(p.poly && square(p.poly))) || beams.some((b) => Math.min(Math.abs(b.a.x - b.b.x), Math.abs(b.a.y - b.b.y)) > NEAR)) return { why: "outline" };
+  if (stepped ? panels.some(({ panel: p }) => isCut(p) && !p.poly) : panels.some(({ panel: p }) => isCut(p) && !(p.poly && square(p.poly))) || beams.some((b) => Math.min(Math.abs(b.a.x - b.b.x), Math.abs(b.a.y - b.b.y)) > NEAR)) return { why: "outline" };
   const ps = panels.map((q) => q.panel), corners = ps.flatMap((p) => (isCut(p) ? p.poly! : []));
   const x0 = Math.min(...ps.map((p) => p.min.x)), x1 = Math.max(...ps.map((p) => p.max.x)), y0 = Math.min(...ps.map((p) => p.min.y)), y1 = Math.max(...ps.map((p) => p.max.y));
   const holes = g.openings.filter((o) => ps.some((p) => o.at.x > p.min.x && o.at.x < p.max.x && o.at.y > p.min.y && o.at.y < p.max.y));
@@ -142,12 +146,21 @@ export function solveFlat(g: FlatGrid, soft?: Float64Array, fine = 1): FlatFloor
     if (own[i * ny + j] >= 0) q[i * ny + j] = isCut(ps[own[i * ny + j]]) || !area ? panels[own[i * ny + j]].q : sum / area;
     for (const d of g.drops) if (c.x > d.min.x && c.x < d.max.x && c.y > d.min.y && c.y < d.max.y) thickness[i * ny + j] = Math.max(thickness[i * ny + j], g.t + d.extra);
   }
+  if (stepped) {
+    // (the cells of a panel with a sloped side against its own area — those over an opening too: what is not there loads nothing)
+    ps.forEach((p, k) => {
+      if (!isCut(p) || square(p.poly!)) return;
+      let have = 0;
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) { const c = mid(i, j); if (pointInPolygon(c, p.poly!)) have += (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j]); }
+      if (have > 0) own.forEach((o, c) => { if (o === k) q[c] *= polygonArea(p.poly!) / have; });
+    });
+  }
   const mesh = gridPlate(xs, ys, (i, j) => own[i * ny + j] >= 0);
   if (!mesh.mesh.tris.length) return { why: "failed" };
   // the edge beams along the lines of the grid: their own second moment, besides the slab's
   const along = new Map<string, Float64Array>();
   for (const b of beams) {
-    if (!b.built || b.h <= g.t) continue;
+    if (!b.built || b.h <= g.t || Math.min(Math.abs(b.a.x - b.b.x), Math.abs(b.a.y - b.b.y)) > NEAR) continue;
     const X = Math.abs(b.b.x - b.a.x) >= Math.abs(b.b.y - b.a.y), A = X ? xs : ys, k = X ? "x" : "y", l = nearest(X ? ys : xs, X ? b.a.y : b.a.x), key = `${k}${l}`;
     const ei = along.get(key) ?? along.set(key, new Float64Array(A.length)).get(key)!;
     for (let s = nearest(A, Math.min(b.a[k], b.b[k])); s < nearest(A, Math.max(b.a[k], b.b[k])); s++) ei[s] = Math.max(ei[s], (g.E * b.w * b.h ** 3) / 12e12);
@@ -180,7 +193,8 @@ export function solveFlat(g: FlatGrid, soft?: Float64Array, fine = 1): FlatFloor
       const x = b.a.x + u * (b.b.x - b.a.x), y = b.a.y + u * (b.b.y - b.a.y);
       let best = -1, bd = Infinity;
       const i0 = nearest(xs, x), j0 = nearest(ys, y);
-      for (let i = Math.max(0, i0 - 1); i <= Math.min(nx, i0 + 1); i++) for (let j = Math.max(0, j0 - 1); j <= Math.min(ny, j0 + 1); j++) { const v = node(i, j), d = Math.hypot(xs[i] - x, ys[j] - y); if (v >= 0 && d < bd) { bd = d; best = v; } }
+      const by = stepped && Math.min(Math.abs(b.a.x - b.b.x), Math.abs(b.a.y - b.b.y)) > NEAR ? 3 : 1; // (the cells step beside a sloped beam)
+      for (let i = Math.max(0, i0 - by); i <= Math.min(nx, i0 + by); i++) for (let j = Math.max(0, j0 - by); j <= Math.min(ny, j0 + by); j++) { const v = node(i, j), d = Math.hypot(xs[i] - x, ys[j] - y); if (v >= 0 && d < bd) { bd = d; best = v; } }
       if (best < 0) continue; // (over an opening)
       loads[best] += w; load += w;
     }
@@ -219,7 +233,7 @@ export interface FlatDeflection {
  * The long-term deflection of every panel, cracked. `grid(factors)`: the floor under the model's patterns times these.
  */
 export function flatDeflection(grid: (factors: Partial<Record<Pattern, number>>) => FlatGrid, inputs: DesignInputs, brittle: boolean): FlatDeflection[] | NoPlate {
-  const all = grid({ DEAD: 1, SDL: 1, LIVE: 1 }), first = solveFlat(all);
+  const all = grid({ DEAD: 1, SDL: 1, LIVE: 1 }), first = solveFlat(all, undefined, 1, true);
   if ("why" in first) return first;
   const d = all.t - 30, Ec = concreteE(inputs.fcu), n = 200_000 / Ec, fctr = RUPTURE_FACTOR * Math.sqrt(inputs.fcu), rows = first.ys.length - 1, m = first.result.moments, soft = new Float64Array(first.own.length).fill(1);
   first.own.forEach((p, c) => {
@@ -233,7 +247,7 @@ export function flatDeflection(grid: (factors: Partial<Record<Pattern, number>>)
     });
     soft[c] = Math.max(0.05, Math.sqrt(left[0] * left[1]));
   });
-  const run = (f: Partial<Record<Pattern, number>>) => solveFlat(grid(f), soft);
+  const run = (f: Partial<Record<Pattern, number>>) => solveFlat(grid(f), soft, 1, true);
   const total = run({ DEAD: 1, SDL: 1, LIVE: 1 }), dead = run({ DEAD: 1, SDL: 1 });
   if ("why" in total) return total;
   if ("why" in dead) return dead;
@@ -339,7 +353,7 @@ export function settleFlat(layout: Layout, inputs: DesignInputs, design: (inputs
         if (keys.indexOf(keys[top]) !== top && keys.lastIndexOf(keys[top]) !== top) continue;
         const st = model.storeys[top], rows = punchingOf(r, st.kind, st.floor), openings = (st.floor === undefined ? layout : r.otherFloors?.[st.floor]?.layout ?? layout).openings ?? [];
         const grid = (f: Partial<Record<Pattern, number>>) => flatGridOf(model, inputs, top, f, rows, openings);
-        const g = grid(model.combos[0].factors), f = solveFlat(g);
+        const g = grid(model.combos[0].factors), f = solveFlat(g, undefined, 1, true);
         if ("why" in f) continue;
         for (const c of flatChecks(g, f, inputs)) {
           if (c.use <= 1.005) continue;

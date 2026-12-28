@@ -190,7 +190,7 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
     try {
       const f = model.storeys[top].floor, lay = f === undefined ? layout : design.otherFloors?.[f]?.layout ?? layout, punching = punchingOf(design, model.storeys[top].kind, f);
       const grid = (by: Parameters<typeof flatGridOf>[3]) => flatGridOf(model, inputs, top, by, punching, lay.openings ?? []);
-      const g = grid(factorsOf(mapLoad, model)), floor = solveFlat(g), sag = flatDeflection(grid, inputs, lay.beams.some((b) => b.carriesWall));
+      const g = grid(factorsOf(mapLoad, model)), floor = solveFlat(g, undefined, 1, true), sag = flatDeflection(grid, inputs, lay.beams.some((b) => b.carriesWall));
       if ("why" in floor) return null;
       return { checks: flatChecks(g, floor, inputs), slabs: map.panels.flatMap((p) => (p.design ? [p.design] : [])), sag: "why" in sag ? null : sag, punching, reactions: floor.reactions };
     } catch {
