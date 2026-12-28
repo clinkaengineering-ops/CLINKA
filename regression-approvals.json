@@ -68,5 +68,75 @@
     "what": "narrower back",
     "reason": "The members of the 3-D frame now deform in shear as well as in bending (P-103), as ETABS and SAP2000 take it; without it the frame was stiffer than it is. Here: largest beam top moment 120.45 to 119.9 kN·m.",
     "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the three buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "villa EG",
+    "reason": "The columns are now designed for the forces of the building's own 3-D analysis, with both directions of the earthquake together (100 % + 30 %), instead of a simplified formula one direction at a time (P-215). Here: column steel 24127 to 30536 mm², beam steel 56096 to 48695 mm², largest beam moment 89.58 to 74.65 kN·m (the columns stand in the model as the sheets draw them, P-217). Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the eight buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "villa SA",
+    "reason": "The columns are now designed for the forces of the building's own 3-D analysis, with both directions of the earthquake together (100 % + 30 %), instead of a simplified formula one direction at a time (P-215). Here: largest beam top moment 108.26 to 119.72 kN·m. Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the eight buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "villa US",
+    "reason": "The columns are now designed for the forces of the building's own 3-D analysis, with both directions of the earthquake together (100 % + 30 %), instead of a simplified formula one direction at a time (P-215). Here: largest beam top moment 105.69 to 111.70 kN·m. Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the eight buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "regular 3 floors",
+    "reason": "The columns are now designed for the forces of the building's own 3-D analysis, with both directions of the earthquake together (100 % + 30 %), instead of a simplified formula one direction at a time (P-215). Here: column steel 14477 to 35274 mm². Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the eight buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "regular 9 floors",
+    "reason": "The columns are now designed for the forces of the building's own 3-D analysis, with both directions of the earthquake together (100 % + 30 %), instead of a simplified formula one direction at a time (P-215). Here: column steel 30964 to 81839 mm², and the notes of the foundations now ask for a review. Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the eight buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "regular hourdi",
+    "reason": "The columns are now designed for the forces of the building's own 3-D analysis, with both directions of the earthquake together (100 % + 30 %), instead of a simplified formula one direction at a time (P-215). Here: column steel 19302 to 23323 mm². Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the eight buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "L-shaped",
+    "reason": "The columns are now designed for the forces of the building's own 3-D analysis, with both directions of the earthquake together (100 % + 30 %), instead of a simplified formula one direction at a time (P-215). Here: column steel 13270 to 28325 mm², largest beam top moment 161.80 to 151.70 kN·m. Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the eight buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "sloped corner",
+    "reason": "The columns are now designed for the forces of the building's own 3-D analysis, with both directions of the earthquake together (100 % + 30 %), instead of a simplified formula one direction at a time (P-215). Here: column steel 18096 to 42223 mm². Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made.",
+    "approvedBy": "CLINKA, 2026-12-28 (shown the numbers of the eight buildings before and after, and the drawbacks: agreed)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "villa UK",
+    "reason": "Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made. No number of this building changes.",
+    "approvedBy": "CLINKA, 2026-12-28 (agreed to the repair plan, whose first two steps say a check not made as not made and compare the storeys with the file; then told that two reference buildings gain the names of two checks and nothing else)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "narrower back",
+    "reason": "Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made. No number of this building changes.",
+    "approvedBy": "CLINKA, 2026-12-28 (agreed to the repair plan, whose first two steps say a check not made as not made and compare the storeys with the file; then told that two reference buildings gain the names of two checks and nothing else)"
   }
 ]

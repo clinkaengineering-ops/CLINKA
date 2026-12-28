@@ -9,19 +9,19 @@
   "slab thickness (mm)": 120,
   "slab bottom steel (mm²/m)": 392.699,
   "beam sections": "250x500",
-  "beam moment, largest (kN·m)": 89.58,
+  "beam moment, largest (kN·m)": 74.6535,
   "beam top moment, largest (kN·m)": 108.315,
   "beam shear, largest (kN)": 122.219,
-  "beam steel, all (mm²)": 56096.3,
+  "beam steel, all (mm²)": 48694.7,
   "column sections": "250x500",
   "column loads, all (kN)": 11627,
-  "column steel, all (mm²)": 24127.4,
+  "column steel, all (mm²)": 30536.3,
   "earthquake base shear (kN)": 530,
   "building weight in the earthquake (kN)": 7230,
   "foundation": "20 footings",
   "concrete of a floor (m³)": 40.8,
   "steel of a floor (t)": 4.26,
-  "checks not passed": "geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run"
+  "checks not passed": "columns-floors=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
  },
  "villa SA": {
   "columns": 20,
@@ -34,7 +34,7 @@
   "slab bottom steel (mm²/m)": 392.699,
   "beam sections": "250x500",
   "beam moment, largest (kN·m)": 74.6822,
-  "beam top moment, largest (kN·m)": 108.258,
+  "beam top moment, largest (kN·m)": 119.72,
   "beam shear, largest (kN)": 122.082,
   "beam steel, all (mm²)": 43630.4,
   "column sections": "250x500",
@@ -45,7 +45,7 @@
   "foundation": "20 footings",
   "concrete of a floor (m³)": 40.8,
   "steel of a floor (t)": 4.29,
-  "checks not passed": "ds-punching=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run"
+  "checks not passed": "columns-floors=not-run ds-punching=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
  },
  "villa US": {
   "columns": 20,
@@ -58,7 +58,7 @@
   "slab bottom steel (mm²/m)": 392.699,
   "beam sections": "250x500",
   "beam moment, largest (kN·m)": 64.2016,
-  "beam top moment, largest (kN·m)": 105.69,
+  "beam top moment, largest (kN·m)": 111.7,
   "beam shear, largest (kN)": 106.506,
   "beam steel, all (mm²)": 38955.7,
   "column sections": "250x500",
@@ -69,7 +69,7 @@
   "foundation": "20 footings",
   "concrete of a floor (m³)": 40.8,
   "steel of a floor (t)": 3.92,
-  "checks not passed": "ds-punching=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run"
+  "checks not passed": "columns-floors=not-run ds-punching=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
  },
  "villa UK": {
   "columns": 20,
@@ -93,7 +93,7 @@
   "foundation": "20 footings",
   "concrete of a floor (m³)": 40.8,
   "steel of a floor (t)": 3.67,
-  "checks not passed": "ds-punching=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run val-seismic=review"
+  "checks not passed": "columns-floors=not-run ds-punching=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run val-seismic=review"
  },
  "regular 3 floors": {
   "columns": 12,
@@ -106,18 +106,18 @@
   "slab bottom steel (mm²/m)": 392.699,
   "beam sections": "250x500 250x550",
   "beam moment, largest (kN·m)": 94.6325,
-  "beam top moment, largest (kN·m)": 172.12,
+  "beam top moment, largest (kN·m)": 171.83,
   "beam shear, largest (kN)": 158.265,
   "beam steel, all (mm²)": 37598.6,
   "column sections": "250x500 250x550",
   "column loads, all (kN)": 10067.8,
-  "column steel, all (mm²)": 14476.5,
+  "column steel, all (mm²)": 35273.8,
   "earthquake base shear (kN)": 466,
   "building weight in the earthquake (kN)": 6356,
   "foundation": "12 footings",
   "concrete of a floor (m³)": 34.5,
   "steel of a floor (t)": 3.54,
-  "checks not passed": "an-sway=warn geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run"
+  "checks not passed": "an-sway=warn columns-floors=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
  },
  "regular 9 floors": {
   "columns": 12,
@@ -135,13 +135,13 @@
   "beam steel, all (mm²)": 52678.2,
   "column sections": "250x650 300x900 350x1250",
   "column loads, all (kN)": 33806.9,
-  "column steel, all (mm²)": 30963.5,
+  "column steel, all (mm²)": 81838.5,
   "earthquake base shear (kN)": 999,
   "building weight in the earthquake (kN)": 20171,
   "foundation": "raft",
   "concrete of a floor (m³)": 39.4,
   "steel of a floor (t)": 3.71,
-  "checks not passed": "an-sway=review ds-punching=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run val-second-order=review"
+  "checks not passed": "an-sway=review columns-floors=not-run ds-notes=review ds-punching=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run val-second-order=review"
  },
  "regular hourdi": {
   "columns": 12,
@@ -154,18 +154,18 @@
   "slab bottom steel (mm²/m)": 226.195,
   "beam sections": "1000x250 1050x250 1100x250 250x500",
   "beam moment, largest (kN·m)": 83.0083,
-  "beam top moment, largest (kN·m)": 147.28,
+  "beam top moment, largest (kN·m)": 147.45,
   "beam shear, largest (kN)": 160.9,
   "beam steel, all (mm²)": 49486.4,
   "column sections": "350x500 350x550 400x500",
   "column loads, all (kN)": 10559.1,
-  "column steel, all (mm²)": 19301.9,
+  "column steel, all (mm²)": 23323.2,
   "earthquake base shear (kN)": 484,
   "building weight in the earthquake (kN)": 6608,
   "foundation": "12 footings",
   "concrete of a floor (m³)": 34.2,
   "steel of a floor (t)": 3.59,
-  "checks not passed": "an-sway=warn geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run"
+  "checks not passed": "an-sway=warn columns-floors=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
  },
  "L-shaped": {
   "columns": 11,
@@ -178,18 +178,18 @@
   "slab bottom steel (mm²/m)": 392.699,
   "beam sections": "250x500",
   "beam moment, largest (kN·m)": 94.7069,
-  "beam top moment, largest (kN·m)": 161.8,
+  "beam top moment, largest (kN·m)": 151.697,
   "beam shear, largest (kN)": 159.803,
   "beam steel, all (mm²)": 33175.2,
   "column sections": "250x500",
   "column loads, all (kN)": 8239.8,
-  "column steel, all (mm²)": 13270.1,
+  "column steel, all (mm²)": 28324.6,
   "earthquake base shear (kN)": 386,
   "building weight in the earthquake (kN)": 5265,
   "foundation": "11 footings",
   "concrete of a floor (m³)": 28.6,
   "steel of a floor (t)": 2.94,
-  "checks not passed": "an-sway=warn geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run"
+  "checks not passed": "an-sway=warn columns-floors=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
  },
  "sloped corner": {
   "columns": 15,
@@ -202,18 +202,18 @@
   "slab bottom steel (mm²/m)": 392.699,
   "beam sections": "250x500",
   "beam moment, largest (kN·m)": 84.1147,
-  "beam top moment, largest (kN·m)": 157.16,
+  "beam top moment, largest (kN·m)": 156.9,
   "beam shear, largest (kN)": 146.471,
   "beam steel, all (mm²)": 44233.6,
   "column sections": "250x500",
   "column loads, all (kN)": 10454.9,
-  "column steel, all (mm²)": 18095.6,
+  "column steel, all (mm²)": 42223,
   "earthquake base shear (kN)": 489,
   "building weight in the earthquake (kN)": 6674,
   "foundation": "15 footings",
   "concrete of a floor (m³)": 33.4,
   "steel of a floor (t)": 3.59,
-  "checks not passed": "an-sway=warn geo-column-places=review geo-not-0=not-run geo-sloped-ends=review in-plan=not-run in-scale=not-run issue-beamEnd=fail issue-colNoBeam=review plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run"
+  "checks not passed": "an-sway=warn columns-floors=not-run geo-column-places=review geo-not-0=not-run geo-sloped-ends=review in-plan=not-run in-scale=not-run issue-beamEnd=fail issue-colNoBeam=review plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
  },
  "narrower back": {
   "columns": 18,
@@ -237,7 +237,7 @@
   "foundation": "18 footings",
   "concrete of a floor (m³)": 39.5,
   "steel of a floor (t)": 3.96,
-  "checks not passed": "geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run"
+  "checks not passed": "columns-floors=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
  },
  "regular: a column deleted, saved before columns were moved": {
   "columns": 11,
