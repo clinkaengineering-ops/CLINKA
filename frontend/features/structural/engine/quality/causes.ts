@@ -56,6 +56,8 @@ export const CHECK_CAUSES: Record<string, Cause> = {
   "an-balance": c("frame3d", "B", STRENGTH, ["a fault of the platform: report it", "خطأ في المنصة: يُبلَّغ عنه"]),
   "an-sway": c("lateral", "B", STRENGTH, ["stiffen the building: shear walls or larger columns", "زيادة جساءة المبنى: حوائط قص أو أعمدة أكبر"]),
   "an-members": c("design", "B", STRENGTH, ["a larger section for the members named", "تكبير قطاع العناصر المذكورة"]),
+  "an-column-sway": c("columnSway", "B", STRENGTH, ["more steel or a larger section for the columns named", "زيادة حديد الأعمدة المذكورة أو تكبير قطاعها"]),
+  "ds-notes": c("footings", "B", STRENGTH, ["read the notes of the foundation sheet", "مراجعة ملاحظات لوحة الأساسات"]),
   "ds-column-moment": c("columnPM", "B", STRENGTH, ["more steel or a larger section", "زيادة الحديد أو تكبير القطاع"]),
   "ds-foundation-all": c("footings", "B", LOAD, ["a fault of the platform: report it", "خطأ في المنصة: يُبلَّغ عنه"]),
   "ds-soil": c("footings", "B", STRENGTH, ["larger foundations, a raft or piles", "أساسات أكبر، أو لبشة، أو خوازيق"]),

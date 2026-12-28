@@ -64,6 +64,8 @@ const BROKEN: Record<string, QualityContext> = {
   "ds-soil": { ...sound, inputs: { ...inputs, soilBearing: inputs.soilBearing / 3 } },
   "ds-punching": inSet({ footings: set.footings.map((f) => ({ ...f, h: 160 })) }),
   "ds-column-axial": inSet({ footings: set.footings.map((f) => ({ ...f, pWork: f.pWork / 2 })) }),
+  "an-column-sway": { ...sound, design: { ...design, lateral: { ...design.lateral!, columnCases: Object.fromEntries(Object.entries(design.lateral!.columnCases!).map(([id, fs]) => [id, fs.map((q) => q.map((x) => ({ ...x, strong: 900 })))])) } } },
+  "ds-notes": inSet({ warnings: ["piles-needed:33/30"] }),
   "rf-schedule": { ...sound, bbs: { ...bbs, rows: bbs.rows.filter((r) => !r.mark.startsWith(design.columns[0].type)) } },
   "rf-weight": { ...sound, bbs: { ...bbs, totalKg: bbs.totalKg * 1.1 } },
   "rf-fits": { ...sound, design: { ...design, beams: design.beams.map((b) => ({ ...b, bottom: { ...b.bottom, count: 30 } })) } },

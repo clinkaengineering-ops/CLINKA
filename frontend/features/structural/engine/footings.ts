@@ -446,12 +446,12 @@ export function designFootings(
       if (L > L0 || B > B0) enlarged++;
     }
     const pE = act ? quakeAxial(pu, act) : 0;
-    const qu = (pu / ((L / 1000) * (B / 1000))); // kN/m²
+    let qu = pu / ((L / 1000) * (B / 1000)); // kN/m²
 
     // punching shear at d/2 from the column faces, and one-way (wide beam)
     // shear at d from the faces in both directions — concrete only, no stirrups
     let h = 500;
-    for (; h <= 2000; h += 50) {
+    const depth = (soil = true) => { for (h = 500; h <= 2000; h += 50) {
       const d = h - 70;
       const pa = (cd.t + d) / 1000, pb = (cd.b + d) / 1000;
       const Qp = pu - qu * pa * pb;
@@ -469,9 +469,24 @@ export function designFootings(
         const Lm = L / 1000, Bm = B / 1000, V = pE * (1 - (pa * pb) / (Lm * Bm));
         const tau = Math.max(punchingWithMoment(V, act.mL, cd.t, cd.b, d), punchingWithMoment(V, act.mB, cd.b, cd.t, d));
         const vL = faceForces(pE, act.mL, Lm, Bm, cL0, d / 1000).v, vB = faceForces(pE, act.mB, Bm, Lm, cB0, d / 1000).v;
-        withQuake = tau <= lim && Math.max(vL, vB) / d <= oneWay && soilWithQuake({ L, B, h }, pu, pWork, act, 1.02 * q).ok;
+        withQuake = tau <= lim && Math.max(vL, vB) / d <= oneWay && (!soil || soilWithQuake({ L, B, h }, pu, pWork, act, 1.02 * q).ok);
       }
-      if (qp <= lim && qL <= oneWay && qB <= oneWay && withQuake) break;
+      if (qp <= lim && qL <= oneWay && qB <= oneWay && withQuake) return true;
+    } return false; };
+    // The depth it needs lifts the column's shear higher above the soil: sized for a thinner footing it can lean past what the
+    // soil carries, and no more depth mends that (P-220: it went on to 2 m, and so did the footings joined with it). It is
+    // made longer instead, on the side that needs it; where that does not hold it either, it has the depth its own strength
+    // needs and the soil is said to be too much for it, unless the footing it is joined into carries it.
+    if (!depth() && act) {
+      const L0 = L, B0 = B, resize = (soil = true) => { qu = pu / ((L / 1000) * (B / 1000)); return depth(soil); };
+      let held = false;
+      for (let k = 0; k < 60 && !held; k++) {
+        const side = soilWithQuake({ L, B, h: 700 }, pu, pWork, act, q).side;
+        if ((side === "L" && L < 2 * B) || B >= 2 * L) L += 50;
+        else B += 50;
+        held = resize();
+      }
+      if (!held) { L = L0; B = B0; resize(false); }
     }
     const d = h - 70;
     // bending at the column faces, per metre
@@ -570,8 +585,8 @@ export function designFootings(
   // third of what it allows: 86 % of 211 real plans at 150 kN/m².)
   const warnings: string[] = [];
   if (enlarged) warnings.push(`footings-quake:${enlarged}`);
-  { const bad = out.filter((f) => f.quake && !f.quake.ok).map((f) => f.id);
-    if (bad.length) warnings.push(`footings-quake-failed:${bad.join("، ")}`); }
+  // (of those that stay by themselves: one joined with others is checked as it is built, below)
+  const failedAlone = (fs: FootingDesign[]) => { const bad = fs.filter((f) => f.quake && !f.quake.ok).map((f) => f.id); if (bad.length) warnings.push(`footings-quake-failed:${bad.join("، ")}`); };
   const rect = (f: FootingDesign) => {
     const hx = (f.orient === "X" ? f.L : f.B) / 2;
     const hy = (f.orient === "X" ? f.B : f.L) / 2;
@@ -583,6 +598,7 @@ export function designFootings(
     for (let j = 0; j + 1 < ys.length; j++) if (layout.inside[i]?.[j]) floorArea += ((xs[i + 1] - xs[i]) / 1000) * ((ys[j + 1] - ys[j]) / 1000);
   const crowded = floorArea > 0 && needArea > 0.5 * floorArea;
   if (crowded && !opts.keepIsolated) {
+    failedAlone(out);
     warnings.push("raft-recommended");
     return { footings: out, warnings };
   }
@@ -675,12 +691,13 @@ export function designFootings(
           break join;
         }
   }
-  if (sets.every((s) => s.length === 1)) return { footings: out, warnings };
+  if (sets.every((s) => s.length === 1)) { failedAlone(out); return { footings: out, warnings }; }
   const joinedArea = sets.map(around).reduce((s, r) => s + ((r.x1 - r.x0) / 1000) * ((r.y1 - r.y0) / 1000), 0);
   const inJoined = sets.filter((s) => s.length > 1).reduce((s, m) => s + m.length, 0);
   const tooJoined = (floorArea > 0 && joinedArea > 0.55 * floorArea) || (sets.some((s) => s.length > PAD_COLUMNS) && joinedArea > PAD_FLOOR * floorArea) || inJoined > 0.6 * out.length;
   if (tooJoined && opts.keepIsolated && !crowded) warnings.push(`isolated-crowded:${Math.round((100 * joinedArea) / Math.max(1, floorArea))}`);
   if (tooJoined && !opts.keepIsolated) {
+    failedAlone(out);
     warnings.push("raft-recommended");
     return { footings: out, warnings };
   }
@@ -790,6 +807,7 @@ export function designFootings(
     if (k < 0) { cTypes.push(key); k = cTypes.length - 1; }
     f.type = `CF${k + 1}`;
   }
+  failedAlone(kept);
   warnings.push(`footings-combined:${combined.length}`);
   { const bad = [...new Set(combined.filter((f) => f.quake && !f.quake.ok).map((f) => f.type))];
     if (bad.length) warnings.push(`footings-quake-failed:${bad.join("، ")}`); }

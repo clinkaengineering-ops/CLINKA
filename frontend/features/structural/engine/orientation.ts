@@ -16,6 +16,9 @@ export function columnOrientation(c: Column, walls: Wall[]): "X" | "Y" {
   return along >= across ? "X" : "Y";
 }
 
+/** the same way for the building's model as on the sheets: every column of the plan told which way it stands */
+export const standAlong = <L extends { columns: Column[] }>(l: L, walls: Wall[]): L => ({ ...l, columns: l.columns.map((c) => ({ ...c, along: columnOrientation(c, walls) })) });
+
 /** Rectangle corners of a column (mm), long side `t` along the chosen axis. */
 export function columnRect(c: Column, b: number, t: number, orient: "X" | "Y") {
   const hx = (orient === "X" ? t : b) / 2;

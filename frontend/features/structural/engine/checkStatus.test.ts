@@ -60,8 +60,8 @@ describe("every output of a design carries the verdict", () => {
   });
 
   it("every sheet: the verdict in its title block, with the words that it is not an approval", () => {
-    for (const [d, lay, want] of [[sound, L, checkStatus(sound).line.en], [broken, Lbad, checkStatus(broken).line.en]] as const) {
-      const set = buildDrawingSet(lay, d, walls, inputs, { project: "test", date: "-" });
+    for (const [d, lay] of [[sound, L], [broken, Lbad]] as const) {
+      const set = buildDrawingSet(lay, d, walls, inputs, { project: "test", date: "-" }), want = checkStatus(d).line.en; // the sheets' own checks are in it
       expect(set.sheets.length).toBeGreaterThan(3);
       for (const s of set.sheets) {
         const texts = s.items.filter((i) => i.k === "text").map((i) => (i as { en: string }).en);

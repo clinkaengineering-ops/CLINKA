@@ -124,6 +124,8 @@ export interface LateralResult {
   columnMoment: number;
   /** ground-storey moments per column about its strong and weak axis, kN·m */
   columnMoments: { id: string; strong: number; weak: number }[];
+  /** by column, floor by floor from 1: the forces of the 3-D analysis that act together on it (columnSway.ts); absent: not analysed */
+  columnCases?: Record<string, { n: number; strong: number; weak: number }[][]>;
   /** storey shear / base shear for floors 1…n (moments up the building scale with it) */
   shearRatio: number[];
   eccentricity: { x: number; y: number; ok: boolean }; // as a fraction of the plan size

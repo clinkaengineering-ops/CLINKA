@@ -48,6 +48,7 @@ import { validateDesign } from "./validation";
 
 import { check3d } from "./buildingModel";
 import { designWalls } from "./wallDesign";
+import { columnsFromModel, swaySteel } from "./columnSway";
 import { columnLevels } from "./levels";
 import { shearDepth, beamStirrups, mostStirrups, parseStirrups, stirrupLabel, stirrupLegs } from "./stirrups";
 import { BASEMENT, BEAM_COVER, TIE_DIA, codeNames, family, governing, gravityUltimate, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, seismicAxial, columnTieSpacing, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, slabMinSteel, withCode, concreteE } from "./codes/active";
@@ -1114,11 +1115,13 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const withLateralMoments = (cols: ColumnDesign[], lat: LateralResult, warn: string[]): ColumnDesign[] => {
     const mOf = new Map(lat.columnMoments.map((m) => [m.id, m]));
     const out = cols.map((c) => {
-      const m = mOf.get(c.id);
-      if (!m || (m.strong <= 0 && m.weak <= 0)) return c;
+      const m = mOf.get(c.id), cases = lat.columnCases?.[c.id];
+      if (!cases && (!m || (m.strong <= 0 && m.weak <= 0))) return c;
       // the gravity moment is there during the earthquake too: 0.75 of it (as Pu)
-      const g = withGravity(m, c, colById.get(c.id));
-      const as = columnSteelWithMoments(c.b, c.t, c.pu, g.strong, g.weak, inputs.fcu, inputs.fy);
+      const byHand = () => { const g = withGravity(m!, c, colById.get(c.id)); return columnSteelWithMoments(c.b, c.t, c.pu, g.strong, g.weak, inputs.fcu, inputs.fy); };
+      // from the analysis (the lowest storey here, the others in the schedule: levels.ts); with walls, the frames' own part as well
+      const inModel = cases ? swaySteel(c.b, c.t, cases[0] ?? [], inputs.fcu, inputs.fy) : 0, hand = m && (!cases || lat.walls.length) ? byHand() : 0;
+      const as = inModel === null || hand === null ? null : Math.max(inModel, hand);
       if (as === null) {
         if (!warn.some((w) => w.startsWith("column-pm-failed"))) warn.push("column-pm-failed");
         return { ...c, ok: false, notes: c.notes.includes("pm") ? c.notes : [...c.notes, "pm"] };
@@ -1132,7 +1135,11 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     for (const c of out) c.bars = heaviest.get(c.type) ?? c.bars;
     return out;
   };
-  const columns = withLateralMoments(r.columns, lateral, warnings);
+  const fromModel = inputs.columnsFromModel !== false;
+  const handWarnings: string[] = [], byHand = withLateralMoments(r.columns, lateral, handWarnings);
+  const analysed = fromModel && layout.columns.length * n <= MAX_3D_COLUMN_STOREYS;
+  const columns = analysed ? r.columns : byHand;
+  if (!analysed) warnings.push(...handWarnings);
   if (columns.some((c) => c.notes.includes("pm"))) warnings.push("lateral-column-moment");
   if (columns.some((c) => c.notes.includes("gravity-moment-failed"))) warnings.push("column-gravity-failed");
   else if (columns.some((c) => c.notes.includes("gravity-moment"))) warnings.push("column-gravity-moment");
@@ -1247,7 +1254,36 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const first3 = tooLarge || !geometry.ok ? null : check3d(layout, pre, inputs, helpers3d);
   // not analysed: the walls' forces are the simple method's, too small in a tall building
   if (!first3 && lateral.walls.length) { warnings.push("lateral-walls-not-analysed"); if (!warnings.includes("lateral-dynamic")) warnings.push("lateral-dynamic"); pre.lateral = { ...lateral, needsDynamic: true }; }
-  let c3 = first3 && settleWalls(first3);
+  // The columns from the analysis' own forces (columnSway.ts, P-215): more steel, and where more than 3 % would be asked at any
+  // storey a longer section (as scheduleSteel does), with the building analysed again: a larger column draws more.
+  const swayGrown = new Set<string>();
+  const settleColumns = (c: Checked, so?: { x: number; y: number }): Checked => {
+    let at = settleWalls(c, so);
+    if (!fromModel) return at;
+    for (let k = 0; ; k++) {
+      const lat = columnsFromModel(at.results, at.design);
+      if (!lat.columnCases) return at;
+      const tooMuch = (b: number, t: number, of: ColumnDesign[]) => of.some((q) => (lat.columnCases![q.id] ?? []).some((cs) => cs.length && (swaySteel(b, t, cs, inputs.fcu, inputs.fy) ?? Infinity) > PREFERRED_MAX_STEEL * b * t));
+      const size = new Map<string, { b: number; t: number }>();
+      if (k < 6) for (const type of new Set(at.design.columns.map((q) => q.type))) {
+        const of = at.design.columns.filter((q) => q.type === type);
+        let { b, t } = of[0];
+        for (let s = 0; s < 3 && tooMuch(b, t, of); s++) { if (t >= b) t += 50; else b += 50; }
+        if (b !== of[0].b || t !== of[0].t) size.set(type, { b, t });
+      }
+      if (size.size) {
+        const columns = at.design.columns.map((q) => { const s = size.get(q.type); return s ? { ...q, ...s, bars: columnBars(Math.max(q.bars.area, COLUMN_MIN_STEEL * s.b * s.t), s.b, s.t), notes: q.notes.includes("resized") ? q.notes : [...q.notes, "resized"] } : q; });
+        const more = check3d(layout, { ...at.design, columns }, inputs, helpers3d);
+        for (const q of size.keys()) swayGrown.add(q);
+        if (more) { at = settleWalls({ ...more, check: onTop(at.check, more.check) }, so); continue; }
+      }
+      const warn = at.design.warnings.filter((w) => !w.startsWith("column-pm-failed")), cols = withLateralMoments(at.design.columns, lat, warn);
+      if (cols.some((q) => q.notes.includes("pm")) && !warn.includes("lateral-column-moment")) warn.push("lateral-column-moment");
+      return { ...at, design: { ...at.design, columns: cols, lateral: lat, warnings: warn } };
+    }
+  };
+  let c3 = first3 && settleColumns(first3);
+  if (!first3 && analysed) { pre.columns = byHand; warnings.push(...handWarnings); }
   if (tooLarge) {
     const big = scheduleSteel(layout, { ...pre, warnings: [...warnings, `3d-too-large:${layout.columns.length}`] }, inputs);
     return { ...big, records: traceDesign(big, inputs), validation: validateDesign(layout, big, inputs), geometry };
@@ -1272,13 +1308,14 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     secondOrder = { x, y };
     const again = lateralOf(c3.design, secondOrder, Math.max(0, ...(c3.design.lateral?.walls ?? []).filter((w) => !c3!.results.model.joined?.has(w.id)).map((w) => w.thickness)));
     const warn = [...c3.design.warnings];
-    const cols = withLateralMoments(c3.design.columns, again, warn);
+    // (with the forces of the analysis, the factor is in their combinations: settleColumns)
+    const cols = fromModel ? c3.design.columns : withLateralMoments(c3.design.columns, again, warn);
     if (cols.some((c) => c.notes.includes("pm")) && !warn.includes("lateral-column-moment")) warn.push("lateral-column-moment");
     for (const w of again.warnings) if (!warn.includes(`lateral-${w}`)) warn.push(`lateral-${w}`);
     c3.design = { ...c3.design, columns: cols, lateral: again, warnings: warn };
     const more = check3d(layout, c3.design, inputs, helpers3d);
     if (!more) break;
-    c3 = settleWalls({ ...more, check: onTop(c3.check, more.check) }, secondOrder);
+    c3 = settleColumns({ ...more, check: onTop(c3.check, more.check) }, secondOrder);
   }
   const checked: DesignResult = c3
     ? {
@@ -1299,7 +1336,20 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
         ],
       }
     : { ...pre, warnings: [...warnings, ...(geometry.ok ? ["3d-skipped"] : [])] };
-  const result = scheduleSteel(layout, checked, inputs);
+  let result = scheduleSteel(layout, checked, inputs);
+  // a section the schedule still had to lengthen draws other forces: analysed again, so the columns' forces are the final sections' own
+  for (let k = 0; c3 && fromModel && k < 3; k++) {
+    const was = new Map(c3.design.columns.map((q) => [q.id, q]));
+    if (!result.columns.some((q) => q.b !== was.get(q.id)?.b || q.t !== was.get(q.id)?.t)) break;
+    const more = check3d(layout, { ...result, lateral: c3.design.lateral }, inputs, helpers3d);
+    if (!more) break;
+    c3 = settleColumns({ ...more, check: onTop(c3.check, more.check) }, secondOrder ?? undefined);
+    result = scheduleSteel(layout, { ...c3.design, model3d: c3.check, warnings: [...new Set([...result.warnings, ...c3.design.warnings])] }, inputs);
+  }
+  { // one line for the sections lengthened, here and in the schedule
+    const own = result.warnings.filter((w) => w.startsWith("column-section-grown:")), all = [...new Set([...swayGrown, ...own.flatMap((w) => w.slice(21).split(","))])];
+    if (all.length) result = { ...result, warnings: [...result.warnings.filter((w) => !own.includes(w)), `column-section-grown:${all.join(",")}`] };
+  }
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs), geometry };
 }
 

@@ -8,6 +8,7 @@ import { beamRuns, slopedRuns, touchesFloor } from "./slopedBeams";
 import { cellsOutline, regionArea } from "./polygon";
 import type { Beam, Column, DesignInputs, GridLine, Layout, Pt, Segment, SlabPanel, Wall } from "./types";
 import { cubicleWalls, distToWall, type Door } from "./walls";
+import { standAlong } from "./orientation";
 import type { ArchColumn } from "./archColumns";
 
 const CLUSTER_TOL = 350; // mm: wall faces closer than this share a grid line
@@ -322,16 +323,16 @@ const EDGE_STRIP = 700;
  */
 export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions = {}): Layout {
   const first = proposeOn(walls, doors, inputs, opts);
-  if (!first.warnings.includes("floor-to-walls")) return first;
+  if (!first.warnings.includes("floor-to-walls")) return standAlong(first, walls);
   // The columns out there (a fence's, a shade's) hold none of this floor: designed with the building they took its
   // earthquake with nothing tying them to it. The building is laid out without them, and that is said (P-173).
   const xs = first.grid.x.map((g) => g.pos), ys = first.grid.y.map((g) => g.pos), arch = opts.archColumns ?? [];
   const on = arch.filter((c) =>
     first.inside.some((col, i) => c.at.x >= xs[i] - ARCH_SNAP && c.at.x <= xs[i + 1] + ARCH_SNAP && col.some((v, j) => v && c.at.y >= ys[j] - ARCH_SNAP && c.at.y <= ys[j + 1] + ARCH_SNAP)));
-  if (on.length < 4 || on.length === arch.length) return first;
+  if (on.length < 4 || on.length === arch.length) return standAlong(first, walls);
   const l = proposeOn(walls, doors, inputs, { ...opts, archColumns: on }, true);
   l.warnings = [...l.warnings.filter((w) => w !== "floor-to-walls"), "floor-to-walls", `columns-outside:${arch.length - on.length}`];
-  return l;
+  return standAlong(l, walls);
 }
 
 function proposeOn(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, toWalls = false): Layout {

@@ -3,7 +3,7 @@
 import { sheetProjects } from "../engine/projects";
 import { planBuildings } from "../engine/buildings";
 import { findWings, wingDrawing, withoutWings } from "../engine/wings";
-import { checkStatus } from "../engine/checkStatus";
+import { checkStatus, noteChecks } from "../engine/checkStatus";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card } from "@/components/UI";
 import { IconUpload, IconLayers, IconFile } from "@/components/Icons";
@@ -28,7 +28,7 @@ import { proposeLayout } from "../engine/layout";
 import { DEFAULT_INPUTS, PRESETS, designStructure, roofLayoutOf } from "../engine/design";
 import { MissingDataError, checkDesignInputs, type MissingItem } from "../engine/codes/basis";
 import { buildCalcReport } from "../engine/codes/report";
-import { buildDrawingSet} from "../engine/drawings";
+import { buildDrawingSet, restamp } from "../engine/drawings";
 import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
 import { ConcreteView3D } from "./ConcreteView3D";
@@ -59,7 +59,8 @@ import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { QualityPanel } from "./QualityPanel";
 import type { QualityContext } from "../engine/quality/independent";
 import { qualityCsv } from "../engine/quality/reportCsv";
-import { runQuality } from "../engine/quality/run";
+import { runQuality, type QualityRun } from "../engine/quality/run";
+import { stampChecks } from "../engine/quality/designChecks";
 import { storeyFromStairs } from "../engine/stairStorey";
 import { storeyHeights } from "../engine/storeys";
 import { StairStoreyNote } from "./StairStoreyNote";
@@ -1336,6 +1337,16 @@ export function StructuralAssistantPage() {
     read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? drawnCols : [], traced: !!scan },
     openAsks, openNotices, bareFloorMeant, doubt: doubt && !planAck ? "not like a floor plan" : null, stale: pending || redesigning, approved: approvedNow,
   } : null), [layout, design, inputs, drawingSet, bbs, loaded, architectCols, drawnCols, scan, openAsks, openNotices, bareFloorMeant, doubt, planAck, pending, redesigning, approvedNow]);
+  // what the quality system found goes on every output: the sheets are stamped again, and nothing leaves before it is
+  const [stamped, setStamped] = useState<QualityContext | null>(null);
+  const stampedCtx = useRef<QualityContext | null>(null);
+  const stampWith = (ctx: QualityContext, run: QualityRun) => {
+    noteChecks(ctx.design, stampChecks(run.report.checks));
+    if (ctx.set) restamp(ctx.set, ctx.design);
+    stampedCtx.current = ctx;
+    setStamped(ctx);
+  };
+  const settleStamp = () => { if (qualityCtx && stampedCtx.current !== qualityCtx) stampWith(qualityCtx, runQuality(qualityCtx)); };
   const review: ReviewState = {
     done: reviewedModel === modelNow,
     approved: approvedModel === modelNow,
@@ -1391,6 +1402,7 @@ export function StructuralAssistantPage() {
     if (!loaded) return;
     // nothing is downloaded from a design that is not the one of the plan on screen
     if (pending || redesigning) { setPendingNote(true); return; }
+    settleStamp();
     if (sampleRef.current) {
       void run();
       return;
@@ -2538,7 +2550,7 @@ export function StructuralAssistantPage() {
                 name={loaded?.name ?? ""}
                 edits={edits}
                 inputs={inputs}
-                onHeld={setHeldFails}
+                onHeld={(n, run) => { setHeldFails(n); if (qualityCtx) stampWith(qualityCtx, run); }}
                 onGo={(floor, id) => { openEditorFloor(floor > 0 ? String(floor) : ""); openEditor({ panel: "issues", id }); }}
                 onRestore={(v) => { setEdits(v.edits, true); setInputs(v.inputs); }}
                 onCorrect={(e) => setEdits(e)}
@@ -2697,6 +2709,8 @@ export function StructuralAssistantPage() {
                 <Button
                   size="sm"
                   variant="secondary"
+                  disabled={blocked}
+                  title={blocked ? t("st.anom.blocked") : undefined}
                   onClick={() => guard(() => download(`${baseName}-bar-schedule.csv`, barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design)), "text/csv;charset=utf-8"))}
                 >
                   {t("st.bbs.download")}
@@ -2779,6 +2793,8 @@ export function StructuralAssistantPage() {
                 <Button
                   size="sm"
                   variant="secondary"
+                  disabled={blocked}
+                  title={blocked ? t("st.anom.blocked") : undefined}
                   onClick={() => guard(() => download(`${baseName}-schedules.csv`, buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang), "text/csv;charset=utf-8"))}
                 >
                   {t("st.dl.csv")}
@@ -2786,7 +2802,7 @@ export function StructuralAssistantPage() {
               </span>
             </Card>
         {drawingSet && !blocked && pending && <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.sheets")}</p>}
-        {drawingSet && !blocked && !pending && <DrawingSheets set={drawingSet} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
+        {drawingSet && !blocked && !pending && <DrawingSheets set={drawingSet} stamp={stamped} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
           {drawingSet && (
           <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
             <input type="checkbox" className="mt-1" checked={learn} onChange={(e) => setLearn(e.target.checked)} />

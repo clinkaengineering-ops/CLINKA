@@ -4,6 +4,7 @@
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { columnBars, withGravity } from "./design";
 import { columnSteelWithMoments } from "./columnPM";
+import { swaySteel } from "./columnSway";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel } from "./gravityMoments";
 import { floorSequence } from "./floorDesign";
 import { storeyHeights } from "./storeys";
@@ -129,6 +130,13 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
           for (const mm of L.columnMoments) {
             const member = members.find((k) => k.id === mm.id);
             if (!member) continue;
+            const cases = L.columnCases?.[mm.id];
+            if (cases) {
+              const here = cases.slice(start - 1, end).flat();
+              if (here.length) as = Math.max(as, swaySteel(b, tv, here, inputs.fcu, inputs.fy) ?? 0.04 * b * tv);
+              // held by walls too: never less than the part the code leaves to the frames (wallDesign.ts)
+              if (!L.walls.length) continue;
+            }
             const seismic = { strong: mm.strong * ratio, weak: mm.weak * ratio };
             if (seismic.strong <= 0 && seismic.weak <= 0) continue;
             const wg = withGravity(seismic, { b, t: tv, gravity: member.gravity }, colById.get(mm.id));

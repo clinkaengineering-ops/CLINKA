@@ -8,9 +8,10 @@
 import { outsideMap } from "../outside";
 import { pointInPolygon } from "../polygon";
 import { ANOMALY } from "../anomalies";
-import { barsOutsideConcrete, type DrawingSet } from "../drawings";
+import type { DrawingSet } from "../drawings";
+import { barsOutsideConcrete } from "../sheetBars";
 import type { BarSchedule } from "../bbs";
-import { BEAM_COVER, TIE_DIA, WORKING_DIVISOR, barCentre, columnFyd, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
+import { BEAM_COVER, TIE_DIA, WORKING_DIVISOR, barCentre, columnFyd, blockDepthRatio, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
 import { designFloorIsBuilt, realFloors } from "../floorSet";
 import { load, onGround } from "../footings";
 import { planFit } from "../planFit";
@@ -46,7 +47,7 @@ export interface QualityContext {
   approved?: boolean;
 }
 
-export interface Finding { verdict: CheckVerdict; detail: string; elements?: string[]; at?: Pt[] }
+export interface Finding { verdict: CheckVerdict; detail: string; elements?: string[]; at?: Pt[]; notNeeded?: boolean }
 interface Rule { id: string; gate: GateId; title: { en: string; ar: string }; run: (c: QualityContext) => Finding }
 interface AnyItem { k: string; en?: string; ar?: string }
 
@@ -54,6 +55,8 @@ const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const list = (xs: string[], n = 8) => xs.slice(0, n).join(", ") + (xs.length > n ? ` +${xs.length - n}` : "");
 const notRun = (detail: string): Finding => ({ verdict: "not-run", detail });
+/** nothing of the kind in this building */
+const notNeeded = (detail: string): Finding => ({ verdict: "not-run", detail, notNeeded: true });
 const wallLength = (w: Wall) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
 
 /** how much of each wall's two faces lies on a drawn line, 0…1 */
@@ -120,7 +123,49 @@ export function fibreMoment(width: number, depth: number, bars: { count: number;
 }
 
 const textsOf = (set: DrawingSet) => set.sheets.flatMap((s) => (s.items as AnyItem[]).flatMap((i) => (i.k === "text" ? [i.en ?? "", i.ar ?? ""] : [])));
+/** what the platform designs and draws, and has no rows for in the bar schedule */
+function unscheduled(c: QualityContext): string[] {
+  const rows = c.bbs!.rows, out: string[] = [], walls = c.design.lateral?.walls ?? [];
+  if (walls.length && !rows.some((r) => walls.some((w) => r.mark.split(" ")[0] === w.id))) out.push(`${walls.length} concrete walls round the lifts and stairs`);
+  if (c.set?.piles && !rows.some((r) => /^P(ILE)?\b/.test(r.mark))) out.push(`${c.set.piles.total} piles`);
+  const flat = realFloors(c.layout, c.design, c.inputs).filter((f) => f.design.system === "flat").flatMap((f) => f.design.slabs.filter((s) => s.kind === "flat"));
+  if (flat.length && !rows.some((r) => r.element === "slab" && (r.bar === "top-x" || r.bar === "top-y"))) out.push("the flat slabs' top mesh and strips");
+  if ((c.layout.openings ?? []).length && !rows.some((r) => /^OP/.test(r.mark))) out.push("the bars round the openings");
+  return out;
+}
 const has3d = "no 3-D analysis of this design";
+
+/**
+ * The part of a column's strength that a load with moments both ways uses, by its own arithmetic: the bars as they are
+ * drawn (their number, round the section), the pressed concrete cut exactly out of the section, and the strain planes tried one after the other for
+ * the one that holds the load and whose moment points the same way. (columnSway.ts, which sized it, is not called.)
+ */
+export function biaxialShare(b: number, t: number, bars: { count: number; area: number }, fcu: number, fy: number, q: { n: number; strong: number; weak: number }): number {
+  const small = Math.min(b, t), big = Math.max(b, t), e = barCentre(), fc = columnStressBlock(fcu), fs = columnFyd(fy), a1 = blockDepthRatio(fcu), one = bars.area / bars.count;
+  // one at each corner, the others shared by the faces by their length; none between the corners of a short face under 300 mm
+  const steel: Pt[] = [], X = big / 2 - e, Y = small / 2 - e, pairs = Math.max(0, Math.round((bars.count - 4) / 2)), long = small < 300 ? pairs : Math.round((pairs * big) / (big + small));
+  for (const x of [-X, X]) for (const y of [-Y, Y]) steel.push({ x, y });
+  for (let k = 1; k <= long; k++) for (const y of [-Y, Y]) steel.push({ x: -X + (2 * X * k) / (long + 1), y });
+  for (let k = 1; k <= pairs - long; k++) for (const x of [-X, X]) steel.push({ x, y: -Y + (2 * Y * k) / (pairs - long + 1) });
+  const box: Pt[] = [{ x: -big / 2, y: -small / 2 }, { x: big / 2, y: -small / 2 }, { x: big / 2, y: small / 2 }, { x: -big / 2, y: small / 2 }];
+  const at = (th: number, c: number) => {
+    const cx = Math.cos(th), cy = Math.sin(th), top = (big * cx + small * cy) / 2;
+    let n = 0, mx = 0, my = 0;
+    const put = (F: number, x: number, y: number) => { n += F; mx += F * x; my += F * y; };
+    // the part of the section within the pressed depth: its corners, then its area and centre in triangles from the first
+    const cut: Pt[] = [], over = (p: Pt) => p.x * cx + p.y * cy - (top - a1 * c);
+    box.forEach((p, i) => { const q = box[(i + 1) % 4], u = over(p), v = over(q); if (u >= 0) cut.push(p); if (u * v < 0) cut.push({ x: p.x + ((q.x - p.x) * u) / (u - v), y: p.y + ((q.y - p.y) * u) / (u - v) }); });
+    for (let i = 1; i + 1 < cut.length; i++) { const [p, q, r] = [cut[0], cut[i], cut[i + 1]]; put((fc * Math.abs((q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y))) / 2, (p.x + q.x + r.x) / 3, (p.y + q.y + r.y) / 3); }
+    for (const p of steel) put(one * Math.max(-fs, Math.min(fs, 600 * (1 - (top - p.x * cx - p.y * cy) / c))), p.x, p.y);
+    return { n: n / 1000, mx: mx / 1e6, my: my / 1e6 };
+  };
+  const holds = (th: number) => { let lo = 2, hi = 5 * big; if (at(th, hi).n < q.n) return null; for (let k = 0; k < 24; k++) { const c = (lo + hi) / 2; if (at(th, c).n < q.n) lo = c; else hi = c; } return at(th, hi); };
+  const M = Math.hypot(q.strong, q.weak), want = Math.atan2(q.weak, q.strong);
+  if (M < 1) return holds(0) ? 0 : Infinity;
+  let lo = 0, hi = Math.PI / 2, r = holds(0);
+  for (let k = 0; k < 14 && r; k++) { const th = (lo + hi) / 2; r = holds(th); if (r && Math.atan2(r.my, r.mx) < want) lo = th; else hi = th; }
+  return r ? M / Math.hypot(r.mx, r.my) : Infinity;
+}
 
 export const RULES: Rule[] = [
   // ── the floor ──
@@ -202,7 +247,7 @@ export const RULES: Rule[] = [
     id: "rec-walls", gate: "recognition", title: { en: "Every wall read is drawn: its two faces are on lines of the drawing", ar: "كل حائط مقروء مرسوم فعلاً: وجهاه على خطوط في اللوحة" },
     run: (c) => {
       if (!c.read?.walls.length) return notRun("no walls read");
-      if (c.read.traced) return notRun("drawn by the engineer over a picture");
+      if (c.read.traced) return notNeeded("drawn by the engineer over a picture");
       const walls = c.read.walls, share = drawnShare(walls, c.read.drawing.segments), bad = walls.filter((_, i) => share[i] < 0.5);
       const off = bad.reduce((s, w) => s + wallLength(w), 0) / (walls.reduce((s, w) => s + wallLength(w), 0) || 1);
       return {
@@ -215,7 +260,7 @@ export const RULES: Rule[] = [
   {
     id: "rec-columns", gate: "recognition", title: { en: "Every column the architect drew is a column of the model", ar: "كل عمود رسمه المعماري موجود في النموذج" },
     run: (c) => {
-      if (!c.read?.archColumns.length) return notRun("the plan has no drawn columns");
+      if (!c.read?.archColumns.length) return notNeeded("the plan has no drawn columns");
       if (!c.layout.columns.some((k) => k.arch)) return { verdict: "review", detail: `${c.read.archColumns.length} columns drawn, none taken for the design` };
       const lost = c.read.archColumns.filter((a) => !c.layout.columns.some((k) => Math.hypot(k.at.x - a.at.x, k.at.y - a.at.y) <= 350));
       return { verdict: lost.length ? "review" : "pass", detail: `${c.read.archColumns.length} drawn, ${lost.length} with no column of the model within 35 cm`, at: lost.map((l) => l.at) };
@@ -251,10 +296,39 @@ export const RULES: Rule[] = [
     },
   },
   {
-    id: "an-members", gate: "analysis", title: { en: "No member is short of the 3-D analysis", ar: "لا عنصر أضعف مما يطلبه التحليل ثلاثي الأبعاد" },
+    id: "an-members", gate: "analysis", title: { en: "The members were compared with the 3-D analysis", ar: "قورنت العناصر بالتحليل ثلاثي الأبعاد" },
     run: (c) => {
       const m = c.design.model3d;
-      return m ? { verdict: m.failed.length ? "review" : "pass", detail: m.failed.length ? `need a larger section: ${list(m.failed)}` : `${m.comparison.columns.length} columns, ${m.comparison.beamsPos.length} beams`, elements: m.failed } : notRun(has3d);
+      if (!m) return notRun(has3d);
+      // the columns are compared for their load under gravity only: their moments under the earthquake are an-column-sway's
+      const what = `${m.comparison.columns.length} columns (their load under gravity), ${m.comparison.beamsPos.length} beams`;
+      return { verdict: m.failed.length ? "review" : "pass", detail: `${m.failed.length ? `need a larger section: ${list(m.failed)}; ` : ""}${what}`, elements: m.failed };
+    },
+  },
+  {
+    id: "an-column-sway", gate: "analysis", title: { en: "Columns carry the earthquake's and the wind's forces of the 3-D analysis", ar: "الأعمدة تتحمل قوى الزلازل والرياح الناتجة من التحليل ثلاثي الأبعاد" },
+    run: (c) => {
+      const L = c.design.lateral;
+      if (!L) return notNeeded("no lateral design");
+      const by = new Map((c.set?.levels ?? []).map((l) => [l.type, l.levels]));
+      if (!L.columnCases || !by.size) return notRun("the columns' moments are the simple method's (shear × half the storey): not held against the 3-D analysis");
+      const bad = new Set<string>();
+      let worst = 0, name = "", n = 0;
+      for (const k of c.design.columns) (L.columnCases[k.id] ?? []).forEach((cases, i) => {
+        const row = by.get(k.type)?.find((r) => i + 1 >= r.fromFloor && i + 1 <= r.toFloor);
+        if (!row || !cases.length) return;
+        n++;
+        // the four that ask most: the largest moment each way, and the least and the largest load
+        const top = (f: (q: (typeof cases)[number]) => number) => cases.reduce((p, q) => (f(q) > f(p) ? q : p));
+        for (const q of new Set([top((x) => x.strong), top((x) => x.weak), top((x) => -x.n), top((x) => x.n), top((x) => x.strong / Math.max(row.b, row.t) + x.weak / Math.min(row.b, row.t))])) {
+          const use = biaxialShare(row.b, row.t, row.bars, c.inputs.fcu, c.inputs.fy, q);
+          if (use > worst) { worst = use; name = `${k.id} floor ${i + 1}`; }
+          if (use > 1.07) bad.add(k.id);
+        }
+      });
+      if (!n) return notRun("no column is in both the analysis and the schedule");
+      const over = [...bad];
+      return { verdict: over.length ? "fail" : "pass", detail: `${n} column storeys, both ways at once; worst ${name} ${worst === Infinity ? "beyond its axial strength" : pct(worst)}${over.length ? `; over: ${list(over)}` : ""}`, elements: over };
     },
   },
   // ── the design ──
@@ -293,7 +367,7 @@ export const RULES: Rule[] = [
     id: "ds-soil", gate: "design", title: { en: "The soil under the foundations is within its allowable pressure", ar: "ضغط التربة تحت الأساسات في حدود المسموح" },
     run: (c) => {
       if (!c.set) return notRun("no foundation was made");
-      if (c.set.piles) return notRun("piles: the load goes through them");
+      if (c.set.piles) return notNeeded("piles: the load goes through them");
       const pu = new Map(onGround(c.layout, c.design).design.columns.map((k) => [k.id, load(k)])), qa = c.inputs.soilBearing;
       if (c.set.raft) {
         const total = [...pu.values()].reduce((s, v) => s + v, c.set.raft.core ?? 0), q = c.set.raft.qWork;
@@ -313,7 +387,7 @@ export const RULES: Rule[] = [
   {
     id: "ds-punching", gate: "design", title: { en: "Isolated footings are deep enough for punching", ar: "سُمك القواعد المنفصلة كافٍ للاختراق" },
     run: (c) => {
-      if (!c.set || c.set.raft || c.set.piles) return notRun("no isolated footings");
+      if (!c.set || c.set.raft || c.set.piles) return notNeeded("no isolated footings");
       if (family !== "ECP") return notRun("written for the Egyptian code only");
       const col = new Map(c.design.columns.map((k) => [k.id, k])), bad = new Set<string>();
       let worst = 0, n = 0;
@@ -327,7 +401,7 @@ export const RULES: Rule[] = [
         worst = Math.max(worst, use);
         if (use > 1.05) bad.add(f.type);
       }
-      return n ? { verdict: bad.size ? "fail" : "pass", detail: `${n} footings, worst ${pct(worst)}${bad.size ? `; over: ${list([...bad])}` : ""}`, elements: [...bad] } : notRun("no isolated footings");
+      return n ? { verdict: bad.size ? "fail" : "pass", detail: `${n} footings, worst ${pct(worst)}${bad.size ? `; over: ${list([...bad])}` : ""}`, elements: [...bad] } : notNeeded("no isolated footings");
     },
   },
   {
@@ -338,6 +412,16 @@ export const RULES: Rule[] = [
       // (a raft's pressure has its own weight in it, a tenth of the columns' load: taken off, the columns are compared with the columns)
       const given = c.set.raft ? (c.set.raft.qAverage * c.set.raft.area) / 1.1 - (c.set.raft.core ?? 0) / WORKING_DIVISOR : c.set.footings.reduce((s, f) => s + f.pWork - (f.core ?? 0) / WORKING_DIVISOR, 0), k = total / (given || 1);
       return { verdict: k >= 1.2 && k <= 1.65 ? "pass" : "fail", detail: `ultimate ${Math.round(total)} kN / working ${Math.round(given)} kN = ${Math.round(k * 100) / 100} (1.2–1.65)` };
+    },
+  },
+  {
+    // what the design of the foundations itself says is not enough, or is left to the engineer: written on one sheet, it must be in the verdict of all
+    id: "ds-notes", gate: "design", title: { en: "The foundations' and the walls' own notes ask for nothing more", ar: "لا تطلب ملاحظات الأساسات والحوائط شيئاً إضافياً" },
+    run: (c) => {
+      if (!c.set) return notRun("no foundation was made");
+      const of = (keys: string[]) => c.set!.warnings.filter((w) => keys.includes(w.split(":")[0]));
+      const bad = of(["piles-needed", "footings-quake-failed", "pile-cap-failed"]), ask = of(["pile-data-missing", "piles-quake", "piles-core", "pile-group-large", "pile-caps-overlap", "raft-eccentric", "raft-crack", "raft-quake", "core-beam-weak", "core-beam-through"]);
+      return { verdict: bad.length ? "fail" : ask.length ? "review" : "pass", detail: list([...bad, ...ask]) };
     },
   },
   // ── the steel ──
@@ -353,7 +437,8 @@ export const RULES: Rule[] = [
       const others = many ? (c.design.otherFloors ?? []).flatMap((f, k) => (f.count > 0 ? of(f, `F${k + 1}-`) : [])) : [];
       const roof = many ? of({ beams: c.design.roof!.beams, slabs: c.design.roof!.slabs }, "R-") : [];
       for (const b of [...own, ...others, ...roof, ...new Set(c.design.columns.map((x) => x.type))]) if (!marks.has(b)) out.push(b);
-      return { verdict: out.length ? "fail" : "pass", detail: `${c.bbs.rows.length} rows; missing ${out.length}${out.length ? `: ${list(out)}` : ""}`, elements: out };
+      const none = unscheduled(c);
+      return { verdict: out.length ? "fail" : none.length ? "review" : "pass", detail: `${c.bbs.rows.length} rows; missing ${out.length}${out.length ? `: ${list(out)}` : ""}${none.length ? `; its steel is not in the schedule nor in the quantities: ${none.join(", ")}` : ""}`, elements: out };
     },
   },
   {
@@ -403,7 +488,7 @@ export const RULES: Rule[] = [
     id: "dr-bars", gate: "drawings", title: { en: "In the details, every bar is inside its concrete", ar: "في التفاصيل، كل سيخ داخل خرسانته" },
     run: (c) => {
       const detailed = c.set?.sheets.filter((s) => s.concrete?.length) ?? [];
-      if (!detailed.length) return notRun("no detail sheets");
+      if (!detailed.length) return notNeeded("no detail sheets");
       const bad = detailed.map((s) => ({ no: s.no, n: barsOutsideConcrete(s).length })).filter((x) => x.n);
       return { verdict: bad.length ? "review" : "pass", detail: bad.length ? list(bad.map((b) => `${b.no}: ${b.n}`)) : `${detailed.length} detail sheets`, elements: bad.map((b) => b.no) };
     },
@@ -433,6 +518,6 @@ export function independentChecks(c: QualityContext): QualityCheck[] {
   return withCode(c.inputs.profile, () => RULES.map((r) => {
     let f: Finding;
     try { f = r.run(c); } catch (e) { f = notRun(`the check stopped: ${(e as Error).message}`); }
-    return { id: r.id, gate: r.gate, title: r.title, verdict: f.verdict, detail: f.detail, elements: f.elements ?? [], at: f.at ?? [], floor: 0, by: "independent" as const };
+    return { id: r.id, gate: r.gate, title: r.title, verdict: f.verdict, detail: f.detail, elements: f.elements ?? [], at: f.at ?? [], floor: 0, by: "independent" as const, ...(f.notNeeded ? { notNeeded: true } : {}) };
   }));
 }

@@ -40,7 +40,7 @@ export function QualityPanel({ ctx, sample, projectOf, name, edits, inputs, onHe
   edits: LayoutEdits;
   inputs: DesignInputs;
   /** failed checks the platform's own two lists do not carry: the model is not approved with one */
-  onHeld: (n: number) => void;
+  onHeld: (n: number, run: QualityRun) => void;
   onGo: (floor: number, id: string) => void;
   onRestore: (v: Version) => void;
   onCorrect: (e: LayoutEdits) => void;
@@ -62,7 +62,7 @@ export function QualityPanel({ ctx, sample, projectOf, name, edits, inputs, onHe
     const timer = window.setTimeout(() => {
       const r = runQuality(ctx), now = latest.current;
       setRun({ of: ctx, r });
-      now.onHeld(heldBy(r.report).length);
+      now.onHeld(heldBy(r.report).length, r);
       if (sample) { setPast(null); return; }
       const hashes = stageHashes({ walls: ctx.read?.walls ?? [], segments: ctx.read?.drawing.segments.length ?? 0, inputs: now.inputs, edits: now.edits, layout: ctx.layout, design: ctx.design, set: ctx.set });
       record(now.projectOf(), now.name, r, { at: Date.now(), hashes, overall: r.report.overall, edits: now.edits, inputs: now.inputs }, QUALITY_VERSION)

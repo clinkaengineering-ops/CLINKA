@@ -4,7 +4,8 @@
 // (+ beam schedule), general notes. Everything is built in paper millimetres
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
 import { LEAST_BLOCKS, SOLID_FROM_AXIS, blocksFrom, type Side } from "./hourdi";
-import { checkStatus, type CheckStatus } from "./checkStatus";
+import { checkStatus, type CheckStatus, noteChecks } from "./checkStatus";
+import { designChecks } from "./quality/designChecks";
 import type { DesignInputs, DesignResult, Layout, Pt, SlabDesign, Wall } from "./types";
 import { columnOrientation, columnRect } from "./orientation";
 import { builtTransfers, transferAnchor } from "./transferBeams";
@@ -59,42 +60,8 @@ export interface DrawingSheet {
   items: Item[];
   /** outlines of the concrete in the details (not drawn): the bars must lie inside */
   concrete?: Pt[][];
-}
-
-/** Bars (STEEL lines sampled along their length, and dots) that lie outside every concrete outline of a sheet. */
-export function barsOutsideConcrete(sheet: DrawingSheet, tol = 0.35): { at: Pt; what: string }[] {
-  const polys = sheet.concrete ?? [];
-  const inside = (p: Pt) =>
-    polys.some((poly) => {
-      // inside, or within tol of an edge (bars drawn on a cover line close to the face)
-      let c = false;
-      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-        const a = poly[i], b = poly[j];
-        if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
-        const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1)));
-        if (Math.hypot(p.x - (a.x + t * (b.x - a.x)), p.y - (a.y + t * (b.y - a.y))) <= tol) return true;
-      }
-      return c;
-    });
-  const out: { at: Pt; what: string }[] = [];
-  for (const it of sheet.items) {
-    if (it.layer !== "STEEL") continue;
-    if (it.k === "circle") {
-      if (!inside(it.c)) out.push({ at: it.c, what: "dot" });
-    } else if (it.k === "line") {
-      const n = Math.max(2, Math.ceil(Math.hypot(it.b.x - it.a.x, it.b.y - it.a.y) / 1.5));
-      for (let s = 0; s <= n; s++) {
-        const p = { x: it.a.x + ((it.b.x - it.a.x) * s) / n, y: it.a.y + ((it.b.y - it.a.y) * s) / n };
-        if (!inside(p)) {
-          out.push({ at: p, what: "bar" });
-          break;
-        }
-      }
-    } else if (it.k === "rect") {
-      for (const p of [{ x: it.x, y: it.y }, { x: it.x + it.w, y: it.y + it.h }]) if (!inside(p)) out.push({ at: p, what: "tie" });
-    }
-  }
-  return out;
+  /** where the items of its status stamp begin (they are its last ones) */
+  stampFrom?: number;
 }
 
 export interface SheetMeta {
@@ -3079,7 +3046,10 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
       en: `Earthquake: ECP 201 zone ${L.zone} (ag = ${L.ag}g), soil class ${L.soil}, equivalent static method, R = ${L.R}; wind ${inputs.windSpeed ?? 33} m/s, exposure zone ${inputs.windTerrain ?? "B"}. Lateral loads carried by the ${L.walls.length ? "core shear walls" : "frames of columns and beams"} — see the lateral loads sheet.`,
       ar: `الزلازل: الكود المصري ECP 201 منطقة ${ZONE_AR(L.zone)} (ag = ${L.ag}g)، تربة ${L.soil}، طريقة القوى الاستاتيكية المكافئة، R = ${L.R}؛ الرياح ${inputs.windSpeed ?? 33} م/ث، منطقة تعرض ${inputs.windTerrain ?? "B"}. ${L.walls.length ? "الحوائط الخرسانية تتحمل" : "إطارات الأعمدة والكمرات تتحمل"} الأحمال الأفقية — راجع لوحة الأحمال الأفقية.`,
     });
-    notes.push({
+    notes.push(L.columnCases ? {
+      en: "Columns are designed for the forces of the elastic 3-D analysis (each direction with 30 % of the other). The results are to be reviewed by the structural engineer.",
+      ar: "صُمّمت الأعمدة على قوى التحليل المرن ثلاثي الأبعاد (كل اتجاه مع 30% من الآخر). تخضع النتائج لمراجعة المهندس الإنشائي.",
+    } : {
       en: "Column moments from frame action and full 3-D lateral analysis are the structural engineer's responsibility.",
       ar: "عزوم الأعمدة من عمل الإطارات والتحليل الأفقي ثلاثي الأبعاد الكامل مسؤولية المهندس الإنشائي.",
     });
@@ -3376,14 +3346,24 @@ function stampStatus(sheet: DrawingSheet, dynamic: boolean, checks: CheckStatus)
   }
   // the state of the platform's own checks (geometry before the analysis, validation after it): on every sheet,
   // so a sheet of a design with a failed check cannot be taken for a sheet of a sound one — and never as an approval
-  const t2 = top - 48;
+  const t2 = top - 48, none = checks.notMade.length;
   pen.rect(x0, t2 - 40, w, 40, "TEXT");
   if (checks.status === "fail") pen.rect(x0 + 1.5, t2 - 38.5, w - 3, 37, "TEXT");
   pen.text({ x: cx, y: t2 - 9 }, checks.status === "fail" ? 4.6 : 4, checks.line.en, checks.line.ar, "TEXT", { bold: true });
   pen.text({ x: cx, y: t2 - 18 }, 3, checks.note.en, checks.note.ar, "TEXT", { bold: checks.status === "fail" });
-  pen.text({ x: cx, y: t2 - 26 }, 2.6, `PASS ${checks.counts.pass} · REVIEW ${checks.counts.review} · FAIL ${checks.counts.fail}`, `سليم ${checks.counts.pass} · للمراجعة ${checks.counts.review} · غير سليم ${checks.counts.fail}`, "TEXT");
+  pen.text({ x: cx, y: t2 - 26 }, 2.6, `PASS ${checks.counts.pass} · REVIEW ${checks.counts.review} · FAIL ${checks.counts.fail}${none ? ` · NOT MADE ${none}` : ""}`, `سليم ${checks.counts.pass} · للمراجعة ${checks.counts.review} · غير سليم ${checks.counts.fail}${none ? ` · لم يُجرَ ${none}` : ""}`, "TEXT");
   pen.text({ x: cx, y: t2 - 34 }, 3, checks.notApproval.en, checks.notApproval.ar, "TEXT", { bold: true });
-  sheet.items.push(...pen.items);
+  sheet.items = [...sheet.items.slice(0, sheet.stampFrom ?? sheet.items.length), ...pen.items];
+  sheet.stampFrom = sheet.items.length - pen.items.length;
+}
+
+/**
+ * The sheets stamped with what is now known of the design's checks: again when more is known (the reading of the plan and
+ * the search for faults come after the sheets). Only the stamp of each sheet changes, in place.
+ */
+export function restamp(set: Pick<DrawingSet, "sheets">, design: DesignResult): void {
+  const checks = checkStatus(design);
+  set.sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic, checks));
 }
 
 // ---------------------------------------------------------------- set
@@ -3405,6 +3385,7 @@ export interface DrawingSet {
 }
 
 export { otherFloorAsDesign } from "./floorSet";
+export { barsOutsideConcrete } from "./sheetBars";
 
 export function buildDrawingSet(layout: Layout, design: DesignResult, walls: Wall[], inputs: DesignInputs, meta: SheetMeta) : DrawingSet {
   return withCode(inputs.profile, () => buildDrawingSetImpl(layout, design, walls, inputs, meta));
@@ -3496,12 +3477,15 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   // a section through the structure, and the quantities of the whole building
   const section = sectionSheet(meta, layout, design, walls, inputs, levels, footings, raft, ties, next());
   if (section) sheets.push(section);
-  const quantities = buildingQuantities(layout, design, inputs, { levels, footings, raft, ties }, barSchedule(layout, design, inputs, levels, { footings: raft ? [] : footings, ties, raft }));
+  const bbs = barSchedule(layout, design, inputs, levels, { footings: raft ? [] : footings, ties, raft });
+  const quantities = buildingQuantities(layout, design, inputs, { levels, footings, raft, ties }, bbs);
   sheets.push(quantitiesSheet(meta, quantities, next()));
   if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`, !piles));
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
-  const checks = checkStatus(design);
-  sheets.forEach((s) => stampStatus(s, !!design.lateral?.needsDynamic, checks));
-  return { sheets, levels, footings, raft, ties, warnings, piles, foundation: piles ? "piles" : raft ? "raft" : "isolated", quantities };
+  const set: DrawingSet = { sheets, levels, footings, raft, ties, warnings, piles, foundation: piles ? "piles" : raft ? "raft" : "isolated", quantities };
+  // the foundations, the steel and the sheets are checked here, on what was just made: the stamp must know of them
+  noteChecks(design, designChecks({ layout, design, inputs, set, bbs }));
+  restamp(set, design);
+  return set;
 }

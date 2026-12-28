@@ -277,7 +277,9 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     const d = designCol.get(c.id);
     if (!d) continue;
     const lv = levels.find((t) => t.type === d.type);
-    const xIsLong = d.gravity?.xIsLong ?? (c.arch && !c.arch.round ? c.arch.w > c.arch.h : false);
+    // as the sheets draw it (P-217: it stood the way its gravity moments asked more steel for, turned from the drawing)
+    const drawn = c.arch && !c.arch.round && c.arch.w !== c.arch.h, along = inputs.columnsFromModel === false || drawn ? undefined : c.along;
+    const xIsLong = along ? along === "X" : d.gravity?.xIsLong ?? (c.arch && !c.arch.round ? c.arch.w > c.arch.h : false);
     storeys.forEach((st, si) => {
       // floor numbering of the schedule: 1 = the lowest storey above the foundation (a basement storey shares it)
       // a set-back: the floor does not reach this column, so there is no column under its slab

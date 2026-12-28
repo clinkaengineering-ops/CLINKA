@@ -105,6 +105,8 @@ export interface DesignInputs {
   minSpan: number; // mm
   /** false: the 3-D frame without the lifts' and stairs' concrete walls (for comparison only; they stand in it, wallFrame.ts) */
   wallsInFrame?: boolean;
+  /** false: the columns take the earthquake by the simple method (storey shear × half the storey), as before P-215 */
+  columnsFromModel?: boolean;
   soilBearing: number; // kN/m², allowable (net) soil pressure
   floorsPerGroup: number; // column sections change every N floors
   /** height of the lowest (ground) storey, mm — shops and entrances are often taller */
@@ -206,6 +208,8 @@ export interface Column {
   at: Pt;
   /** column placed away from walls (needs architect review) */
   inRoom: boolean;
+  /** the way its long side runs on the sheets (orientation.ts), for the 3-D model to stand it the same way; a drawn size says it itself */
+  along?: "X" | "Y";
   /** set by the engineer */
   manual?: boolean;
   /** added by the platform where the architect's columns left too long a beam (needs agreement) */

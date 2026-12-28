@@ -11,6 +11,8 @@ import { canvasMeasure } from "../engine/cadArabic";
 
 interface Props {
   set: DrawingSet;
+  /** changes when the sheets are stamped again (drawings.ts restamp) */
+  stamp?: unknown;
   baseName: string;
   onDownload: (name: string, content: string, mime: string) => void;
   /** the one-click package of everything */
@@ -76,7 +78,7 @@ function usePreviewPicture(svg: string, mark: string, on: boolean): string | nul
 }
 
 /** The final drawing sheets: preview, print to PDF, download for AutoCAD. */
-export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = null, guard = (run) => run(), locked = false, outLang, onOutLang }: Props) {
+export function DrawingSheets({ set, stamp, baseName, onDownload, onPackage, packing = null, guard = (run) => run(), locked = false, outLang, onOutLang }: Props) {
   const { t, lang: siteLang } = useI18n();
   const lang = outLang ?? siteLang;
   const [active, setActive] = useState(0);
@@ -92,7 +94,7 @@ export function DrawingSheets({ set, baseName, onDownload, onPackage, packing = 
     setDwg("idle");
   };
   const sheet = set.sheets[Math.min(active, set.sheets.length - 1)];
-  const svg = useMemo(() => sheetSvg(sheet, lang), [sheet, lang]);
+  const svg = useMemo(() => sheetSvg(sheet, lang), [sheet, lang, stamp]); // eslint-disable-line react-hooks/exhaustive-deps
   const picture = usePreviewPicture(svg, `CLINKA — ${t("st.sheets.previewMark")}`, locked);
 
   const print = (mono = false) => {

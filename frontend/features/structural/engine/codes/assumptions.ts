@@ -16,7 +16,7 @@ export const ASSUMPTIONS = {
   driftShape: a("drift.shape", "Top storey drift vs average drift", "إزاحة الدور العلوي مقابل المتوسط", "storey drift ≈ 1.5 × top displacement / H"),
   wallCantilever: a("walls.cantilever", "Core walls as cantilevers under an inverted triangle", "حوائط القلب ككوابيل تحت حمل مثلثي", "δ = 11 V H³ / (60 E I)"),
   frameShare: a("frames.share", "Frames take at least 25 % of the lateral load", "الإطارات تاخد 25% على الأقل من الحمل الأفقي", "Vframe ≥ 0.25 V"),
-  columnInflection: a("columns.inflection", "Column moment from storey shear", "عزم العمود من قص الدور", "M = Vcol · h / 2 (inflection at mid-height)"),
+  columnInflection: a("columns.inflection", "Column moments under the earthquake and the wind", "عزوم الأعمدة تحت الزلازل والرياح", "3-D analysis, 100 % + 30 % (M = Vcol · h / 2 where the building is not analysed)"),
   wallGravity: a("walls.gravity", "Gravity load on core walls", "الحمل الرأسي على حوائط القلب", "0.9 × (own weight + 1.5 m strip of slab at 5 kN/m²)"),
   footingSelfWeight: a("footings.selfWeight", "Footing self weight and soil above", "وزن القاعدة والردم فوقها", "+10 % of the column working load"),
   workingLoad: a("loads.working", "Working load from ultimate", "الحمل التشغيلي من الأقصى", "P = Pu / 1.45"),

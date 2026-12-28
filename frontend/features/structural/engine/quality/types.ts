@@ -16,6 +16,8 @@ export type GateStatus = "pass" | "warn" | "review" | "blocked" | "not-validated
 export type CheckVerdict = "pass" | "warn" | "review" | "fail" | "not-run";
 
 export interface QualityCheck {
+  /** not made because the building has nothing of the kind: it is no gap */
+  notNeeded?: boolean;
   id: string;
   gate: GateId;
   verdict: CheckVerdict;
