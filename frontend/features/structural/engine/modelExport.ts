@@ -6,10 +6,9 @@
 //    (plan points + lines), as ETABS keeps it;
 //  • CSV tables of the same model, for Excel or any other program.
 // Self weight is given as explicit loads (self-weight multiplier 0), so the
-// program analyses exactly the loads this platform used. Two settings of those
-// programs are not this platform's and move the results a little: they add the
-// members' shear deformation (2–3 % more sway, measured with OpenSees), and
-// ETABS can shorten the members by rigid joints (about a fifth less sway).
+// program analyses exactly the loads this platform used. The members deform in
+// shear there as they do here (5/6 of the section). One setting is not this
+// platform's: ETABS can shorten the members by rigid joints (about a fifth less sway).
 // The slabs, the footings and the soil are not in these files: their loads are
 // on the beams, and the feet are fixed. Neither file was ever opened in the
 // programs themselves: they are written to the documented tables and read back.

@@ -431,7 +431,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   };
   // self weight of every frame member
   members.forEach((m, idx) => addStrip("DEAD", idx, { a: 0, b: Math.hypot(nodes[m.j].x - nodes[m.i].x, nodes[m.j].y - nodes[m.i].y, nodes[m.j].z - nodes[m.i].z), wa: m.wz!, wb: m.wz!, direct: true }));
-  members.forEach((m) => delete m.wz); // the loads live in the patterns only
+  members.forEach((m) => { delete m.wz; m.As = (5 / 6) * m.A; }); // the loads live in the patterns only; every section is a rectangle, deforming in shear too
 
   const panels: BuildingModel["panels"] = [];
   storeys.forEach((st, si) => {

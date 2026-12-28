@@ -32,6 +32,8 @@ export interface Member3 {
   Iy: number; // m⁴ (bending in the local x–z plane)
   Iz: number; // m⁴ (bending in the local x–y plane)
   J: number; // m⁴ torsion constant
+  /** shear area, m² (5/6 of a rectangle): the member also deforms in shear, as ETABS and SAP2000 take it; without it, bending only */
+  As?: number;
   /** uniform load along global −Z (gravity), kN/m of member length */
   wz?: number;
   /** a vertical member turned about its own axis, radians: its local y is then X turned by this angle (a column drawn at an angle) */
@@ -94,12 +96,18 @@ export function localAxes(a: Node3, b: Node3, roll = 0): { L: number; R: [V3, V3
   return { L, R: [x, y, z] };
 }
 
-/** 12 × 12 local stiffness of a prismatic member */
+/** 12 E I / (G As L²): how much of a member's sideways flexibility is shear (0 when it has no shear area) */
+const shearShare = (m: Member3, I: number, L: number) => (m.As ? (12 * m.E * I) / (m.G * m.As * L * L) : 0);
+
+/** 12 × 12 local stiffness of a prismatic member (Timoshenko's, when it has a shear area) */
 function localK(m: Member3, L: number): number[][] {
   const k = Array.from({ length: 12 }, () => new Array<number>(12).fill(0));
   const EA = (m.E * m.A) / L, GJ = (m.G * m.J) / L;
-  const z12 = (12 * m.E * m.Iz) / L ** 3, z6 = (6 * m.E * m.Iz) / L ** 2, z4 = (4 * m.E * m.Iz) / L, z2 = (2 * m.E * m.Iz) / L;
-  const y12 = (12 * m.E * m.Iy) / L ** 3, y6 = (6 * m.E * m.Iy) / L ** 2, y4 = (4 * m.E * m.Iy) / L, y2 = (2 * m.E * m.Iy) / L;
+  const bend = (I: number) => {
+    const p = shearShare(m, I, L), EI = (m.E * I) / (1 + p);
+    return [(12 * EI) / L ** 3, (6 * EI) / L ** 2, ((4 + p) * EI) / L, ((2 - p) * EI) / L];
+  };
+  const [z12, z6, z4, z2] = bend(m.Iz), [y12, y6, y4, y2] = bend(m.Iy);
   const set = (r: number, c: number, v: number) => {
     k[r][c] = v;
     k[c][r] = v;
@@ -135,20 +143,26 @@ function integrate(strips: Strip[], g: (x: number) => number) {
 }
 
 /** fixed-end forces (on the member, local) of strip loads along local x, y, z (kN/m, + along the axes) */
-function fixedEndStrips(sx: Strip[], sy: Strip[], sz: Strip[], L: number): number[] {
+function fixedEndStrips(sx: Strip[], sy: Strip[], sz: Strip[], L: number, pz = 0, py = 0): number[] {
   const f = new Array<number>(12).fill(0);
-  const vi = (x: number) => ((L - x) ** 2 * (L + 2 * x)) / L ** 3, vj = (x: number) => (x * x * (3 * L - 2 * x)) / L ** 3;
-  const mi = (x: number) => (x * (L - x) ** 2) / (L * L), mj = (x: number) => (x * x * (L - x)) / (L * L);
+  // the member's own shapes, with its shear share p (pz bending in x–y, py in x–z)
+  const shapes = (p: number) => ({
+    vi: (x: number) => (((L - x) ** 2 * (L + 2 * x)) / L ** 3 + (p * (L - x)) / L) / (1 + p),
+    vj: (x: number) => ((x * x * (3 * L - 2 * x)) / L ** 3 + (p * x) / L) / (1 + p),
+    mi: (x: number) => ((x * (L - x) ** 2) / (L * L) + (p * x * (L - x)) / (2 * L)) / (1 + p),
+    mj: (x: number) => ((x * x * (L - x)) / (L * L) + (p * x * (L - x)) / (2 * L)) / (1 + p),
+  });
+  const y = shapes(pz), z = shapes(py);
   f[0] = -integrate(sx, (x) => (L - x) / L);
   f[6] = -integrate(sx, (x) => x / L);
-  f[1] = -integrate(sy, vi);
-  f[7] = -integrate(sy, vj);
-  f[5] = -integrate(sy, mi);
-  f[11] = integrate(sy, mj);
-  f[2] = -integrate(sz, vi);
-  f[8] = -integrate(sz, vj);
-  f[4] = integrate(sz, mi);
-  f[10] = -integrate(sz, mj);
+  f[1] = -integrate(sy, y.vi);
+  f[7] = -integrate(sy, y.vj);
+  f[5] = -integrate(sy, y.mi);
+  f[11] = integrate(sy, y.mj);
+  f[2] = -integrate(sz, z.vi);
+  f[8] = -integrate(sz, z.vj);
+  f[4] = integrate(sz, z.mi);
+  f[10] = -integrate(sz, z.mj);
   return f;
 }
 
@@ -377,7 +391,8 @@ export class SpaceFrame {
     // global load (0, 0, −w) per unit length → local components
     const along = (k: number) => strips.map((s) => ({ a: s.a, b: s.b, wa: -s.wa * R[k][2], wb: -s.wb * R[k][2] }));
     const sx = along(0), sy = along(1), sz = along(2);
-    return { fe: fixedEndStrips(sx, sy, sz, L), qy: sy };
+    const m = this.members[idx];
+    return { fe: fixedEndStrips(sx, sy, sz, L, shearShare(m, m.Iz, L), shearShare(m, m.Iy, L)), qy: sy };
   }
 
   solve(lc: LoadCase3 = {}): Frame3Result {

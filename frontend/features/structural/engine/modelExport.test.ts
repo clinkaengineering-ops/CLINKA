@@ -67,7 +67,7 @@ describe("ETABS / SAP2000 export", () => {
         // t3 along local 2 (= local y here), t2 along local 3 (= local z)
         const g = rectSection(s.t2, s.t3);
         // I2Mod scales I about local 2 (= our Iy), I3Mod about local 3 (= our Iz)
-        return { i: idx.get(r.JointI)!, j: idx.get(r.JointJ)!, E, G, ...g, Iy: g.Iy * s.i2, Iz: g.Iz * s.i3 };
+        return { i: idx.get(r.JointI)!, j: idx.get(r.JointJ)!, E, G, ...g, Iy: g.Iy * s.i2, Iz: g.Iz * s.i3, As: (5 / 6) * g.A }; // (a rectangle's shear area, which the program works out for itself)
       });
       const groups = new Map<string, number[]>();
       for (const r of T.get("JOINT CONSTRAINT ASSIGNMENTS")!) groups.set(r.Constraint, [...(groups.get(r.Constraint) ?? []), idx.get(r.Joint)!]);
