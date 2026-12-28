@@ -123,6 +123,8 @@ export interface DesignInputs {
   /** slab system: solid slab on dropped beams, hollow-block ribbed (هوردي) with hidden beams, flat slab */
   system?: SlabSystem;
   /** where the soil pressure comes from */
+  /** not an input: what the ribs of a panel must take by the finished building's own analysis, given back to the design (grillage.ts) */
+  ribNeeds?: Record<string, { pos: number; neg: number; strip: number }>;
   soilSource?: "report" | "sand" | "clay" | "fill" | "rock";
   /**
    * the foundation system: left to the platform (isolated footings, a raft when

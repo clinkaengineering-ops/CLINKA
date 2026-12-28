@@ -10,6 +10,8 @@ import { localAxes } from "../engine/frame3d";
 import { memberDiagram, peak, type ForceKind } from "../engine/memberDiagrams";
 import type { DesignInputs, DesignResult, Layout, Pt } from "../engine/types";
 import type { RaftDesign } from "../engine/footings";
+import { ribChecks, ribFloor } from "../engine/grillage";
+import { RibResults } from "./RibResults";
 import { mapBands, mapLevels, raftMap, sampleAt, slabMap, SOILS, type MapKind } from "../engine/resultMaps";
 import { bandColors, MapLegend, MapPanels, MapPoint, MAP_UNIT } from "./ResultMapPanel";
 import { ModelExplorer } from "./ModelExplorer";
@@ -21,8 +23,8 @@ interface Props {
   raft?: RaftDesign | null;
 }
 
-type Show = "structure" | "deformed" | "loads" | "slabMap" | "raftMap" | ForceKind;
-const SHOWS: Show[] = ["structure", "loads", "deformed", "M", "V", "N", "T", "slabMap", "raftMap"];
+type Show = "structure" | "deformed" | "loads" | "slabMap" | "ribs" | "raftMap" | ForceKind;
+const SHOWS: Show[] = ["structure", "loads", "deformed", "M", "V", "N", "T", "slabMap", "ribs", "raftMap"];
 type LoadKey = "ULS" | "GRAV" | "DEAD" | "LIVE" | "EQX" | "EQY" | "WX" | "WY";
 const LOADS: LoadKey[] = ["ULS", "GRAV", "DEAD", "LIVE", "EQX", "EQY", "WX", "WY"];
 const LATERAL = new Set<LoadKey>(["EQX", "EQY", "WX", "WY"]);
@@ -98,7 +100,11 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
 
   const [shown, setShow] = useState<Show>("structure");
   // a raft edited away takes its map with it
-  const show: Show = shown === "raftMap" && !raft?.springs ? "structure" : shown;
+  // (and a floor with no ribs has none to show)
+  const ribbed = useMemo(() => !!model?.panels.some((p) => p.slab?.kind === "ribbed"), [model]);
+  const show: Show = (shown === "raftMap" && !raft?.springs) || (shown === "ribs" && !ribbed) ? "structure" : shown;
+  const onRibs = show === "ribs";
+  const [ribKind, setRibKind] = useState<"M" | "V">("M");
   const onMap = show === "slabMap" || show === "raftMap";
   /** the result the map shows, the soil the raft is on, the point read (mm on the plan) and the panel chosen */
   const [mapKind, setMapKind] = useState<MapKind>("mx");
@@ -108,7 +114,7 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
   const [load, setLoad] = useState<LoadKey>("ULS");
   /** one floor alone, the forces' values beside the members, each member's own axes */
   const [alone, setSingle] = useState(false);
-  const single = alone || show === "slabMap"; // a map is of one floor
+  const single = alone || show === "slabMap" || onRibs; // a map is of one floor, and so are the ribs
   const [valuesOn, setValuesOn] = useState(true);
   const [axesOn, setAxesOn] = useState(false);
   /** how large the diagrams are drawn */
@@ -176,6 +182,16 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
       return null;
     }
   }, [model, onMap, show, raft, soil, top, layout, design, inputs, mapLoad]);
+  const ribs = useMemo(() => {
+    if (!model || !onRibs) return null;
+    try {
+      const f = model.storeys[top].floor, lay = f === undefined ? layout : design.otherFloors?.[f]?.layout ?? layout;
+      const floor = ribFloor(model, inputs, top, factorsOf(mapLoad, model), lay.openings ?? []), slabs = model.panels.flatMap((p) => (p.storey === top && p.slab ? [p.slab] : []));
+      return { floor, slabs, checks: "why" in floor ? [] : ribChecks(floor, slabs, inputs) };
+    } catch {
+      return { floor: { why: "failed" as const }, slabs: [], checks: [] };
+    }
+  }, [model, onRibs, top, layout, design, inputs, mapLoad]);
   const kind: MapKind = mapKind === "q" && show !== "raftMap" ? "mx" : mapKind;
   const levels = useMemo(() => (map?.tris.length ? mapLevels(map, kind) : []), [map, kind]);
   const bands = useMemo(() => (map && levels.length ? mapBands(map, kind, levels) : []), [map, kind, levels]);
@@ -335,6 +351,33 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
         g.lineWidth = 2;
         g.stroke();
       }
+    }
+
+    // the ribs' forces, standing on each rib: the moments on the tension side, as the beams' are
+    if (ribs && "lines" in ribs.floor) {
+      const lines = ribs.floor.lines.filter((l) => !l.solid), z0 = model.storeys[top].z;
+      const of = (l: (typeof lines)[number]) => (ribKind === "M" ? l.m : l.v.flatMap((v, k) => [{ x: l.m[k].x, v }, { x: l.m[k + 1].x, v }]));
+      const big = Math.max(1e-6, ...lines.filter((l) => !l.point).flatMap((l) => of(l).map((p) => Math.abs(p.v)))), sc = (0.05 * spanAll * grow) / big;
+      const p3 = (l: (typeof lines)[number], x: number, v: number) => { const h = z0 + Math.max(-big, Math.min(big, v)) * sc * (ribKind === "M" ? -1 : 1); return l.dir === "X" ? proj(x / 1000, l.at / 1000, h) : proj(l.at / 1000, x / 1000, h); };
+      const worst = new Map<string, { v: number; x: number; y: number }>();
+      for (const l of lines) {
+        const pts = of(l);
+        for (let k = 0; k + 1 < pts.length; k++) {
+          const a = pts[k], b = pts[k + 1];
+          if (a.x === b.x) continue;
+          const quad = [p3(l, a.x, 0), p3(l, a.x, a.v), p3(l, b.x, b.v), p3(l, b.x, 0)], color = a.v + b.v >= 0 ? C.plus : C.minus;
+          g.beginPath();
+          quad.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+          g.closePath();
+          g.globalAlpha = 0.18; g.fillStyle = color; g.fill();
+          g.globalAlpha = 1; g.strokeStyle = color; g.lineWidth = 1;
+          g.beginPath(); g.moveTo(quad[1][0], quad[1][1]); g.lineTo(quad[2][0], quad[2][1]); g.stroke();
+        }
+        if (l.point) continue;
+        for (const p of pts) { const key = l.panel + l.dir + (p.v >= 0), was = worst.get(key); if (Math.abs(p.v) > Math.abs(was?.v ?? 0)) { const [x, y] = p3(l, p.x, p.v); worst.set(key, { v: p.v, x, y }); } }
+      }
+      // one number for each panel, way and sign
+      if (valuesOn) for (const w of worst.values()) if (Math.abs(w.v) > 0.35 * big) label(w.v.toFixed(1), w.x, w.y, w.v >= 0 ? C.plus : C.minus);
     }
 
     // the forces along the members, drawn on the tension side for the moments
@@ -502,7 +545,7 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
     ax(1, 0, 0, "X", "#dc2626");
     ax(0, 1, 0, "Y", "#16a34a");
     ax(0, 0, 1, "Z", "#2563eb");
-  }, [model, layout, design, size, cam, deformed, top, hover, dark, hot, slab0, nodesOn, namesOn, show, load, forces, single, valuesOn, axesOn, picked, grow, onMap, map, bands, levels, mapZ, spot, reading, panelOn]);
+  }, [model, layout, design, size, cam, deformed, top, hover, dark, hot, slab0, nodesOn, namesOn, show, load, forces, single, valuesOn, axesOn, picked, grow, onMap, map, bands, levels, mapZ, spot, reading, panelOn, ribs, ribKind]);
 
   // mouse: drag rotates, Shift + drag pans, wheel zooms; hover finds the nearest member
   const drag = useRef<{ x: number; y: number; pan: boolean } | null>(null);
@@ -607,7 +650,7 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
           </button>
         ))}
         <span className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />
-        {SHOWS.filter((v) => v !== "raftMap" || !!raft?.springs).map((v) => (
+        {SHOWS.filter((v) => (v !== "raftMap" || !!raft?.springs) && (v !== "ribs" || ribbed)).map((v) => (
           <button
             key={v}
             onClick={() => {
@@ -618,7 +661,7 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
               setSpot(null);
               setPanelOn(null);
             }}
-            disabled={v !== "structure" && v !== "slabMap" && v !== "raftMap" && !results}
+            disabled={v !== "structure" && v !== "slabMap" && v !== "ribs" && v !== "raftMap" && !results}
             aria-pressed={show === v}
             className={btn(show === v)}
           >
@@ -632,6 +675,11 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
             ))}
           </select>
         )}
+        {onRibs && (
+          <select aria-label={t("st.map.kind")} value={ribKind} onChange={(e) => setRibKind(e.target.value as "M" | "V")} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
+            {(["M", "V"] as const).map((k) => <option key={k} value={k}>{t(`st.ribs.${k}`)}</option>)}
+          </select>
+        )}
         {show === "raftMap" && (
           <select aria-label={t("st.map.soil")} value={soil} onChange={(e) => setSoil(Number(e.target.value))} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
             {SOILS.map((k) => (
@@ -640,8 +688,8 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
           </select>
         )}
         {show !== "structure" && show !== "raftMap" && (
-          <select aria-label={t("st.m3d.loadCase")} value={onMap ? mapLoad : load} onChange={(e) => setLoad(e.target.value as LoadKey)} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
-            {LOADS.filter((l) => !onMap || !LATERAL.has(l)).map((l) => (
+          <select aria-label={t("st.m3d.loadCase")} value={onMap || onRibs ? mapLoad : load} onChange={(e) => setLoad(e.target.value as LoadKey)} className="rounded-md border border-slate-300 bg-transparent px-2 py-1 dark:border-slate-700">
+            {LOADS.filter((l) => !(onMap || onRibs) || !LATERAL.has(l)).map((l) => (
               <option key={l} value={l}>
                 {t(`st.m3d.load.${l}`)}
               </option>
@@ -657,18 +705,18 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
         <button onClick={() => setAxesOn((v) => !v)} aria-pressed={axesOn} className={btn(axesOn)}>
           {t("st.m3d.axes")}
         </button>
-        {(isForce(show) || show === "loads") && (
+        {(isForce(show) || onRibs || show === "loads") && (
           <button onClick={() => setValuesOn((v) => !v)} aria-pressed={valuesOn} className={btn(valuesOn)}>
             {t("st.m3d.values")}
           </button>
         )}
-        {(isForce(show) || show === "loads") && (
+        {(isForce(show) || onRibs || show === "loads") && (
           <label className="flex items-center gap-2">
             {t("st.m3d.grow")}
             <input type="range" min={0.5} max={6} step={0.5} value={grow} onChange={(e) => setGrow(Number(e.target.value))} className="w-24" />
           </label>
         )}
-        <button onClick={() => setSingle((v) => !v)} disabled={onMap} aria-pressed={single} className={cn(btn(single), "disabled:opacity-60")}>
+        <button onClick={() => setSingle((v) => !v)} disabled={onMap || onRibs} aria-pressed={single} className={cn(btn(single), "disabled:opacity-60")}>
           {t("st.m3d.single")}
         </button>
         <label className="flex items-center gap-2">
@@ -715,6 +763,7 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
           {spot && reading && <MapPoint at={spot} reading={reading} panel={map.panels[reading.panel] ?? null} onClose={() => { setSpot(null); setPanelOn(null); }} />}
         </>
       ) : <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.map.none")}</p>)}
+      {ribs && <RibResults floor={ribs.floor} checks={ribs.checks} slabs={ribs.slabs} ultimate={mapLoad === "ULS"} />}
       {onMap && map && <MapPanels map={map} chosen={panelOn} onPick={(id) => { setSpot(null); setPanelOn(id); }} raft={show === "raftMap"} />}
       {pk >= 0 && !onMap && <MemberData model={model} design={design} k={pk} ends={forces?.[pk] ?? null} loadName={t(`st.m3d.load.${load}`)} onClose={() => setPicked(null)} />}
       {wallsOut && <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.m3d.wallsOut")}</p>}

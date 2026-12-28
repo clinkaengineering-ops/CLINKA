@@ -429,7 +429,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     loads[p].nodal.set(node, o.map((x, k) => x + (v[k] ?? 0)));
   };
   // self weight of every frame member
-  members.forEach((m, idx) => addStrip("DEAD", idx, { a: 0, b: Math.hypot(nodes[m.j].x - nodes[m.i].x, nodes[m.j].y - nodes[m.i].y, nodes[m.j].z - nodes[m.i].z), wa: m.wz!, wb: m.wz! }));
+  members.forEach((m, idx) => addStrip("DEAD", idx, { a: 0, b: Math.hypot(nodes[m.j].x - nodes[m.i].x, nodes[m.j].y - nodes[m.i].y, nodes[m.j].z - nodes[m.i].z), wa: m.wz!, wb: m.wz!, direct: true }));
   members.forEach((m) => delete m.wz); // the loads live in the patterns only
 
   const panels: BuildingModel["panels"] = [];
@@ -553,7 +553,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       const m = members[bmm.m];
       const H = st.kind === "roof" ? ROOF.parapetHeight : Math.max(0, above - m.h / 1000);
       const w = (b.wallThickness / 1000) * H * inputs.wallUnitWeight;
-      addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w, wb: w });
+      addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w, wb: w, direct: true });
     }
     // balconies on the typical floors (their ultimate line load, as a superimposed dead load)
     // (and on the roof over a floor that stands out past the building's axes)
@@ -564,7 +564,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
         for (const bmm of beamMembers[si]) {
           if (bmm.beam.id !== s.beamId) continue;
           const lo = Math.max(s.from, bmm.from), hi = Math.min(s.to, bmm.to), w = s.w / DEAD_FACTOR;
-          if (hi - lo > 1) addStrip("SDL", bmm.m, { a: (lo - bmm.from) / 1000, b: (hi - bmm.from) / 1000, wa: w, wb: w });
+          if (hi - lo > 1) addStrip("SDL", bmm.m, { a: (lo - bmm.from) / 1000, b: (hi - bmm.from) / 1000, wa: w, wb: w, direct: true });
         }
     }
   });

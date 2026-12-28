@@ -29,6 +29,7 @@ import { CONCRETE_UNIT, LIVE_FACTOR, SPAN_DEPTH, family, factoredSum, gravityUlt
 import { PRACTICE_MIN_COLUMN_LENGTH, PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
 import { RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING, hollowWeight, ribbedConcrete, ribbedWeight, ribDir, ribGoesOn, solidShare, type Runs, type Side } from "./hourdi";
 import { balconyRib, designCantilever, panelsBehind } from "./cantilevers";
+import { ribChecks, ribGridOf, ribNeeds, solveRibs } from "./grillage";
 import { dropQuantities, dropWeight, floorPunching, frameShares, type PunchingCheck } from "./punching";
 
 const area = (d: number) => (Math.PI * d * d) / 4;
@@ -76,6 +77,9 @@ export function ribTopBars(as: number, bentDia: number): BarSet {
     for (const n of [1, 2]) if (bent + n * area(dia) >= as) return { count: n, dia, label: `+${n}Φ${dia} top /rib`, area: bent + n * area(dia) };
   return { count: 2, dia: 20, label: "+2Φ20 top /rib", area: bent + 2 * area(20) };
 }
+
+/** how much of a rib's strength its floor's analysis may use here: the beams and the columns can still grow after it (the 3-D check, the types), and the ribs' forces move with them */
+const RIB_USE = 0.9;
 
 export function designHourdi(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}): DesignResult {
   const warnings: string[] = [];
@@ -170,8 +174,10 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
   const qcu = ribShearQcu(inputs.fcu, d); // ribs: 10 % more than beams
 
   // the solid zone the shear or the hogging moment asks for weighs more itself: designed again with it
-  const slabs: SlabDesign[] = layout.slabs.map((p) => {
-    let one = panel(p, SOLID_FROM_AXIS);
+  // (`needs`: what the floor's own analysis asks of a panel's ribs, found below)
+  const needs = new Map(Object.entries(inputs.ribNeeds ?? {}));
+  const slabsNow = (): SlabDesign[] => layout.slabs.map((p) => {
+    let one = panel(p, Math.max(SOLID_FROM_AXIS, needs.get(p.id)?.strip ?? 0));
     for (let k = 0; k < 3 && one.rib && (one.rib.solidStrip ?? 0) > 0; k++) {
       const again = panel(p, one.rib.solidStrip!);
       const settled = again.rib!.solidStrip === one.rib.solidStrip;
@@ -202,7 +208,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     const La = s.la / 1000, Lb = s.lb / 1000;
     const mShort = (alpha * wRib * La * La) / div(g1, g2);
     const mLong = twoWay ? ((1 - alpha) * wRib * Lb * Lb) / div(...ends(p, other)) : 0;
-    const notes: string[] = [];
+    const asked = needs.get(p.id), notes: string[] = [];
     let ok = true;
     const steel = (m: number) => {
       const as = flexureSteel(m, RIB_SPACING, d, inputs.fcu, inputs.fy); // T-section: 50 cm flange
@@ -215,7 +221,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       return bars;
     };
     // ribs both ways take the same bars, written once on the sheet: the worse of the two directions
-    const short = steel(Math.max(mShort, mLong));
+    const short = steel(Math.max(mShort, mLong, asked?.pos ?? 0));
     const long = twoWay ? short : { count: 1, dia: 10, label: "1Φ10 distribution /rib", area: area(10) };
     // shear in the rib web
     const v = (alpha * wRib * La) / 2 * (overBeam ? 1.15 : 1);
@@ -227,6 +233,10 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       notes.push("rib-shear-solid-strip");
       solidStrip = Math.max(solidStrip, Math.ceil(((v - vc) / Math.max(1e-6, alpha * wRib)) * 10) * 100);
     }
+    if (asked && asked.strip > solidStrip) {
+      if (v <= vc) notes.push("rib-shear-solid-strip");
+      solidStrip = up(asked.strip, 50);
+    }
     // Negative moment over the (hidden) beams: top steel in the rib, compression
     // in the 10 cm web — or a solid strip at the support when the web is too
     // small. The bent bar gives one bar on top; what is missing are extra top
@@ -235,7 +245,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     let top: BarSet | undefined;
     if (overBeam || overLong) {
       const negShort = overBeam ? (alpha * wRib * La * La) / 10 : 0, negLong = overLong ? ((1 - alpha) * wRib * Lb * Lb) / 10 : 0;
-      const mNeg = Math.max(negShort, negLong), span = negLong > negShort ? s.lb : s.la;
+      const mNeg = Math.max(negShort, negLong, asked?.neg ?? 0), span = negLong > negShort || mNeg > negShort ? s.lb : s.la;
       let asTop = flexureSteel(mNeg, RIB_W, d, inputs.fcu, inputs.fy);
       if (asTop === null) {
         // the hogging moment needs the full width in compression: solid out to
@@ -266,8 +276,10 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     };
   }
 
+  let slabs = slabsNow();
   // beams: dropped on the façades, hidden (slab depth) inside
   const hidden = (bm: Beam) => !isPerimeterBeam(layout, bm);
+  const framedOn = () => {
   // Each panel loads its beams with its own weight and walls; the columns take the floor's average, which keeps the
   // total. (1.4 D is looked at on the beam's and the column's whole load.)
   const byId = new Map(slabs.map((s) => [s.id, s]));
@@ -278,11 +290,35 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
   const wu = floorArea > 0 ? layout.slabs.reduce((a, p) => a + areaOf(p) * panelWu(p), 0) / floorArea : factoredSum(hollowWeight(blockH, false) + inputs.floorCover, inputs.liveLoad);
   const framed = designByFrames(layout, t, inputs, { wuSlab: wu, panelWu, panelSelf: ownOf, hidden }, wu, floors);
   const { beams, columns } = framed;
-  warnings.push(...framed.warnings);
   standardizeColumns(columns);
   const dropped = beams.filter((b) => !b.hidden), inside = beams.filter((b) => b.hidden);
   standardizeBeams(dropped, 6, 1);
   standardizeBeams(inside, 8, new Set(dropped.map((b) => b.type)).size + 1);
+  return framed;
+  };
+  let framed = framedOn();
+  // The ribs and the beams solved together (grillage.ts): the shares of the two directions above take the beams as
+  // unbending. A panel whose ribs take more there than they were given is designed again for it — more bars, or the
+  // blocks stopping further out — and the floor framed again with its weight. Nothing is made less.
+  for (let k = 0; k < 4; k++) {
+    const grid = ribGridOf(layout, framed, slabs, inputs, { t, panelWu: (p) => (slabs.find((s) => s.id === p.id)?.wu ?? 0), wallHeight: floors.wallHeight });
+    const floor = solveRibs(grid);
+    if ("why" in floor) break;
+    let more = false;
+    const worst = new Map<string, number>();
+    for (const c of ribChecks(floor, slabs, inputs)) worst.set(c.panel, Math.max(worst.get(c.panel) ?? 0, c.bottom, c.top, c.web));
+    for (const [id, n] of ribNeeds(floor, slabs, inputs, RIB_USE)) {
+      if ((worst.get(id) ?? 0) <= RIB_USE) continue;
+      const was = needs.get(id), p = layout.slabs.find((q) => q.id === id)!, most = Math.min(p.max.x - p.min.x, p.max.y - p.min.y) / 3;
+      const now = { pos: Math.max(was?.pos ?? 0, n.pos), neg: Math.max(was?.neg ?? 0, n.neg), strip: Math.max(was?.strip ?? 0, Math.min(most, n.strip)) };
+      if (!was || now.pos > was.pos * 1.005 || now.neg > was.neg * 1.005 || now.strip > was.strip + 25) { more = true; needs.set(id, now); }
+    }
+    if (!more) break;
+    slabs = slabsNow();
+    framed = framedOn();
+  }
+  const { beams, columns } = framed;
+  warnings.push(...framed.warnings);
   if (slabs.some((s) => !s.ok)) warnings.push("slab-failed");
   if (beams.some((b) => !b.ok)) warnings.push("beam-failed");
   if (slabs.some((s) => s.notes.includes("rib-shear-solid-strip"))) warnings.push("rib-shear");

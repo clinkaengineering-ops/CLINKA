@@ -21,6 +21,7 @@ import type {
   SlabPanel,
 } from "./types";
 import { floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
+import { settleRibs } from "./grillage";
 import { punchEveryFloor } from "./punching";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
@@ -847,7 +848,9 @@ export function failedUnderTransfers(columns: ColumnDesign[], inputs: DesignInpu
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
 export function designStructure(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}) : DesignResult {
   // (a flat slab's punching is checked last, on every floor, with the columns the building ended with)
-  return punchEveryFloor(layout, designWhole(layout, inputs, building), inputs);
+  // (…and a hollow-block floor's ribs, with the beams and columns the building ended with: designed again where they take more)
+  const design = settleRibs(layout, inputs, (given) => designWhole(layout, given, building));
+  return punchEveryFloor(layout, design, inputs);
 }
 
 function designWhole(layout: Layout, inputs: DesignInputs, building: BuildingFloors): DesignResult {

@@ -86,7 +86,10 @@ describe("hollow blocks are drawn only inside the slab's own outline", () => {
     return { all: all.length, sheet };
   };
   it("a cut panel has fewer blocks than the whole one, and none in the piece cut away", () => {
-    const whole = build({ inputs: hourdi }), cut = build({ inputs: hourdi, cuts: [corner] });
+    const whole = build({ inputs: hourdi });
+    // the same solid zones in both, so that the blocks counted differ by the cut alone
+    const zones = Object.fromEntries(whole.r.slabs.filter((s) => s.rib).map((s) => [s.id, { pos: 0, neg: 0, strip: s.rib!.solidStrip ?? 0 }]));
+    const cut = build({ inputs: { ...hourdi, ribNeeds: zones }, cuts: [corner] });
     const ribbed = whole.r.slabs.some((s) => s.kind === "ribbed");
     expect(ribbed).toBe(true);
     expect(blocksIn(cut).all).toBeLessThan(blocksIn(whole).all);

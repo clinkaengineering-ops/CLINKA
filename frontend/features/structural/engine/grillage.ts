@@ -1,0 +1,383 @@
+// A hollow-block floor as what it is: ribs and beams crossing one another, on columns.
+//
+// The design shares a two-way panel's load between its two directions by a formula that takes the beams as unbending,
+// and gives every rib the moments of a coefficient. Hidden beams do bend, and the ribs along the long side then take
+// more than the formula gives them. Here the whole floor is solved together: every rib line and every beam is a bar in
+// bending, all of them meeting at the crossings, held up by the columns.
+//
+// What is in it: ribs as T-sections 50 cm wide, each line with the ribs of the width it stands for; the topping alone
+// across ribs that run one way; lowered solid slabs as strips both ways; beams with the sizes of the analysis model;
+// columns that hold the floor up and resist its turning (their far ends fixed); the panels' loads, the beams' own
+// weight, walls and balconies — the same loads as the 3-D analysis.
+// What is not: twisting stiffness (a rib's is near nothing, and leaving it out gives the bending more); the solid
+// zones beside the beams and the cross ribs (they would draw a little more moment); cracking, creep and deflection.
+// A floor with a sloped beam or a panel that is not a rectangle is not solved: `why` says so.
+//
+// Nothing is sized here. `ribChecks` compares the bars the design chose with what this analysis asks of them.
+import { buildModel } from "./buildingModel";
+import type { BuildingModel, Pattern } from "./buildingModel";
+import { beamOwn } from "./beamSelf";
+import { cantileverStrips } from "./cantilevers";
+import { concreteE, DEAD_FACTOR, ribShearQcu, withCode } from "./codes/active";
+import { flexureSteel } from "./design";
+import { blocksFrom, LEAST_BLOCKS, ribDir, RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING } from "./hourdi";
+import { pointInPolygon, polygonArea } from "./polygon";
+import { gridLines } from "./raftSprings";
+import { isPlatePanel } from "./slabPlate";
+import type { BeamDesign, ColumnDesign, DesignInputs, DesignResult, Layout, Pt, SlabDesign, SlabPanel } from "./types";
+import type { Strip } from "./frame3d";
+
+/** one rib of a panel: its moments (tension at the bottom positive, kN·m) and shears (kN) along it */
+export interface RibLine {
+  panel: string;
+  dir: "X" | "Y";
+  /** where the line lies across its own direction, mm */
+  at: number;
+  /** mm along it, and the moment there; the panel's sides are its first and last points */
+  m: { x: number; v: number }[];
+  /** the shear between each two neighbouring points of `m` */
+  v: number[];
+  /** half the width of the beam at its start and at its end, mm */
+  half: [number, number];
+  /** it lies in the solid concrete beside a beam that runs its way: there is no rib there, the beam and its solid zone take it */
+  solid?: boolean;
+  /** a column with no beam on this line stands under it, or a beam ends on it with nothing else under its end: the line's forces there are not a rib's */
+  point?: boolean;
+}
+
+export interface RibFloor {
+  lines: RibLine[];
+  /** columns' reactions ÷ load */
+  equilibrium: number;
+  /** kN */
+  load: number;
+  /** each beam's largest sagging and hogging moment (at the columns' axes), kN·m */
+  beams: Map<string, { pos: number; neg: number }>;
+}
+export type NoRibs = { why: "none" | "outline" | "sloped" | "failed" };
+
+const NEAR = 100, NODES = 6000;
+
+/** a floor to be solved: its panels with their load (kN/m²), its beams with what stands on them (kN/m, factored), its columns' turning stiffness (kN·m) */
+export interface RibGrid {
+  panels: { panel: SlabPanel; slab?: SlabDesign; q: number }[];
+  beams: { id: string; a: Pt; b: Pt; w: number; h: number; on: Strip[] }[];
+  posts: { at: Pt; kx: number; ky: number; held: boolean }[];
+  /** kN/m² */
+  E: number;
+  thickness: number;
+  openings: NonNullable<Layout["openings"]>;
+}
+
+/** The ribs of one storey under the model's load patterns times `factors`. */
+export function ribFloor(model: BuildingModel, inputs: DesignInputs, storey: number, factors: Partial<Record<Pattern, number>>, openings: RibGrid["openings"] = []): RibFloor | NoRibs {
+  const mm = (k: number): Pt => ({ x: model.nodes[k].x * 1000, y: model.nodes[k].y * 1000 }), given = Object.entries(factors) as [Pattern, number][];
+  // the columns under and over this floor
+  const z = model.storeys[storey].z, posts = new Map<string, RibGrid["posts"][number]>(), E = concreteE(inputs.fcu) * 1000;
+  for (const m of model.members) {
+    if (m.kind !== "column") continue;
+    const end = Math.abs(model.nodes[m.i].z - z) < 0.01 ? m.i : Math.abs(model.nodes[m.j].z - z) < 0.01 ? m.j : -1;
+    if (end < 0) continue;
+    const far = end === m.i ? m.j : m.i, L = Math.abs(model.nodes[far].z - model.nodes[end].z) || 3, at = mm(end), key = `${Math.round(at.x)},${Math.round(at.y)}`;
+    // (gross, as the ribs and the beams are: the member's own is cut for cracking)
+    const cut = m.iMod || 1, roll = m.roll ?? 0, c2 = Math.cos(roll) ** 2, s2 = 1 - c2;
+    const post = posts.get(key) ?? { at, kx: 0, ky: 0, held: false };
+    // bending in the X–Z plane goes with the column's size along X: its local y is X
+    post.kx += (4 * E * (m.Iz * c2 + m.Iy * s2)) / cut / L; post.ky += (4 * E * (m.Iy * c2 + m.Iz * s2)) / cut / L;
+    if (model.nodes[far].z < z) post.held = true; // (a column planted on this floor does not hold it up)
+    posts.set(key, post);
+  }
+  return solveRibs({
+    panels: model.panels.filter((q) => q.storey === storey).map((s) => ({ panel: s.panel, slab: s.slab, q: s.dead * (factors.DEAD ?? 0) + s.sdl * (factors.SDL ?? 0) + s.live * (factors.LIVE ?? 0) })),
+    beams: model.members.flatMap((m, k) => (m.kind !== "beam" || m.storey !== storey ? [] : [{
+      id: m.ref, a: mm(m.i), b: mm(m.j), w: m.b, h: m.h,
+      on: given.flatMap(([p, f]) => (model.loads[p]?.strips.get(k) ?? []).filter((t) => t.direct && f).map((t) => ({ ...t, wa: t.wa * f, wb: t.wb * f }))),
+    }])),
+    posts: [...posts.values()], E, thickness: model.storeys[storey].slabThickness, openings,
+  });
+}
+
+/** A floor as it is being designed, under its ultimate loads: the columns by their sizes, a storey's height over and under. */
+export function ribGridOf(layout: Layout, d: { beams: BeamDesign[]; columns: ColumnDesign[] }, slabs: SlabDesign[], inputs: DesignInputs, o: { t: number; panelWu: (p: SlabPanel) => number; wallHeight?: number }): RibGrid {
+  const E = concreteE(inputs.fcu) * 1000, by = new Map(slabs.map((s) => [s.id, s])), size = new Map(d.columns.map((c) => [c.id, c])), beam = new Map(d.beams.map((b) => [b.id, b]));
+  const balcony = new Map<string, Strip[]>();
+  for (const s of cantileverStrips(layout, o.t, inputs)) balcony.set(s.beamId, [...(balcony.get(s.beamId) ?? []), { a: s.from / 1000, b: s.to / 1000, wa: s.w, wb: s.w }]);
+  return {
+    panels: layout.slabs.map((panel) => ({ panel, slab: by.get(panel.id), q: o.panelWu(panel) })),
+    beams: layout.beams.flatMap((b) => {
+      const m = beam.get(b.id);
+      if (!m) return [];
+      const L = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y) / 1000, wall = b.carriesWall ? (b.wallThickness / 1000) * (Math.max(0, o.wallHeight ?? inputs.floorHeight - m.h) / 1000) * inputs.wallUnitWeight : 0, w = DEAD_FACTOR * (beamOwn(m, o.t) + wall);
+      return [{ id: b.id, a: b.a, b: b.b, w: m.b, h: m.h, on: [{ a: 0, b: L, wa: w, wb: w }, ...(balcony.get(b.id) ?? [])] }];
+    }),
+    posts: layout.columns.flatMap((c) => {
+      const s = size.get(c.id);
+      if (!s) return [];
+      const k = (8 * E) / (inputs.floorHeight / 1000), b = s.b / 1000, h = s.t / 1000;
+      return [{ at: c.at, kx: (k * h * b ** 3) / 12, ky: (k * b * h ** 3) / 12, held: true }];
+    }),
+    E, thickness: o.t, openings: layout.openings ?? [],
+  };
+}
+
+export function solveRibs(g: RibGrid): RibFloor | NoRibs {
+  const { panels, E, posts } = g;
+  if (!panels.some((q) => q.slab?.kind === "ribbed") || panels.some((q) => q.slab?.kind === "flat")) return { why: "none" };
+  // (a panel of square corners, an L or a U, is the cells inside its outline; a sloped or a round side is not for this grid)
+  const cut = ({ panel: p }: (typeof panels)[number]) => isPlatePanel(p) || !!p.irregular || p.cutFactor !== undefined || (!!p.poly && polygonArea(p.poly) < 0.99 * (p.max.x - p.min.x) * (p.max.y - p.min.y));
+  const square = (q: Pt[]) => q.every((a, k) => { const b = q[(k + 1) % q.length]; return Math.min(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) <= 1; });
+  if (panels.some((q) => cut(q) && !(q.panel.poly && square(q.panel.poly)))) return { why: "outline" };
+  const corners = panels.flatMap((q) => (cut(q) ? q.panel.poly! : []));
+  const beams = g.beams.map((m) => { const alongX = Math.abs(m.b.x - m.a.x) >= Math.abs(m.b.y - m.a.y); return { ...m, alongX, off: alongX ? Math.abs(m.b.y - m.a.y) : Math.abs(m.b.x - m.a.x) }; });
+  if (beams.some((b) => b.off > NEAR)) return { why: "sloped" };
+  const ps = panels.map((q) => q.panel), holes = g.openings.filter((o) => ps.some((p) => o.at.x > p.min.x && o.at.x < p.max.x && o.at.y > p.min.y && o.at.y < p.max.y));
+  const wantX = [...ps.flatMap((p) => [p.min.x, p.max.x]), ...corners.map((c) => c.x), ...beams.flatMap((b) => [b.a.x, b.b.x]), ...posts.map((p) => p.at.x), ...holes.flatMap((o) => [o.at.x - o.w / 2, o.at.x + o.w / 2])];
+  const wantY = [...ps.flatMap((p) => [p.min.y, p.max.y]), ...corners.map((c) => c.y), ...beams.flatMap((b) => [b.a.y, b.b.y]), ...posts.map((p) => p.at.y), ...holes.flatMap((o) => [o.at.y - o.h / 2, o.at.y + o.h / 2])];
+  let size = RIB_SPACING, xs: number[] = [], ys: number[] = [];
+  for (let k = 0; k < 8; k++, size *= 1.25) {
+    xs = gridLines(Math.min(...wantX), Math.max(...wantX), wantX, size, NEAR); ys = gridLines(Math.min(...wantY), Math.max(...wantY), wantY, size, NEAR);
+    if (xs.length * ys.length <= NODES) break;
+  }
+  const nx = xs.length, ny = ys.length, near = (l: number[], v: number) => { let b = 0; for (let i = 1; i < l.length; i++) if (Math.abs(l[i] - v) < Math.abs(l[b] - v)) b = i; return b; };
+  const id = (i: number, j: number) => i * ny + j, N = nx * ny;
+  const own = new Int32Array(N).fill(-1); // the cell up and right of a crossing
+  panels.forEach((q, k) => {
+    const p = q.panel, shape = cut(q) ? p.poly! : null;
+    for (let i = near(xs, p.min.x); i < near(xs, p.max.x); i++) for (let j = near(ys, p.min.y); j < near(ys, p.max.y); j++) if (!shape || pointInPolygon({ x: (xs[i] + xs[i + 1]) / 2, y: (ys[j] + ys[j + 1]) / 2 }, shape)) own[id(i, j)] = k;
+  });
+  for (const o of holes) for (let i = near(xs, o.at.x - o.w / 2); i < near(xs, o.at.x + o.w / 2); i++) for (let j = near(ys, o.at.y - o.h / 2); j < near(ys, o.at.y + o.h / 2); j++) own[id(i, j)] = -1;
+  const cell = (i: number, j: number) => (i < 0 || j < 0 || i >= nx - 1 || j >= ny - 1 ? -1 : own[id(i, j)]);
+
+  // stiffness of one metre's width, m³ (I per metre), of each panel each way
+  const T = (h: number) => { const bf = RIB_SPACING / 1000, hf = TOPPING / 1000, bw = RIB_W / 1000, hw = h / 1000, A1 = bf * hf, A2 = bw * hw, y = (A1 * (hw + hf / 2) + (A2 * hw) / 2) / (A1 + A2); return (bf * hf ** 3) / 12 + A1 * (hw + hf / 2 - y) ** 2 + (bw * hw ** 3) / 12 + A2 * (hw / 2 - y) ** 2; };
+  const per = panels.map(({ slab, panel }) => {
+    if (slab?.rib) { const r = T(slab.rib.blockH) / (RIB_SPACING / 1000), thin = (TOPPING / 1000) ** 3 / 12, d = slab.rib.dir ?? ribDir(panel); return { X: d === "Y" ? thin : r, Y: d === "X" ? thin : r }; }
+    const t = ((slab?.thickness ?? g.thickness) / 1000) ** 3 / 12;
+    return { X: t, Y: t };
+  });
+  // the bars: X ones along each row, Y ones along each column of crossings
+  type Bar = { alongX: boolean; s: number; l: number; p: number; q: number; L: number; EI: number; beam?: string; ribs: number; panel: number };
+  const bars: Bar[] = [], beamOn = new Map<string, { id: string; EI: number; half: number }>(), f = new Float64Array(3 * N);
+  let load = 0;
+  const push = (n: number, p: number) => { f[3 * n] += p; load += p; };
+  for (const { id: name, w: width, h, on, a, b, alongX } of beams) {
+    const l = alongX ? near(ys, a.y) : near(xs, a.x), line = alongX ? xs : ys, a0 = alongX ? a.x : a.y, a1 = alongX ? b.x : b.y;
+    const s0 = near(line, Math.min(a0, a1)), s1 = near(line, Math.max(a0, a1));
+    for (let s = s0; s < s1; s++) { const key = `${alongX ? "X" : "Y"}${s}|${l}`, was = beamOn.get(key); beamOn.set(key, { id: name, EI: (was?.EI ?? 0) + (E * (width / 1000) * (h / 1000) ** 3) / 12, half: Math.max(was?.half ?? 0, width / 2) }); }
+    // what stands on it, and its own weight: each piece shared between the crossings beside it
+    const L = Math.abs(a1 - a0) / 1000 || 1, dir = a1 >= a0 ? 1 : -1;
+    for (const st of on) {
+      const cuts = [st.a, st.b, ...line.slice(s0, s1 + 1).map((v) => (dir * (v - a0)) / 1000).filter((v) => v > st.a && v < st.b)].sort((p, q) => p - q);
+      for (let c = 0; c + 1 < cuts.length; c++) {
+        const t0 = cuts[c], t1 = cuts[c + 1], mid = (t0 + t1) / 2, w = (st.wa + ((st.wb - st.wa) * (mid - st.a)) / Math.max(1e-9, st.b - st.a)) * (t1 - t0);
+        const x = a0 + dir * Math.min(L, mid) * 1000;
+        let s = s0; while (s < s1 - 1 && line[s + 1] <= x) s++;
+        const part = Math.min(1, Math.max(0, (x - line[s]) / (line[s + 1] - line[s] || 1)));
+        push(alongX ? id(s, l) : id(l, s), w * (1 - part)); push(alongX ? id(s + 1, l) : id(l, s + 1), w * part);
+      }
+    }
+  }
+  for (const alongX of [true, false]) {
+    const A = alongX ? xs : ys, B = alongX ? ys : xs, at = (s: number, l: number) => (alongX ? cell(s, l) : cell(l, s)), n = (s: number, l: number) => (alongX ? id(s, l) : id(l, s));
+    for (let l = 0; l < B.length; l++) for (let s = 0; s + 1 < A.length; s++) {
+      const on = beamOn.get(`${alongX ? "X" : "Y"}${s}|${l}`), L = (A[s + 1] - A[s]) / 1000;
+      if (on) { bars.push({ alongX, s, l, p: n(s, l), q: n(s + 1, l), L, EI: on.EI, beam: on.id, ribs: 0, panel: -1 }); continue; }
+      const lo = at(s, l - 1), hi = at(s, l), wlo = lo >= 0 ? (B[l] - B[l - 1]) / 2000 : 0, whi = hi >= 0 ? (B[l + 1] - B[l]) / 2000 : 0;
+      if (lo < 0 && hi < 0) continue;
+      const EI = E * ((lo >= 0 ? per[lo][alongX ? "X" : "Y"] * wlo : 0) + (hi >= 0 ? per[hi][alongX ? "X" : "Y"] * whi : 0));
+      const runs = (k: number) => k >= 0 && !!panels[k].slab?.rib && panels[k].slab!.rib!.dir !== (alongX ? "Y" : "X");
+      bars.push({ alongX, s, l, p: n(s, l), q: n(s + 1, l), L, EI, ribs: ((runs(lo) ? wlo : 0) + (runs(hi) ? whi : 0)) / (RIB_SPACING / 1000), panel: runs(hi) ? hi : runs(lo) ? lo : -1 });
+    }
+  }
+  for (let i = 0; i + 1 < nx; i++) for (let j = 0; j + 1 < ny; j++) {
+    const k = own[id(i, j)];
+    if (k < 0) continue;
+    const w = (panels[k].q * (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j])) / 4e6;
+    for (const n of [id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)]) push(n, w);
+  }
+
+  // unknowns at a crossing: its drop, and its slope along X and along Y
+  const spring = new Float64Array(3 * N), used = new Uint8Array(3 * N), held = new Uint8Array(3 * N);
+  for (const b of bars) { const r = b.alongX ? 1 : 2; for (const n of [b.p, b.q]) { used[3 * n] = 1; used[3 * n + r] = 1; } }
+  for (const p of posts) {
+    const n = id(near(xs, p.at.x), near(ys, p.at.y));
+    if (p.held) held[3 * n] = 1;
+    spring[3 * n + 1] += p.kx; spring[3 * n + 2] += p.ky;
+  }
+  // a lift's walls hold the floor round them
+  for (const o of holes) if (o.kind === "shaft") for (let i = near(xs, o.at.x - o.w / 2); i <= near(xs, o.at.x + o.w / 2); i++) for (let j = near(ys, o.at.y - o.h / 2); j <= near(ys, o.at.y + o.h / 2); j++) held[3 * id(i, j)] = 1;
+  const wide = nx >= ny, rank = new Int32Array(3 * N).fill(-1);
+  let n = 0;
+  for (let a = 0; a < (wide ? nx : ny); a++) for (let b = 0; b < (wide ? ny : nx); b++) { const c = 3 * (wide ? id(a, b) : id(b, a)); for (let r = 0; r < 3; r++) if (used[c + r] && !held[c + r]) rank[c + r] = n++; }
+  const dofs = (b: Bar) => { const r = b.alongX ? 1 : 2; return [3 * b.p, 3 * b.p + r, 3 * b.q, 3 * b.q + r]; };
+  const ke = (b: Bar) => { const k = b.EI / b.L ** 3, L = b.L; return [[12, 6 * L, -12, 6 * L], [6 * L, 4 * L * L, -6 * L, 2 * L * L], [-12, -6 * L, 12, -6 * L], [6 * L, 2 * L * L, -6 * L, 4 * L * L]].map((r) => r.map((v) => v * k)); };
+  let bw = 0;
+  for (const b of bars) { const r = dofs(b).map((d) => rank[d]).filter((v) => v >= 0); if (r.length > 1) bw = Math.max(bw, Math.max(...r) - Math.min(...r)); }
+  const K = new Float64Array(n * (bw + 1)), u = new Float64Array(n);
+  for (const b of bars) { const d = dofs(b), k = ke(b); d.forEach((p, i) => d.forEach((q, j) => { const a = rank[p], c = rank[q]; if (a >= 0 && c >= 0 && c <= a) K[a * (bw + 1) + c - a + bw] += k[i][j]; })); }
+  for (let d = 0; d < 3 * N; d++) if (rank[d] >= 0) { K[rank[d] * (bw + 1) + bw] += spring[d]; u[rank[d]] = f[d]; }
+  if (!solveBand(K, u, n, bw)) return { why: "failed" };
+  const U = (d: number) => (rank[d] >= 0 ? u[rank[d]] : 0);
+
+  // forces: at a bar's start the moment is minus the turning the bar needs there (sagging positive)
+  const into = new Float64Array(3 * N), force = bars.map((b) => { const d = dofs(b), k = ke(b), e = d.map(U), r = k.map((row) => row.reduce((s, v, i) => s + v * e[i], 0)); d.forEach((q, i) => { into[q] += r[i]; }); return { a: r[1], b: -r[3], v: -r[0] }; });
+  let up = 0;
+  for (let k = 0; k < N; k++) if (held[3 * k]) up += f[3 * k] - into[3 * k];
+  const out: RibFloor = { lines: [], equilibrium: load > 0 ? up / load : 1, load, beams: new Map() };
+  if (Math.abs(out.equilibrium - 1) > 0.01) return { why: "failed" };
+  let run: { line: RibLine; next: number; l: number; alongX: boolean; panel: number } | null = null;
+  const half = (alongX: boolean, s: number, l: number) => Math.max(...[l - 1, l].map((k) => beamOn.get(`${alongX ? "Y" : "X"}${k}|${s}`)?.half ?? 0));
+  // a column standing in a panel, no beam running over it this way
+  const lone = new Set<string>();
+  for (const p of posts) { const i = near(xs, p.at.x), j = near(ys, p.at.y); for (const alongX of [true, false]) { const s = alongX ? i : j, l = alongX ? j : i; if (!beamOn.has(`${alongX ? "X" : "Y"}${s - 1}|${l}`) || !beamOn.has(`${alongX ? "X" : "Y"}${s}|${l}`)) lone.add(`${alongX}|${s}|${l}`); } }
+  for (const b of beams) for (const e of [b.a, b.b]) {
+    const i = near(xs, e.x), j = near(ys, e.y), s = b.alongX ? j : i, l = b.alongX ? i : j; // on the line across the beam
+    if (held[3 * id(i, j)]) continue;
+    const across = b.alongX ? "Y" : "X", along = b.alongX ? "X" : "Y";
+    if (!beamOn.has(`${across}${s - 1}|${l}`) && !beamOn.has(`${across}${s}|${l}`) && !(beamOn.has(`${along}${l - 1}|${s}`) && beamOn.has(`${along}${l}|${s}`))) lone.add(`${!b.alongX}|${s}|${l}`);
+  }
+  /** is the line `l` of a panel in the solid zone of the beams along its two sides */
+  const inSolid = (k: number, alongX: boolean, l: number) => {
+    const p = panels[k].panel, B = alongX ? ys : xs, A = alongX ? xs : ys, mid = near(A, alongX ? (p.min.x + p.max.x) / 2 : (p.min.y + p.max.y) / 2);
+    return [alongX ? p.min.y : p.min.x, alongX ? p.max.y : p.max.x].some((side) => {
+      const on = beamOn.get(`${alongX ? "X" : "Y"}${mid}|${near(B, side)}`);
+      return !!on && Math.abs(B[l] - side) <= blocksFrom(panels[k].slab?.rib?.solidStrip ?? 0, on.half) + RIB_W / 2;
+    });
+  };
+  bars.forEach((b, k) => {
+    const { a, b: e, v } = force[k];
+    if (b.beam !== undefined) { const m = out.beams.get(b.beam) ?? { pos: 0, neg: 0 }; m.pos = Math.max(m.pos, a, e); m.neg = Math.max(m.neg, -a, -e); out.beams.set(b.beam, m); }
+    if (!(b.ribs > 0) || b.panel < 0) { run = null; return; }
+    const line = b.alongX ? xs : ys;
+    if (!run || run.next !== b.s || run.l !== b.l || run.alongX !== b.alongX || run.panel !== b.panel) {
+      run = { next: b.s, l: b.l, alongX: b.alongX, panel: b.panel, line: { panel: panels[b.panel].panel.id, dir: b.alongX ? "X" : "Y", at: (b.alongX ? ys : xs)[b.l], m: [{ x: line[b.s], v: a / b.ribs }], v: [], half: [half(b.alongX, b.s, b.l), 0], ...(inSolid(b.panel, b.alongX, b.l) ? { solid: true } : {}) } };
+      out.lines.push(run.line);
+    }
+    if (lone.has(`${b.alongX}|${b.s}|${b.l}`) || lone.has(`${b.alongX}|${b.s + 1}|${b.l}`)) run.line.point = true;
+    run.line.m.push({ x: line[b.s + 1], v: e / b.ribs });
+    run.line.v.push(v / b.ribs);
+    run.line.half[1] = half(b.alongX, b.s + 1, b.l);
+    run.next = b.s + 1;
+  });
+  return out;
+}
+
+/** Cholesky of a symmetric band (row i holds columns i − bw … i) and the answer in `b`; false for a mechanism. */
+function solveBand(K: Float64Array, b: Float64Array, n: number, bw: number): boolean {
+  const W = bw + 1;
+  for (let i = 0; i < n; i++) {
+    const lo = Math.max(0, i - bw), ri = i * W + bw - i;
+    for (let j = lo; j <= i; j++) {
+      const rj = j * W + bw - j;
+      let s = K[ri + j];
+      const was = s;
+      for (let k = Math.max(lo, j - bw); k < j; k++) s -= K[ri + k] * K[rj + k];
+      if (j < i) K[ri + j] = s / K[rj + j];
+      else { if (!(s > 1e-12 * Math.abs(was) + 1e-18)) return false; K[ri + i] = Math.sqrt(s); }
+    }
+  }
+  for (let i = 0; i < n; i++) { let s = b[i]; for (let k = Math.max(0, i - bw); k < i; k++) s -= K[i * W + bw - i + k] * b[k]; b[i] = s / K[i * W + bw]; }
+  for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let k = i + 1; k <= Math.min(n - 1, i + bw); k++) s -= K[k * W + bw - k + i] * b[k]; b[i] = s / K[i * W + bw]; }
+  return true;
+}
+
+const valueAt = (l: RibLine, x: number) => { let k = 1; while (k < l.m.length - 1 && l.m[k].x < x) k++; const a = l.m[k - 1], b = l.m[k]; return a.v + ((b.v - a.v) * (x - a.x)) / (b.x - a.x || 1); };
+
+/** the forces a rib is designed for: its largest sagging moment, the hogging at the beams' faces, the shear where the blocks start */
+export function ribForces(l: RibLine, solid = SOLID_FROM_AXIS): { pos: number; neg: number; shear: number } {
+  const a = l.m[0].x, b = l.m[l.m.length - 1].x, mid = (a + b) / 2;
+  const lo = a + blocksFrom(solid, l.half[0]), hi = b - blocksFrom(solid, l.half[1]);
+  // (where less than a row of blocks is left, the floor is solid from side to side)
+  const shear = hi - lo < LEAST_BLOCKS ? 0 : l.v.filter((_, k) => l.m[k + 1].x > lo && l.m[k].x < hi).reduce((s, v) => Math.max(s, Math.abs(v)), 0);
+  return { pos: Math.max(0, ...l.m.map((p) => p.v)), neg: Math.max(0, -valueAt(l, Math.min(mid, a + l.half[0])), -valueAt(l, Math.max(mid, b - l.half[1]))), shear };
+}
+
+/** how far from the panel's sides the rib's shear is more than its web takes (kN), mm */
+function shearZone(l: RibLine, web: number): number {
+  const a = l.m[0].x, b = l.m[l.m.length - 1].x;
+  let zone = 0;
+  l.v.forEach((v, k) => { if (Math.abs(v) <= web) return; const x0 = l.m[k].x, x1 = l.m[k + 1].x; zone = Math.max(zone, x0 + x1 < a + b ? x1 - a : b - x0); });
+  return zone;
+}
+export const ribWeb = (thickness: number, inputs: DesignInputs) => (ribShearQcu(inputs.fcu, thickness - 30) * RIB_W * (thickness - 30)) / 1000;
+
+/** What each panel's ribs must take, from their own analysis: moments (kN·m per rib) and how far out the floor must be solid for the shear (mm). */
+export function ribNeeds(floor: RibFloor, slabs: SlabDesign[], inputs: DesignInputs, use = 1): Map<string, { pos: number; neg: number; strip: number }> {
+  const by = new Map(slabs.map((s) => [s.id, s])), out = new Map<string, { pos: number; neg: number; strip: number }>();
+  for (const l of floor.lines) {
+    const s = by.get(l.panel);
+    if (!s?.rib || l.solid || l.point) continue;
+    const r = ribForces(l, s.rib.solidStrip), n = out.get(l.panel) ?? { pos: 0, neg: 0, strip: 0 }, web = ribWeb(s.thickness, inputs) * use;
+    out.set(l.panel, { pos: Math.max(n.pos, r.pos / use), neg: Math.max(n.neg, r.neg / use), strip: Math.max(n.strip, r.shear > web ? shearZone(l, web) : 0) });
+  }
+  return out;
+}
+
+export interface RibCheck {
+  panel: string;
+  dir: "X" | "Y";
+  /** kN·m and kN per rib: the worst of the panel's ribs this way */
+  pos: number;
+  neg: number;
+  shear: number;
+  /** steel this analysis asks for ÷ steel the design gave; shear ÷ what the web takes */
+  bottom: number;
+  top: number;
+  web: number;
+}
+
+/** Each panel's ribs, each way they run: what the analysis asks (ultimate loads) against the design's own bars. */
+export function ribChecks(floor: RibFloor, slabs: SlabDesign[], inputs: DesignInputs): RibCheck[] {
+  const by = new Map(slabs.map((s) => [s.id, s])), out = new Map<string, RibCheck>();
+  for (const l of floor.lines) {
+    const s = by.get(l.panel);
+    if (!s?.rib || l.solid || l.point) continue;
+    const r = ribForces(l, s.rib.solidStrip), key = `${l.panel}|${l.dir}`, c = out.get(key) ?? { panel: l.panel, dir: l.dir, pos: 0, neg: 0, shear: 0, bottom: 0, top: 0, web: 0 };
+    c.pos = Math.max(c.pos, r.pos); c.neg = Math.max(c.neg, r.neg); c.shear = Math.max(c.shear, r.shear);
+    out.set(key, c);
+  }
+  for (const c of out.values()) {
+    const s = by.get(c.panel)!, d = s.thickness - 30;
+    const need = (m: number, b: number) => flexureSteel(m, b, d, inputs.fcu, inputs.fy);
+    c.bottom = (need(c.pos, RIB_SPACING) ?? Infinity) / s.bottomShort.area;
+    // over a beam the web is squeezed; where it is too small the floor is solid there. With no top bars of its own a rib has its bent bar
+    c.top = (need(c.neg, RIB_W) ?? need(c.neg, RIB_SPACING) ?? Infinity) / (s.rib!.topBar?.area ?? s.bottomShort.area / 2);
+    c.web = c.shear / ribWeb(s.thickness, inputs);
+  }
+  return [...out.values()];
+}
+
+/**
+ * The ribs of every floor of the finished building against its own analysis. The beams and the columns can grow after the
+ * ribs were designed, and what the ribs take moves with them: the panels that then ask for more are given back to the
+ * design, which is made again (twice at most). What still asks for more is named.
+ */
+export function settleRibs(layout: Layout, inputs: DesignInputs, design: (inputs: DesignInputs) => DesignResult): DesignResult {
+  let r = design(inputs);
+  if (!r.slabs.some((s) => s.rib) && !r.otherFloors?.some((o) => o.slabs.some((s) => s.rib))) return r;
+  const given = { ...(inputs.ribNeeds ?? {}) };
+  for (let k = 0; ; k++) {
+    const over = new Set<string>();
+    withCode(inputs.profile, () => {
+      // the very analysis the 3-D view shows: the lowest and the highest slab of each plan (the columns get smaller going up)
+      const model = buildModel(layout, r, inputs), key = (t: number) => `${model.storeys[t].kind}|${model.storeys[t].floor ?? ""}`;
+      const keys = model.storeys.map((_, t) => key(t));
+      for (let top = 0; top < keys.length; top++) {
+        if (keys.indexOf(keys[top]) !== top && keys.lastIndexOf(keys[top]) !== top) continue;
+        const panels = model.panels.filter((q) => q.storey === top), slabs = panels.flatMap((q) => (q.slab ? [q.slab] : [])), other = model.storeys[top].floor;
+        const floor = ribFloor(model, inputs, top, model.combos[0].factors, (other === undefined ? layout : r.otherFloors?.[other]?.layout ?? layout).openings ?? []);
+        if ("why" in floor) continue;
+        const bad = new Set(ribChecks(floor, slabs, inputs).filter((c) => Math.max(c.bottom, c.top, c.web) > 1.005).map((c) => c.panel));
+        for (const [id, n] of ribNeeds(floor, slabs, inputs)) {
+          if (!bad.has(id)) continue;
+          over.add(id);
+          const p = panels.find((q) => q.panel.id === id)!.panel, was = given[id], most = Math.min(p.max.x - p.min.x, p.max.y - p.min.y) / 3;
+          given[id] = { pos: Math.max(was?.pos ?? 0, n.pos), neg: Math.max(was?.neg ?? 0, n.neg), strip: Math.max(was?.strip ?? 0, Math.min(most, n.strip)) };
+        }
+      }
+    });
+    if (!over.size) return r;
+    if (k === 2) return { ...r, warnings: [...r.warnings, `rib-analysis:${[...over].join("، ")}`] };
+    r = design({ ...inputs, ribNeeds: given });
+  }
+}
