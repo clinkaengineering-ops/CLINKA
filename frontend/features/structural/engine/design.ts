@@ -22,6 +22,7 @@ import type {
 } from "./types";
 import { floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
 import { settleFlat } from "./flatPlate";
+import { settleTwist } from "./balconyBeams";
 import { settleRibs } from "./grillage";
 import { punchEveryFloor } from "./punching";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
@@ -347,7 +348,8 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       slabLoad += w * (seg / bm.length);
     }
     const L = bm.length / 1000;
-    const hidden = opts.hidden?.(bm) ?? false;
+    const twist = inputs.twistNeeds?.beams[bm.id];
+    const hidden = (opts.hidden?.(bm) ?? false) && !(twist && twist.h > t);
     const bare = slabLoad === 0 && noSlabBeside(layout, bm.a, bm.b);
     const fill = fillLen > 0 && !bare ? Math.round((fillSum / fillLen) * 1000) / 1000 : 0;
     const b0 = bm.length > 7000 ? 300 : 250;
@@ -375,6 +377,12 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       if (bm.length > 7000) for (const bw of [400, 500]) for (let hh = Math.max(h0, 900); hh <= 1200; hh += 50) sizes.push({ b: bw, h: hh });
     }
 
+    // a beam a balcony twists: no section smaller than its torque asks for
+    if (twist) {
+      const fit = sizes.map((s) => ({ b: Math.max(s.b, twist.b), h: s.h })).filter((s) => s.h >= twist.h || (hidden && s.h === t));
+      sizes.splice(0, sizes.length, ...(fit.length ? fit : [{ b: twist.b, h: twist.h }]));
+    }
+
     for (const { b, h } of sizes) {
       const self = DEAD_FACTOR * beamOwn({ b, h, bare, fill }, t);
       const wall = bm.carriesWall
@@ -395,17 +403,18 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       const dv = shearDepth(h), qu = (vu * 1000) / (b * dv);
       const quMax = shearQmax(inputs.fcu);
       // the stirrups (stirrups.ts): a section that needs them closer than 10 cm is too small, like one past qu,max
-      const stirrups = qu > quMax ? null : beamStirrups(qu, b, dv, inputs.fcu);
+      const sheared = qu > quMax ? null : beamStirrups(qu, b, dv, inputs.fcu);
+      const stirrups = sheared !== null && twist ? mostStirrups([sheared, twist.stirrups]) : sheared;
       if (asPos === null || asNeg === null || stirrups === null) continue; // deepen
 
       const asMin = beamMinSteel(inputs.fcu, inputs.fy, b, d);
       // the code minimum, or 1.3 × the need — never below the absolute least steel (ECP 203-2025 §4-2-1-2-ح)
       const floor = beamFloorSteel(inputs.fcu, inputs.fy, b, h);
       const pick = (as: number) => Math.max(as, Math.min(asMin, 1.3 * as), floor, area(12) * 2);
-      const bottom = beamBars(pick(asPos), b);
+      const bottom = beamBars(pick(asPos) + (twist?.bottom ?? 0), b);
       // top steel at least a share of the bottom: ECP 10 % (long-term deflection),
       // UK NA 25 % (end supports of monolithic beams, β1 = 0.25)
-      const top = beamBars(Math.max(mNeg > 0 ? pick(asNeg) : area(12) * 2, BEAM_TOP_SHARE * bottom.area), b);
+      const top = beamBars(Math.max((mNeg > 0 ? pick(asNeg) : area(12) * 2) + (twist?.top ?? 0), BEAM_TOP_SHARE * bottom.area), b);
 
       // Deflection under service loads (long term ≤ L/250): too much → the next
       // size (deeper, or wider for hidden beams). The end restraint is the
@@ -434,6 +443,7 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
         ok: true,
         notes,
         hidden: hidden && h === t,
+        ...(twist ? { side: twist.side, twist: { t: twist.t, v: twist.v, along: twist.along } } : {}),
         ...(bare ? { bare } : {}),
         ...(fill ? { fill } : {}),
         deflection: { total: Math.round(defl.total * 10) / 10, allowed: Math.round(defl.allowed * 10) / 10, ok: defl.ok },
@@ -525,6 +535,7 @@ export function designColumns(
   }
 
   const gms = gravityMoments(layout, beams, t, inputs, wuSlab);
+  const twisted = inputs.twistNeeds?.columns;
 
   return layout.columns.map((c, ci) => {
     const trib = tribOf[ci];
@@ -534,8 +545,11 @@ export function designColumns(
     // Column moments of the typical and the top storey: from the frame analysis
     // when there is one, else the floor moment of the coefficients shared ½ / all.
     const fm = frame?.get(c.id);
-    const typ = fm ? { mX: fm.mX, mY: fm.mY } : { mX: gms[ci].mX / 2, mY: gms[ci].mY / 2 };
-    const roof = fm ? { mX: fm.mXTop, mY: fm.mYTop } : { mX: gms[ci].mX, mY: gms[ci].mY };
+    // (…and what a balcony gives it by twisting its beam: balconyBeams.ts)
+    const tw = twisted?.[c.id], plus = (m: number, by = 0) => m + (m < 0 ? -by : by);
+    const typ0 = fm ? { mX: fm.mX, mY: fm.mY } : { mX: gms[ci].mX / 2, mY: gms[ci].mY / 2 };
+    const roof0 = fm ? { mX: fm.mXTop, mY: fm.mYTop } : { mX: gms[ci].mX, mY: gms[ci].mY };
+    const typ = tw ? { mX: plus(typ0.mX, tw.mX), mY: plus(typ0.mY, tw.mY) } : typ0, roof = tw ? { mX: plus(roof0.mX, tw.mXTop), mY: plus(roof0.mY, tw.mYTop) } : roof0;
     const low = inputs.floors > 1 ? typ : roof; // one floor: the only storey is the top one
     const gm = { id: c.id, ...low, position: gms[ci].position };
     const gmTop = { id: c.id, ...roof, position: gms[ci].position };
@@ -740,7 +754,9 @@ export function standardizeBeams(beams: BeamDesign[], maxTypes = 12, firstNumber
     const most = mostStirrups(g.members.map((m) => m.stirrups)), set = parseStirrups(most);
     const stirrups = set && set.legs < stirrupLegs(g.b) ? stirrupLabel({ ...set, legs: stirrupLegs(g.b) }) : most;
     const ok = g.members.every((m) => m.ok);
-    for (const m of g.members) Object.assign(m, { type: `B${k + firstNumber}`, b: g.b, h: g.h, bottom, top, stirrups, ok });
+    // one type, one drawing: the side bars of the beam that asks for the most
+    const side = g.members.reduce<BeamDesign["side"]>((a, m) => (m.side && (!a || m.side.count * m.side.dia ** 2 > a.count * a.dia ** 2) ? m.side : a), undefined);
+    for (const m of g.members) Object.assign(m, { type: `B${k + firstNumber}`, b: g.b, h: g.h, bottom, top, stirrups, ok, ...(side ? { side } : {}) });
   });
 }
 
@@ -851,7 +867,8 @@ export function designStructure(layout: Layout, inputs: DesignInputs, building: 
   // (a flat slab's punching is checked last, on every floor, with the columns the building ended with)
   // (…and a hollow-block floor's ribs, with the beams and columns the building ended with: designed again where they take more)
   // (…and a flat floor's strips, thickness and columns' loads, from the floor as one plate)
-  return settleFlat(layout, inputs, (flat) => punchEveryFloor(layout, settleRibs(layout, flat, (given) => designWhole(layout, given, building)), flat));
+  // (…and the beams a balcony twists, with the columns at their ends)
+  return settleTwist(layout, inputs, (twisted) => settleFlat(layout, twisted, (flat) => punchEveryFloor(layout, settleRibs(layout, flat, (given) => designWhole(layout, given, building)), flat)));
 }
 
 function designWhole(layout: Layout, inputs: DesignInputs, building: BuildingFloors): DesignResult {
@@ -916,13 +933,13 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
   // (slabs named one by one: the building may have fewer storeys now than when they were edited)
   list.forEach((o, k) => { if (o.levels) counts[k] = o.levels.filter((l) => l < n).length; });
   // the design floor's own load on each column (one floor)
-  const typical = designGravity(layout, { ...inputs, floors: 1 });
+  const typical = designGravity(layout, { ...inputs, floors: 1, twistNeeds: inputs.twistNeeds && { beams: inputs.twistNeeds.beams } });
   const typicalLoad = new Map(typical.columns.map((c) => [c.id, c.perFloor ?? 0]));
   const change: Record<string, number> = {};
   const floors: OtherFloorDesign[] = [];
   const tops: (OtherFloorLayout["top"])[] = [];
   const add = (o: OtherFloorLayout, count: number) => {
-    const g = designGravity(o.layout, { ...inputs, floors: 1 });
+    const g = designGravity(o.layout, { ...inputs, floors: 1, twistNeeds: inputs.twistNeeds?.floors?.[floors.length] });
     const columnLoads: Record<string, number> = {};
     for (const c of g.columns) {
       const id = o.ids[c.id];
@@ -1351,7 +1368,7 @@ export function mergeLoads(a?: Map<string, number>, b?: Record<string, number>):
 
 /** The roof's loads: roof finishes, roof live load, the parapet (set by the caller). */
 export function roofInputsOf(inputs: DesignInputs): DesignInputs {
-  return { ...inputs, floorCover: ROOF.finishes, liveLoad: inputs.roofAccessible === false ? ROOF.liveInaccessible : ROOF.liveAccessible };
+  return { ...inputs, twistNeeds: inputs.twistNeeds?.roof, floorCover: ROOF.finishes, liveLoad: inputs.roofAccessible === false ? ROOF.liveInaccessible : ROOF.liveAccessible };
 }
 
 /** The roof's layout: no partitions on the inner beams, a brick parapet on the outline. */

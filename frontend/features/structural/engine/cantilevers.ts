@@ -48,10 +48,12 @@ export interface CantileverDesign {
   ok: boolean;
   /**
    * false: no floor slab behind the beam for the balcony's top bars to run back into (a stair, an opening, the
-   * outside). The balcony's moment then twists its beam — equilibrium torsion, which the platform does not design.
+   * outside). The balcony's moment then twists its beam — equilibrium torsion (balconyBeams.ts).
    * Left out when not examined.
    */
   backed?: boolean;
+  /** its beam, and the columns at the beam's ends, are designed for that torsion */
+  twisted?: boolean;
   /** the hollow-block floor behind it had its ribs along the façade: ribs were added across, from its beam to the next one */
   ribsAdded?: boolean;
 }
@@ -312,8 +314,17 @@ export function designBalconies(layout: Layout, slabs: SlabDesign[], floorT: num
     const across = c.side.endsWith("X") ? "X" : "Y";
     for (const { p } of panelsBehind(c, layout.slabs)) {
       const s = by.get(p.id);
-      if (!s?.rib) continue;
       const span = across === "X" ? p.max.x - p.min.x : p.max.y - p.min.y;
+      if (s && !s.rib && d.backed) {
+        // The balcony's moment goes on into the slab behind and falls to nothing at the next beam, while the slab's own
+        // weight turns it back: m (1 − x/S) = g x (S − x) / 2, so the top is in tension up to x = 2 m / (g S). The bars
+        // run that far and an effective depth more; g is what is surely there, 0.9 of the dead load, and the share of it
+        // a slab of two directions carries this way.
+        const S = span / 1000, other = (across === "X" ? p.max.y - p.min.y : p.max.x - p.min.x) / 1000, share = other ** 4 / (other ** 4 + S ** 4);
+        const g = 0.9 * share * ((s.thickness / 1000) * CONCRETE_UNIT + inputs.floorCover), x = g > 0 ? (2 * d.mu) / (g * S) : S;
+        d.anchorBack = Math.max(d.anchorBack, Math.ceil(Math.min(span, x * 1000 + s.thickness) / 50) * 50);
+      }
+      if (!s?.rib) continue;
       const rib = balconyRib(d.mu, s.thickness, span, inputs);
       if (!rib) { d.ok = false; continue; }
       if ((rib.as * 1000) / RIB_SPACING > d.top.area) d.top = slabBars((rib.as * 1000) / RIB_SPACING);

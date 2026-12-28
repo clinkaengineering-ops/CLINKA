@@ -19,6 +19,7 @@ const RULE_ROWS = {
   loads: row("loads.gravity", "Gravity load combinations", "تركيبات الأحمال الرأسية", "U = max(1.4 D, 1.2 D + 1.6 L)"),
   flexure: row("flexure.phi", "Flexure: φ = 0.9, stress block 0.85 fc' over β1·c, tension-controlled c/d ≤ 0.375", "الانحناء: φ = 0.9، مستطيل إجهادات 0.85 fc' على β1·c، والقطاع مشدود c/d ≤ 0.375", "φMn = 0.9 As fy (d − a/2), a = As fy / (0.85 fc' b), β1 = 0.85 − 0.05 (fc' − 28)/7 ∈ [0.65, 0.85]"),
   shear: row("shear.vc", "One-way shear: φ = 0.75, Vc = 0.17 λ √fc' bw d, Vs ≤ 0.66 √fc' bw d", "القص: φ = 0.75، Vc = 0.17 λ √fc' bw d، وVs ≤ 0.66 √fc' bw d", "φVc / (bw d) = 0.75 × 0.17 √fc' ; max = 0.75 (0.17 + 0.66) √fc'"),
+  torsion: row("torsion.beam", "Beam in torsion with shear (22.7): φ = 0.75", "كمرة عليها لَيّ مع القص (22.7): φ = 0.75", "Tn = 2 Ao At fyt / s, Ao = 0.85 Aoh, θ = 45° ; left out under φ 0.083 √fc' Acp²/pcp ; √((V/bd)² + (T ph / 1.7 Aoh²)²) ≤ φ (0.17 + 0.66) √fc' ; s ≤ min(ph/8, 300 mm)"),
   joist: row("shear.joist", "Joist (rib) shear: 1.1 Vc", "قص الأعصاب: 1.1 Vc", "φVc,rib = 1.1 × 0.75 × 0.17 √fc'"),
   punching: row("punching.vc", "Two-way (punching) shear: φ = 0.75, least of three", "القص الثاقب: φ = 0.75، أقل الثلاثة", "vc = min(0.33, 0.17 (1 + 2/β), 0.083 (αs d / b0 + 2)) √fc', αs = 40 / 30 / 20"),
   column: row("columns.axial", "Tied column, maximum axial strength", "أقصى حمل محوري للعمود بالكانات", "φPn,max = 0.65 × 0.80 [0.85 fc' (Ag − Ast) + fy Ast]"),

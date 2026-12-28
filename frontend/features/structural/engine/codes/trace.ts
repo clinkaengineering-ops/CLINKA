@@ -27,6 +27,7 @@ import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 import { builtFloors } from "../floorSet";
 import { shearCapacity, shearDepth } from "../stirrups";
+import { designTwist } from "../torsion";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -176,6 +177,19 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
         check: { demand: r2(b.vu), capacity: r2(cap), unit: "kN", ok: b.vu <= cap * 1.02 },
       });
     }
+  }
+
+  // Beams a balcony twists: the strut under shear and torsion together
+  for (const f of floors) for (const b of f.beams) {
+    if (!b.twist) continue;
+    const w = designTwist(b.twist.t, b.vu, b.b, b.h, BEAM_COVER, inputs.fcu, inputs.fy);
+    out.push({
+      rule: pick(ECP203_RULES.torsion, "torsion"),
+      subject: { en: `beam ${b.type} (${b.id}), torsion of the balcony — ${f.title.en}`, ar: `الكمرة ${b.type} (${b.id})، لَيّ البلكونة — ${f.title.ar}` },
+      inputs: { b: b.b, h: b.h, "T kN·m": b.twist.t, "Vu kN": r2(b.vu), fcu: inputs.fcu },
+      output: { "closed stirrups": b.stirrups, "bars around mm²": b.twist.along, side: b.side?.label ?? "—" },
+      check: { demand: r2(w.strut), capacity: 1, unit: "", ok: w.ok },
+    });
   }
 
   // Beams: bending, the worst member of each type — the moment against what the bars given can carry

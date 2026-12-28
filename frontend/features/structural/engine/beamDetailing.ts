@@ -13,7 +13,9 @@ const SIDE_DIA = 10, SIDE_EVERY = 300;
  * Side bars of a deep beam: a pair (one each face) for every 30 cm of depth between the top and bottom steel.
  * null for a beam of 70 cm or less.
  */
-export function sideBarsOf(h: number): Pick<BarSet, "count" | "dia" | "label"> | null {
+export function sideBarsOf(h: number, asked?: Pick<BarSet, "count" | "dia" | "label">): Pick<BarSet, "count" | "dia" | "label"> | null {
+  // the bars a design asked for (a beam in torsion), at the two faces
+  if (asked) return asked;
   if (h <= SIDE_BARS_FROM) return null;
   const pairs = Math.max(1, Math.floor((h - 200) / SIDE_EVERY));
   return { count: 2 * pairs, dia: SIDE_DIA, label: `${2 * pairs}Φ${SIDE_DIA}` };

@@ -127,6 +127,8 @@ export interface DesignInputs {
   ribNeeds?: Record<string, { pos: number; neg: number; strip: number }>;
   /** what the analysis of the whole flat floor asked for (flatPlate.ts): the least thickness (mm), the strips' steel per panel (mm² a metre) and the share of its area's load each column takes */
   flatNeeds?: { t: number; strips: Record<string, { csTop: number; csBot: number; msTop: number; msBot: number }>; shares: Record<string, number> };
+  /** not an input: what the balconies with no slab behind them ask of their beams and of the columns at their ends, given back to the design (balconyBeams.ts) */
+  twistNeeds?: import("./balconyBeams").TwistNeeds;
   soilSource?: "report" | "sand" | "clay" | "fill" | "rock";
   /**
    * the foundation system: left to the platform (isolated footings, a raft when
@@ -429,6 +431,10 @@ export interface BeamDesign {
   notes: string[];
   /** hidden in the slab depth (hourdi) instead of dropped */
   hidden?: boolean;
+  /** side bars asked for by the design (torsion); left out: those of a deep beam (beamDetailing.ts) */
+  side?: Pick<BarSet, "count" | "dia" | "label">;
+  /** a balcony twists it: the torque it was designed for with its shear, and the bars given for it over those of bending, mm² */
+  twist?: { t: number; v: number; along: number };
   /** long-term deflection under service loads, mm, against L/250 */
   deflection?: { total: number; allowed: number; ok: boolean };
 }

@@ -1229,7 +1229,7 @@ function slabSheet(
       else pen.label({ x: dm.x, y: dm.y + 0.7 }, 1.8, d.bottom.label, "SLAB-BOT");
       const tag = q(beamAt + sign * c.projection * 0.25, lo + (hi - lo) * 0.82);
       pen.text(tag, 1.9, `${c.id} t=${d.t / 10}${d.ok ? "" : " !"}`, `${c.id} ت=${d.t / 10}${d.ok ? "" : " !"}`, "TEXT", { bold: true, ltr: true });
-      if (d.backed === false) pen.text(q(beamAt + sign * c.projection * 0.8, lo + (hi - lo) * 0.5), 1.9, "NO SLAB BEHIND: BEAM IN TORSION — NOT DESIGNED", "لا بلاطة خلف الكمرة: الكمرة تحت لَيّ — غير مصمَّم", "SLAB-TOP", { bold: true, rot: alongX ? 90 : 0 });
+      if (d.backed === false) pen.text(q(beamAt + sign * c.projection * 0.8, lo + (hi - lo) * 0.5), 1.9, d.twisted ? "NO SLAB BEHIND: BEAM DESIGNED FOR TORSION — CLOSED STIRRUPS" : "NO SLAB BEHIND: BEAM IN TORSION — NOT DESIGNED", d.twisted ? "لا بلاطة خلف الكمرة: الكمرة مصمَّمة على اللَّيّ — كانات مغلقة" : "لا بلاطة خلف الكمرة: الكمرة تحت لَيّ — غير مصمَّم", "SLAB-TOP", { bold: true, rot: alongX ? 90 : 0 });
     }
   }
   // ---- beams off the grid (under sloped walls, or drawn by the engineer): in their place on this sheet too, by
@@ -2450,7 +2450,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     ],
     types.map((b) =>
       b.ok
-        ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h)?.label ?? "—", b.stirrups]
+        ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h, b.side)?.label ?? "—", b.stirrups]
         : [b.type, `${b.b / 10}×${b.h / 10}`, { en: "span too long", ar: "البحر كبير" }, "—", { en: "add column", ar: "يلزم عمود" }, "—", "—"],
     ),
     { en: "BEAMS REINFORCEMENT SCHEDULE", ar: "جدول تسليح الكمرات" },
@@ -2837,7 +2837,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     ],
     types.map((b) =>
       b.ok
-        ? [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h)?.label ?? "—", b.stirrups]
+        ? [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h, b.side)?.label ?? "—", b.stirrups]
         : [`${b.type} ⚠`, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), { en: "SPAN TOO LONG", ar: "البحر كبير جداً" }, "—", { en: "add a column", ar: "يلزم عمود وسطي" }, "—", "—"],
     ),
     { en: "BEAMS SCHEDULE", ar: "جدول الكمرات" },
@@ -2913,7 +2913,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     pen.label({ x: ex + sw + qs / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
     pen.label({ x: ex + sw + len - qe / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
     pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, BEAM_HANGERS.label, "STEEL");
-    pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${b.stirrups}, the same spacing along the span${sideBarsOf(b.h) ? ` — side bars ${sideBarsOf(b.h)!.label}` : ""} — laps ${lap}Φ`, `كانات ${arLabel(b.stirrups)} بتقسيط واحد على طول البحر${sideBarsOf(b.h) ? ` — برندات ${sideBarsOf(b.h)!.label}` : ""} — وصلات ${lap}Φ`, "TEXT");
+    pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${b.stirrups}, the same spacing along the span${sideBarsOf(b.h, b.side) ? ` — side bars ${sideBarsOf(b.h, b.side)!.label}` : ""} — laps ${lap}Φ`, `كانات ${arLabel(b.stirrups)} بتقسيط واحد على طول البحر${sideBarsOf(b.h, b.side) ? ` — برندات ${sideBarsOf(b.h, b.side)!.label}` : ""} — وصلات ${lap}Φ`, "TEXT");
     // section marks on the elevation
     const mark = (x: number, t: string) => {
       pen.line({ x, y: ey + 7 }, { x, y: ey - hh - 2 }, "DIM", true);
@@ -2958,7 +2958,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
         if (all > perTop) dot(Math.min(all - perTop, perTop), sy - c2 - 4, b.top.dia);
       } else dot(BEAM_HANGERS.count, sy - c2 - 1.2, BEAM_HANGERS.dia);
       // side bars of a deep beam: a pair at every level
-      const side = sideBarsOf(b.h);
+      const side = sideBarsOf(b.h, b.side);
       if (side) {
         const pairs = side.count / 2, rr = Math.max(0.5, side.dia / 2 / cs);
         for (let k = 1; k <= pairs; k++) {

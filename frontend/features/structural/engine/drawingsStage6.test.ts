@@ -119,13 +119,13 @@ describe("a balcony and the slab behind its beam", () => {
     expect(c.r.cantilevers![0].backed).toBe(true);
     expect(c.r.warnings.some((w) => w.startsWith("balcony-torsion:"))).toBe(false);
   });
-  it("with a stair behind the beam: the beam is in torsion — said in the warnings and on the sheet, not designed", () => {
+  it("with a stair behind the beam: the beam is in torsion — said in the warnings and on the sheet, and designed for it", () => {
     const behind: Stair = { ...stair, min: { x: 4200, y: 5000 }, max: { x: 7800, y: 7900 }, flights: stair.flights.map((f) => ({ ...f, min: { x: 4200, y: f.min.y + 4900 }, max: { x: 7200, y: f.max.y + 4900 } })) };
     const c = build({ mutate: (l) => ({ ...l, cantilevers: [balcony], stairs: [behind] }) });
     expect(c.r.cantilevers![0].backed).toBe(false);
-    expect(c.r.warnings).toContain(`balcony-torsion:K1 (${beam.id})`);
+    expect(c.r.warnings).toContain(`balcony-torsion-designed:K1 (${beam.id})`);
     const slab = c.set.sheets.find((s) => s.title.en.startsWith("TYPICAL FLOOR SLAB"))!;
-    expect(texts(slab)).toContain("NO SLAB BEHIND: BEAM IN TORSION — NOT DESIGNED");
+    expect(texts(slab)).toContain("NO SLAB BEHIND: BEAM DESIGNED FOR TORSION — CLOSED STIRRUPS");
   });
   it("with an opening behind the beam: the same", () => {
     const withHole: Layout = { ...plain.L, openings: [{ at: { x: 6000, y: 7000 }, w: 3800, h: 1800, kind: "well" }] };

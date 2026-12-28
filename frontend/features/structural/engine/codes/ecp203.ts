@@ -52,6 +52,16 @@ export const ECP203_RULES = {
       ar: "مصدر ثانوي يستشهد بـ ECP 203-2020 معادلة 4-27 يذكر أن الحد 4.4؛ والمنصة تُبقي 4.0 (في الجانب الآمن) إلى أن يُراجَع على الكود المطبوع.",
     },
   ),
+  torsion: rule(
+    "torsion.beam",
+    "Beam in torsion with shear (a balcony with no slab behind it)",
+    "كمرة عليها لَيّ مع القص (بلكونة لا بلاطة خلفها)",
+    "qtu = Mtu / (2 Ao te), Ao = 0.85 Aoh, te = Aoh / ph ; left out under 0.06 √(fcu/γc) ; √(qu² + qtu²) ≤ qu,max ; one leg = Mtu / (2 Ao fyst/γs) ; bars = leg · ph · fyst/fy ; spacing ≤ min(ph/8, 200 mm)",
+    {
+      en: "Written from the usual thin-tube form of this clause: no open source was found to confirm its figures. To be read against the printed code before it is relied on.",
+      ar: "مكتوب من الصيغة المعتادة للأنبوب رقيق الجدار، ولم يوجد مصدر مفتوح يؤكد أرقامه. يُراجَع على الكود المطبوع قبل الاعتماد عليه.",
+    },
+  ),
   ribShear: rule("shear.ribs", "Concrete shear strength of ribs (ribbed slabs, no stirrups)", "مقاومة الخرسانة للقص في الأعصاب (دون كانات)", "qcu,rib = 1.1 × 0.16 √(fcu/γc)"),
   punching: rule(
     "punching.qcup",

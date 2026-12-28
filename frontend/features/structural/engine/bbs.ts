@@ -132,8 +132,8 @@ function barScheduleImpl(
     const hang = run(BEAM_HANGERS.dia);
     add({ element: "beam", mark, bar: "hanger", dia: BEAM_HANGERS.dia, shape: "hooked", perMember: BEAM_HANGERS.count * hang.pieces, members: n, length: hang.each });
     // side bars of a deep beam, full length (the SIDE column of the beam schedule)
-    const side = sideBarsOf(b.h);
-    if (side && !b.hidden) { const s = supplied(L + anchor(side.dia), anchor(side.dia)); add({ element: "beam", mark, bar: "side", dia: side.dia, shape: "straight", perMember: side.count * s.pieces, members: n, length: s.each }); }
+    const side = sideBarsOf(b.h, b.side);
+    if (side && (b.side || !b.hidden)) { const s = supplied(L + anchor(side.dia), anchor(side.dia)); add({ element: "beam", mark, bar: "side", dia: side.dia, shape: "straight", perMember: side.count * s.pieces, members: n, length: s.each }); }
     // top bars over the supports: L/4 into this span at continuous ends, L/5 at the ends, + anchorage
     if (!b.hidden || b.top.area > 0) {
       const ends = [cs ? L / 4 : L / 5, ce ? L / 4 : L / 5];
