@@ -136,4 +136,5 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   fixed("P-208", "cantilevers", "3bafd48", "A balcony's top bars could stop in the slab behind where its top is still in tension", "they ran back a length and a half of the balcony, whatever the slab weighs", "balconyBeams.test.ts", "P-208: its top bars run back past the point where the slab's own weight has turned the moment"),
   fixed("P-209", "grillage", "fb1b39c", "The hourdi ribs' grid took live load on every bay at once", "only the 3-D beams were given the arrangements of live load", "ribPatterns.test.ts", "three equal bays: the handbook's coefficients"),
   open("P-210", "flatPlate", "A flat slab's check as one plate takes live load on every bay at once", "its strips are designed for the arrangements of live load; the plate they are checked against is not solved for them"),
+  open("P-211", "lateral", "Concrete walls round lifts and stairs get far too little of the earthquake at the base of tall buildings, and the drift comes out too small", "walls and columns share it by one ratio, taken at the roof; the 3-D frame with the walls in it (wallFrame.ts) shows it, and no design uses that yet"),
 ];

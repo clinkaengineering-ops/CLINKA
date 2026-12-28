@@ -199,7 +199,7 @@ export function coreWalls(layout: Layout, t: number): Omit<WallDesign, "share" |
 const barArea = (d: number) => (Math.PI * d * d) / 4;
 
 /** Web steel for wall shear (ECP 203): qu = Vu/(0.8·L·t) against qcu and qu,max. */
-function wallWeb(vu: number, L: number, t: number, fcu: number, fy: number) {
+export function wallWeb(vu: number, L: number, t: number, fcu: number, fy: number) {
   const qu = (vu * 1000) / (0.8 * L * t); // N/mm²
   const qcu = shearQcuCracked(fcu); // concrete's share when there is web steel
   const qmax = shearQmax(fcu);
@@ -214,7 +214,7 @@ function wallWeb(vu: number, L: number, t: number, fcu: number, fy: number) {
 }
 
 /** Bars at each wall end from the tension of the overturning couple. */
-function wallEnds(mu: number, nu: number, L: number, t: number, fcu: number, fy: number) {
+export function wallEnds(mu: number, nu: number, L: number, t: number, fcu: number, fy: number) {
   const arm = 0.8 * L; // mm
   const T = (mu * 1e6) / arm - (nu * 1000) / 2; // N
   const C = (mu * 1e6) / arm + (nu * 1000) / 2;
