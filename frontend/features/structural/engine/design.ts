@@ -1187,7 +1187,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // model is not what was drawn: it is not analysed in 3-D, and the design says why.
   const geometry = checkGeometry(layout, { inputs, sloped: slopedBeams.map((b) => ({ id: b.id, supports: b.supports.map((s) => ({ at: s.at, kind: s.kind })) })), floors: (building.otherFloors ?? []).filter((o) => o.layout.columns.length > 0).map((o) => ({ title: o.title, layout: o.layout })), built: (r.otherFloors ?? []).map((f) => ({ layout: f.layout, sloped: f.slopedBeams ?? [] })) });
   if (!geometry.ok) warnings.push(`geometry-failed:${geometry.items.filter((i) => i.status === "fail").map((i) => i.id).join(",")}`);
-  const c3 = tooLarge || !geometry.ok ? null : check3d(layout, pre, inputs, { flexureSteel, beamBars, columnBars, columnAxialSteel, standardizeBeams });
+  const helpers3d = { flexureSteel, beamBars, columnBars, columnAxialSteel, standardizeBeams };
+  const c3 = tooLarge || !geometry.ok ? null : check3d(layout, pre, inputs, helpers3d);
   if (tooLarge) {
     const big = scheduleSteel(layout, { ...pre, warnings: [...warnings, `3d-too-large:${layout.columns.length}`] }, inputs);
     return { ...big, records: traceDesign(big, inputs), validation: validateDesign(layout, big, inputs), geometry };
@@ -1198,16 +1199,34 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // applied now: the lateral design is made again with the factor of each direction (the columns' frame moments,
   // the walls' shears and moments), and the columns' steel is raised wherever the larger moments need more.
   let secondOrder: { x: number; y: number } | null = null;
-  if (c3?.check.stability && (c3.check.stability.verdict === "amplify" || c3.check.stability.verdict === "second-order")) {
+  // The beams carry the earthquake as well where the frames alone hold the building, so the whole building is checked
+  // again with the factor and raised as before (P-189: only the columns and the walls were given it, and the check's
+  // "all ≥ 95 %" was of the design before it). Bigger sections sway less and draw more: again until the factor given
+  // covers the sway of the final sections — it only grows, so it settles.
+  for (let round = 0; c3 && round < 4; round++) {
     const sb = c3.check.stability;
+    if (!sb || (sb.verdict !== "amplify" && sb.verdict !== "second-order")) break;
     const factor = (theta: number) => (theta > sb.limits.ignore && theta < 1 ? Math.round((1 / (1 - theta)) * 100) / 100 : 1);
-    secondOrder = { x: factor(Math.max(0, ...sb.storeys.map((s) => s.thetaX))), y: factor(Math.max(0, ...sb.storeys.map((s) => s.thetaY))) };
+    const had: { x: number; y: number } = secondOrder ?? { x: 1, y: 1 };
+    const x = Math.max(had.x, factor(Math.max(0, ...sb.storeys.map((s) => s.thetaX)))), y = Math.max(had.y, factor(Math.max(0, ...sb.storeys.map((s) => s.thetaY))));
+    if (secondOrder && x === had.x && y === had.y) break;
+    secondOrder = { x, y };
     const again = lateralOf(c3.design, secondOrder);
     const warn = [...c3.design.warnings];
     const cols = withLateralMoments(c3.design.columns, again, warn);
     if (cols.some((c) => c.notes.includes("pm")) && !warn.includes("lateral-column-moment")) warn.push("lateral-column-moment");
     for (const w of again.warnings) if (!warn.includes(`lateral-${w}`)) warn.push(`lateral-${w}`);
     c3.design = { ...c3.design, columns: cols, lateral: again, warnings: warn };
+    if (again.walls.length) break; // the walls take it: the beams stay on gravity (lateralCombos)
+    const more = check3d(layout, c3.design, inputs, helpers3d);
+    if (!more) break;
+    const both = (p: string[], q: string[]) => [...new Set([...p, ...q])];
+    const was = c3.check;
+    c3.design = more.design;
+    c3.check = {
+      ...more.check, before: was.before, worst: was.worst, dropped: both(was.dropped, more.check.dropped),
+      upgraded: { beams: both(was.upgraded.beams, more.check.upgraded.beams), columns: both(was.upgraded.columns, more.check.upgraded.columns) },
+    };
   }
   const checked: DesignResult = c3
     ? {

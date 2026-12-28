@@ -5,5 +5,40 @@
     "what": "regular hourdi",
     "reason": "The hourdi floor was designed lighter than what is drawn: ribs both ways were weighed as ribs one way, and the hidden beams' solid width was in no load (P-178, P-179). The new loads match the concrete and blocks on the sheets. Solid and flat slab buildings did not change.",
     "approvedBy": "the owner, 2026-12-28 (work package 1: correct the hourdi and balcony design)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "regular 3 floors",
+    "reason": "The factor the code puts on the earthquake of a swaying building (P-Delta) was given to its columns and walls and not to its beams (P-189). The beams are now raised for it; the regular 9-storey building's had 66 % of what they need. Only the beams' numbers of these buildings change.",
+    "approvedBy": "the owner, 2026-12-28 (asked for the swaying building's beams to be corrected, told their steel grows)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "regular 9 floors",
+    "reason": "The factor the code puts on the earthquake of a swaying building (P-Delta) was given to its columns and walls and not to its beams (P-189). The beams are now raised for it; the regular 9-storey building's had 66 % of what they need. Only the beams' numbers of these buildings change.",
+    "approvedBy": "the owner, 2026-12-28 (asked for the swaying building's beams to be corrected, told their steel grows)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "regular hourdi",
+    "reason": "The factor the code puts on the earthquake of a swaying building (P-Delta) was given to its columns and walls and not to its beams (P-189). The beams are now raised for it; the regular 9-storey building's had 66 % of what they need. Only the beams' numbers of these buildings change.",
+    "approvedBy": "the owner, 2026-12-28 (asked for the swaying building's beams to be corrected, told their steel grows)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "L-shaped",
+    "reason": "The factor the code puts on the earthquake of a swaying building (P-Delta) was given to its columns and walls and not to its beams (P-189). The beams are now raised for it; the regular 9-storey building's had 66 % of what they need. Only the beams' numbers of these buildings change.",
+    "approvedBy": "the owner, 2026-12-28 (asked for the swaying building's beams to be corrected, told their steel grows)"
+  },
+  {
+    "date": "2026-12-28",
+    "kind": "baseline-changed",
+    "what": "sloped corner",
+    "reason": "The factor the code puts on the earthquake of a swaying building (P-Delta) was given to its columns and walls and not to its beams (P-189). The beams are now raised for it; the regular 9-storey building's had 66 % of what they need. Only the beams' numbers of these buildings change.",
+    "approvedBy": "the owner, 2026-12-28 (asked for the swaying building's beams to be corrected, told their steel grows)"
   }
 ]
