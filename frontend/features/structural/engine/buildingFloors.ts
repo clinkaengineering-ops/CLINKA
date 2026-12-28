@@ -300,6 +300,14 @@ export function withoutRoofRooms(l: StoreyLevels, floors: FloorPlan[]): StoreyLe
   return { ...l, levels: l.levels.slice(0, -1), storeys: l.storeys - 1, heights, height: sorted[Math.floor((sorted.length - 1) / 2)], roofRooms: l.levels[l.levels.length - 1] };
 }
 
+/** The same, told by the level written on the roof's own plan: what is over it is the rooms' ceiling. The levels as they are when it is not written. */
+export function storeysUnderRoof(l: StoreyLevels, roofMarks: number[]): StoreyLevels & { roofRooms?: number } {
+  const on = l.levels.map((v, i) => (roofMarks.some((m) => Math.abs(m - v) <= 0.05) ? i : -1)), at = Math.max(...on);
+  if (at < 2 || at !== l.levels.length - 2) return l;
+  const heights = l.heights.slice(0, at), sorted = [...heights].sort((a, b) => a - b);
+  return { ...l, levels: l.levels.slice(0, at + 1), storeys: at, heights, height: sorted[Math.floor((sorted.length - 1) / 2)], roofRooms: l.levels[at + 1] };
+}
+
 /** What the file's own sheets say of the storeys, where it is not what was entered. Never applied: the engineer is asked. */
 export interface StoreyDoubt { from: "levels" | "plans"; storeys: number; /** metres, from the levels */ height?: number }
 export function storeyDoubt(entered: { floors: number; floorHeight: number }, levels: StoreyLevels | null, floors: FloorPlan[]): StoreyDoubt | null {

@@ -31,10 +31,10 @@ export function storeyHeights(inputs: Pick<DesignInputs, "floors" | "floorHeight
   return Array.from({ length: n }, (_, k) => (k === 0 ? inputs.groundHeight ?? inputs.floorHeight : inputs.floorHeight));
 }
 
-/** The level of every slab above the foundation's top, m, bottom to top. */
 /** the top of the foundation over the street, m: known only where the site is (the lowest storey in an open yard) */
 export const siteDatum = (inputs: { site?: { yard: number } }): number => (inputs.site ? -inputs.site.yard / 1000 : 0);
 
+/** The level of every slab above the foundation's top, m, bottom to top. */
 export function slabLevels(inputs: Parameters<typeof storeyHeights>[0]): number[] {
   let z = 0;
   return storeyHeights(inputs).map((h) => (z += h / 1000));

@@ -5,7 +5,7 @@ import { buildDrawingSet } from "./drawings";
 import { barSchedule } from "./bbs";
 import { columnLevels } from "./levels";
 import { designStructure } from "./design";
-import { columnsThroughFloors } from "./buildingFloors";
+import { columnsThroughFloors, storeysUnderRoof } from "./buildingFloors";
 import { byLevel, layoutOnFloor } from "./floorDesign";
 import { realFloors, storeyName } from "./floorSet";
 import { proposeLayout } from "./layout";
@@ -82,6 +82,20 @@ describe("designing them", () => {
     expect(b.beam?.span).toBeGreaterThan(4000);
     expect(b.beam?.ok).toBe(true);
   });
+  it("never gives a column a load that is no number, wherever the pool is put", () => {
+    const l = layoutOf();
+    for (const [x0, y0, x1, y1] of [[600, 4800, 4400, 6300], [600, 6300, 4400, 7600], [600, 600, 4400, 700], [-3000, 600, 4400, 4600]]) {
+      const p = design1(l, { ...site(), pool: { min: { x: x0, y: y0 }, max: { x: x1, y: y1 }, depth: 1200 } }).pool!, loads = Object.values(p.perColumn);
+      expect(loads.every((v) => Number.isFinite(v) && v >= 0)).toBe(true);
+      expect(loads.reduce((a, b) => a + b, 0)).toBeGreaterThan(0.9 * p.weight);
+    }
+  });
+  it("tells the ceiling of the rooms on the roof by the level on the roof's plan", () => {
+    const l = { levels: [0.9, 4.1, 7.3, 10, 12.7], heights: [3.2, 3.2, 2.7, 2.7], storeys: 4, height: 3.2, groundHeight: 3.2 };
+    expect(storeysUnderRoof(l, [10, 10.1])).toMatchObject({ levels: [0.9, 4.1, 7.3, 10], heights: [3.2, 3.2, 2.7], storeys: 3, roofRooms: 12.7 });
+    expect(storeysUnderRoof(l, [])).toBe(l);
+    expect(storeysUnderRoof(l, [12.7])).toBe(l);
+  });
   it("puts all of a roof pool's weight on the columns", () => {
     const l = layoutOf(), d = design1(l, { ...site(), pool: { min: { x: 600, y: 600 }, max: { x: 4400, y: 4600 }, depth: 1200 } });
     // 1.6 × water 10 × 1.2 × 3.8 × 4.0 = 292 kN, and its concrete over it
@@ -117,6 +131,10 @@ describe("in the building's design", () => {
     expect(on.floors).toBe(7);
     expect(on.storeyHeights).toEqual([3350, 3200, 3200, 3200, 3200, 3200, 3000]);
     expect(on.basement).toBeUndefined();
+    // the sections' levels, when they are written, over a count that took the rooms on the roof for a storey
+    const drawn = withSite({ ...was, floors: 6 }, site(), true, { levels: [0.9, 4.1, 7.3, 10.5, 13.7, 16.8], heights: [3.2, 3.2, 3.2, 3.2, 3.1], roofRooms: 19.5 });
+    expect(drawn.storeyHeights).toEqual([3300, 3200, 3200, 3200, 3200, 3100, 2700]);
+    expect(drawn.floors).toBe(7);
     expect(withoutSite(on)).toEqual({ ...was, storeyHeights: undefined, foundation: undefined });
   });
   it("gives the levels from the street, and names the storeys from the ground floor (P-239)", () => {
@@ -143,5 +161,12 @@ describe("in the building's design", () => {
     const list = [{ n: "first", check: at("+7.30") }, { n: "second", check: at("+4.10") }];
     expect(byLevel(list).map((q) => q.n)).toEqual(["second", "first"]);
     expect(byLevel([list[0], { n: "?", check: at("room") }, list[1]]).map((q) => q.n)).toEqual(["second", "?", "first"]);
+  });
+  it("one storey drawn twice does not stop the others from being put in their order", () => {
+    const at = (m: string) => ({ drawing: { ...plan(false), texts: [1, 2].map(() => ({ at: { x: 0, y: 0 }, text: m, height: 200 })) } }) as never;
+    const g = ["ground", "ground again"].map((n) => ({ n, check: at("+0.90") })), first = { n: "first", check: at("+7.30") }, second = { n: "second", check: at("+4.10") };
+    expect(byLevel([...g, first, second]).map((q) => q.n)).toEqual(["ground", "ground again", "second", "first"]);
+    // the same level on two plans that are not neighbours: it tells nothing
+    expect(byLevel([g[0], first, second, g[1]]).map((q) => q.n)).toEqual(["ground", "first", "second", "ground again"]);
   });
 });

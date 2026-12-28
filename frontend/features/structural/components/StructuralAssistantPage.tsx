@@ -72,7 +72,7 @@ import { StairStoreyNote } from "./StairStoreyNote";
 import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
-import { classifySheets, columnsAgainstPlans, columnsThroughFloors, levelMarks, listFloors, repeatedFloor, storeyDoubt, storeyLevels, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
+import { classifySheets, columnsAgainstPlans, columnsThroughFloors, levelMarks, listFloors, repeatedFloor, storeyDoubt, storeyLevels, storeysUnderRoof, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
 import { floorSequence, byLevel, layoutOnFloor, shareFloorSlabs, underRoomsAbove } from "../engine/floorDesign";
 import { openHall } from "../engine/openHalls";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
@@ -913,6 +913,12 @@ export function StructuralAssistantPage() {
     const d = cropToSheet(raw.drawing, raw.sheets[low.sheet]);
     return readSite(d, layout.columns.map((c) => c.at), levelMarks(d));
   }, [floors, designFloor, raw, layout]);
+  /** the storeys' levels for that design, the rooms on the roof told apart by the roof plan's own level when the plans' names do not */
+  const siteLevels = useMemo(() => {
+    const top = floors.find((f) => f.kind === "roof");
+    if (!siteFound || !raw || !levelHint || !top || "roofRooms" in levelHint) return levelHint;
+    return storeysUnderRoof(levelHint, levelMarks(cropToSheet(raw.drawing, raw.sheets[top.sheet])));
+  }, [siteFound, raw, levelHint, floors]);
   /** the last storey is the rooms on the roof: their ceiling is the highest slab (roofRooms.ts) */
   const roomsRoof = useMemo(() => {
     const top = inputs.site?.rooms ? floors.find((f) => f.kind === "roof") : undefined;
@@ -2761,7 +2767,7 @@ export function StructuralAssistantPage() {
           </div>
 
           <div className={cn("space-y-5", resultTab !== "found" && "hidden")}>
-          {layout && <SiteCard found={siteFound} layout={layout} inputs={inputs} design={design?.site} roofRooms={floors.some((f) => f.kind === "roof")} setInputs={setInputs} />}
+          {layout && <SiteCard found={siteFound} layout={layout} inputs={inputs} design={design?.site} roofRooms={floors.some((f) => f.kind === "roof")} levels={siteLevels} setInputs={setInputs} />}
           {drawingSet && <FoundationCard set={drawingSet} layout={layout} inputs={inputs} setInputs={setInputs} />}
 
           <SpecialElements inputs={inputs} design={design} minaretDiameter={layout?.minarets?.[0] ? Math.round((2 * layout.minarets[0].r) / 100) / 10 : undefined} onChange={(sp) => setInputs((i) => ({ ...i, special: sp }))} />

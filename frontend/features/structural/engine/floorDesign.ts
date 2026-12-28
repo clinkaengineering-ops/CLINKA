@@ -177,8 +177,9 @@ function roomNames(d: ParsedDrawing) {
 }
 
 /**
- * The storeys in the order of the levels written on their own plans, when no two share one; a plan with no level keeps
- * its place among them. Two titles swapped in the title blocks ("first" on the plan of the second) no longer swap the storeys (P-238).
+ * The storeys in the order of the levels written on their own plans; a plan with no level keeps its place among
+ * them. Two plans with one level are one storey drawn twice when they stand next to each other (they stay so); apart, the
+ * levels do not tell the storeys and nothing is moved. Two titles swapped in the title blocks ("first" on the plan of the second) no longer swap the storeys (P-238).
  */
 export function byLevel<T extends { check: GroundCheck }>(list: T[]): T[] {
   const marks = new Map<GroundCheck, number>();
@@ -190,7 +191,8 @@ export function byLevel<T extends { check: GroundCheck }>(list: T[]): T[] {
     const best = [...count].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
     if (best) marks.set(check, best[0]);
   }
-  if (new Set(marks.values()).size !== marks.size) return list;
+  const at = list.filter((f) => marks.has(f.check)).map((f) => marks.get(f.check)!);
+  if (at.some((v, i) => at.indexOf(v) < i && at[i - 1] !== v)) return list;
   const known = list.filter((f) => marks.has(f.check)).sort((a, b) => marks.get(a.check)! - marks.get(b.check)!);
   return list.map((f) => (marks.has(f.check) ? known.shift()! : f));
 }

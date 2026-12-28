@@ -111,6 +111,19 @@ describe("the independent checks", () => {
     for (const id of ["in-plan", "rec-walls", "an-made", "ds-soil", "rf-weight", "dr-members", "rec-asks"]) expect(bare.find((c) => c.id === id)!.verdict, id).toBe("not-run");
   });
 
+  it("asks for the sloped beams of the slabs that are built, and not for those of a plan that is none", () => {
+    const beam = { id: "SB9", bottom: { label: "9Φ19" }, top: { label: "2Φ12" }, supports: [], a: { x: 0, y: 0 }, b: { x: 1000, y: 0 } }, one = { ...inputs, floors: 1 };
+    const of = (d: object, i = one) => independentChecks({ ...sound, inputs: i, design: { ...design, otherFloors: undefined, roof: undefined, basement: undefined, ...d } as never }).find((x) => x.id === "dr-members")!;
+    expect(of({ slopedBeams: [beam] }).elements).toContain("SB9"); // built, and on no sheet
+    const ids = Object.fromEntries(layout.columns.map((c) => [c.id, c.id])), two = { ...inputs, floors: 2 };
+    const real = designStructure(layout, two, { otherFloors: [{ title: "u", count: 1, layout, ids, ended: [] }] }), upper = { ...real.otherFloors![0], slopedBeams: [] as unknown[] };
+    const roof = real.roof && { ...real.roof, floor: 0 }, up = (d: object) => of({ ...real, ...d }, two);
+    const idle = up({ slopedBeams: [beam], otherFloors: [upper], roof });
+    expect(idle.detail).not.toContain("stopped");
+    expect(idle.elements ?? []).not.toContain("SB9");
+    expect(up({ slopedBeams: [], otherFloors: [{ ...upper, slopedBeams: [beam] }], roof }).elements).toContain("SB9");
+  });
+
   it("a check that breaks is a check not made", () => {
     const c = independentChecks({ ...sound, set: {} as never }).find((x) => x.id === "dr-members")!;
     expect(c.verdict).toBe("not-run");

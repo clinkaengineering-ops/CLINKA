@@ -173,31 +173,37 @@ function designPool(p: PoolInput, layout: Layout, inputs: DesignInputs): PoolDes
   // its rim on lines between columns: south and north beams from column to column, west and east beams between those
   const near = (x: number, y: number) => layout.columns.filter((c) => !c.roofPost).map((c) => ({ id: c.id, at: c.at, d: Math.hypot(c.at.x - x, c.at.y - y) })).sort((a, b) => a.d - b.d)[0];
   const standing = layout.columns.filter((c) => !c.roofPost);
-  const row = (y: number) => {
-    const best = [...standing].sort((a, b) => Math.abs(a.at.y - y) - Math.abs(b.at.y - y))[0]?.at.y ?? y;
+  const nearest = (y: number, from = standing) => [...from].sort((a, b) => Math.abs(a.at.y - y) - Math.abs(b.at.y - y))[0]?.at.y;
+  // two different lines, one under each rim: a narrow pool may have one line of columns nearest to both
+  let ys = nearest(p.min.y) ?? p.min.y, yn = nearest(p.max.y) ?? p.max.y;
+  if (yn - ys < 500) {
+    const up = nearest(p.max.y, standing.filter((c) => c.at.y > ys + 500)), down = nearest(p.min.y, standing.filter((c) => c.at.y < yn - 500));
+    if (up !== undefined && (down === undefined || Math.abs(up - p.max.y) <= Math.abs(down - p.min.y))) yn = up; else if (down !== undefined) ys = down;
+  }
+  const row = (best: number) => {
     return standing.filter((c) => Math.abs(c.at.y - best) < 300).sort((a, b) => a.at.x - b.at.x);
   };
   const perColumn: Record<string, number> = {}, beams: PoolBeam[] = [];
   const give = (id: string | null, v: number) => { if (id) perColumn[id] = (perColumn[id] ?? 0) + v; };
-  const S = row(p.min.y), N = row(p.max.y), x0 = p.min.x - tw / 2, x1 = p.max.x + tw / 2;
+  const S = row(ys), N = row(yn), x0 = p.min.x - tw / 2, x1 = p.max.x + tw / 2;
   const hold = (r: typeof S, x: number) => { for (let k = 0; k + 1 < r.length; k++) if (x >= r[k].at.x - 400 && x <= r[k + 1].at.x + 400) return [r[k], r[k + 1]] as const; return null; };
   const yS = S[0]?.at.y ?? p.min.y, yN = N[0]?.at.y ?? p.max.y, cross = yN - yS;
   // the floor spans from the one to the other; the wall over each stands on it, and the two walls between them bring their half
   const half = (floorU * (lx + tw)) / 2000 + wallU, brought = (wallU * lx) / 2000;
   const sideLoads: { x: number; s: number; n: number }[] = [];
-  for (const [mark, x] of [["PB1", x0], ["PB2", x1]] as const) {
+  for (const [mark, x] of cross >= 500 ? ([["PB1", x0], ["PB2", x1]] as const) : []) {
     const g = beam(mark, cross, half, [p.min.y - tw / 2, p.max.y + tw / 2].map((y) => ({ at: Math.min(cross, Math.max(0, y - yS)), p: brought })), inputs, [null, null], { x, y: yS }, { x, y: yN });
     sideLoads.push({ x, s: g.ra, n: g.rb });
     beams.push(g);
   }
-  let k = 3, held = S.length > 1 && N.length > 1 && cross > 0;
+  let k = 3, held = S.length > 1 && N.length > 1 && cross >= 500;
   for (const [r, key] of [[S, "s"], [N, "n"]] as const) {
     const byBay = new Map<string, { a: (typeof S)[number]; b: (typeof S)[number]; pts: { at: number; p: number }[] }>();
     for (const l of sideLoads) {
       const on = near(l.x, r[0]?.at.y ?? 0);
       if (on && on.d <= 400) { give(on.id, l[key]); continue; } // straight on a column
       const bay = hold(r, l.x);
-      if (!bay) { held = false; continue; }
+      if (!bay) { held = false; give(on?.id ?? null, l[key]); continue; } // (its weight is never lost: on the nearest column, and said)
       const id = `${bay[0].id}-${bay[1].id}`, b = byBay.get(id) ?? { a: bay[0], b: bay[1], pts: [] };
       b.pts.push({ at: l.x - bay[0].at.x, p: l[key] });
       byBay.set(id, b);
@@ -208,6 +214,7 @@ function designPool(p: PoolInput, layout: Layout, inputs: DesignInputs): PoolDes
     }
   }
   const weight = floorU * area + (2 * wallU * (lx + ly + 2 * tw)) / 1000;
+  if (cross < 500) give(near((p.min.x + p.max.x) / 2, (p.min.y + p.max.y) / 2)?.id ?? null, weight);
   return {
     lx: Math.round(lx), ly: Math.round(ly), depth: p.depth, wall: { h, t: tw, m: r1(f * mWork), bars: wb.bars, horizontal: slabBars(0.00175 * 1000 * tw) }, base, beams, weight: r1(weight),
     perColumn: Object.fromEntries(Object.entries(perColumn).map(([id, v]) => [id, r1(v)])), ok: held && base.ok && beams.every((b) => b.ok),

@@ -514,7 +514,8 @@ export const RULES: Rule[] = [
       for (const l of c.set.levels) if (!words.has(l.type) || !has(l.levels[0].bars.label)) out.push(l.type);
       if (c.set.raft) { if (!has(c.set.raft.bottom.label) || !has(c.set.raft.top.label)) out.push("raft"); }
       else for (const f of new Map(c.set.footings.map((x) => [x.type, x])).values()) if (!words.has(f.type) || !has(f.meshL.label)) out.push(f.type);
-      for (const s of c.design.slopedBeams ?? []) if (!words.has(s.id)) out.push(s.id);
+      // of every slab that is built: the plan the columns were laid on may be none of them, and its beams are then on no sheet
+      for (const f of realFloors(c.layout, c.design, c.inputs)) for (const s of f.design.slopedBeams ?? []) if ((!words.has(s.id) || !has(s.bottom.label)) && !out.includes(s.id)) out.push(s.id);
       return { verdict: out.length ? "fail" : "pass", detail: out.length ? `not found: ${list(out)}` : `${c.set.levels.length} column types, ${c.set.raft ? "raft" : `${new Set(c.set.footings.map((f) => f.type)).size} footing types`}`, elements: out };
     },
   },

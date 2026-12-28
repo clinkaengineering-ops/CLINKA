@@ -3794,7 +3794,7 @@
   "st.site.wall": "Boundary wall {t} mm thick round the plot, the yard {d} m below the street",
   "st.site.ramp": "Car ramp with a slope of {s}%",
   "st.site.bridges": "{n} entrance slabs over the yard",
-  "st.site.changes": "Designing them makes the lowest storey one of the building's storeys, covers the rooms on the roof and lays the raft under the whole plot. Every result changes; you can turn it off again.",
+  "st.site.changes": "Designing them makes the lowest storey one of the building's storeys, covers the rooms on the roof and lays the raft under the whole plot; the storeys' heights are the levels written on the sections, where there are any. Every result changes; you can turn it off again.",
   "st.site.on": "Design the site works",
   "st.site.off": "Remove the site works",
   "st.site.done": "{n} site elements designed; see their sheets in the drawings.",

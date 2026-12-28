@@ -10,8 +10,8 @@ import type { DesignInputs, Layout } from "../engine/types";
  * The works around a building whose lowest storey stands in an open yard: what the drawing shows of them (siteRead.ts),
  * the engineer's word to design them, and what the design came to. Nothing is designed until the engineer asks.
  */
-export function SiteCard({ found, layout, inputs, design, roofRooms, setInputs }: {
-  found: SiteInputs | null; layout: Layout; inputs: DesignInputs; design?: SiteDesign; roofRooms: boolean; setInputs: (f: (s: DesignInputs) => DesignInputs) => void;
+export function SiteCard({ found, layout, inputs, design, roofRooms, levels, setInputs }: {
+  found: SiteInputs | null; layout: Layout; inputs: DesignInputs; design?: SiteDesign; roofRooms: boolean; levels: Parameters<typeof withSite>[3]; setInputs: (f: (s: DesignInputs) => DesignInputs) => void;
 }) {
   const { t } = useI18n();
   const site = inputs.site, m = (v: number) => (v / 1000).toFixed(2), x0 = layout.grid.x[0]?.pos ?? 0, y0 = layout.grid.y[0]?.pos ?? 0;
@@ -57,7 +57,7 @@ export function SiteCard({ found, layout, inputs, design, roofRooms, setInputs }
       ) : (
         <>
           <p className="mt-3 text-sm text-amber-600">{t("st.site.changes")}</p>
-          <button type="button" className="mt-2 rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-white" onClick={() => setInputs((s) => withSite(s, found!, roofRooms))}>{t("st.site.on")}</button>
+          <button type="button" className="mt-2 rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-white" onClick={() => setInputs((s) => withSite(s, found!, roofRooms, levels))}>{t("st.site.on")}</button>
         </>
       )}
     </Card>

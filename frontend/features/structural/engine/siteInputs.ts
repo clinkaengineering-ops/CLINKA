@@ -7,13 +7,18 @@ import type { DesignInputs } from "./types";
 /** the ground floor over the street when the plans give no better, and the rooms on a roof, mm */
 const GROUND = 900, ROOF_ROOM = 3000;
 
-export function withSite(s: DesignInputs, site: SiteInputs, roofRooms: boolean): DesignInputs {
+/**
+ * `levels`: the slabs' levels written on the sections, m, the ground floor's first (buildingFloors.ts withoutRoofRooms). The
+ * storeys are then the drawing's: a count that took the rooms on the roof for a storey once gave the building one too many.
+ */
+export function withSite(s: DesignInputs, site: SiteInputs, roofRooms: boolean, levels?: { levels: number[]; heights: number[]; roofRooms?: number } | null): DesignInputs {
   if (s.site) return s;
   const { site: _none, ...was } = s;
   void _none;
-  const by = (s.basement?.height ?? 0) - site.yard, ground = by >= 100 && by <= 1500 ? by : GROUND;
-  const heights = Array.from({ length: s.floors }, (_, i) => s.storeyHeights?.[i] ?? s.floorHeight);
-  const storeys = [...(s.basement ? [site.yard + ground] : []), ...heights, ...(roofRooms ? [ROOF_ROOM] : [])];
+  const mm = (v: number) => Math.round(v * 1000), first = levels?.heights.length ? mm(levels.levels[0]) : 0, drawn = first >= 100 && first <= 1500 ? levels! : null;
+  const by = drawn ? first : (s.basement?.height ?? 0) - site.yard, ground = by >= 100 && by <= 1500 ? by : GROUND;
+  const heights = drawn ? drawn.heights.map(mm) : Array.from({ length: s.floors }, (_, i) => s.storeyHeights?.[i] ?? s.floorHeight);
+  const storeys = [...(s.basement ? [site.yard + ground] : []), ...heights, ...(roofRooms ? [drawn?.roofRooms !== undefined ? mm(drawn.roofRooms - drawn.levels[drawn.levels.length - 1]) : ROOF_ROOM] : [])];
   return { ...s, floors: storeys.length, storeyHeights: storeys, basement: undefined, foundation: "raft", site: { ...site, ground, ...(roofRooms ? { rooms: true } : {}), was: { floors: was.floors, storeyHeights: was.storeyHeights, basement: was.basement, foundation: was.foundation } } };
 }
 
