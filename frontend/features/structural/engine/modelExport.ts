@@ -12,6 +12,8 @@
 // The slabs, the footings and the soil are not in these files: their loads are
 // on the beams, and the feet are fixed. Neither file was ever opened in the
 // programs themselves: they are written to the documented tables and read back.
+import { rectSection } from "./frame3d";
+import { ARM_STIFF } from "./wallFrame";
 import type { BuildingModel, Pattern } from "./buildingModel";
 import { PATTERNS, lateralCombos } from "./buildingModel";
 import { withCode } from "./codes/active";
@@ -46,10 +48,12 @@ function liveParts(model: BuildingModel) {
 }
 
 const sections = (model: BuildingModel) => {
-  const s = new Map<string, { kind: "column" | "beam"; d: number; b: number; mod: number }>();
+  const s = new Map<string, { kind: "column" | "beam"; d: number; b: number; mod: number; j?: number }>();
   for (const m of model.members) {
     // columns: depth along local 2 = global X (dx = m.b), width along Y (m.h); beams: depth h, width b
-    if (m.kind === "column") s.set(m.section, { kind: "column", d: m.b / 1000, b: m.h / 1000, mod: m.iMod });
+    if (m.kind === "column" || m.kind === "wall") s.set(m.section, { kind: "column", d: m.b / 1000, b: m.h / 1000, mod: m.iMod });
+    // the stiff arm joining two walls: wider by its stiffness, and with the little twisting stiffness the analysis gives it
+    else if (m.kind === "arm") { const w = (ARM_STIFF * m.b) / 1000, h = m.h / 1000; s.set(m.section, { kind: "beam", d: h, b: w, mod: 1, j: Number((m.J / rectSection(w, h).J).toExponential(3)) }); }
     else s.set(m.section, { kind: "beam", d: m.h / 1000, b: m.b / 1000, mod: m.iMod });
   }
   return s;
@@ -77,7 +81,7 @@ export function toS2k(model: BuildingModel, title: string, checks = ""): string 
   table(
     "FRAME SECTION PROPERTIES 01 - GENERAL",
     // cracked sections (ECP 201 §8-7-1 / ACI 318 6.6.3 / EN 1998 4.3.1): the same I factors as the platform's analysis
-    [...sections(model)].map(([n, s]) => `SectionName=${n}   Material=${mat.name}   Shape=Rectangular   t3=${f(s.d)}   t2=${f(s.b)}   I2Mod=${s.mod}   I3Mod=${s.mod}`),
+    [...sections(model)].map(([n, s]) => `SectionName=${n}   Material=${mat.name}   Shape=Rectangular   t3=${f(s.d)}   t2=${f(s.b)}   I2Mod=${s.mod}   I3Mod=${s.mod}${s.j === undefined ? "" : `   JMod=${s.j}`}`),
   );
   table(
     "JOINT COORDINATES",
@@ -149,7 +153,7 @@ export function toE2k(model: BuildingModel, title: string, checks = ""): string 
   out.push("$ FRAME SECTIONS");
   for (const [n, s] of sections(model)) {
     out.push(`  FRAMESECTION  "${n}"  MATERIAL "${mat.name}"  SHAPE "Concrete Rectangular"  D ${f(s.d)}  B ${f(s.b)}`);
-    out.push(`  FRAMESECTION  "${n}"  I2MOD ${s.mod}  I3MOD ${s.mod}`); // cracked sections, as the platform analyses them
+    out.push(`  FRAMESECTION  "${n}"  I2MOD ${s.mod}  I3MOD ${s.mod}${s.j === undefined ? "" : `  JMOD ${s.j}`}`); // cracked sections, as the platform analyses them
   }
   out.push("");
   // plan points: the same label on every storey
@@ -165,7 +169,7 @@ export function toE2k(model: BuildingModel, title: string, checks = ""): string 
     const n = lineName(m);
     if (lines.has(n)) continue;
     const a = model.nodes[m.i].plan, b = model.nodes[m.j].plan;
-    lines.set(n, m.kind === "column" ? `  LINE  "${n}"  COLUMN  "${b}"  "${b}"  1` : `  LINE  "${n}"  BEAM  "${a}"  "${b}"  0`);
+    lines.set(n, m.kind === "column" || m.kind === "wall" ? `  LINE  "${n}"  COLUMN  "${b}"  "${b}"  1` : `  LINE  "${n}"  BEAM  "${a}"  "${b}"  0`);
   }
   out.push("$ LINE CONNECTIVITIES", ...lines.values(), "");
   out.push("$ POINT ASSIGNS");

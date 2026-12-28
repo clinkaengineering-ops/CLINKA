@@ -199,6 +199,7 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
   const out: Solid[] = [];
   const N = model.nodes;
   for (const m of model.members) {
+    if (m.kind === "wall" || m.kind === "arm") continue; // the concrete walls have solids of their own
     const a = N[m.i], b = N[m.j];
     if (m.kind === "column") {
       const z0 = Math.min(a.z, b.z), z1 = Math.max(a.z, b.z);

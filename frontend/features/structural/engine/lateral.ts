@@ -27,6 +27,8 @@ export { ECP201, designSpectrum };
 export type { SeismicZone, SoilClass };
 
 export interface LateralOptions {
+  /** the least thickness tried for the walls of a shaft known by its opening alone, mm */
+  wallThickness?: number;
   zone: SeismicZone;
   soil: SoilClass;
   /** basic wind speed, m/s (33 for most of Egypt; 3-s gust under SBC 301 / ASCE 7) */
@@ -79,7 +81,23 @@ export interface WallDesign {
   notes: string[];
 }
 
+/** Walls joined round their corners, designed as one section (wallSection.ts) */
+export interface CoreDesign {
+  legs: string[];
+  /** the whole section's moments at the foundation, kN·m, along X and along Y */
+  mx: number;
+  my: number;
+  /** the part of its strength used, 1 = all of it */
+  use: number;
+  ok: boolean;
+}
+
 export interface LateralResult {
+  /** the walls, the drift and the columns' moments are from the 3-D analysis with the walls in it (wallDesign.ts) */
+  analysed?: boolean;
+  cores?: CoreDesign[];
+  /** what the code multiplies the elastic drift by */
+  driftAmp?: number;
   zone: SeismicZone;
   soil: SoilClass;
   ag: number; // g
@@ -196,7 +214,7 @@ export function coreWalls(layout: Layout, t: number): Omit<WallDesign, "share" |
   return walls;
 }
 
-const barArea = (d: number) => (Math.PI * d * d) / 4;
+export const barArea = (d: number) => (Math.PI * d * d) / 4;
 
 /** Web steel for wall shear (ECP 203): qu = Vu/(0.8·L·t) against qcu and qu,max. */
 export function wallWeb(vu: number, L: number, t: number, fcu: number, fy: number) {
@@ -423,7 +441,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     drift = { x: dx.dr, y: dy.dr, limit: driftLim, ok: dx.dr <= driftLim && dy.dr <= driftLim };
     if (!drift.ok) warnings.push("drift");
   } else {
-    for (const t of [200, 250, 300, 350, 400]) {
+    for (const t of [200, 250, 300, 350, 400].filter((q) => q >= Math.min(400, opts.wallThickness ?? 0))) {
       const base = coreWalls(layout, t);
       const I = (w: (typeof base)[number]) => (w.thickness / 1000) * Math.pow(w.length / 1000, 3) / 12; // m⁴, in plane
       const sumIx = base.filter((w) => w.dir === "X").reduce((s, w) => s + I(w), 0);
@@ -548,6 +566,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     ...(sbc ? { sbc } : {}),
     ...(ec8 ? { ec8 } : {}),
     walls,
+    driftAmp,
     drift: { ...drift, x: Math.round(drift.x * 1e5) / 1e5, y: Math.round(drift.y * 1e5) / 1e5 },
     frameShare: { x: Math.round(frameShare.x * 100) / 100, y: Math.round(frameShare.y * 100) / 100 },
     columnMoment: Math.round(columnMoment),

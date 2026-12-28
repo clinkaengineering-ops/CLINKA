@@ -47,6 +47,7 @@ import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
 
 import { check3d } from "./buildingModel";
+import { designWalls } from "./wallDesign";
 import { columnLevels } from "./levels";
 import { shearDepth, beamStirrups, mostStirrups, parseStirrups, stirrupLabel, stirrupLegs } from "./stirrups";
 import { BASEMENT, BEAM_COVER, TIE_DIA, codeNames, family, governing, gravityUltimate, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, seismicAxial, columnTieSpacing, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, slabMinSteel, withCode, concreteE } from "./codes/active";
@@ -1077,9 +1078,10 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     if (special.result.dome) r = { ...r, warnings: [...r.warnings, special.result.dome.columns.length ? `special-dome:${special.result.dome.columns.length}` : "special-dome-unplaced"] };
   }
   if (!layout.slabs.length) return r;
-  const lateralOf = (d: DesignResult, secondOrder?: { x: number; y: number }) =>
+  const lateralOf = (d: DesignResult, secondOrder?: { x: number; y: number }, wallThickness?: number) =>
     designLateral(layout, d, inputs, {
       secondOrder,
+      wallThickness,
       zone: inputs.seismicZone ?? 1,
       soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
       windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given (ECP)
@@ -1218,7 +1220,34 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const geometry = checkGeometry(layout, { inputs, sloped: slopedBeams.map((b) => ({ id: b.id, supports: b.supports.map((s) => ({ at: s.at, kind: s.kind })) })), floors: (building.otherFloors ?? []).filter((o) => o.layout.columns.length > 0).map((o) => ({ title: o.title, layout: o.layout })), built: (r.otherFloors ?? []).map((f) => ({ layout: f.layout, sloped: f.slopedBeams ?? [] })) });
   if (!geometry.ok) warnings.push(`geometry-failed:${geometry.items.filter((i) => i.status === "fail").map((i) => i.id).join(",")}`);
   const helpers3d = { flexureSteel, beamBars, columnBars, columnAxialSteel, standardizeBeams };
-  const c3 = tooLarge || !geometry.ok ? null : check3d(layout, pre, inputs, helpers3d);
+  type Checked = NonNullable<ReturnType<typeof check3d>>;
+  /** one more round of the check on top of another: what both raised */
+  const onTop = (was: Checked["check"], now: Checked["check"]): Checked["check"] => {
+    const both = (p: string[], q: string[]) => [...new Set([...p, ...q])];
+    return { ...now, before: was.before, worst: was.worst, dropped: both(was.dropped, now.dropped), upgraded: { beams: both(was.upgraded.beams, now.upgraded.beams), columns: both(was.upgraded.columns, now.upgraded.columns) } };
+  };
+  // The concrete walls, the drift and the columns' moments from the analysis itself (wallDesign.ts, P-211). The walls of a
+  // shaft known by its opening alone are made thicker while they or the drift fail; a drawn wall keeps its thickness.
+  const settleWalls = (c: Checked, so?: { x: number; y: number }): Checked => {
+    let at = c;
+    for (let k = 0; ; k++) {
+      const lat = designWalls(at.results, at.design, inputs);
+      if (!lat.analysed) return at;
+      const guessed = lat.walls.filter((w) => !(at.results.model.joined?.has(w.id))), t = Math.max(0, ...guessed.map((w) => w.thickness));
+      const more = k < 4 && guessed.length && t < 400 && (guessed.some((w) => !w.ok) || !lat.drift.ok) ? check3d(layout, { ...at.design, lateral: lateralOf(at.design, so, t + 50) }, inputs, helpers3d) : null;
+      if (more) { at = { ...more, check: onTop(at.check, more.check) }; continue; }
+      const warn = at.design.warnings.filter((w) => w !== "lateral-drift" && w !== "lateral-wall-failed" && w !== "lateral-inadequate" && w !== "lateral-dynamic");
+      const cols = withLateralMoments(at.design.columns, lat, warn);
+      if (cols.some((q) => q.notes.includes("pm")) && !warn.includes("lateral-column-moment")) warn.push("lateral-column-moment");
+      if (lat.needsDynamic) warn.push("lateral-dynamic");
+      for (const w of [...lat.reasons, ...lat.warnings]) if (!warn.includes(`lateral-${w}`)) warn.push(`lateral-${w}`);
+      return { ...at, design: { ...at.design, columns: cols, lateral: lat, warnings: warn } };
+    }
+  };
+  const first3 = tooLarge || !geometry.ok ? null : check3d(layout, pre, inputs, helpers3d);
+  // not analysed: the walls' forces are the simple method's, too small in a tall building
+  if (!first3 && lateral.walls.length) { warnings.push("lateral-walls-not-analysed"); if (!warnings.includes("lateral-dynamic")) warnings.push("lateral-dynamic"); pre.lateral = { ...lateral, needsDynamic: true }; }
+  let c3 = first3 && settleWalls(first3);
   if (tooLarge) {
     const big = scheduleSteel(layout, { ...pre, warnings: [...warnings, `3d-too-large:${layout.columns.length}`] }, inputs);
     return { ...big, records: traceDesign(big, inputs), validation: validateDesign(layout, big, inputs), geometry };
@@ -1241,22 +1270,15 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     const x = Math.max(had.x, factor(Math.max(0, ...sb.storeys.map((s) => s.thetaX)))), y = Math.max(had.y, factor(Math.max(0, ...sb.storeys.map((s) => s.thetaY))));
     if (secondOrder && x === had.x && y === had.y) break;
     secondOrder = { x, y };
-    const again = lateralOf(c3.design, secondOrder);
+    const again = lateralOf(c3.design, secondOrder, Math.max(0, ...(c3.design.lateral?.walls ?? []).filter((w) => !c3!.results.model.joined?.has(w.id)).map((w) => w.thickness)));
     const warn = [...c3.design.warnings];
     const cols = withLateralMoments(c3.design.columns, again, warn);
     if (cols.some((c) => c.notes.includes("pm")) && !warn.includes("lateral-column-moment")) warn.push("lateral-column-moment");
     for (const w of again.warnings) if (!warn.includes(`lateral-${w}`)) warn.push(`lateral-${w}`);
     c3.design = { ...c3.design, columns: cols, lateral: again, warnings: warn };
-    if (again.walls.length) break; // the walls take it: the beams stay on gravity (lateralCombos)
     const more = check3d(layout, c3.design, inputs, helpers3d);
     if (!more) break;
-    const both = (p: string[], q: string[]) => [...new Set([...p, ...q])];
-    const was = c3.check;
-    c3.design = more.design;
-    c3.check = {
-      ...more.check, before: was.before, worst: was.worst, dropped: both(was.dropped, more.check.dropped),
-      upgraded: { beams: both(was.upgraded.beams, more.check.upgraded.beams), columns: both(was.upgraded.columns, more.check.upgraded.columns) },
-    };
+    c3 = settleWalls({ ...more, check: onTop(c3.check, more.check) }, secondOrder);
   }
   const checked: DesignResult = c3
     ? {

@@ -1964,6 +1964,7 @@
   "st.warn.lateral-height": "More than 10 floors: the platform gives preliminary sizes only; the final design needs dynamic analysis",
   "st.warn.lateral-no-core": "No elevator shaft or concrete core found in the plan, so the building was designed as a moment-frame system for earthquakes — consider shear walls around the stairs and lift for tall buildings",
   "st.warn.lateral-torsion": "The shear walls are far from the centre of the building (large eccentricity) — add walls near the edges",
+  "st.warn.lateral-walls-not-analysed": "The 3-D analysis could not be made, so the concrete walls are designed by the simple method, which gives them too little in a tall building — a full analysis is needed before relying on them",
   "st.warn.lateral-wall-failed": "Some shear walls are not enough even at 40 cm — add more or longer walls",
   "st.warn.lateral-drift": "Lateral drift exceeds the code limit even with columns 30 cm bigger — the building needs shear walls",
   "st.warn.lateral-inadequate": "The lateral system is not adequate (walls or drift) — shear walls or a full analysis are needed; the sheets are stamped not for construction",

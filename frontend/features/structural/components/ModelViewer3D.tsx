@@ -642,8 +642,8 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
   const setView = (v: keyof typeof VIEWS) => setCam({ yaw: VIEWS[v][0], pitch: VIEWS[v][1], zoom: 1, px: 0, py: 0 });
   const btn = (on: boolean) => cn("rounded-md border px-2.5 py-1", on ? "border-brand-teal bg-brand-teal text-white dark:border-electric-400 dark:bg-electric-400 dark:text-slate-950" : "border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800");
   const pk = picked === null ? -1 : model.members.findIndex((m) => m.id === picked);
-  // the core walls take the earthquake and the wind, and they are not in this model
-  const wallsOut = show !== "structure" && !onMap && LATERAL.has(load) && !!design.lateral?.walls.length;
+  // a model without the core walls gives the frames all of the earthquake and the wind: said
+  const wallsOut = show !== "structure" && !onMap && LATERAL.has(load) && !!design.lateral?.walls.length && !model.walled;
   const H = model.storeys[model.storeys.length - 1]?.z ?? 0;
 
   return (

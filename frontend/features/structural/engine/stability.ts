@@ -107,7 +107,7 @@ export function checkStability(res: ModelResults, lateral: Pick<LateralResult, "
     const P = GRAVITY.reduce((s, p) => s + applied(model, p, 2, si), 0); // everything, for the free-body check
     const Pseismic = P - (1 - liveShare) * applied(model, "LIVE", 2, si); // what the code puts above the storey in θ
     let axial = 0;
-    model.members.forEach((m, k) => { if (m.kind === "column" && m.storey === si) for (const p of GRAVITY) axial += res.byPattern[p].ends[k].i[0]; });
+    model.members.forEach((m, k) => { if ((m.kind === "column" || m.kind === "wall") && m.storey === si) for (const p of GRAVITY) axial += res.byPattern[p].ends[k].i[0]; });
     const one = (p: Pattern, d: 0 | 1) => {
       const V = Math.abs(applied(model, p, d, si));
       const master = model.diaphragms[si]?.master, below = si > 0 ? model.diaphragms[si - 1]?.master : undefined;

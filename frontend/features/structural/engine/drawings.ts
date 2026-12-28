@@ -3141,7 +3141,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     [w("Drift X / Y (limit)", "الإزاحة النسبية X / Y (الحد)"), `${L.drift.x} / ${L.drift.y} (${L.drift.limit})`],
     [w("Eccentricity X / Y", "اللامركزية X / Y"), L.walls.length || L.torsion ? `${L.eccentricity.x} / ${L.eccentricity.y}` : w("not calculated", "غير محسوبة")],
     ...(L.torsion ? [[w("Twist: most loaded column", "اللَّيّ: أكثر الأعمدة تأثراً"), L.torsion.worst.id ? `${L.torsion.worst.id}  ×${L.torsion.worst.factor}` : "×1.00"] as [{ en: string; ar: string }, string]] : []),
-    [w("Frames' share of stiffness X / Y", "نصيب الإطارات من الجساءة X / Y"), `${Math.round(L.frameShare.x * 100)}% / ${Math.round(L.frameShare.y * 100)}%`],
+    [L.analysed ? w("Frames' share of the ground shear X / Y", "نصيب الإطارات من القص عند الأرض X / Y") : w("Frames' share of stiffness X / Y", "نصيب الإطارات من الجساءة X / Y"), `${Math.round(L.frameShare.x * 100)}% / ${Math.round(L.frameShare.y * 100)}%`],
     [w("Max column moment (frame action)", "أقصى عزم عمود من الإطارات"), `${L.columnMoment} kN.m`],
   ], w("SEISMIC & WIND DATA", "بيانات الزلازل والرياح"));
 
@@ -3159,7 +3159,10 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   }
 
   const notes: { en: string; ar: string }[] = L.walls.length ? [
-    w("Equivalent static method; walls and frames share the lateral load by stiffness, frames take at least 25 %. Columns must be designed for axial load + the moments shown.", "طريقة القوى الاستاتيكية المكافئة؛ تتقاسم الحوائط والإطارات الحمل الأفقي بحسب الجساءة، وتتحمل الإطارات 25% على الأقل. يجب تصميم الأعمدة على الضغط + العزوم الموضحة."),
+    L.analysed
+      ? w("Equivalent static method; the forces of the walls, columns and beams are from the 3-D analysis of the building with the walls in it, and the columns take at least 25 % of the earthquake. Columns must be designed for axial load + the moments shown.", "طريقة القوى الاستاتيكية المكافئة؛ قوى الحوائط والأعمدة والكمرات مأخوذة من التحليل ثلاثي الأبعاد للمبنى والحوائط ضمنه، وتتحمل الأعمدة 25% من الزلزال على الأقل. يجب تصميم الأعمدة على الضغط + العزوم الموضحة.")
+      : w("Equivalent static method; walls and frames share the lateral load by stiffness, frames take at least 25 %. Columns must be designed for axial load + the moments shown.", "طريقة القوى الاستاتيكية المكافئة؛ تتقاسم الحوائط والإطارات الحمل الأفقي بحسب الجساءة، وتتحمل الإطارات 25% على الأقل. يجب تصميم الأعمدة على الضغط + العزوم الموضحة."),
+    ...(L.cores?.length ? [w("Walls joined at their corners are designed as one section: axial load with the moments of both directions together.", "الحوائط المتصلة عند الأركان مصممة كقطاع واحد: الضغط مع عزمي الاتجاهين معاً.")] : []),
     w("Wall end bars over 0.15 L each end, closed ties Φ8@100.", "أسياخ الأطراف على طول 0.15 من طول الحائط في كل طرف، بكانات مقفولة Φ8@100."),
     founded && L.walls.length === heldCores(layout).reduce((s, c) => s + c.legs.length, 0)
       ? w("The walls stand on the foundation shown on the foundation plan.", "ترتكز الحوائط على الأساس المبين في لوحة الأساسات.")

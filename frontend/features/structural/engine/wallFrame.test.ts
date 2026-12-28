@@ -1,6 +1,6 @@
 // The concrete walls in the 3-D frame (P-106): only when asked, joined round their corners, and as OpenSees finds them
 import { describe, expect, it } from "vitest";
-import { analyzeModel, buildModel, type BuildingModel } from "./buildingModel";
+import { analyzeModel, buildModel, compareWithDesign, type BuildingModel } from "./buildingModel";
 import { coreOf } from "./coreShapes";
 import { designStructure } from "./design";
 import { proposeLayout } from "./layout";
@@ -16,7 +16,7 @@ const walls = [...[0, 5000, 10000, 15000].map((x) => wall(x, 0, x, 10000)), ...[
 const inputs: DesignInputs = { ...TEST_INPUTS, floors: 8, soilBearing: 200 };
 const held: Layout = { ...proposeLayout(walls, [], inputs), cores: [U] };
 const design = designStructure(held, inputs);
-const plain = buildModel(held, design, inputs), walled = buildModel(held, design, { ...inputs, wallsInFrame: true });
+const plain = buildModel(held, design, { ...inputs, wallsInFrame: false }), walled = buildModel(held, design, inputs);
 
 /** the walls and their arms alone, uncracked, under the same loads */
 function coreAlone(): BuildingModel {
@@ -30,7 +30,7 @@ function coreAlone(): BuildingModel {
 }
 
 describe("concrete walls in the 3-D frame", () => {
-  it("stay out of the model unless they are asked in", () => {
+  it("stand in the model with the columns, unless a comparison asks for the frames alone", () => {
     expect(plain.walled).toBeUndefined();
     expect(plain.members.every((m) => m.kind === "column" || m.kind === "beam")).toBe(true);
     expect(walled.members.filter((m) => m.kind === "wall")).toHaveLength(3 * 8);
@@ -52,6 +52,13 @@ describe("concrete walls in the 3-D frame", () => {
       if (ref) expect(Math.abs(got / ref - 1)).toBeLessThan(0.05);
       else expect(Math.abs(got)).toBeLessThan(1e-4);
     });
+  });
+  it("every load gives a number everywhere, and the gravity loads are all found at the base", () => {
+    const r = analyzeModel(walled);
+    for (const q of Object.values(r.byPattern)) for (const e of q.ends) for (const v of [...e.i, ...e.j]) expect(Number.isFinite(v)).toBe(true);
+    const c = compareWithDesign(r, design);
+    expect(c.beamsShear.length).toBeGreaterThan(0);
+    expect(c.equilibrium).toBeCloseTo(1, 3);
   });
   it("walls and columns together carry the whole earthquake", () => {
     const r = analyzeModel(walled);

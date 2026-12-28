@@ -74,9 +74,11 @@ export function coreLoads(layout: Layout, design: DesignResult, inputs: DesignIn
   return cores.map((core, k) => {
     const mine = walls.slice(w, (w += core.legs.length));
     const m = (dir: "X" | "Y") => mine.filter((q) => q.dir === dir).reduce((s, q) => s + q.mu, 0);
+    // its walls designed as one section: the moments of the whole of it, the push and pull of its sides included
+    const whole = design.lateral?.cores?.find((q) => mine.length > 0 && mine.every((w2) => q.legs.includes(w2.id)));
     const area = core.legs.reduce((s, l) => s + lengthOf(l) * l.t, 0), mid = (k2: "x" | "y") => core.legs.reduce((s, l) => s + lengthOf(l) * l.t * ((l.a[k2] + l.b[k2]) / 2), 0) / area;
     const self = DEAD_FACTOR * weightOf(core) * H;
-    return { id: `K${k + 1}`, core, at: { x: mid("x"), y: mid("y") }, area: got[k], self, pu: self + (all > 0 ? (sum * got[k]) / all : 0), mx: m("X"), my: m("Y") };
+    return { id: `K${k + 1}`, core, at: { x: mid("x"), y: mid("y") }, area: got[k], self, pu: self + (all > 0 ? (sum * got[k]) / all : 0), mx: whole?.mx ?? m("X"), my: whole?.my ?? m("Y") };
   });
 }
 

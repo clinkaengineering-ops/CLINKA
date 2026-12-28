@@ -84,6 +84,8 @@ export interface BuildingModel {
   diaphragms: Diaphragm[];
   /** the concrete walls are in the frame: the earthquake and the wind are shared by the analysis itself */
   walled?: boolean;
+  /** the walls drawn as one piece of concrete, by their marks: joined round their corners */
+  joined?: Set<string>;
   /** E, G (kN/m²), concrete strength (MPa) and unit weight (kN/m³) */
   material: { E: number; G: number; fc: number; unit: number; name: string };
   loads: Record<Pattern, { strips: Map<number, Strip[]>; nodal: Map<number, number[]> }>;
@@ -297,17 +299,19 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   }
 
   // --- the concrete walls round the lifts and stairs, tied to the floors sideways (wallFrame.ts)
-  const walls = inputs.wallsInFrame ? design.lateral?.walls ?? [] : [];
+  const walls = inputs.wallsInFrame === false ? [] : design.lateral?.walls ?? [];
+  let joined: Set<string> | undefined;
   if (walls.length) {
     // only walls drawn as concrete act as one round their corners: of a shaft known by its opening alone nobody said how
     // its sides are joined, nor where its door is
     const drawn = new Set(walls.filter((w) => (layout.cores ?? []).some((c) => { const x = (w.a.x + w.b.x) / 2, y = (w.a.y + w.b.y) / 2; return x > c.min.x && x < c.max.x && y > c.min.y && y < c.max.y; })).map((w) => w.id));
+    joined = drawn;
     const plan3 = wallFramePlan(walls, drawn), at = plan3.legs.map((l) => add({ id: `N${nodes.length + 1}`, x: l.at.x / 1000, y: l.at.y / 1000, z: 0, plan: l.id, storey: -1, fix: [true, true, true, true, true, true] }));
     storeys.forEach((st, si) => {
       const node = (p: { x: number; y: number }, label: string) => { const i = add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: st.z, plan: label, storey: si }); diaphragms[si].slaves.push(i); return i; };
       plan3.legs.forEach((l, k) => {
         const [dx, dy] = l.dir === "X" ? [l.length, l.t] : [l.t, l.length], j = node(l.at, l.id);
-        members.push({ id: `${l.id}-${st.name}`, kind: "wall", ref: l.id, storey: si, b: dx, h: dy, section: `W${dx}X${dy}`, iMod: CRACKED.wall, i: at[k], j, E, G, ...cracked(rectSection(dy / 1000, dx / 1000), CRACKED.wall) });
+        members.push({ id: `${l.id}-${st.name}`, kind: "wall", ref: l.id, storey: si, b: dx, h: dy, section: `W${dx}X${dy}`, iMod: CRACKED.wall, i: at[k], j, E, G, ...cracked(rectSection(dy / 1000, dx / 1000), CRACKED.wall), wz: (CONCRETE_UNIT * dx * dy) / 1e6 });
         at[k] = j;
       });
       plan3.corners.forEach((c, q) => {
@@ -315,7 +319,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
         // (no twisting stiffness of their own: the legs have the walls' already, and with it a U turned a third too little)
         for (const k of c.from) {
           const t = plan3.legs[k].t, h = st.height * 1000, s = rectSection(t / 1000, st.height);
-          members.push({ id: `K${q + 1}-${plan3.legs[k].id}-${st.name}`, kind: "arm", ref: plan3.legs[k].id, storey: si, b: t, h, section: `A${t}X${h}`, iMod: 1, i: at[k], j: end, E, G, ...s, A: ARM_STIFF * s.A, Iz: ARM_STIFF * s.Iz, J: s.J / 1000 });
+          members.push({ id: `K${q + 1}-${plan3.legs[k].id}-${st.name}`, kind: "arm", ref: plan3.legs[k].id, storey: si, b: t, h, section: `A${t}X${h}`, iMod: 1, i: at[k], j: end, E, G, ...s, A: ARM_STIFF * s.A, Iz: ARM_STIFF * s.Iz, J: s.J / 1000, wz: 0 });
         }
       });
     });
@@ -639,7 +643,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     nodes,
     members,
     diaphragms,
-    ...(walls.length ? { walled: true } : {}),
+    ...(walls.length ? { walled: true, joined } : {}),
     material: { E, G, fc: inputs.fcu, unit: CONCRETE_UNIT, name: `CONC${inputs.fcu}` },
     loads,
     combos,
@@ -714,7 +718,8 @@ export interface ModelComparison {
   notes: string[];
 }
 
-const ratio = (d: number, m: number) => (m > 1e-6 ? Math.round((d / m) * 1000) / 1000 : 1);
+/** (a force that is not a number is never "enough": it is 0, not 1) */
+const ratio = (d: number, m: number) => (!Number.isFinite(m) ? 0 : m > 1e-6 ? Math.round((d / m) * 1000) / 1000 : 1);
 
 /**
  * The lateral combinations for the beams of a building held by frames alone, both ways and both signs:
@@ -900,7 +905,7 @@ const COLUMN_MAX_LONG = 1200;
 /** and the widest short side, mm */
 const COLUMN_MAX_SHORT = 600;
 
-export function check3d(layout: Layout, design: DesignResult, inputs: DesignInputs, helpers: Check3dHelpers): { design: DesignResult; check: Model3dCheck } | null {
+export function check3d(layout: Layout, design: DesignResult, inputs: DesignInputs, helpers: Check3dHelpers): { design: DesignResult; check: Model3dCheck; results: ModelResults } | null {
   return withCode(inputs.profile, () => {
     const short = (x: ForceCheck) => x.ratio < 0.95;
     const upBeams: string[] = [], upCols: string[] = [], dropped: string[] = [];
@@ -1122,9 +1127,9 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     const worst = [...first.columns, ...first.beamsPos, ...first.beamsNeg, ...first.beamsShear].sort((a, b) => a.ratio - b.ratio).slice(0, 8);
     // the load each column brings to its foundation: never less than the 3-D analysis found at its foot
     const foot = new Map(afterCmp.columns.map((x) => [x.id, x.model]));
-    // and what the earthquake adds to it or takes off it (frames alone: with core walls this model gives the frames too much)
+    // and what the earthquake adds to it or takes off it (the concrete walls are in the model with the frames)
     const quakeN = new Map<string, number>();
-    if (cur.lateral && !cur.lateral.walls.length && cur.lateral.baseShearSeismic > 0) {
+    if (cur.lateral && (!cur.lateral.walls.length || model.walled) && cur.lateral.baseShearSeismic > 0) {
       const so = cur.lateral.secondOrder;
       model.members.forEach((m, k) => {
         if (m.kind !== "column" || m.storey !== 0) return;
@@ -1137,7 +1142,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     const held = new Map<string, NonNullable<DesignResult["columns"][number]["transferM"]>>();
     const tbs = (cur.transfers ?? []).filter((q) => q.ok && q.below > 0);
     if (tbs.length) {
-      const grav = model.combos.map((c) => finalRes.combine(c.factors)), all = [...grav, ...lateralCombos(cur).map((c) => finalRes.combine(c))];
+      const grav = model.combos.map((c) => finalRes.combine(c.factors)), all = [...grav, ...lateralCombos(cur, model.walled).map((c) => finalRes.combine(c))];
       const base = inputs.basement ? 1 : 0;
       for (const tb of tbs) {
         const f = { pos: 0, neg: 0, v: 0 }, si = tb.below - 1 + base;
@@ -1162,6 +1167,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     }
     cur = { ...cur, columns: cur.columns.map((k) => ({ ...k, ...(held.has(k.id) ? { transferM: held.get(k.id)! } : {}), axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0), ...(quakeN.has(k.id) ? { quakeN: quakeN.get(k.id)! } : {}) })) };
     return {
+      results: finalRes,
       design: cur,
       check: {
         dof: first.dof,

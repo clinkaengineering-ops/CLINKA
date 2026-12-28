@@ -103,7 +103,7 @@ export interface DesignInputs {
   cover: number; // mm, clear cover to slab bars
   maxSpan: number; // mm, preferred max distance between columns
   minSpan: number; // mm
-  /** the lifts' and stairs' concrete walls stand in the 3-D frame beside the columns (wallFrame.ts); absent: their share is worked out apart */
+  /** false: the 3-D frame without the lifts' and stairs' concrete walls (for comparison only; they stand in it, wallFrame.ts) */
   wallsInFrame?: boolean;
   soilBearing: number; // kN/m², allowable (net) soil pressure
   floorsPerGroup: number; // column sections change every N floors
