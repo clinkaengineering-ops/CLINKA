@@ -193,4 +193,5 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   fixed("P-265", "bbs", "18753bc", "Deep beams off the axes and at the site had no side bars", "the rule was applied to the grid's beams alone", "barsThatStop.test.ts", "P-265: a deep beam off the axes has its side bars in the bar schedule"),
   fixed("P-266", "drawings", "18753bc", "The transfer beams' sheet drew upper columns with the lowest storey's section", "the sheet read the column's design, not its schedule", "sectionInStorey.test.ts", "P-266: a column is drawn with its section in the storey it stands in, not the lowest one's"),
   fixed("P-267", "panelLevels", "18753bc", "A panel with another level written on it was designed at the floor's level and nothing said so", "levels were read for the floor as a whole", "panelLevels.test.ts", "P-267: a panel the architect wrote another level on is said"),
+  fixed("P-268", "systems", "a13f2fc", "A beam 1.8 m wide hidden in the slab ran beside the entrance, half of it in the hole", "a beam was hidden wherever the panels both sides were deep, whole or cut", "entrances.test.ts", "P-268: a beam beside an entrance's well is not a band hidden in the slab"),
 ];
