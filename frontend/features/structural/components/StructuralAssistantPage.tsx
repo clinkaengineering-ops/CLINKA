@@ -64,6 +64,7 @@ import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { QualityPanel } from "./QualityPanel";
 import type { QualityContext } from "../engine/quality/independent";
 import { qualityCsv } from "../engine/quality/reportCsv";
+import { revisionOf, withRevision } from "../engine/quality/versions";
 import { runQuality, type QualityRun } from "../engine/quality/run";
 import { stampChecks } from "../engine/quality/designChecks";
 import { storeyFromStairs } from "../engine/stairStorey";
@@ -968,6 +969,8 @@ export function StructuralAssistantPage() {
     if (ms !== undefined) setLastDesignMs(ms);
   }, [design]);
 
+  // the design's name, the same on every sheet, report and file made from it (quality/versions.ts)
+  const revision = useMemo(() => (layout && design ? revisionOf({ inputs, layout, design }) : ""), [layout, design, inputs]);
   // The final sheets follow every edit of columns and axes.
   const drawingSet = useMemo(() => {
     if (!loaded || !layout || !design || !layout.columns.length) return null;
@@ -975,8 +978,9 @@ export function StructuralAssistantPage() {
       project: project.trim() || loaded.sheetTitle || loaded.name.replace(/\.[^.]+$/, ""),
       engineer: engineer.trim() || undefined,
       date: new Date().toISOString().slice(0, 10),
+      revision: revision || undefined,
     });
-  }, [loaded, layout, design, inputs, project, engineer]);
+  }, [loaded, layout, design, inputs, project, engineer, revision]);
   const levels = useMemo(() => drawingSet?.levels ?? (layout && design ? columnLevels(layout, design, inputs) : []), [drawingSet, layout, design, inputs]);
   // the slabs the building really has, each with its own plan (floorSet.ts)
   const builtFloors = useMemo(() => (layout && design ? realFloors(layout, design, inputs, levels) : []), [layout, design, inputs, levels]);
@@ -1432,6 +1436,9 @@ export function StructuralAssistantPage() {
   const checkOpen = listFails + (design?.geometry?.counts.review ?? 0) + (design?.validation?.counts.review ?? 0);
 
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
+  // what is taken down carries the design it was made from: in its name, and in the first row of a table
+  const outName = revision ? `${baseName}-${revision}` : baseName;
+  const withRev = (csv: string) => (revision ? withRevision(csv, revision, new Date().toISOString().slice(0, 10)) : csv);
 
   /** The calculation report, built only from the engine's records (print → PDF). */
   const reportHtml = () =>
@@ -1445,6 +1452,7 @@ export function StructuralAssistantPage() {
         engineer: engineer.trim() || undefined,
         date: new Date().toISOString().slice(0, 10),
         source: loaded.name,
+        revision: revision || undefined,
       },
       {
         warnings: warnKinds.map(([k, ids]) => tOut(`st.warn.${k}`, { id: ids.join(outLang === "ar" ? "، " : ", ") })),
@@ -1497,9 +1505,9 @@ export function StructuralAssistantPage() {
     setPacking(0);
     try {
       // the columns storey by storey, then every floor's own beams and slabs, in one file
-    const csv = [{ name: `${baseName}-schedules.csv`, text: layout ? buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang) : "" }];
-      if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design)) });
-      if (qualityCtx) csv.push({ name: `${baseName}-quality-report.csv`, text: qualityCsv(runQuality(qualityCtx), (k) => tOut(k), outLang) });
+    const csv = [{ name: `${baseName}-schedules.csv`, text: layout ? withRev(buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang)) : "" }];
+      if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design))) });
+      if (qualityCtx) csv.push({ name: `${baseName}-quality-report.csv`, text: withRev(qualityCsv(runQuality(qualityCtx), (k) => tOut(k), outLang)) });
       const blob = await buildPackage({
         set: drawingSet,
         lang: outLang,
@@ -1521,7 +1529,7 @@ export function StructuralAssistantPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${baseName}-CLINKA-structural.zip`;
+      a.download = `${outName}-CLINKA-structural.zip`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1707,6 +1715,7 @@ export function StructuralAssistantPage() {
       )}
 
       {restoring && <div role="status" className="rounded-xl border border-teal-300 bg-teal-50 px-4 py-3 text-sm font-semibold text-teal-900 dark:border-teal-500/40 dark:bg-teal-500/10 dark:text-teal-100">{t("st.recent.opening")}</div>}
+      {stage === "result" && revision && <p className="text-xs text-slate-500" data-testid="design-revision">{t("st.rev.now", { id: revision })}</p>}
       {stage !== "upload" && savedAt !== null && (
         <p role="status" className={cn("text-xs", savedAt === "failed" || savedAt === "newer" ? "font-semibold text-rose-700 dark:text-rose-300" : "text-slate-500")}>
           {savedAt === "newer" ? <>{t("st.recent.newer")} <button type="button" className="underline" onClick={() => { const id = seenRef.current?.id; if (id) void openSaved(id); }}>{t("st.recent.newer.open")}</button></> : savedAt === "failed" ? t("st.recent.failed") : t("st.recent.saved", { at: new Date(savedAt).toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB") })}
@@ -2773,7 +2782,7 @@ export function StructuralAssistantPage() {
                   variant="secondary"
                   disabled={blocked}
                   title={blocked ? t("st.anom.blocked") : undefined}
-                  onClick={() => guard(() => download(`${baseName}-bar-schedule.csv`, barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design)), "text/csv;charset=utf-8"))}
+                  onClick={() => guard(() => download(`${outName}-bar-schedule.csv`, withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design))), "text/csv;charset=utf-8"))}
                 >
                   {t("st.bbs.download")}
                 </Button>
@@ -2860,7 +2869,7 @@ export function StructuralAssistantPage() {
                   variant="secondary"
                   disabled={blocked}
                   title={blocked ? t("st.anom.blocked") : undefined}
-                  onClick={() => guard(() => download(`${baseName}-schedules.csv`, buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang), "text/csv;charset=utf-8"))}
+                  onClick={() => guard(() => download(`${outName}-schedules.csv`, withRev(buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang)), "text/csv;charset=utf-8"))}
                 >
                   {t("st.dl.csv")}
                 </Button>

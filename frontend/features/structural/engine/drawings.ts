@@ -71,6 +71,8 @@ export interface SheetMeta {
   project: string;
   engineer?: string;
   date: string;
+  /** the design the sheets were made from (quality/versions.ts): printed in the title block */
+  revision?: string;
 }
 
 export const PAPER = { w: 841, h: 594 }; // A1 landscape, mm
@@ -252,6 +254,8 @@ export function frame(pen: Pen, meta: SheetMeta, no: string, title: { en: string
     });
   cell2({ en: "SCALE", ar: "مقياس الرسم" }, scaleNote);
   cell2({ en: "DATE", ar: "التاريخ" }, meta.date);
+  // the design every sheet of the set was made from: a sheet of another design is seen at once (P-279)
+  if (meta.revision) cell2({ en: "DESIGN REVISION", ar: "نسخة التصميم" }, meta.revision);
   cell2({ en: "SHEET No.", ar: "رقم اللوحة" }, no);
   row(26, (top) => {
     pen.text({ x: cx, y: top - 7 }, 3, "STRUCTURAL ENGINEER", "المهندس الإنشائي", "TITLE");

@@ -21,6 +21,8 @@ export interface ReportMeta {
   date: string;
   /** file or sheet the plan came from */
   source?: string;
+  /** the design the report was made from (versions.ts) */
+  revision?: string;
 }
 
 export interface ReportNotes {
@@ -155,7 +157,8 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
   <h1>${esc(title)}</h1>
   <div class="grid">
     <div><b>${tr("Project", "المشروع")}:</b> ${esc(meta.project)}</div>
-    <div><b>${tr("Date", "التاريخ")}:</b> <span dir="ltr">${esc(meta.date)}</span></div>
+    <div><b>${tr("Date", "التاريخ")}:</b> <span dir="ltr">${esc(meta.date)}</span></div>${meta.revision ? `
+<div><b>${tr("Design revision", "نسخة التصميم")}:</b> <span dir="ltr">${esc(meta.revision)}</span></div>` : ""}
     <div><b>${tr("Structural engineer", "المهندس الإنشائي")}:</b> ${esc(meta.engineer || "....................")}</div>
     <div><b>${tr("Source drawing", "اللوحة المعمارية")}:</b> ${esc(meta.source ?? "—")}</div>
   </div>

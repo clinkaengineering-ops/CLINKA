@@ -3628,6 +3628,7 @@
   "st.recent.gone": "The saved project could not be opened (deleted, or saved by an older version). Upload the file again: your edits of it come back.",
   "st.recent.opening": "Opening your project as you left it…",
   "st.recent.saved": "Saved on this device at {at}",
+  "st.rev.now": "Design revision now: {id} — printed on every sheet, report and file taken down. A file with another number was made from an earlier design.",
   "st.recent.newer": "This project is open in another tab with a later save, so nothing from this page was written over it.",
   "st.recent.newer.open": "Open the latest version here",
   "st.recent.failed": "The project could not be saved on this device (browser storage is full or blocked). A refresh will lose it.",
