@@ -4,9 +4,10 @@
 // floor by floor, with the floors that differ) and the designed foundations.
 import type { BuildingModel, ModelStorey } from "./buildingModel";
 import { flightRisers, groundRise, type Stair, type Steps } from "./stairs";
+import { floorEnd, sameLanes, stairWell } from "./stairEnds";
 import type { Cantilever } from "./cantilevers";
 import { pointInPolygon } from "./polygon";
-import { propped, SITE } from "./siteWorks";
+import { SITE, wallRuns } from "./siteWorks";
 import { areaOf } from "./siteRead";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 import type { DropPanel } from "./punching";
@@ -47,7 +48,7 @@ export interface FloorDetail {
   /** mm; undefined: the storey's slab thickness */
   thickness: (st: ModelStorey, panel: string) => number | undefined;
   /** the stairs from the floor below up to this storey's slab, and their waist, mm */
-  stairs: (st: ModelStorey) => { stair: Stair; t: number }[];
+  stairs: (st: ModelStorey) => { stair: Stair; t: number; end?: "lo" | "hi" | null }[];
   /** the balconies of this storey's slab, and where the floor stands out past the axes, with their thickness, mm */
   balconies: (st: ModelStorey) => { c: Cantilever; t: number }[];
   /** the drop panels under this storey's slab (flat slabs) */
@@ -80,6 +81,9 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
   const all = [...(layout.stairs ?? []).flatMap((s) => { const t = waist.get(s.id); return t ? [{ s, t }] : []; }), ...(design.floorStairs ?? []).map((q) => ({ s: q.stair, t: q.design.t }))];
   const last = (st: ModelStorey) => st.kind === "roof" && !!inputs.site?.rooms && !!design.roof?.layout;
   const own = (st: ModelStorey) => (others[st.floor!]?.layout.stairs ?? []).flatMap((s) => { const by = all.find((q) => Math.hypot(q.s.min.x + q.s.max.x - s.min.x - s.max.x, q.s.min.y + q.s.max.y - s.min.y - s.max.y) < 2400); return by ? [{ stair: { ...s, id: by.s.id }, t: by.t }] : []; });
+  // one climbs in the same lane on every storey: the plans list a stair's two flights in either order (P-254)
+  const everyStair = [...(layout.stairs ?? []), ...others.flatMap((o) => o.layout.stairs ?? [])];
+  const walked = (st: ModelStorey, list: { stair: Stair; t: number }[]) => list.map((q) => ({ t: q.t, stair: sameLanes(q.stair, everyStair), end: floorEnd(q.stair, (st.floor !== undefined && others[st.floor]?.layout) || layout) }));
   return {
     openings: (st) => (last(st) ? design.roof!.layout!.openings : st.floor !== undefined ? design.otherFloors?.[st.floor]?.layout.openings : layout.openings) ?? [],
     thickness: (st, panel) => {
@@ -91,7 +95,7 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
       ((st.kind === "ground" ? design.basement?.punching : st.kind === "roof" && design.roof ? design.roof.punching : st.floor !== undefined ? others[st.floor]?.punching : design.punching) ?? [])
         .flatMap((p) => (p.panel ? [{ id: p.id, panel: p.panel }] : [])),
     // a roof nobody uses is not reached by the stair
-    stairs: (st) => (last(st) || (st.kind === "roof" && inputs.roofAccessible === false) ? [] : inputs.site && st.floor !== undefined ? own(st) : (layout.stairs ?? []).flatMap((s) => { const t = waist.get(s.id); return t && on(st, s) ? [{ stair: s, t }] : []; })),
+    stairs: (st) => (last(st) || (st.kind === "roof" && inputs.roofAccessible === false) ? [] : inputs.site && st.floor !== undefined ? walked(st, own(st)) : walked(st, (layout.stairs ?? []).flatMap((s) => { const t = waist.get(s.id); return t && on(st, s) ? [{ stair: s, t }] : []; }))),
     balconies: (st) => {
       if (st.kind === "ground") return [];
       const f = st.floor === undefined ? undefined : others[st.floor];
@@ -110,8 +114,8 @@ function siteSolids(layout: Layout, design: DesignResult, inputs: DesignInputs, 
   const site = inputs.site!, d = design.site!, out: Solid[] = [], street = storeys[0].z - (site.ground ?? 900) / 1000, m = (v: number) => v / 1000;
   const bar = (a: Pt, b: Pt, t: number, z0: number, z1: number, label: string, storey = 0) => { const L = Math.hypot(b.x - a.x, b.y - a.y); if (L > 1 && z1 > z0) out.push({ kind: "site", cx: m(a.x + b.x) / 2, cy: m(a.y + b.y) / 2, cz: (z0 + z1) / 2, sx: m(L), sy: m(t), sz: z1 - z0, rot: Math.atan2(b.y - a.y, b.x - a.x), storey, label }); };
   const columns = layout.columns.map((c) => c.at), wall = (k: "free" | "propped") => d.walls.find((w) => w.kind === k);
-  site.outer.forEach((a, i) => {
-    const j = (i + 1) % site.outer.length, b = site.outer[j], w = wall(propped(a, b, columns) ? "propped" : "free") ?? d.walls[0];
+  wallRuns(site.outer, layout.columns.filter((c) => !c.roofPost).map((c) => c.at)).forEach(({ a, b, kind }) => {
+    const w = wall(kind) ?? d.walls[0];
     if (!w) return;
     // on the middle of its thickness: the outer face is the plot's edge
     const L = Math.hypot(b.x - a.x, b.y - a.y) || 1, s = areaOf(site.outer) > 0 ? 1 : -1, n = { x: (-(b.y - a.y) / L) * s * (w.t / 2), y: ((b.x - a.x) / L) * s * (w.t / 2) };
@@ -191,7 +195,7 @@ function turningStair(s: Stair, flights: Stair["flights"], risersOf: (f: Stair["
  * after the other, with the landing between them. The drawing gives the flights' places and treads; which end of the
  * first flight is the foot is not read from it, so this SHOWS the stair in its place — the stair sheet is its design.
  */
-export function stairSolids(s: Stair, waist: number, z0: number, z1: number, storey: number): Solid[] {
+export function stairSolids(s: Stair, waist: number, z0: number, z1: number, storey: number, end: "lo" | "hi" | null = null): Solid[] {
   const fl = s.flights.filter((f) => f.angle === undefined && f.treads >= 2);
   if (!fl.length || z1 <= z0) return [];
   const each = flightRisers({ ...s, flights: fl }), risersOf = (f: (typeof fl)[number]) => each[fl.indexOf(f)];
@@ -203,7 +207,7 @@ export function stairSolids(s: Stair, waist: number, z0: number, z1: number, sto
   const boxLo = dir === "X" ? s.min.x : s.min.y, boxHi = dir === "X" ? s.max.x : s.max.y;
   // the landing is where the stair's box runs furthest past the flights: the first flight climbs towards it
   const before = Math.min(...fl.map(lo)) - boxLo, after = boxHi - Math.max(...fl.map(hi));
-  let up = after >= before, z = z0;
+  let up = end ? end === "lo" : after >= before, z = z0;
   fl.forEach((f, i) => {
     const a = lo(f) / 1000, len = (hi(f) - lo(f)) / 1000, n = risersOf(f) - 1, going = len / n;
     const c = (f.dir === "X" ? f.min.y + f.max.y : f.min.x + f.max.x) / 2000, wide = (f.dir === "X" ? f.max.y - f.min.y : f.max.x - f.min.x) / 1000;
@@ -280,7 +284,9 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
       }
       // the well a stair climbs through: the part of it inside a panel that is its box
       if (detail)
-        for (const { stair: s } of detail.stairs(st)) {
+        for (const { stair, end } of detail.stairs(st)) {
+          // (the floor's own landing is floor: P-254, it was cut out and the flights ended in the air)
+          const s = stairWell(stair, end ?? null);
           const E = 20, a = Math.max(s.min.x, p.panel.min.x + E), b = Math.min(s.max.x, p.panel.max.x - E), c = Math.max(s.min.y, p.panel.min.y + E), d = Math.min(s.max.y, p.panel.max.y - E);
           if (b - a <= 300 || d - c <= 300) continue;
           if (outline !== boxMm && ![{ x: a, y: c }, { x: b, y: c }, { x: b, y: d }, { x: a, y: d }].every((q) => pointInPolygon(q, outline))) continue;
@@ -323,7 +329,7 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
   // the entrance's steps stand on the ground: under the first floor of the building, and nowhere else; that floor's
   // stair starts where they end
   const gf = model.storeys.findIndex((st) => st.kind !== "ground"), rise = (detail?.rise?.rise ?? 0) / 1000;
-  if (detail) model.storeys.forEach((st, storey) => { for (const { stair, t } of detail.stairs(st)) out.push(...stairSolids(stair, t, st.z - st.height + (storey === gf ? rise : 0), st.z, storey)); });
+  if (detail) model.storeys.forEach((st, storey) => { for (const { stair, t, end } of detail.stairs(st)) out.push(...stairSolids(stair, t, st.z - st.height + (storey === gf ? rise : 0), st.z, storey, end)); });
   if (detail) model.storeys.forEach((st, storey) => {
     for (const { c, t } of detail.balconies(st))
       out.push({ kind: "balcony", cx: (c.min.x + c.max.x) / 2000, cy: (c.min.y + c.max.y) / 2000, cz: st.z - t / 2000, sx: (c.max.x - c.min.x) / 1000, sy: (c.max.y - c.min.y) / 1000, sz: t / 1000, rot: 0, storey, label: `${c.id} ${t} mm`, ...(c.poly ? { poly: c.poly.map((q) => ({ x: q.x / 1000, y: q.y / 1000 })) } : {}) });

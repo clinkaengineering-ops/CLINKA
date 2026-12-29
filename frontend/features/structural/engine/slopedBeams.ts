@@ -18,6 +18,7 @@
 // reaches the columns and footings in the main design. The reactions listed
 // here are for checking the beams this one rests on: a point load the main
 // design took as a spread one.
+import { carriedWall } from "./beamWall";
 import { noSlabBeside, webDepth } from "./beamSelf";
 import { bandLoadOn } from "./cantilevers";
 import type { BarSet, DesignInputs, Layout, Pt } from "./types";
@@ -538,7 +539,7 @@ function endReaction(layout: Layout, bm: Layout["beams"][number], slabT: number,
   const strip = Math.min(L, ((bm.line > 0 ? wide(bm.line - 1) : 0) + (bm.line + 1 < g.length ? wide(bm.line) : 0)) / 2);
   const slab = DEAD_FACTOR * ((slabT / 1000) * CONCRETE_UNIT + inputs.floorCover) + LIVE_FACTOR * inputs.liveLoad;
   const h = Math.max(PRACTICE_MIN_BEAM_DEPTH, bm.length / 10);
-  const line = DEAD_FACTOR * (0.25 * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + (bm.carriesWall ? (bm.wallThickness / 1000) * (Math.max(0, inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight : 0));
+  const line = DEAD_FACTOR * (0.25 * (Math.max(0, h - slabT) / 1000) * CONCRETE_UNIT + (carriedWall(bm) ? (carriedWall(bm) / 1000) * (Math.max(0, inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight : 0));
   return Math.round((governing(slab * strip + line, LIVE_FACTOR * inputs.liveLoad * strip) * L) / 2);
 }
 

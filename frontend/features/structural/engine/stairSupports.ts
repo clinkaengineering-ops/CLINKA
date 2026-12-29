@@ -6,6 +6,7 @@
 // of its beam, or an end of the landing beam meets no column, that is said, with the distance.
 import type { DesignInputs, Layout } from "./types";
 import type { Stair, StairDesign } from "./stairs";
+import { floorEnd } from "./stairEnds";
 
 /** a floor beam further than this from the foot of the flight does not carry it, mm */
 const FOOT_REACH = 1500;
@@ -38,7 +39,10 @@ export function stairSupports(s: Stair, d: Pick<StairDesign, "wu" | "span">, lay
     const atHi = Math.abs(b.a[u] - hi) <= Math.abs(b.a[u] - lo);
     return [{ b, atHi, gap: Math.abs(b.a[u] - (atHi ? hi : lo)) }];
   }).filter((q) => q.gap <= FOOT_REACH).sort((p, q) => p.gap - q.gap);
-  const foot = near[0] ?? null;
+  // the end that opens on the floor is the foot's; the beam of the outer wall behind the landing was taken for it when it
+  // stood nearer, and the landing beam was then looked for on the floor's side (P-254)
+  const end = floorEnd(s, layout);
+  const foot = (end ? near.filter((q) => q.atHi === (end === "hi")) : near)[0] ?? null;
   // each flight brings half its load: one starts at this floor, the other arrives at it
   const reaction = Math.round((d.wu * (d.span / 1000) * run.reduce((w, f) => w + f.width / 1000, 0)) / 2);
   const floor = foot ? { beam: foot.b.id, gap: Math.round(foot.gap), reaction } : null;

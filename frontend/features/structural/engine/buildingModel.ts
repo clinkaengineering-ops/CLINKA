@@ -13,6 +13,7 @@
 //
 // The same model is analysed here (frame3d) and written to the ETABS / SAP2000
 // files, so the engineer can run it in his program and compare.
+import { carriedWall } from "./beamWall";
 import { noSlabBeside, beamOwn, webDepth } from "./beamSelf";
 import * as EC8 from "./codes/en1998";
 import { ECP201 } from "./codes/ecp201";
@@ -590,10 +591,10 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     const above = storeys[si + 1]?.height ?? st.height;
     for (const bmm of beamMembers[si]) {
       const b = wallBy.get(bmm.beam.id);
-      if (!b?.carriesWall) continue;
+      if (!b || !carriedWall(b)) continue;
       const m = members[bmm.m];
       const H = st.kind === "roof" ? ROOF.parapetHeight : Math.max(0, above - m.h / 1000);
-      const w = (b.wallThickness / 1000) * H * inputs.wallUnitWeight;
+      const w = (carriedWall(b) / 1000) * H * inputs.wallUnitWeight;
       addStrip("SDL", bmm.m, { a: 0, b: (bmm.to - bmm.from) / 1000, wa: w, wb: w, direct: true });
     }
     // balconies on the typical floors (their ultimate line load, as a superimposed dead load)

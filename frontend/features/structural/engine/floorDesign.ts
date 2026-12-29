@@ -5,6 +5,8 @@
 // not reach — a set-back), and its beams, slabs and wall loads come from its
 // own plan. The designer then counts it among the floor slabs instead of the
 // design floor (design.ts → otherFloors).
+import { openEntrances } from "./entrances";
+import { withStairTrimmers } from "./stairTrimmers";
 import { MAX_WELL, type Opening } from "./openings";
 import { pocketBalconies, pocketCells, standingPockets, wholeBelow } from "./pocketCorner";
 import type { DesignInputs, Layout, ParsedDrawing, Pt, Segment, Wall } from "./types";
@@ -229,6 +231,8 @@ export interface FloorMore {
   standing?: { drawing: ParsedDrawing; walls: Wall[] };
   /** the cells it covers */
   cells?: boolean[][];
+  /** the lowest slab of a building in a sunken yard: the entrances' steps come up through it (entrances.ts) */
+  lowest?: boolean;
 }
 
 /**
@@ -256,10 +260,10 @@ export function underRoomsAbove<T extends { count: number; lay: ReturnType<typeo
     const up = list[i + 1], below = low ? (i ? list[i - 1].check.drawing : low) : undefined;
     if (!up || up.check === f.check || f.count !== 1 || f.lay.closedYard || f.lay.terrace) {
       if (!below) return f;
-      const again = (e?: LayoutEdits) => f.make(e, { below });
+      const again = (e?: LayoutEdits) => f.make(e, { below, lowest: i === 0 });
       return { ...f, make: again, lay: again() };
     }
-    const make = (edits?: LayoutEdits) => layoutOnFloor(design, f.check, inputs, { voids: f.voids, edits, above: up.check, below });
+    const make = (edits?: LayoutEdits) => layoutOnFloor(design, f.check, inputs, { voids: f.voids, edits, above: up.check, below, lowest: !!low && i === 0 });
     return { ...f, make, lay: make() };
   });
 }
@@ -275,7 +279,7 @@ export function underRoomsAbove<T extends { count: number; lay: ReturnType<typeo
  * `voids`: halls of this floor open to the floor below that its drawing does not cross (openHalls.ts).
  */
 export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { under?: FloorUnder; voids?: Opening[]; edits?: LayoutEdits } & FloorMore = {}): Omit<OtherFloorLayout, "title" | "count" | "below" | "levels"> {
-  const at = { below: more.below, standing: more.standing };
+  const at = { below: more.below, standing: more.standing, lowest: more.lowest };
   const own = layoutOfFloor(design, check, inputs, { voids: more.voids, edits: more.edits, cells: more.cells, ...at });
   if (!more.under && more.above) {
     // a recess of this floor under a room of the next is covered by that room's floor (the entrance under the dressing
@@ -378,7 +382,7 @@ export function yieldToDrawn(layout: Layout): Layout {
   if (!out.size) return layout;
   return { ...layout, beams: layout.beams.filter((b) => !out.has(b.id)), freeBeams: free.map((f) => (wall.has(f.uid) ? { ...f, wall: wall.get(f.uid) } : f)) };
 }
-export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { voids?: Opening[]; also?: boolean[][]; cells?: boolean[][]; under?: FloorUnder; noHalls?: boolean; edits?: LayoutEdits; closeYards?: boolean; /** the slab is these cells only: the rooms on a roof (roofRooms.ts) */ only?: boolean[][] } & Pick<FloorMore, "below" | "standing">): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> & { yards: { at: Pt; w: number; h: number }[] } {
+export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { voids?: Opening[]; also?: boolean[][]; cells?: boolean[][]; under?: FloorUnder; noHalls?: boolean; edits?: LayoutEdits; closeYards?: boolean; /** the slab is these cells only: the rooms on a roof (roofRooms.ts) */ only?: boolean[][] } & Pick<FloorMore, "below" | "standing" | "lowest">): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> & { yards: { at: Pt; w: number; h: number }[] } {
   const gridX = design.grid.x.map((g) => g.pos), gridY = design.grid.y.map((g) => g.pos);
   const status = new Map(check.columns.map((c) => [c.id, c.status]));
   const at = new Map(design.columns.map((c) => [`${c.xi},${c.yi}`, c]));
@@ -458,8 +462,8 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
     const bare = bareTerraces(d, edged).length;
     if (bare) edged.warnings = [...edged.warnings, `terrace-bare:${bare}`];
   }
-  const cutOut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged;
-  const layout = yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut);
+  const cut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged, cutOut = more.lowest && !more.only ? openEntrances(cut, inputs.site) : cut;
+  const layout = withStairTrimmers(yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut), inputs.system);
   const ids: Record<string, string> = {};
   for (const c of layout.columns) {
     const b = at.get(`${c.xi},${c.yi}`);

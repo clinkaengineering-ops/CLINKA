@@ -1,4 +1,5 @@
 // One plan, read and laid out — with the engineer's edits. The page and the tests run this same path.
+import { withStairTrimmers } from "./stairTrimmers";
 import { checkGroundFloor } from "./groundCheck";
 import { layoutOnFloor } from "./floorDesign";
 import { MAX_STOREYS_ON_BEAM, pocketCorners, pocketsOnAxes, withPockets } from "./pocketCorner";
@@ -131,7 +132,7 @@ export function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?:
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round), ...corners], free), roundStairs: round, minarets, ...(ld.cores ? { cores: ld.cores } : {}), ...(domes.length ? { domes } : {}), stairs: stairsWithin(st.inside, l), steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
-  return { ...standAlong(applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), ld.walls), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
+  return { ...withStairTrimmers(standAlong(applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), ld.walls), inputs.system), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
 
 

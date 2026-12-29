@@ -1,4 +1,5 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
+import { wallPart } from "./beamWall";
 import { holdBeamEnds, type Corner } from "./beamEnds";
 import { applySlabEdges } from "./slabEdges";
 import { hostLines, type HostLines } from "./guestAxes";
@@ -930,7 +931,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
         t = Math.max(t, w.thickness);
       }
     }
-    return { carries: covered >= 0.5 * (hi - lo), thickness: t };
+    return { carries: covered >= 0.5 * (hi - lo), thickness: t, covered };
   };
 
   // Which grid edges carry a beam. Every edge on the building outline does.
@@ -1288,6 +1289,15 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   const read = !arch || opts.settled ? opts.archAxes : undefined;
   if (read?.names) warnings.push(`axes-by-bubbles:${read.x.length} × ${read.y.length}${read.names.x.length && read.names.y.length ? ` (${read.names.x.join(" ")} / ${read.names.y.join(" ")})` : ""}`);
   if (opts.keptAxes) warnings.push("axes-kept");
+  // a beam with a wall on less than half of it: a façade with wide windows still stands on it (P-255)
+  for (const bm of beams) {
+    if (bm.carriesWall || bm.skew) continue;
+    const X = bm.axis === "X", lo = Math.min(X ? bm.a.x : bm.a.y, X ? bm.b.x : bm.b.y), hi = Math.max(X ? bm.a.x : bm.a.y, X ? bm.b.x : bm.b.y), w = wallOn(bm.axis, X ? bm.a.y : bm.a.x, lo, hi);
+    let outer = false;
+    for (let k = bm.from; k < bm.to; k++) if (X ? cellIn(k, bm.line - 1) !== cellIn(k, bm.line) : cellIn(bm.line - 1, k) !== cellIn(bm.line, k)) outer = true;
+    const part = wallPart(w.covered, hi - lo, w.thickness, outer);
+    if (part) bm.wallPart = part;
+  }
   // Brick walls standing inside a panel, away from its beams, load the slab itself:
   // their length clipped to the panel less 20 cm from its edges, at a storey's height
   const inset = 200;

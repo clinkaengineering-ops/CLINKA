@@ -3811,6 +3811,9 @@
   "st.warn.site-pool-depth": "The pool is designed for {id} mm of water, an assumed depth: confirm it with the architect",
   "st.warn.site-pool-review": "The pool's structure does not pass its checks: the engineer is to review it",
   "st.warn.site-wall-review": "A boundary wall does not pass its checks: the engineer is to review it",
+  "st.warn.stair-trimmers": "Beams were added along the well of the inner stair, where no beam ran near it ({id}): they are on the plan and in the beam schedule",
+  "st.warn.entrance-open": "The floor slab is open over the entrance steps ({id}): the edge beam that closed the entrance is gone, and a beam runs where the steps arrive",
+  "st.warn.entrance-in-bay": "An entrance is narrower than the bay it stands in ({id}): the edge beam and the slab over its steps are left as they were. The engineer decides how the edge is carried beside the entrance before it is opened",
   "st.warn.site-entrance-beam": "An entrance has no beam between two columns under its slab: the engineer is to support it",
   "st.warn.site-column-outside": "A column's axis lies outside the plot's line"
 }

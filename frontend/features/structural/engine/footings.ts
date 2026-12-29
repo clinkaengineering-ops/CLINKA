@@ -1,6 +1,7 @@
 // Preliminary isolated footings (ECP 203): area from the allowable soil
 // pressure, depth from punching shear, bottom mesh from bending; then the
 // same again with the earthquake's moment at the column's foot (footingQuake.ts).
+import { punchAtEdge, raftReach } from "./raftPunching";
 import { standingPockets } from "./pocketCorner";
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
@@ -244,6 +245,15 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   const sumPu = design.columns.reduce((s, c) => s + load(c), 0) + coreSelf;
   const maxHalf = Math.max(0, ...design.columns.map((c) => Math.max(c.b, c.t) / 2));
   const minSide = Math.min(...design.columns.map((c) => Math.min(c.b, c.t)), 1000);
+  // on a plot the raft stops at its limit, and so may a column: the concrete is not all round it
+  const place = new Map(cols.map((c) => [c.id, c])), onPlot = (x: number, y: number) => cells.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1);
+  const reaches = new Map(plot ? cols.map((c) => [c.id, raftReach(c.at, onPlot)] as const) : []);
+  const edgePunch = (c: DesignResult["columns"][number], qu: number, d: number) => {
+    const reach = reaches.get(c.id), way = place.has(c.id) ? orient?.(place.get(c.id)!) : undefined, long = Math.max(c.b, c.t), short = Math.min(c.b, c.t);
+    if (!reach) return 0;
+    // turned an unknown way: the worse of the two
+    return Math.max(...(way ? [way] : (["X", "Y"] as const)).map((q) => punchAtEdge(load(c), qu, q === "X" ? long : short, q === "X" ? short : long, d, reach)));
+  };
   const depthFor = (qu: number) => {
     let h = 600;
     for (; h < 3000; h += 50) {
@@ -251,7 +261,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
       const punch = design.columns.every((c) => {
         const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
         const qp = ((load(c) - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d);
-        return qp <= punchingQcupFooting(inputs.fcu, c.b, c.t, d);
+        return Math.max(qp, edgePunch(c, qu, d)) <= punchingQcupFooting(inputs.fcu, c.b, c.t, d);
       });
       // wide beam: a 1 m strip, at d from the face of the column, half the span loaded
       const v = qu * Math.max(0, span / 2 - minSide / 2 - d) / 1000; // kN per m

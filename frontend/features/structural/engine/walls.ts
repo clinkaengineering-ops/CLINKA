@@ -2,7 +2,7 @@
 import type { Arc, ParsedDrawing, Pt, Segment, Wall } from "./types";
 import { bubbleAxes, dimensionLines, frameLines } from "./paperLines";
 
-const WALL_LAYER = /wall|wal|woll|mur|جدار|حائط|حوائط|a-wall|brick|block/i;
+export const WALL_LAYER = /wall|wal|woll|mur|جدار|حائط|حوائط|a-wall|brick|block/i;
 const IGNORE_LAYER =
   /furn|fixt|equip|dim|text|txt|anno|hatch|pattern|fram|rft|rebar|reinf|stirrup|symbol|paper|table|جداول|جدول|كانات|تسليح|(^|[-_ .])(i?tab|hat|ax\d*)([-_ .]|$)|door|window|wind|glaz|grid|axis|axes|محور|tree|land|plant|stair|elev|section|title|frame|border|defpoints|car|sanit|kitchen|bath|toilet|ceil|light|elec|plumb|hvac|mech|furniture|اثاث|أثاث|ابعاد|أبعاد|نص/i;
 

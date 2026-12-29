@@ -7,6 +7,7 @@
 // beams. Design: bending from the wall on it and its own weight (wL²/10,
 // continuous), plus an axial force of 10 % of the larger column load, taken
 // half by each face; stirrups Φ8 at 200.
+import { carriedWall } from "./beamWall";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { CONCRETE_UNIT, TIE_BEAM, barCentre, fyd, beamMinSteel, gravityUltimate } from "./codes/active";
 import { beamBars, flexureSteel } from "./design";
@@ -54,7 +55,7 @@ export function designTieBeams(layout: Layout, design: DesignResult, inputs: Des
     const L = bm.length / 1000;
     const b = Math.max(TIE_BEAM.minWidth, up(bm.wallThickness || 0, 50));
     let h = Math.max(TIE_BEAM.minDepth, up((L * 1000) / TIE_BEAM.spanDepth, 50));
-    const wall = bm.carriesWall ? inputs.wallUnitWeight * (bm.wallThickness / 1000) * groundH : 0;
+    const wall = carriedWall(bm) ? inputs.wallUnitWeight * (carriedWall(bm) / 1000) * groundH : 0;
     const tie = TIE_BEAM.tieShare * Math.max(pu.get(ca.id) ?? 0, pu.get(cb.id) ?? 0);
     let ok = false, top: BarSet = beamBars(0, b), bottom: BarSet = beamBars(0, b), wu = 0, mu = 0;
     for (; h <= 1200; h += 50) {

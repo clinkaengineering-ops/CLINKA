@@ -1,8 +1,10 @@
 // The shop drawings of the site works (siteWorks.ts): the plan of the yard, the boundary walls, the ramp, the entrances,
 // the pool. Every number on them is the design's own; what the design assumed is written on the sheet that uses it.
+import { toSide } from "./siteRead";
+import { columnName } from "./elementNames";
 import { AREA, Pen, arLabel, frame, wrapNotes, type DrawingSheet, type SheetMeta } from "./drawings";
 import { lapDiameters } from "./codes/active";
-import { SITE, propped, type SiteDesign, type PoolBeam, type SiteInputs, type WallDesign } from "./siteWorks";
+import { SITE, wallRuns, type SiteDesign, type PoolBeam, type SiteInputs, type WallDesign } from "./siteWorks";
 import type { DesignInputs, Layout, Pt } from "./types";
 
 const v = (en: string, ar: string) => ({ en, ar });
@@ -59,7 +61,10 @@ function sitePlan(meta: SheetMeta, layout: Layout, site: SiteInputs, d: SiteDesi
     const o = (p: Pt, q: number) => { const r = at(p); return { x: r.x + nx * q, y: r.y + ny * q }; };
     const sloped = Math.abs(a.x - b.x) > 60 && Math.abs(a.y - b.y) > 60;
     if (sloped) { pen.line(o(a, 9), o(b, 9), "DIM"); pen.text(o(mid, 13), 2.5, m2(l), arLabel(m2(l)), "DIM", { ltr: true }); } else dim(pen, o(a, 9), o(b, 9), m2(l));
-    pen.label(o(mid, 4), 3.2, propped(a, b, cols.map((c) => c.at)) ? "RW2" : "RW1", "TEXT", { bold: true });
+    const runs = wallRuns(site.outer, cols.map((c) => c.at)).filter((r) => [r.a, r.b].every((p) => toSide(p, a, b) < 5));
+    for (const r of runs) pen.label(o({ x: (r.a.x + r.b.x) / 2, y: (r.a.y + r.b.y) / 2 }, 4), 3.2, r.kind === "propped" ? "RW2" : "RW1", "TEXT", { bold: true });
+    // where the wall's bars change: measured from the corner
+    if (!sloped) runs.slice(1).forEach((r) => { pen.line(o(r.a, -4), o(r.a, 7), "DIM"); pen.label(o(r.a, -7), 2.2, m2(Math.hypot(r.a.x - a.x, r.a.y - a.y)), "DIM"); });
   });
   // the building over it
   const X = layout.grid.x.map((g) => g.pos), Y = layout.grid.y.map((g) => g.pos);
@@ -217,7 +222,7 @@ function rampSheet(meta: SheetMeta, site: SiteInputs, d: SiteDesign, raftH: numb
   return { no, title: v("CAR RAMP", "رامب السيارات"), scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
-function bridgeSheet(meta: SheetMeta, site: SiteInputs, d: SiteDesign, no: string): DrawingSheet {
+function bridgeSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDesign, no: string): DrawingSheet {
   const pen = new Pen(), sc = 20, k = 1 / sc, ground = site.ground ?? 900;
   frame(pen, meta, no, v("ENTRANCE SLABS OVER THE YARD", "بلاطات المداخل فوق المنور"), `1:${sc}`);
   const b = d.bridges[0], t = b.t * k, wt = (d.walls.find((w) => w.kind === "free")?.t ?? site.t) * k, S = (b.span - 250) * k, x0 = AREA.x0 + 60, y0 = AREA.y0 + 250, bw = 300 * k, bh = (b.beam?.h ?? 500) * k, c = 25 * k + 0.4;
@@ -249,7 +254,7 @@ function bridgeSheet(meta: SheetMeta, site: SiteInputs, d: SiteDesign, no: strin
   y -= pen.table(x, y, [0.12, 0.16, 0.16, 0.12, 0.22, 0.22].map((q) => q * w), [v("SLAB", "البلاطة"), v("SPAN", "البحر"), v("WIDTH", "العرض"), v("t", "السمك"), v("BOTTOM", "سفلي"), v("TOP", "علوي")], d.bridges.map((q) => [q.mark, `${m2(q.span)} m`, `${m2(q.width)} m`, String(q.t), q.main.label, q.top.label]), v("ENTRANCE SLABS", "بلاطات المداخل"));
   const beams = d.bridges.flatMap((q) => (q.beam ? [q.beam] : []));
   if (beams.length) beamSections(pen, x + 10, AREA.y0 + 100, beams);
-  if (beams.length) y -= 4 + pen.table(x, y - 4, [0.12, 0.14, 0.16, 0.18, 0.16, 0.24].map((q) => q * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("STIRRUPS", "الكانات")], beams.map((q) => [`${q.mark} (${q.ends.join("-")})`, `${m2(q.span)} m`, `${q.b}×${q.h}`, q.bottom.label, q.top.label, q.stirrups]), v("DROPPED BEAMS AT THE ENTRANCES", "الكمرات الساقطة عند المداخل"));
+  if (beams.length) y -= 4 + pen.table(x, y - 4, [0.12, 0.14, 0.16, 0.18, 0.16, 0.24].map((q) => q * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("STIRRUPS", "الكانات")], beams.map((q) => [v(`${q.mark} (${q.ends.map((c) => columnName(layout, c).en.replace("column ", "")).join(" / ")})`, `${q.mark} (${q.ends.map((c) => columnName(layout, c).ar.replace("عمود ", "")).join(" / ")})`), `${m2(q.span)} m`, `${q.b}×${q.h}`, q.bottom.label, q.top.label, q.stirrups]), v("DROPPED BEAMS AT THE ENTRANCES", "الكمرات الساقطة عند المداخل"));
   wrapNotes(pen, x, y - 8, w, [
     v(`The ground floor's edge beam would close the entrance (slab ${lvl(ground)}, entrance ${lvl(SITE.entry)}): at each entrance it is this dropped beam, its top at ${lvl(SITE.entry)}, between the same columns.`, `كمرة حافة سقف الجراج تسد المدخل (السقف ${lvl(ground)} والمدخل ${lvl(SITE.entry)}): عند كل مدخل تكون هذه الكمرة الساقطة، وسطحها عند ${lvl(SITE.entry)}، بين العمودين نفسيهما.`),
     v(`The steps are a slab of the same thickness and bars as the entrance slab, from the dropped beam to the ground floor's slab.`, `الدرجات بلاطة بنفس سمك وتسليح بلاطة المدخل، من الكمرة الساقطة إلى سقف الجراج.`),
@@ -308,7 +313,7 @@ function poolSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDes
 export function siteSheets(meta: SheetMeta, layout: Layout, site: SiteInputs, design: SiteDesign, raftH: number, inputs: DesignInputs, first: number): DrawingSheet[] {
   const make: ["walls" | "ramp" | "bridges" | "pool", (d: SiteDesign, no: string) => DrawingSheet][] = [["walls", (d, no) => wallSheet(meta, site, d, raftH, inputs, no)]];
   if (design.ramp) make.push(["ramp", (d, no) => rampSheet(meta, site, d, raftH, no)]);
-  if (design.bridges.length) make.push(["bridges", (d, no) => bridgeSheet(meta, site, d, no)]);
+  if (design.bridges.length) make.push(["bridges", (d, no) => bridgeSheet(meta, site, layout, d, no)]);
   if (design.pool) make.push(["pool", (d, no) => poolSheet(meta, site, layout, d, no)]);
   const no = (i: number) => `S-${String(first + i).padStart(2, "0")}`, d: SiteDesign = { ...design, sheets: Object.fromEntries(make.map(([key], i) => [key, no(i + 1)])) };
   return [sitePlan(meta, layout, site, d, no(0)), ...make.map(([, f], i) => f(d, no(i + 1)))];

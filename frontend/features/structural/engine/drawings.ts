@@ -3,6 +3,7 @@
 // foundations (+ footing schedule), slab reinforcement, beam details
 // (+ beam schedule), general notes. Everything is built in paper millimetres
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
+import { beamName, columnName } from "./elementNames";
 import { siteSheets } from "./siteSheets";
 import { LEAST_BLOCKS, SOLID_FROM_AXIS, blocksFrom, type Side } from "./hourdi";
 import { checkStatus, type CheckStatus, noteChecks } from "./checkStatus";
@@ -2040,7 +2041,7 @@ function stairTypes(design: DesignResult) {
   });
 }
 const STAIRS_PER_SHEET = 2;
-function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, no: string, page = 0, pages = 1, raised: ReturnType<typeof groundRise> = null): DrawingSheet {
+function stairSheet(meta: SheetMeta, layout: Layout, design: DesignResult, inputs: DesignInputs, no: string, page = 0, pages = 1, raised: ReturnType<typeof groundRise> = null): DrawingSheet {
   const pen = new Pen();
   const part = pages > 1 ? ` (${page + 1}/${pages})` : "";
   const title = { en: `STAIR DETAILS${part}`, ar: `تفاصيل السلالم${part}` };
@@ -2203,13 +2204,13 @@ function stairSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
       if (!u) return [v(`${s.id}: its supports are not known from this plan (turned, or one flight read). The engineer places the floor beam and the landing beam's supports.`, `${s.id}: ركائزه غير معروفة من هذا المسقط (مائل، أو قُرئت منه قلبة واحدة). يحدد المهندس كمرة الدور وركائز كمرة البسطة.`)];
       const m = (g: number) => (g / 1000).toFixed(2), out = [];
       out.push(u.floor
-        ? v(`${s.id}: the flights' foot rests on floor beam ${u.floor.beam}, designed for their reaction (${u.floor.reaction} kN ultimate) besides its floor load.${u.floor.gap > FOOT_ON ? ` THE FOOT STANDS ${m(u.floor.gap)} m FROM THAT BEAM: add a beam under it.` : ""}`, `${s.id}: ترتكز بداية القلبات على كمرة الدور ${arLabel(u.floor.beam)}، وقد صُمِّمت على رد فعلها (${u.floor.reaction} ك.ن أقصى) إضافة إلى حمل الدور.${u.floor.gap > FOOT_ON ? ` بداية القلبة تبعد ${m(u.floor.gap)} م عن هذه الكمرة: تُضاف كمرة أسفلها.` : ""}`)
+        ? v(`${s.id}: the flights' foot rests on floor beam ${beamName(layout, design, u.floor.beam).en}, designed for their reaction (${u.floor.reaction} kN ultimate) besides its floor load.${u.floor.gap > FOOT_ON ? ` THE FOOT STANDS ${m(u.floor.gap)} m FROM THAT BEAM: add a beam under it.` : ""}`, `${s.id}: ترتكز بداية القلبات على كمرة الدور ${beamName(layout, design, u.floor.beam).ar}، وقد صُمِّمت على رد فعلها (${u.floor.reaction} ك.ن أقصى) إضافة إلى حمل الدور.${u.floor.gap > FOOT_ON ? ` بداية القلبة تبعد ${m(u.floor.gap)} م عن هذه الكمرة: تُضاف كمرة أسفلها.` : ""}`)
         : v(`${s.id}: NO FLOOR BEAM NEAR THE FLIGHTS' FOOT: add one.`, `${s.id}: لا توجد كمرة دور قرب بداية القلبات: تُضاف كمرة.`));
       if (u.ends.length) {
         const bad = u.ends.filter((e) => !e.held);
         out.push(bad.length
-          ? v(`${s.id}: NO COLUMN UNDER ${bad.length === 2 ? "EITHER END" : "ONE END"} OF THE LANDING BEAM (nearest: ${bad.map((e) => `${e.column ?? "-"} at ${m(e.gap)} m`).join(", ")}). A column or a stub column on the floor beam is needed, for ${Math.round(s.landingBeam.vu)} kN.`, `${s.id}: لا يوجد عمود أسفل ${bad.length === 2 ? "طرفي" : "أحد طرفي"} كمرة البسطة (الأقرب: ${bad.map((e) => `${arLabel(e.column ?? "-")} على بعد ${m(e.gap)} م`).join("، ")}). يلزم عمود أو شمعة على كمرة الدور لحمل ${Math.round(s.landingBeam.vu)} ك.ن.`)
-          : v(`${s.id}: the landing beam's ends stand on columns ${u.ends.map((e) => e.column).join(" and ")}, ${Math.round(s.landingBeam.vu)} kN each.`, `${s.id}: يرتكز طرفا كمرة البسطة على العمودين ${u.ends.map((e) => arLabel(e.column ?? "")).join(" و")}، بمقدار ${Math.round(s.landingBeam.vu)} ك.ن لكل طرف.`));
+          ? v(`${s.id}: NO COLUMN UNDER ${bad.length === 2 ? "EITHER END" : "ONE END"} OF THE LANDING BEAM (nearest: ${bad.map((e) => `${columnName(layout, e.column).en} at ${m(e.gap)} m`).join(", ")}). A column or a stub column on the floor beam is needed, for ${Math.round(s.landingBeam.vu)} kN.`, `${s.id}: لا يوجد عمود أسفل ${bad.length === 2 ? "طرفي" : "أحد طرفي"} كمرة البسطة (الأقرب: ${bad.map((e) => `${columnName(layout, e.column).ar} على بعد ${m(e.gap)} م`).join("، ")}). يلزم عمود أو شمعة على كمرة الدور لحمل ${Math.round(s.landingBeam.vu)} ك.ن.`)
+          : v(`${s.id}: the landing beam's ends stand on ${u.ends.map((e) => columnName(layout, e.column).en).join(" and ")}, ${Math.round(s.landingBeam.vu)} kN each.`, `${s.id}: يرتكز طرفا كمرة البسطة على ${u.ends.map((e) => columnName(layout, e.column).ar).join(" و")}، بمقدار ${Math.round(s.landingBeam.vu)} ك.ن لكل طرف.`));
       }
       return out;
     }),
@@ -3323,9 +3324,9 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   const rest = (b: (typeof beams)[number]) => {
     const en: string[] = [], ar: string[] = [];
     for (const s of b.supports) {
-      const ref = s.ref ?? "";
-      const t = s.kind === "column" ? w(ref, arLabel(ref))
-        : s.kind === "beam" || s.kind === "sloped" ? w(`${ref} (${s.reaction} kN${s.hangers ? `, hangers ${s.hangers.label}` : ""})`, `${arLabel(ref)} (${s.reaction} ك.ن${s.hangers ? `، تعليق ${s.hangers.label}` : ""})`)
+      const ref = s.ref ?? "", name = s.kind === "beam" ? beamName(layout, design, ref) : w(ref, arLabel(ref));
+      const t = s.kind === "column" ? columnName(layout, ref)
+        : s.kind === "beam" || s.kind === "sloped" ? w(`${name.en} (${s.reaction} kN${s.hangers ? `, hangers ${s.hangers.label}` : ""})`, `${name.ar} (${s.reaction} ك.ن${s.hangers ? `، تعليق ${s.hangers.label}` : ""})`)
         : s.kind === "shared" ? w(`=${ref}`, `=${arLabel(ref)}`)
         : w(`NEW COL. (${s.reaction} kN)`, `عمود جديد (${s.reaction} ك.ن)`);
       en.push(t.en); ar.push(t.ar);
@@ -3495,7 +3496,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   if (climbing.stairs?.length) {
     // a section for every stair type: two a sheet
     const sPages = Math.max(1, Math.ceil(stairTypes(climbing).length / STAIRS_PER_SHEET));
-    for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, climbing, inputs, next(), p, sPages, groundRise(layout, inputs)));
+    for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, layout, climbing, inputs, next(), p, sPages, groundRise(layout, inputs)));
   }
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
   if (design.site && inputs.site) sheets.push(...siteSheets(meta, layout, inputs.site, design.site, raft?.h ?? 600, inputs, sheets.length + 1));

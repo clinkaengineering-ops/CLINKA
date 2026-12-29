@@ -14,6 +14,7 @@
 // A cut panel with no outline of its own, or a sloped side with no beam on it, is not solved: `why` says so.
 //
 // Nothing is sized here. `ribChecks` compares the bars the design chose with what this analysis asks of them.
+import { carriedWall } from "./beamWall";
 import { buildModel } from "./buildingModel";
 import type { BuildingModel, Pattern } from "./buildingModel";
 import { beamOwn } from "./beamSelf";
@@ -110,7 +111,7 @@ export function ribGridOf(layout: Layout, d: { beams: BeamDesign[]; columns: Col
     beams: layout.beams.flatMap((b) => {
       const m = beam.get(b.id);
       if (!m) return [];
-      const L = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y) / 1000, wall = b.carriesWall ? (b.wallThickness / 1000) * (Math.max(0, o.wallHeight ?? inputs.floorHeight - m.h) / 1000) * inputs.wallUnitWeight : 0, w = DEAD_FACTOR * (beamOwn(m, o.t) + wall);
+      const L = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y) / 1000, wall = carriedWall(b) ? (carriedWall(b) / 1000) * (Math.max(0, o.wallHeight ?? inputs.floorHeight - m.h) / 1000) * inputs.wallUnitWeight : 0, w = DEAD_FACTOR * (beamOwn(m, o.t) + wall);
       return [{ id: b.id, a: b.a, b: b.b, w: m.b, h: m.h, on: [{ a: 0, b: L, wa: w, wb: w }, ...(balcony.get(b.id) ?? [])] }];
     }),
     posts: layout.columns.flatMap((c) => {

@@ -6,7 +6,8 @@
 // How it stands: the raft runs to the plot's boundary wall (never past it: a footing under the neighbour is not the
 // owner's to build), so the wall is fixed in the raft. Its sliding and overturning are the raft's, which weighs a
 // thousand times more; there is no toe of its own to check.
-import type { BarSet, DesignInputs, Layout, Pt } from "./types";
+import type { BarSet, Column, DesignInputs, Layout, Pt } from "./types";
+import { beamStirrups, shearDepth } from "./stirrups";
 import { BASEMENT, BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, earthCoefficient, family, shearQcu, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
 import { CRACK_LIMIT, crackWidth } from "./crackWidth";
@@ -55,7 +56,7 @@ export interface WallDesign {
 export interface StripDesign { span: number; t: number; wu: number; mu: number; vu: number; main: BarSet; top: BarSet; spread: BarSet; deflection: number; ok: boolean }
 export interface RampDesign extends StripDesign { width: number; length: number; drop: number; slope: number; /** length needed for 18 % and for 15 % */ need: [number, number]; walls: { t: number; bars: BarSet; load: number }; steep: boolean }
 export interface PoolBeam { mark: string; span: number; b: number; h: number; mu: number; vu: number; bottom: BarSet; top: BarSet; stirrups: string; ends: [string | null, string | null]; /** where it runs */ from: Pt; to: Pt; ok: boolean }
-export interface PoolDesign { lx: number; ly: number; depth: number; wall: { h: number; t: number; m: number; bars: BarSet; horizontal: BarSet }; base: StripDesign & { short: number }; beams: PoolBeam[]; weight: number; perColumn: Record<string, number>; ok: boolean }
+export interface PoolDesign { lx: number; ly: number; depth: number; wall: { h: number; t: number; m: number; bars: BarSet; horizontal: BarSet }; base: StripDesign & { short: number }; beams: PoolBeam[]; weight: number; /** the pool, its water and its beams, unfactored, kN */ mass: number; perColumn: Record<string, number>; ok: boolean }
 export interface SiteDesign {
   walls: WallDesign[];
   /** what the walls ask of the raft's edge, kN·m/m, and their weight on it, kN */
@@ -150,15 +151,15 @@ function beam(mark: string, span: number, wu: number, points: { at: number; p: n
     const rb = (w * L) / 2 + points.reduce((s, q) => s + (q.p * q.at) / span, 0), ra = w * L + points.reduce((s, q) => s + q.p, 0) - rb;
     let mu = 0;
     for (let k = 0; k <= 100; k++) { const x = (L * k) / 100; mu = Math.max(mu, ra * x - (w * x * x) / 2 - points.reduce((s, q) => s + q.p * Math.max(0, x - q.at / 1000), 0)); }
-    const d = h - BEAM_COVER - 18, vu = Math.max(ra, rb), as = flexureSteel(mu, b, d, inputs.fcu, inputs.fy), tau = (vu * 1000) / (b * d), qc = shearQcu(inputs.fcu);
+    const d = h - BEAM_COVER - 18, vu = Math.max(ra, rb), as = flexureSteel(mu, b, d, inputs.fcu, inputs.fy);
     const need = Math.max(as ?? 1e9, (1.1 / inputs.fy) * b * d, 0.0015 * b * d);
     const set = [16, 18, 20, 22].map((dia) => ({ dia, count: Math.max(3, Math.ceil(need / barArea(dia))) })).find((q) => q.count * q.dia + (q.count - 1) * Math.max(25, q.dia) <= b - 2 * BEAM_COVER - 20);
-    // two-legged stirrups for the shear the concrete does not take (half of it is not counted when there are stirrups)
-    const over = Math.max(0.4, tau - qc / 2), st = [[8, 6], [8, 8], [10, 7], [10, 9], [10, 10]].find(([dia, n]) => (2 * barArea(dia) * (n / 1000) * inputs.fy) / 1.15 / b >= over);
+    // the stirrups by the rule and the steel of every other beam (they were taken at the main bars' yield: P-262)
+    const st = beamStirrups((vu * 1000) / (b * shearDepth(h)), b, shearDepth(h), inputs.fcu);
     const ok = !!set && !!st && as !== null;
     if (!ok && h < 1200) continue;
     const q = set ?? { count: 5, dia: 22 }, bottom: BarSet = { ...q, label: `${q.count}Φ${q.dia}`, area: q.count * barArea(q.dia) }, topN = Math.max(2, Math.ceil((0.25 * bottom.area) / barArea(16)));
-    return { mark, span, b, h, mu: r1(mu), vu: r1(vu), bottom, top: { count: topN, dia: 16, label: `${topN}Φ16`, area: topN * barArea(16) }, stirrups: `${(st ?? [10, 10])[1]}Φ${(st ?? [10, 10])[0]}/m'`, ends, from, to, ok, ra, rb };
+    return { mark, span, b, h, mu: r1(mu), vu: r1(vu), bottom, top: { count: topN, dia: 16, label: `${topN}Φ16`, area: topN * barArea(16) }, stirrups: st ?? "10Φ12/m'", ends, from, to, ok, ra, rb };
   }
 }
 
@@ -217,31 +218,64 @@ function designPool(p: PoolInput, layout: Layout, inputs: DesignInputs): PoolDes
   if (cross < 500) give(near((p.min.x + p.max.x) / 2, (p.min.y + p.max.y) / 2)?.id ?? null, weight);
   return {
     lx: Math.round(lx), ly: Math.round(ly), depth: p.depth, wall: { h, t: tw, m: r1(f * mWork), bars: wb.bars, horizontal: slabBars(0.00175 * 1000 * tw) }, base, beams, weight: r1(weight),
+    mass: r1(((base.t / 1000) * CONCRETE_UNIT + SITE.finish + water) * area + (2 * wallLine * (lx + ly + 2 * tw)) / 1000 + beams.reduce((s, b) => s + ((b.span / 1000) * b.b * b.h * CONCRETE_UNIT) / 1e6, 0)),
     perColumn: Object.fromEntries(Object.entries(perColumn).map(([id, v]) => [id, r1(v)])), ok: held && base.ok && beams.every((b) => b.ok),
+  };
+}
+
+export const entranceSteps = (site: Pick<SiteInputs, "ground">) => Math.max(1, Math.round(((site.ground ?? 900) - SITE.entry) / SITE.riser));
+
+/** the two columns of the building's edge an entrance comes in between */
+export function entranceColumns(b: SiteBridge, layout: Layout): { left?: Column; right?: Column } {
+  const width = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y), u = { x: (b.b.x - b.a.x) / width, y: (b.b.y - b.a.y) / width };
+  const mid = { x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 };
+  const edge = layout.columns.filter((c) => !c.roofPost).map((c) => ({ c, along: (c.at.x - mid.x) * u.x + (c.at.y - mid.y) * u.y, off: Math.abs((c.at.x - mid.x) * u.y - (c.at.y - mid.y) * u.x) })).filter((q) => q.off > b.span * 0.5 && q.off < b.span + 1400);
+  return {
+    left: edge.filter((q) => q.along < 0).sort((p, q) => q.along - p.along)[0]?.c,
+    right: edge.filter((q) => q.along > 0).sort((p, q) => p.along - q.along)[0]?.c,
   };
 }
 
 /** an entrance: its slab over the yard, the steps behind it, and the beam between them, from column to column along the building's edge */
 function designBridge(b: SiteBridge, i: number, site: SiteInputs, layout: Layout, inputs: DesignInputs): SiteDesign["bridges"][number] {
-  const s = strip(b.span + 250, SITE.finish, SITE.bridgeLive, inputs), width = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y), u = { x: (b.b.x - b.a.x) / width, y: (b.b.y - b.a.y) / width };
-  const steps = Math.max(1, Math.round(((site.ground ?? 900) - SITE.entry) / SITE.riser)), run = steps * SITE.going;
-  const mid = { x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 }, to = (c: Pt) => ({ along: (c.x - mid.x) * u.x + (c.y - mid.y) * u.y, off: Math.abs((c.x - mid.x) * u.y - (c.y - mid.y) * u.x) });
+  const s = strip(b.span + 250, SITE.finish, SITE.bridgeLive, inputs), width = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y);
+  const steps = entranceSteps(site), run = steps * SITE.going;
   // the building's edge there: the columns about the slab's length behind the wall
-  const edge = layout.columns.filter((c) => !c.roofPost).map((c) => ({ c, ...to(c.at) })).filter((q) => q.off > b.span * 0.5 && q.off < b.span + 1400);
-  const left = edge.filter((q) => q.along < 0).sort((p, q) => q.along - p.along)[0], right = edge.filter((q) => q.along > 0).sort((p, q) => p.along - q.along)[0];
+  const { left, right } = entranceColumns(b, layout);
   const w = (s.wu * (b.span + 250)) / 2000 + (s.wu * 1.25 * run) / 2000; // half the slab, half the steps (a quarter heavier for them)
-  const g = left && right ? beam(`DB${i + 1}`, Math.hypot(right.c.at.x - left.c.at.x, right.c.at.y - left.c.at.y), w, [], inputs, [left.c.id, right.c.id], left.c.at, right.c.at) : undefined;
+  const g = left && right ? beam(`DB${i + 1}`, Math.hypot(right.at.x - left.at.x, right.at.y - left.at.y), w, [], inputs, [left.id, right.id], left.at, right.at) : undefined;
   return { ...s, width: Math.round(width), mark: `EB${i + 1}`, steps, ...(g ? { beam: { mark: g.mark, span: Math.round(g.span), b: g.b, h: g.h, mu: g.mu, vu: g.vu, bottom: g.bottom, top: g.top, stirrups: g.stirrups, ends: g.ends, from: g.from, to: g.to, ok: g.ok } } : {}) };
 }
 
 /** Is a side of the plot the building's own edge (its columns stand on it, and the ground slab reaches it)? */
 export const propped = (a: Pt, b: Pt, columns: Pt[]) => columns.filter((c) => toSide(c, a, b) <= 700).length >= 2;
 
+export interface WallRun { a: Pt; b: Pt; kind: "free" | "propped" }
+/** a piece shorter than this beyond the slab is held by the wall round the corner, mm */
+const SHORT_RUN = 600;
+/**
+ * The boundary wall in its runs. The ground slab props a side only as far as the slab goes: the wall of a plot 20 m wide
+ * behind a building of 14.5 m stands free in its other 5.5 m, and was given the propped wall's bars there (P-263).
+ */
+export function wallRuns(outer: Pt[], columns: Pt[]): WallRun[] {
+  return outer.flatMap((a, i): WallRun[] => {
+    const b = outer[(i + 1) % outer.length];
+    if (!propped(a, b, columns)) return [{ a, b, kind: "free" }];
+    const L = Math.hypot(b.x - a.x, b.y - a.y), u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+    const on = columns.filter((c) => toSide(c, a, b) <= 700).map((c) => (c.x - a.x) * u.x + (c.y - a.y) * u.y);
+    let lo = Math.max(0, Math.min(...on)), hi = Math.min(L, Math.max(...on));
+    if (lo < SHORT_RUN) lo = 0;
+    if (L - hi < SHORT_RUN) hi = L;
+    const at = (t: number) => (t === 0 ? a : t === L ? b : { x: a.x + u.x * t, y: a.y + u.y * t });
+    return ([[0, lo, "free"], [lo, hi, "propped"], [hi, L, "free"]] as const).filter(([p, q]) => q - p > 1).map(([p, q, kind]) => ({ a: at(p), b: at(q), kind }));
+  });
+}
+
 export function designSite(layout: Layout, inputs: DesignInputs): SiteDesign | null {
   const site = inputs.site;
   if (!site || site.outer.length < 4) return null;
   const columns = layout.columns.map((c) => c.at), sums = { free: 0, propped: 0 };
-  site.outer.forEach((a, i) => { const b = site.outer[(i + 1) % site.outer.length]; sums[propped(a, b, columns) ? "propped" : "free"] += Math.hypot(b.x - a.x, b.y - a.y) / 1000; });
+  for (const r of wallRuns(site.outer, layout.columns.filter((c) => !c.roofPost).map((c) => c.at))) sums[r.kind] += Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y) / 1000;
   const walls: WallDesign[] = [];
   if (sums.free > 0) walls.push(designWall("free", "RW1", r1(sums.free), site, inputs));
   if (sums.propped > 0) walls.push(designWall("propped", "RW2", r1(sums.propped), site, inputs));

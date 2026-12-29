@@ -238,6 +238,8 @@ export interface Beam {
   /** a wall sits on this beam */
   carriesWall: boolean;
   wallThickness: number;
+  /** a wall on less than half of it: its weight as mm of thickness all along (beamWall.ts) */
+  wallPart?: number;
   contStart: boolean;
   contEnd: boolean;
   /** a beam of the grid dividing a hall (no column under its crossings) */
@@ -305,7 +307,7 @@ export interface Layout {
   slabs: SlabPanel[];
   warnings: string[];
   /** elevator shafts / light wells: openings in the slab ("shaft": an elevator with core walls; "well": a light well or service opening) */
-  openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well"; /** a lift read from its car alone (liftCar.ts) */ lift?: boolean; /** drawn by the engineer (freeElements.ts) */ uid?: string }[];
+  openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well"; /** a lift read from its car alone (liftCar.ts) */ lift?: boolean; /** a small duct for pipes */ duct?: boolean; /** drawn by the engineer (freeElements.ts) */ uid?: string }[];
   /** the bent concrete walls of the lifts and stairs, as drawn (coreShapes.ts); absent on a plan read before they were */
   cores?: import("./coreShapes").CoreShape[];
   /** the columns were moved off the straight axes into the walls (planFit.ts) */

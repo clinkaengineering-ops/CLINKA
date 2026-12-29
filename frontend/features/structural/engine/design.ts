@@ -1,6 +1,7 @@
 // Preliminary reinforced-concrete design following the Egyptian code
 // (ECP 203, limit states). Produces sizes and reinforcement an engineer then
 // reviews — not a final design.
+import { carriedWall } from "./beamWall";
 import { designTransferBeams } from "./transferBeams";
 import { standingPockets } from "./pocketCorner";
 import { beamDepthLimit, buildingHeight, storeyHeights, storeyHeightsGiven, tallestStorey } from "./storeys";
@@ -399,8 +400,8 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
     let failed: BeamDesign["failed"];
     for (const { b, h } of sizes) {
       const self = DEAD_FACTOR * beamOwn({ b, h, bare, fill }, t);
-      const wall = bm.carriesWall
-        ? DEAD_FACTOR * (bm.wallThickness / 1000) * ((opts.wallHeight ?? inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
+      const wall = carriedWall(bm)
+        ? DEAD_FACTOR * (carriedWall(bm) / 1000) * ((opts.wallHeight ?? inputs.floorHeight - h) / 1000) * inputs.wallUnitWeight
         : 0;
       const wlU = slabLoad * liveShare, sum = slabLoad + self + wall; // factored: the live part, and all of it
       const wu = governing(sum, wlU);
@@ -539,7 +540,7 @@ export function designColumns(
       if (!d) continue;
       const self = DEAD_FACTOR * beamOwn(d, t);
       const wallH = floors.wallHeight ?? inputs.floorHeight - d.h;
-      const wall = (bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * (wallH / 1000) * inputs.wallUnitWeight : 0) + (kLoads.get(bm.id) ?? 0);
+      const wall = (carriedWall(bm) ? DEAD_FACTOR * (carriedWall(bm) / 1000) * (wallH / 1000) * inputs.wallUnitWeight : 0) + (kLoads.get(bm.id) ?? 0);
       const pieces = Math.max(1, Math.round(bm.length / STEP));
       for (let p = 0; p < pieces; p++) {
         const f = (p + 0.5) / pieces;
@@ -994,7 +995,7 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       ids: o.ids,
       ...(sloped.length ? { slopedBeams: sloped } : {}),
       ...(o.layout.cantilevers?.length ? { cantilevers: onSlopedBeams(o.layout, designBalconies(o.layout, g.slabs, g.slabThickness, inputs), sloped) } : {}),
-      beamWalls: o.layout.beams.filter((b) => b.carriesWall).map((b) => ({ t: b.wallThickness, len: b.length })),
+      beamWalls: o.layout.beams.filter((b) => carriedWall(b)).map((b) => ({ t: carriedWall(b), len: b.length })),
       warnings: g.warnings,
     });
     tops.push(o.top);
@@ -1045,6 +1046,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const site = designSite(layout, inputs);
   const roofExtras: Record<string, number> = { ...(room?.perColumn ?? {}) };
   for (const [id, kN] of [...Object.entries(special?.perColumn ?? {}), ...Object.entries(site?.pool?.perColumn ?? {})]) roofExtras[id] = (roofExtras[id] ?? 0) + kN;
+  // (a dome is all dead load)
+  const onRoof = (room?.mass ?? 0) + (site?.pool?.mass ?? 0) + Object.values(special?.perColumn ?? {}).reduce((s, v) => s + v, 0) / DEAD_FACTOR;
   const extraLoad = mergeLoads(mergeLoads(basementLoad, Object.keys(roofExtras).length ? roofExtras : undefined), other?.change);
   const below = { extraLoad, extraHeight: bm?.height };
   // columns of a hall open to the floor below pass the gallery's level unheld: their unbraced height is the storeys together
@@ -1119,6 +1122,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     designLateral(layout, d, inputs, {
       secondOrder,
       wallThickness,
+      onRoof,
       zone: inputs.seismicZone ?? 1,
       soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
       windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given (ECP)
@@ -1496,7 +1500,7 @@ export function roofLayoutOf(layout: Layout): Layout {
   return {
     ...layout,
     beams: layout.beams.map((b) =>
-      isPerimeterBeam(layout, b) ? { ...b, carriesWall: true, wallThickness: ROOF.parapetThickness } : { ...b, carriesWall: false, wallThickness: 0 },
+      isPerimeterBeam(layout, b) ? { ...b, carriesWall: true, wallThickness: ROOF.parapetThickness } : { ...b, carriesWall: false, wallThickness: 0, wallPart: undefined },
     ),
     // (over a floor that stands out the roof ends in its parapet, not in a wall)
     ...(layout.cantilevers?.some((c) => c.wall) ? { cantilevers: layout.cantilevers.map((c) => ({ ...c, wall: undefined })) } : {}),

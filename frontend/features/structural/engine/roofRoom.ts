@@ -21,6 +21,8 @@ export interface RoofRoomLoads {
   /** ultimate loads, kN */
   room: number;
   tanks: number;
+  /** what stands there all the time, unfactored: the room, the tanks and their water, kN */
+  mass: number;
   /** each carrying column's extra ultimate load, kN */
   perColumn: Record<string, number>;
 }
@@ -66,10 +68,11 @@ export function roofRoomLoads(layout: Layout, inputs: DesignInputs): RoofRoomLoa
   const lx = (max.x - min.x) / 1000, ly = (max.y - min.y) / 1000;
   const area = lx * ly;
   const D = 1.4, L = Math.max(1.6, LIVE_FACTOR); // (1.7 in the Saudi loads code)
-  let room = 0;
+  let room = 0, mass = r.tanks > 0 ? r.tanks * (10 + ROOF_ROOM.tankSelf) : 0;
   if (r.stairRoom) {
     const walls = 2 * (lx + ly) * ROOF_ROOM.height * (inputs.wallUnitWeight * ROOF_ROOM.wallThickness + ROOF_ROOM.plaster);
     const slab = area * (ROOF_ROOM.slabThickness * 25 + ROOF_ROOM.finishes);
+    mass += walls + slab;
     room = D * (walls + slab) + L * area * ROOF_ROOM.live;
   }
   const tanks = r.tanks > 0 ? L * r.tanks * 10 + D * r.tanks * ROOF_ROOM.tankSelf : 0;
@@ -82,6 +85,6 @@ export function roofRoomLoads(layout: Layout, inputs: DesignInputs): RoofRoomLoa
   }
   const share = (room + tanks) / carry.length;
   const round = (v: number) => Math.round(v * 10) / 10;
-  return { min, max, source, room: round(room), tanks: round(tanks), perColumn: Object.fromEntries(carry.map((c) => [c.id, round(share)])) };
+  return { min, max, source, room: round(room), tanks: round(tanks), mass: round(mass), perColumn: Object.fromEntries(carry.map((c) => [c.id, round(share)])) };
 }
 

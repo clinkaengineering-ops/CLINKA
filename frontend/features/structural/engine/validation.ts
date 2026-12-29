@@ -6,6 +6,7 @@
 //   pass    the result is consistent
 //   review  unusual — an engineer should look at it
 //   fail    inconsistent or unsafe as reported
+import { carriedWall } from "./beamWall";
 import { beamOwn } from "./beamSelf";
 import { ribGoesOn, ribbedWeight, runsOf } from "./hourdi";
 import { beamHalves } from "./drawings";
@@ -55,8 +56,8 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   // walls on beams the design actually has (in a flat slab the others are in the slab load)
   const built = new Set(design.beams.map((b) => b.id));
   const wallLoad = layout.beams
-    .filter((b) => b.carriesWall && built.has(b.id))
-    .reduce((s, b) => s + DEAD_FACTOR * (b.wallThickness / 1000) * Math.max(0, inputs.floorHeight / 1000 - 0.5) * (b.length / 1000) * inputs.wallUnitWeight, 0);
+    .filter((b) => carriedWall(b) && built.has(b.id))
+    .reduce((s, b) => s + DEAD_FACTOR * (carriedWall(b) / 1000) * Math.max(0, inputs.floorHeight / 1000 - 0.5) * (b.length / 1000) * inputs.wallUnitWeight, 0);
   const meanStorey = buildingHeight(inputs) / n; // mm: the storeys need not be alike (storeys.ts)
   const colSelf = design.columns.reduce((s, c) => s + DEAD_FACTOR * (c.b / 1000) * (c.t / 1000) * (meanStorey / 1000) * CONCRETE_UNIT, 0);
   // balconies hang from the outer beams: their load reaches the columns too

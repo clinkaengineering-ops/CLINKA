@@ -14,6 +14,7 @@
 //                    live load on the heavy side only)
 // The floor moment is shared by the column above and the one below (½ each);
 // the top storey takes all of it.
+import { carriedWall } from "./beamWall";
 import { beamOwn } from "./beamSelf";
 import type { BeamDesign, Column, DesignInputs, Layout } from "./types";
 import {
@@ -116,7 +117,7 @@ export function gravityMoments(layout: Layout, beams: BeamDesign[], t: number, i
       const d = dById.get(bm.id);
       const self = d ? DEAD_FACTOR * beamOwn(d, t) : 0;
       const hb = d?.h ?? t;
-      const wall = bm.carriesWall ? DEAD_FACTOR * (bm.wallThickness / 1000) * (Math.max(0, inputs.floorHeight - hb) / 1000) * inputs.wallUnitWeight : 0;
+      const wall = carriedWall(bm) ? DEAD_FACTOR * (carriedWall(bm) / 1000) * (Math.max(0, inputs.floorHeight - hb) / 1000) * inputs.wallUnitWeight : 0;
       total += (self + wall) * (bm.length / 1000);
       len += bm.length / 1000;
     }

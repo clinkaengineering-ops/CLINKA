@@ -12,6 +12,7 @@
 //    approximately.
 // Every code coefficient is in the ECP201 table below so it can be checked
 // line by line against the printed code.
+import { carriedWall } from "./beamWall";
 import { standsApart } from "./floorDesign";
 import { blocksWeight } from "./hourdi";
 import { slabLevels, storeyHeights } from "./storeys";
@@ -51,6 +52,8 @@ export interface LateralOptions {
    * moments the columns and walls are designed for. Not on the drift, which θ itself was worked out from.
    */
   secondOrder?: { x: number; y: number };
+  /** what stands on the roof beside its slab and moves with it — the stair room, the tanks, a pool, a dome — unfactored, kN (P-257) */
+  onRoof?: number;
 }
 
 export interface StoreyForce {
@@ -266,8 +269,8 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
 
   // Seismic weight per floor: concrete of the floor (and its hollow blocks) + finishes + walls + part of the live load.
   const wallLoad = layout.beams
-    .filter((b) => b.carriesWall)
-    .reduce((s, b) => s + (b.length / 1000) * (b.wallThickness / 1000) * Math.max(0, h - 0.5) * inputs.wallUnitWeight, 0);
+    .filter((b) => carriedWall(b))
+    .reduce((s, b) => s + (b.length / 1000) * (carriedWall(b) / 1000) * Math.max(0, h - 0.5) * inputs.wallUnitWeight, 0);
   // …and the walls standing inside a panel, on no beam: they load the slab, and move with it all the same (P-138)
   const onSlabs = (l: Layout) => l.slabs.reduce((s, p) => s + (p.wallLoad ?? 0), 0);
   const wFloor =
@@ -290,7 +293,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   // a storey under a slab taller than the typical one: half its extra columns' height moves with that slab
   const colArea = design.columns.reduce((q, c) => q + (c.b / 1000) * (c.t / 1000), 0);
   const taller = (i: number) => (Math.max(0, hs[i] - h) / 2) * colArea * CONCRETE_UNIT;
-  const wSlab = Array.from({ length: n }, (_, i) => { const of = i === n - 1 ? design.roof?.floor ?? null : seqW[i] ?? null; return (of === null ? wFloor : weightOf[of]) + taller(i) - (i === n - 1 ? onSlabs(of === null ? layout : others[of].layout) / 2 : 0); }); // under the roof only the upper half of a storey's walls
+  const wSlab = Array.from({ length: n }, (_, i) => { const of = i === n - 1 ? design.roof?.floor ?? null : seqW[i] ?? null; return (of === null ? wFloor : weightOf[of]) + taller(i) + (i === n - 1 ? opts.onRoof ?? 0 : 0) - (i === n - 1 ? onSlabs(of === null ? layout : others[of].layout) / 2 : 0); }); // under the roof only the upper half of a storey's walls
   const W = wSlab.reduce((s, w) => s + w, 0);
 
   // Period and design spectrum.

@@ -6,6 +6,7 @@
 //    offices build it (see the Al-Mir tower drawings).
 //  - flat slab: no interior beams, edge beams on the outline, column and
 //    middle strips, punching shear at every column with drop panels if needed.
+import { carriedWall } from "./beamWall";
 import type { Beam, BarSet, BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
 import { analyzeGravityFrames } from "./frameAnalysis";
 import { FrameError } from "./frame2d";
@@ -360,8 +361,8 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
   // the independent load-balance check: the columns were missing ~20 % of the load).
   const area = layout.slabs.reduce((s, p) => s + ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000), 0);
   const wallsOnSlab = layout.beams
-    .filter((bm) => bm.carriesWall && !isPerimeterBeam(layout, bm))
-    .reduce((s, bm) => s + (bm.wallThickness / 1000) * Math.max(0, inputs.floorHeight / 1000 - t / 1000) * (bm.length / 1000) * inputs.wallUnitWeight, 0);
+    .filter((bm) => carriedWall(bm) && !isPerimeterBeam(layout, bm))
+    .reduce((s, bm) => s + (carriedWall(bm) / 1000) * Math.max(0, inputs.floorHeight / 1000 - t / 1000) * (bm.length / 1000) * inputs.wallUnitWeight, 0);
   const partitions = area > 0 ? wallsOnSlab / area : 0; // kN/m²
   const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions + dropDead, inputs.liveLoad);
   const wuSum = factoredSum((t / 1000) * CONCRETE_UNIT + inputs.floorCover + partitions + dropDead, inputs.liveLoad); // the beams and columns look at 1.4 D on their whole load
@@ -538,7 +539,7 @@ export function markWetPanels(layout: Layout, rooms: { at: { x: number; y: numbe
   const readable = rooms.some((r) => WET.test(r.text) || ROOM.test(r.text));
   // (the eye between two flights is not a light well)
   const inStair = (o: { at: { x: number; y: number } }) => (layout.stairs ?? []).some((s) => o.at.x > s.min.x && o.at.x < s.max.x && o.at.y > s.min.y && o.at.y < s.max.y);
-  const wells = readable ? [] : (layout.openings ?? []).filter((o) => o.kind === "well" && !o.lift && !inStair(o));
+  const wells = readable ? [] : (layout.openings ?? []).filter((o) => o.kind === "well" && !o.lift && !o.duct && !inStair(o));
   const besideWell = (p: Layout["slabs"][number]) => {
     const area = ((p.max.x - p.min.x) / 1000) * ((p.max.y - p.min.y) / 1000);
     if (area > 15) return false;

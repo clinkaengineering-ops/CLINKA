@@ -12,6 +12,8 @@ export interface Opening {
   kind?: "shaft" | "well";
   /** a "well" that is a lift's, read from its car: open like any other, its walls not known to be concrete (liftCar.ts) */
   lift?: boolean;
+  /** a "well" that is a small duct for pipes */
+  duct?: boolean;
 }
 
 /** a diagonal line by its two ends, a.x ≤ b.x */
@@ -202,4 +204,31 @@ export function removeVoidPanels(l: Layout): Layout {
   });
   const warnings = [...l.warnings, `void-panels:${gone.length}`, ...(across.length ? [`void-beams-out:${across.map((b) => b.id).join("، ")}`] : [])];
   return { ...l, slabs, beams: across.length ? l.beams.filter((b) => !across.includes(b)) : l.beams, warnings };
+}
+
+/** a duct for pipes: a side of it, mm. Under this it is a pipe's sleeve; both sides past MIN_WELL it is a well */
+const MIN_DUCT = 250, MIN_WELL = 600;
+/**
+ * The pipes' ducts: a small rectangle of the walls' own lines, crossed by its two diagonals. The least of a well's sides
+ * was 60 cm, so a duct of 36 × 48 cm going through every floor was slab, with a hidden beam in its way (P-256). Its box
+ * must be drawn on the walls' layer: a crossed column, a drain or a piece of furniture is the same size.
+ */
+export function findDucts(d: ParsedDrawing, wallLayer: RegExp): Opening[] {
+  const EPS = 15, walls = d.segments.filter((s) => wallLayer.test(s.layer)), out: Opening[] = [];
+  const vert = walls.filter((s) => Math.abs(s.a.x - s.b.x) < 5), horiz = walls.filter((s) => Math.abs(s.a.y - s.b.y) < 5);
+  const diagonals = d.segments.flatMap((s) => {
+    const x0 = Math.min(s.a.x, s.b.x), x1 = Math.max(s.a.x, s.b.x), y0 = Math.min(s.a.y, s.b.y), y1 = Math.max(s.a.y, s.b.y), w = x1 - x0, h = y1 - y0;
+    if (Math.min(w, h) < MIN_DUCT || Math.min(w, h) >= MIN_WELL || Math.max(w, h) > 3 * Math.min(w, h)) return [];
+    return [{ x0, x1, y0, y1, rising: (s.b.x - s.a.x) * (s.b.y - s.a.y) > 0 }];
+  });
+  const side = (list: typeof walls, along: "x" | "y", at: number, lo: number, hi: number) => list.some((s) => Math.abs(s.a[along === "x" ? "y" : "x"] - at) < EPS && Math.min(s.a[along], s.b[along]) <= lo + EPS && Math.max(s.a[along], s.b[along]) >= hi - EPS);
+  for (const r of diagonals) {
+    if (!r.rising || !diagonals.some((f) => !f.rising && Math.abs(f.x0 - r.x0) < EPS && Math.abs(f.x1 - r.x1) < EPS && Math.abs(f.y0 - r.y0) < EPS && Math.abs(f.y1 - r.y1) < EPS)) continue;
+    // three sides on the walls' layer: the fourth may be a finish or an access panel
+    const sides = [side(vert, "y", r.x0, r.y0, r.y1), side(vert, "y", r.x1, r.y0, r.y1), side(horiz, "x", r.y0, r.x0, r.x1), side(horiz, "x", r.y1, r.x0, r.x1)].filter(Boolean).length;
+    if (sides < 3) continue;
+    const at = { x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 };
+    if (!out.some((o) => Math.hypot(o.at.x - at.x, o.at.y - at.y) < 300)) out.push({ at, w: Math.round(r.x1 - r.x0), h: Math.round(r.y1 - r.y0), kind: "well", duct: true });
+  }
+  return out;
 }
