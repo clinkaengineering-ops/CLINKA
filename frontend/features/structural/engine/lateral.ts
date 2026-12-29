@@ -354,11 +354,10 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     gI = ECP201.importance[inputs.buildingType];
     R = ECP201.R;
     warnings.push("detailing-not-drawn"); // R = 5 counts on a ductility whose details are not drawn (P-229)
-    sd = Math.max(
-      designSpectrum(T, ag, gI, R, ECP201.spectrum[1][opts.soil]),
-      designSpectrum(T, ag, gI, R, ECP201.spectrum[2][opts.soil]),
-    );
-    const TC = Math.max(ECP201.spectrum[1][opts.soil][2], ECP201.spectrum[2][opts.soil][2]);
+    // the spectrum of the site, where the engineer said which; else the larger of the two (ecp201.ts)
+    const kinds: (1 | 2)[] = inputs.spectrum ? [inputs.spectrum] : [1, 2];
+    sd = Math.max(...kinds.map((k) => designSpectrum(T, ag, gI, R, ECP201.spectrum[k][opts.soil])));
+    const TC = Math.max(...kinds.map((k) => ECP201.spectrum[k][opts.soil][2]));
     const lambda = T <= 2 * TC && n > 2 ? 0.85 : 1.0;
     Fb = sd * W * lambda;
     // ECP 201: the design drift 0.7 R·de, reduced by ν for the frequent earthquake, within 0.005 of the storey

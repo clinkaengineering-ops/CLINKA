@@ -572,6 +572,16 @@ export function DesignQuestions({ inputs, setInputs, extra, heightNote }: Props)
         {inputs.soilClass === undefined && inputs.soilSource && (
           <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{t("st.q.soilClassAssumed", { c: soilClassFor(inputs.soilSource) })}</p>
         )}
+        {/* ECP 201 has two spectra: which one is the site's. Not answered: the larger of the two, as before */}
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-sm" data-testid="q-spectrum">
+          <span className="text-slate-600 dark:text-slate-300">{t("st.q.spectrum")}</span>
+          {([undefined, 1, 2] as const).map((k) => (
+            <Choice key={k ?? 0} on={inputs.spectrum === k} onClick={() => set("spectrum", k)}>
+              {t(`st.q.spectrum.${k ?? "both"}`)}
+            </Choice>
+          ))}
+        </div>
+        <p className="mt-1 text-xs text-slate-500">{t("st.q.spectrumHint")}</p>
         <div className="mt-4 max-w-xs">
           <Num label={t("st.q.wind")} value={inputs.windSpeed} placeholder="33" step={1} min={20} max={50} onChange={(v) => set("windSpeed", v)} suffix={t("st.unit.ms")} />
         </div>

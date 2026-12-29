@@ -58,3 +58,22 @@ describe("ECP 201-2012, checked against the printed text", () => {
     expect(col.Iz).toBeCloseTo(0.7 * rectSection(col.h / 1000, col.b / 1000).Iz, 12);
   });
 });
+
+describe("which of the two spectra a site takes", () => {
+  const d = parseDxf(sampleVillaDxf()), base = { ...TEST_INPUTS, buildingType: "residential" as const, floors: 6, seismicZone: 3 as const, soilClass: "C" as const };
+  const layout = proposeLayout(detectWalls(d), detectDoors(d), base);
+  const of = (spectrum?: 1 | 2) => designStructure(layout, { ...base, ...(spectrum ? { spectrum } : {}) }).lateral!;
+  it("said by the engineer, that spectrum alone is used; not said, the larger of the two as before", () => {
+    const both = of(), one = of(1), two = of(2);
+    const sd = (k: 1 | 2, l: typeof both) => designSpectrum(l.period, l.ag, l.importance, l.R, ECP201.spectrum[k][l.soil]);
+    // (the result is kept to three decimals, and its period to two)
+    const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(0.0015);
+    near(one.sd, sd(1, one));
+    near(two.sd, sd(2, two));
+    near(both.sd, Math.max(sd(1, both), sd(2, both)));
+    // never more than the larger of the two, and the two differ at this period: the choice is a real one
+    near(Math.max(one.sd, two.sd), both.sd);
+    expect(Math.abs(one.sd - two.sd)).toBeGreaterThan(0.004);
+  });
+});
+

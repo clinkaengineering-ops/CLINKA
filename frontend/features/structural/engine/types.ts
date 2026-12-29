@@ -145,6 +145,11 @@ export interface DesignInputs {
    */
   foundation?: "auto" | "isolated" | "raft" | "piles";
   /**
+   * ECP 201: which of its two response spectra the site takes — 2 within 40 km of the Mediterranean coast, 1 in the rest
+   * of Egypt. Not given: the larger of the two at the building's period, as before the question was asked (safe side).
+   */
+  spectrum?: 1 | 2;
+  /**
    * The engineer's own sizes for the foundations, mm: the raft's thickness, and a footing's length, width and thickness
    * by the column it carries. Used where they are MORE than the design needs, never less; the bars and every check are
    * worked out again for them (P-280: a foundation could not be changed at all).
