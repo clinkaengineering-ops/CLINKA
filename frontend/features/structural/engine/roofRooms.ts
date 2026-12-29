@@ -82,6 +82,14 @@ export function roofOverRooms(design: Layout, designWalls: Wall[], roof: ParsedD
   return roofRoomsLayout(design, check, inputs, check.drawing.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) })), edits);
 }
 
+/** the roof's plan laid over the building, and the cells of the rooms standing on it (floorDesign.ts storeysOfSite) */
+export function roofPlan(design: Layout, designWalls: Wall[], roof: ParsedDrawing, inputs: DesignInputs): { check: GroundCheck; rooms: boolean[][] | null; names: { at: Pt; text: string }[] } | null {
+  const check = columnsThroughFloors(design, designWalls, [{ title: "", drawing: roof, same: false }], inputs.site).floors[0]?.check;
+  if (!check) return null;
+  const kc = fileUsesKeyCodedArabic(check.drawing.texts), names = check.drawing.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) }));
+  return { check, rooms: roomCells(design, check.drawing, names), names };
+}
+
 /**
  * The building's columns with one more at each corner of those rooms that has none: only from the terrace up, on the
  * beam of the slab below it when that beam has a column at each end (or it is left to the engineer).

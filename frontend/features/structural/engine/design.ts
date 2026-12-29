@@ -28,7 +28,7 @@ import { punchEveryFloor } from "./punching";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
 import { noSlabBeside, beamOwn } from "./beamSelf";
-import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid, slopedWallsOnSlab } from "./slopedBeams";
+import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid, slopedWallsOnSlab, type SlopedBeamDesign } from "./slopedBeams";
 import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
 import { PREFERRED_MAX_STEEL, flexibleFraming, gravityColumnSteel, gravityMoments, slenderness } from "./gravityMoments";
@@ -39,7 +39,7 @@ import { designStair } from "./stairs";
 import { designSite } from "./siteWorks";
 import type { Stair } from "./stairs";
 import { FOOT_ON, stairLoadsOnGrid, stairSupports } from "./stairSupports";
-import { cantileverBeamLoads, designBalconies } from "./cantilevers";
+import { cantileverBeamLoads, designBalconies, designCantilever, type CantileverDesign } from "./cantilevers";
 import { checkUplift, designRetainingWall, outlineLength } from "./basement";
 import { PRACTICE_MIN_BEAM_DEPTH, PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
 import { roofRoomLoads } from "./roofRoom";
@@ -546,6 +546,12 @@ export function designColumns(
         beamLoadOf[nearestCol(bm.a.x + (bm.b.x - bm.a.x) * f, bm.a.y + (bm.b.y - bm.a.y) * f)] += ((self + wall) * bm.length) / 1000 / pieces;
       }
     }
+    // a terrace along a sloped façade: on the columns at the ends of the beam under it
+    for (const c of layout.cantilevers ?? []) {
+      if (!c.line) continue;
+      const total = (designCantilever(c, t, inputs).beamLoad * c.length) / 1000;
+      for (let p = 0; p < 40; p++) { const f = (p + 0.5) / 40; beamLoadOf[nearestCol(c.line.a.x + (c.line.b.x - c.line.a.x) * f, c.line.a.y + (c.line.b.y - c.line.a.y) * f)] += total / 40; }
+    }
   }
 
   const gms = gravityMoments(layout, beams, t, inputs, wuSlab);
@@ -987,7 +993,7 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
       layout: o.layout,
       ids: o.ids,
       ...(sloped.length ? { slopedBeams: sloped } : {}),
-      ...(o.layout.cantilevers?.length ? { cantilevers: designBalconies(o.layout, g.slabs, g.slabThickness, inputs) } : {}),
+      ...(o.layout.cantilevers?.length ? { cantilevers: onSlopedBeams(o.layout, designBalconies(o.layout, g.slabs, g.slabThickness, inputs), sloped) } : {}),
       beamWalls: o.layout.beams.filter((b) => b.carriesWall).map((b) => ({ t: b.wallThickness, len: b.length })),
       warnings: g.warnings,
     });
@@ -1086,7 +1092,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     const bad = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => !b.ok).map((b) => `F${k + 1}-${b.id}`));
     const open = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => b.supports.some((s) => s.kind === "new")).map((b) => `F${k + 1}-${b.id}`));
     const past = other.floors.flatMap((f) => (f.count > 0 ? f.layout.cantilevers ?? [] : []).filter((c) => c.projects)), far = Math.max(0, ...past.map((c) => c.projection));
-    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, ...(past.length ? [`floor-stands-out:${(far / 1000).toFixed(2)}`] : []), ...(other.floors.some((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))) ? [`open-corner-above:${other.floors.filter((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))).length}`] : []), `other-floors:${other.floors.filter((f) => f.count > 0).length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
+    const bare = other.floors.flatMap((f, k) => (f.count > 0 && f.layout.warnings.some((w) => w.startsWith("terrace-bare:")) ? [f.title || `F${k + 1}`] : []));
+    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, ...(past.length ? [`floor-stands-out:${(far / 1000).toFixed(2)}`] : []), ...(other.floors.some((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))) ? [`open-corner-above:${other.floors.filter((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))).length}`] : []), ...(bare.length ? [`terrace-bare:${bare.join("، ")}`] : []), `other-floors:${other.floors.filter((f) => f.count > 0).length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
   }
   // a different floor was given (a mezzanine's plan) but the number of floors leaves it no slab: it is NOT designed — said,
   // so that it is not taken as part of the design (a mosque: ground plan + mezzanine plan, floors = 1)
@@ -1246,7 +1253,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   }
   // columns the architect drew turned: kept at their angle in the analysis, the 3-D view and on the sheets
   { const turned = layout.columns.filter((c) => c.arch?.angle).map((c) => c.id); if (turned.length) warnings.push(`column-turned:${turned.join(",")}`); }
-  const pre = { ...r, columns, lateral, warnings, stairs, cantilevers, ...(slopedBeams.length ? { slopedBeams } : {}), ...(building.transfers ? { transfers: building.transfers } : {}) };
+  const pre = { ...r, columns, lateral, warnings, stairs, cantilevers: onSlopedBeams(layout, cantilevers, slopedBeams), ...(slopedBeams.length ? { slopedBeams } : {}), ...(building.transfers ? { transfers: building.transfers } : {}) };
   // the whole building in 3-D (as in ETABS): the design is raised wherever the analysis needs more
   // A plan read as hundreds of columns (a site plan, several buildings on one sheet, a wrong scale)
   // would keep the 3-D solver busy for many minutes and freeze the engineer's browser: such a
@@ -1472,6 +1479,16 @@ export function mergeLoads(a?: Map<string, number>, b?: Record<string, number>):
 /** The roof's loads: roof finishes, roof live load, the parapet (set by the caller). */
 export function roofInputsOf(inputs: DesignInputs): DesignInputs {
   return { ...inputs, twistNeeds: inputs.twistNeeds?.roof, floorCover: ROOF.finishes, liveLoad: inputs.roofAccessible === false ? ROOF.liveInaccessible : ROOF.liveAccessible };
+}
+
+/** the terraces along sloped façades named by the beam that carries them; one with no such beam is not carried */
+function onSlopedBeams(layout: Layout, list: CantileverDesign[], sloped: SlopedBeamDesign[]): CantileverDesign[] {
+  return list.map((d) => {
+    const line = layout.cantilevers?.find((c) => c.id === d.id)?.line;
+    if (!line) return d;
+    const by = sloped.find((b) => { const L = b.length || 1; return !b.freeUid && [line.a, line.b].every((p) => Math.abs((p.x - b.a.x) * -(b.b.y - b.a.y) + (p.y - b.a.y) * (b.b.x - b.a.x)) / L < 200); });
+    return by ? { ...d, beamId: by.id } : { ...d, beamId: "—", ok: false };
+  });
 }
 
 /** The roof's layout: no partitions on the inner beams, a brick parapet on the outline. */

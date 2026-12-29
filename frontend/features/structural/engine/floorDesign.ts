@@ -18,16 +18,18 @@ import { applySystemChoices, proposeWithSystems } from "./systemChoice";
 import type { LayoutEdits } from "./edits";
 import { applyFreeOpenings } from "./freeElements";
 import { applySlabCuts } from "./slabCuts";
-import { markWetPanels } from "./systems";
+import { isPerimeterBeam, markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
 import { findShafts } from "./archColumns";
 import { withoutFence, withoutFenceLayer } from "./fence";
 import { readCores } from "./coreReading";
-import { climbingStairs, findStairs, findSteps, stairsWithin } from "./stairs";
+import { climbingStairs, findStairs, findSteps, findUnreadStairs, stairsWithin } from "./stairs";
+import { ROOF } from "./codes/active";
 import { boxOpening, openCorners, yardNames } from "./planFit";
 import { storeyHeights } from "./storeys";
 import { findRoundStairs, roundStairOpenings } from "./specialElements";
 import { findCantilevers, findProjections } from "./cantilevers";
+import { bareTerraces, findTerraceBands, tipPosts } from "./terraceBands";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
 /** A different floor ready for the designer. */
@@ -176,33 +178,88 @@ function roomNames(d: ParsedDrawing) {
   return d.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) }));
 }
 
+/** the level written on each storey's own plan, m: the one its rooms repeat; on a tie the highest */
+function ownLevels(list: { check: GroundCheck }[]): Map<GroundCheck, number> {
+  const marks = new Map<GroundCheck, number>();
+  for (const { check } of list) {
+    if (marks.has(check)) continue;
+    const count = new Map<number, number>();
+    for (const v of levelMarks(check.drawing)) count.set(v, (count.get(v) ?? 0) + 1);
+    const best = [...count].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+    if (best) marks.set(check, best[0]);
+  }
+  return marks;
+}
+
 /**
  * The storeys in the order of the levels written on their own plans; a plan with no level keeps its place among
  * them. Two plans with one level are one storey drawn twice when they stand next to each other (they stay so); apart, the
  * levels do not tell the storeys and nothing is moved. Two titles swapped in the title blocks ("first" on the plan of the second) no longer swap the storeys (P-238).
  */
 export function byLevel<T extends { check: GroundCheck }>(list: T[]): T[] {
-  const marks = new Map<GroundCheck, number>();
-  for (const { check } of list) {
-    if (marks.has(check)) continue;
-    const count = new Map<number, number>();
-    for (const v of levelMarks(check.drawing)) count.set(v, (count.get(v) ?? 0) + 1);
-    // the storey's own level is the one its rooms repeat; on a tie the highest
-    const best = [...count].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
-    if (best) marks.set(check, best[0]);
-  }
+  const marks = ownLevels(list);
   const at = list.filter((f) => marks.has(f.check)).map((f) => marks.get(f.check)!);
   if (at.some((v, i) => at.indexOf(v) < i && at[i - 1] !== v)) return list;
   const known = list.filter((f) => marks.has(f.check)).sort((a, b) => marks.get(a.check)! - marks.get(b.check)!);
   return list.map((f) => (marks.has(f.check) ? known.shift()! : f));
 }
 
+/**
+ * One slab for one storey: of two neighbouring plans with one level (the ground floor's plan, and the same floor drawn
+ * again on the site's layout) the first one named by a title stays. Both were built, and every storey over them stood
+ * one storey too high, with its terraces and its stairs' openings (P-250).
+ */
+export function eachStoreyOnce<T extends { check: GroundCheck; title: string }>(list: T[]): T[] {
+  const marks = ownLevels(list), out: T[] = [];
+  for (const f of list) {
+    const was = out[out.length - 1], lv = marks.get(f.check);
+    if (!was || was.check === f.check || lv === undefined || marks.get(was.check) !== lv) { out.push(f); continue; }
+    if (!was.title.trim() && f.title.trim()) out[out.length - 1] = f;
+  }
+  return out;
+}
+
+/** what a storey's slab is laid out with besides its own plan */
+export interface FloorMore {
+  /** the plan of the storey that stands on this slab */
+  above?: GroundCheck;
+  /** the plan of the storey under this slab: a stair drawn here and not there starts here, and opens nothing in this slab */
+  below?: ParsedDrawing;
+  /** the plan that stands on the slab, where another one gives its shape: the roof's, over the last storey's rooms */
+  standing?: { drawing: ParsedDrawing; walls: Wall[] };
+  /** the cells it covers */
+  cells?: boolean[][];
+}
+
+/**
+ * The slabs of a building in a sunken yard, bottom to top: each storey once, in the order of its level, each on the plan
+ * drawn at its own level. Under rooms on the roof the last of them is the roof's terrace: the shape of the last storey
+ * it covers (its terraces too), with the roof plan's own stair, shafts and walls. `low`: the lowest storey's plan.
+ */
+export function storeysOfSite<T extends { count: number; title: string; sheet: number; check: GroundCheck; voids: Opening[]; under: { drawing: ParsedDrawing; walls: Wall[] }; lay: ReturnType<typeof layoutOnFloor>; make(e?: LayoutEdits, more?: FloorMore): ReturnType<typeof layoutOnFloor> }>(
+  design: Layout, list: T[], inputs: DesignInputs, low: ParsedDrawing, roof?: { check: GroundCheck; sheet: number; title: string; rooms: boolean[][] | null } | null,
+): T[] {
+  const each = eachStoreyOnce(byLevel(list)), last = each[each.length - 1], total = each.reduce((s, f) => s + f.count, 0);
+  const out = underRoomsAbove(design, each, inputs, low);
+  if (!last || !roof?.rooms || !inputs.site?.rooms || total >= inputs.floors - 1) return out;
+  const cells = out[out.length - 1].lay.layout.inside, X = design.grid.x.map((g) => g.pos), Y = design.grid.y.map((g) => g.pos), REACH = 400;
+  // (a deck's boards and a pergola's bars are drawn like walls: only what stands round the rooms is one)
+  const by = (p: Pt) => roof.rooms!.some((r, i) => r.some((v, j) => v && p.x > X[i] - REACH && p.x < X[i + 1] + REACH && p.y > Y[j] - REACH && p.y < Y[j + 1] + REACH));
+  const more: FloorMore = { cells, below: last.check.drawing, standing: { drawing: roof.check.drawing, walls: roof.check.walls.filter((w) => by({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 })) } };
+  const make = (e?: LayoutEdits) => layoutOnFloor(design, last.check, inputs, { ...more, edits: e });
+  return [...out, { ...last, sheet: roof.sheet, title: roof.title, count: 1, voids: [], under: more.standing!, make, lay: make() }];
+}
+
 /** The storeys bottom to top, each slab covering what the storey over it needs covered (P-237); each storey of its own only. */
-export function underRoomsAbove<T extends { count: number; lay: ReturnType<typeof layoutOnFloor>; make(e?: LayoutEdits): ReturnType<typeof layoutOnFloor>; check: GroundCheck; voids: Opening[] }>(design: Layout, list: T[], inputs: DesignInputs): T[] {
+export function underRoomsAbove<T extends { count: number; lay: ReturnType<typeof layoutOnFloor>; make(e?: LayoutEdits, more?: FloorMore): ReturnType<typeof layoutOnFloor>; check: GroundCheck; voids: Opening[] }>(design: Layout, list: T[], inputs: DesignInputs, /** the lowest storey's plan: with it, a stair opens only the slabs it comes up through */ low?: ParsedDrawing): T[] {
   return list.map((f, i) => {
-    const up = list[i + 1];
-    if (!up || up.check === f.check || f.count !== 1 || f.lay.closedYard || f.lay.terrace) return f;
-    const make = (edits?: LayoutEdits) => layoutOnFloor(design, f.check, inputs, { voids: f.voids, edits, above: up.check });
+    const up = list[i + 1], below = low ? (i ? list[i - 1].check.drawing : low) : undefined;
+    if (!up || up.check === f.check || f.count !== 1 || f.lay.closedYard || f.lay.terrace) {
+      if (!below) return f;
+      const again = (e?: LayoutEdits) => f.make(e, { below });
+      return { ...f, make: again, lay: again() };
+    }
+    const make = (edits?: LayoutEdits) => layoutOnFloor(design, f.check, inputs, { voids: f.voids, edits, above: up.check, below });
     return { ...f, make, lay: make() };
   });
 }
@@ -217,13 +274,14 @@ export function underRoomsAbove<T extends { count: number; lay: ReturnType<typeo
  * (a mosque's side rooms beside its mezzanine: a terrace). Without it they were left with beams and no slab.
  * `voids`: halls of this floor open to the floor below that its drawing does not cross (openHalls.ts).
  */
-export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { under?: FloorUnder; voids?: Opening[]; edits?: LayoutEdits; /** the plan of the storey that stands on this slab */ above?: GroundCheck } = {}): Omit<OtherFloorLayout, "title" | "count" | "below" | "levels"> {
-  const own = layoutOfFloor(design, check, inputs, { voids: more.voids, edits: more.edits });
+export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { under?: FloorUnder; voids?: Opening[]; edits?: LayoutEdits } & FloorMore = {}): Omit<OtherFloorLayout, "title" | "count" | "below" | "levels"> {
+  const at = { below: more.below, standing: more.standing };
+  const own = layoutOfFloor(design, check, inputs, { voids: more.voids, edits: more.edits, cells: more.cells, ...at });
   if (!more.under && more.above) {
     // a recess of this floor under a room of the next is covered by that room's floor (the entrance under the dressing
     // room was left a hole, and the beam beside it held by nothing: P-237)
     const up = layoutOfFloor(design, more.above, inputs, {}).layout.inside, also = own.layout.inside.map((r, i) => r.map((v, j) => !v && !!up[i]?.[j]));
-    if (also.some((r) => r.some(Boolean))) return layoutOfFloor(design, check, inputs, { voids: more.voids, edits: more.edits, also, cells: own.layout.inside.map((r, i) => r.map((v, j) => v || also[i][j])), closeYards: true });
+    if (also.some((r) => r.some(Boolean))) return layoutOfFloor(design, check, inputs, { voids: more.voids, edits: more.edits, also, cells: own.layout.inside.map((r, i) => r.map((v, j) => v || also[i][j])), closeYards: true, ...at });
   }
   if (!more.under) return own;
   // a yard in this floor's corner opens no hole in the ceiling of a room under it (P-145)
@@ -231,12 +289,12 @@ export function layoutOnFloor(design: Layout, check: GroundCheck, inputs: Design
   // the cells with a slab on the design floor, enclosed there and not here
   const slabCell = (i: number, j: number) => design.slabs.some((p) => i >= p.xi && i < p.xi2 && j >= p.yi && j < p.yi2);
   const also = design.inside.map((r, i) => r.map((v, j) => v && !own.layout.inside[i]?.[j] && slabCell(i, j)));
-  if (!also.some((r) => r.some(Boolean))) return closed ? { ...layoutOfFloor(design, check, inputs, { voids: more.voids, edits: more.edits, closeYards: true }), top: own, closedYard: true } : own;
+  if (!also.some((r) => r.some(Boolean))) return closed ? { ...layoutOfFloor(design, check, inputs, { voids: more.voids, edits: more.edits, closeYards: true, ...at }), top: own, closedYard: true } : own;
   // The floor is the cells this floor's own walls enclose, and those. They are not read a second time with the lines of
   // both floors together: the walls below then stand open here and there, the reading of what is outside is not heard,
   // and the open steps of the entrances became floor (on a mosque: 40 m² of slab, and a 9.5 m beam held by a bracket).
   const cells = withRailedCells(design, own.layout.inside.map((r, i) => r.map((v, j) => v || also[i][j])), also, check.drawing);
-  const full = layoutOfFloor(design, check, inputs, { voids: more.voids, also, cells, under: more.under, edits: more.edits, closeYards: true });
+  const full = layoutOfFloor(design, check, inputs, { voids: more.voids, also, cells, under: more.under, edits: more.edits, closeYards: true, ...at });
   const xs = design.grid.x.map((g) => g.pos), ys = design.grid.y.map((g) => g.pos);
   let terrace = 0;
   for (const p of full.layout.slabs) if (also[p.xi]?.[p.yi]) terrace += p.area ?? ((xs[p.xi2] - xs[p.xi]) * (ys[p.yi2] - ys[p.yi])) / 1e6;
@@ -320,7 +378,7 @@ export function yieldToDrawn(layout: Layout): Layout {
   if (!out.size) return layout;
   return { ...layout, beams: layout.beams.filter((b) => !out.has(b.id)), freeBeams: free.map((f) => (wall.has(f.uid) ? { ...f, wall: wall.get(f.uid) } : f)) };
 }
-export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { voids?: Opening[]; also?: boolean[][]; cells?: boolean[][]; under?: FloorUnder; noHalls?: boolean; edits?: LayoutEdits; closeYards?: boolean; /** the slab is these cells only: the rooms on a roof (roofRooms.ts) */ only?: boolean[][] }): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> & { yards: { at: Pt; w: number; h: number }[] } {
+export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: DesignInputs, more: { voids?: Opening[]; also?: boolean[][]; cells?: boolean[][]; under?: FloorUnder; noHalls?: boolean; edits?: LayoutEdits; closeYards?: boolean; /** the slab is these cells only: the rooms on a roof (roofRooms.ts) */ only?: boolean[][] } & Pick<FloorMore, "below" | "standing">): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> & { yards: { at: Pt; w: number; h: number }[] } {
   const gridX = design.grid.x.map((g) => g.pos), gridY = design.grid.y.map((g) => g.pos);
   const status = new Map(check.columns.map((c) => [c.id, c.status]));
   const at = new Map(design.columns.map((c) => [`${c.xi},${c.yi}`, c]));
@@ -366,28 +424,40 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
     walls = [...walls, ...more.under.walls.filter((w) => at(mid(w)) && !walls.some((v) => v.orientation === w.orientation && Math.hypot(mid(v).x - mid(w).x, mid(v).y - mid(w).y) < 300))];
   }
   const free = more.edits?.free;
-  const base = proposeWithSystems(check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), ...(design.settled ? { settled: design.settled } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also, ...(pocket && !more.only ? { notInside: pocket } : {}), ...(more.only ?? more.cells ? { cells: more.only ?? more.cells } : {}),
+  const base0 = proposeWithSystems(more.standing?.walls ?? check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), ...(design.settled ? { settled: design.settled } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also, ...(pocket && !more.only ? { notInside: pocket } : {}), ...(more.only ?? more.cells ? { cells: more.only ?? more.cells } : {}),
     // the engineer's edits of this floor (floorEdits.ts)
     ...(more.edits?.beams && Object.keys(more.edits.beams).length ? { beamOverrides: more.edits.beams } : {}),
     ...(free?.beams?.length ? { freeBeams: free.beams } : {}),
     ...(free?.removedSloped?.length ? { skipSloped: free.removedSloped } : {}),
     ...(free?.slabs?.length ? { freeSlabs: free.slabs } : {}),
   });
+  // (on a terrace the outline carries a parapet where no room's wall stands)
+  const base = more.standing ? { ...base0, beams: base0.beams.map((b) => (!b.carriesWall && isPerimeterBeam(base0, b) ? { ...b, carriesWall: true, wallThickness: ROOF.parapetThickness } : b)) } : base0;
+  // what goes up through the slab is read on the plan that stands on it
+  const on = more.standing?.drawing ?? d;
   // read the way the design floor was: its bent concrete walls are walls here too
-  const shafts = design.cores ? readCores(d, [...findStairs(d), ...findRoundStairs(d)]).openings : findShafts(d);
-  const ownStairs = more.only ? [] : climbingStairs(findStairs(d), Math.min(...storeyHeights(inputs))).stairs;
-  const yards = more.only ? [] : openCorners(base, check.walls, d.segments, [...shafts, ...ownStairs.map(boxOpening)], yardNames(d));
+  const shafts = design.cores ? readCores(on, [...findStairs(on), ...findRoundStairs(on)]).openings : findShafts(on);
+  const climbs = more.only ? [] : climbingStairs(findStairs(on), Math.min(...storeyHeights(inputs))).stairs, from = more.below && climbs.length ? [...findStairs(more.below), ...findSteps(more.below), ...findUnreadStairs(more.below, [])] : null;
+  const ownStairs = from ? climbs.filter((s) => from.some((q) => q.min.x < s.max.x && q.max.x > s.min.x && q.min.y < s.max.y && q.max.y > s.min.y)) : climbs;
+  const yards = more.only ? [] : openCorners(base, check.walls, d.segments, [...shafts, ...ownStairs.map(boxOpening)], yardNames(on));
   const corners = more.closeYards ? yards.filter((o) => !wholeBelow(design, o)) : yards;
   // (over the rooms on a roof nothing goes on up: the stair and the lift end under this slab)
-  const openings = more.only ? [] : applyFreeOpenings([...shafts, ...roundStairOpenings(findRoundStairs(d)), ...corners, ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
+  const openings = more.only ? [] : applyFreeOpenings([...shafts, ...roundStairOpenings(findRoundStairs(on)), ...corners, ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
   // its balconies, and where it stands out past the building's last axis: a slab carried beyond the façade beam
   const pockets = pocket && !more.only ? pocketBalconies(design, base, inputs.floorHeight) : [];
   const balconies = more.only ? [] : [...pockets, ...findCantilevers(d, base).filter((c) => !pockets.some((p) => p.beamId === c.beamId && p.side === c.side))];
   const cantilevers = more.only ? [] : [...balconies, ...findProjections(check.walls, base, inputs.floorHeight, balconies)].map((c, k) => ({ ...c, id: `K${k + 1}` }));
   const edged = applySlabEdges(
-    removeVoidPanels(markWetPanels({ ...base, ...(corners.length ? { warnings: [...base.warnings, `open-corner:${corners.length}`] } : {}), openings, ...(design.minarets?.length ? { minarets: design.minarets } : {}), stairs: stairsWithin(ownStairs, base), cantilevers }, roomNames(d))),
+    removeVoidPanels(markWetPanels({ ...base, ...(corners.length ? { warnings: [...base.warnings, `open-corner:${corners.length}`] } : {}), openings, ...(design.minarets?.length ? { minarets: design.minarets } : {}), stairs: stairsWithin(ownStairs, base), cantilevers }, roomNames(on))),
     offAxis, edges, inputs, walls, more.edits?.beams,
   );
+  // a terrace that goes on round the building, along a sloped façade too, and the posts at the terraces' tips
+  if (inputs.site && !more.only) {
+    const list = [...(edged.cantilevers ?? []), ...findTerraceBands(d, edged, edged.cantilevers ?? [])];
+    edged.cantilevers = list.map((c, k) => { const posts = c.projects ? [] : tipPosts(on, c); return { ...c, id: `K${k + 1}`, ...(posts.length ? { posts: posts.map((q) => ({ ...q, high: more.standing ? 1200 : inputs.floorHeight })) } : {}) }; });
+    const bare = bareTerraces(d, edged).length;
+    if (bare) edged.warnings = [...edged.warnings, `terrace-bare:${bare}`];
+  }
   const cutOut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged;
   const layout = yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut);
   const ids: Record<string, string> = {};

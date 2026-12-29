@@ -6,11 +6,13 @@ import type { BuildingModel, ModelStorey } from "./buildingModel";
 import { flightRisers, groundRise, type Stair, type Steps } from "./stairs";
 import type { Cantilever } from "./cantilevers";
 import { pointInPolygon } from "./polygon";
+import { propped, SITE } from "./siteWorks";
+import { areaOf } from "./siteRead";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 import type { DropPanel } from "./punching";
 import type { FootingDesign, RaftDesign } from "./footings";
 
-export type SolidKind = "column" | "beam" | "slab" | "footing" | "stair" | "balcony" | "core";
+export type SolidKind = "column" | "beam" | "slab" | "footing" | "stair" | "balcony" | "core" | "site";
 
 /** A box, metres: centre, size along its own x / y / z, and its turn about the vertical axis (radians). */
 export interface Solid {
@@ -52,6 +54,8 @@ export interface FloorDetail {
   drops: (st: ModelStorey) => { id: string; panel: DropPanel }[];
   /** the entrance's steps: on the ground, once in the building */
   entrance: Steps[];
+  /** the walls round the yard, the ramp, the entrances' slabs, the pool, as they were designed (siteWorks.ts) */
+  site?: (storeys: ModelStorey[]) => Solid[];
   /** the ground floor above the foot of the entrance's steps, mm; null: not known */
   rise: ReturnType<typeof groundRise>;
 }
@@ -70,8 +74,14 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
     const own = st.floor === undefined ? undefined : others[st.floor]?.layout.stairs;
     return !own?.length || own.some((q) => q.min.x < s.max.x && q.max.x > s.min.x && q.min.y < s.max.y && q.max.y > s.min.y);
   };
+  // The storeys of a building with its site's works have each its own plan, and every stair on them is designed
+  // (design.floorStairs): each slab shows the stairs that come up through it and no other. The ceiling of the rooms on
+  // the roof has none, nor the lift's opening: the stair and the lift end under it (P-252).
+  const all = [...(layout.stairs ?? []).flatMap((s) => { const t = waist.get(s.id); return t ? [{ s, t }] : []; }), ...(design.floorStairs ?? []).map((q) => ({ s: q.stair, t: q.design.t }))];
+  const last = (st: ModelStorey) => st.kind === "roof" && !!inputs.site?.rooms && !!design.roof?.layout;
+  const own = (st: ModelStorey) => (others[st.floor!]?.layout.stairs ?? []).flatMap((s) => { const by = all.find((q) => Math.hypot(q.s.min.x + q.s.max.x - s.min.x - s.max.x, q.s.min.y + q.s.max.y - s.min.y - s.max.y) < 2400); return by ? [{ stair: { ...s, id: by.s.id }, t: by.t }] : []; });
   return {
-    openings: (st) => (st.floor !== undefined ? design.otherFloors?.[st.floor]?.layout.openings : layout.openings) ?? [],
+    openings: (st) => (last(st) ? design.roof!.layout!.openings : st.floor !== undefined ? design.otherFloors?.[st.floor]?.layout.openings : layout.openings) ?? [],
     thickness: (st, panel) => {
       let m = maps.get(st.name);
       if (!m) maps.set(st.name, (m = new Map(slabsOf(st).map((s) => [s.id, s.thickness]))));
@@ -81,7 +91,7 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
       ((st.kind === "ground" ? design.basement?.punching : st.kind === "roof" && design.roof ? design.roof.punching : st.floor !== undefined ? others[st.floor]?.punching : design.punching) ?? [])
         .flatMap((p) => (p.panel ? [{ id: p.id, panel: p.panel }] : [])),
     // a roof nobody uses is not reached by the stair
-    stairs: (st) => (st.kind === "roof" && inputs.roofAccessible === false ? [] : (layout.stairs ?? []).flatMap((s) => { const t = waist.get(s.id); return t && on(st, s) ? [{ stair: s, t }] : []; })),
+    stairs: (st) => (last(st) || (st.kind === "roof" && inputs.roofAccessible === false) ? [] : inputs.site && st.floor !== undefined ? own(st) : (layout.stairs ?? []).flatMap((s) => { const t = waist.get(s.id); return t && on(st, s) ? [{ stair: s, t }] : []; })),
     balconies: (st) => {
       if (st.kind === "ground") return [];
       const f = st.floor === undefined ? undefined : others[st.floor];
@@ -91,7 +101,45 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
     },
     entrance: (layout.steps ?? []).filter((s) => s.entrance && s.angle === undefined),
     rise: groundRise(layout, inputs),
+    ...(inputs.site && design.site ? { site: (storeys: ModelStorey[]) => siteSolids(layout, design, inputs, storeys) } : {}),
   };
+}
+
+/** The works outside the building, on the raft it stands on (z = 0 is the raft's top, the street `yard` above the yard). */
+function siteSolids(layout: Layout, design: DesignResult, inputs: DesignInputs, storeys: ModelStorey[]): Solid[] {
+  const site = inputs.site!, d = design.site!, out: Solid[] = [], street = storeys[0].z - (site.ground ?? 900) / 1000, m = (v: number) => v / 1000;
+  const bar = (a: Pt, b: Pt, t: number, z0: number, z1: number, label: string, storey = 0) => { const L = Math.hypot(b.x - a.x, b.y - a.y); if (L > 1 && z1 > z0) out.push({ kind: "site", cx: m(a.x + b.x) / 2, cy: m(a.y + b.y) / 2, cz: (z0 + z1) / 2, sx: m(L), sy: m(t), sz: z1 - z0, rot: Math.atan2(b.y - a.y, b.x - a.x), storey, label }); };
+  const columns = layout.columns.map((c) => c.at), wall = (k: "free" | "propped") => d.walls.find((w) => w.kind === k);
+  site.outer.forEach((a, i) => {
+    const j = (i + 1) % site.outer.length, b = site.outer[j], w = wall(propped(a, b, columns) ? "propped" : "free") ?? d.walls[0];
+    if (!w) return;
+    // on the middle of its thickness: the outer face is the plot's edge
+    const L = Math.hypot(b.x - a.x, b.y - a.y) || 1, s = areaOf(site.outer) > 0 ? 1 : -1, n = { x: (-(b.y - a.y) / L) * s * (w.t / 2), y: ((b.x - a.x) / L) * s * (w.t / 2) };
+    bar({ x: a.x + n.x, y: a.y + n.y }, { x: b.x + n.x, y: b.y + n.y }, w.t, 0, street, `${w.mark} ${w.t} mm`);
+  });
+  if (site.ramp && d.ramp) {
+    const r = site.ramp, V = r.high === "N" || r.high === "S", N = 24, len = V ? r.max.y - r.min.y : r.max.x - r.min.x, up = r.high === "N" || r.high === "E";
+    for (let k = 0; k < N; k++) {
+      const f = (k + 0.5) / N, at = (up ? 0 : len) + (up ? 1 : -1) * f * len, top = street - m(r.drop) * (1 - f), t = m(d.ramp.t);
+      out.push({ kind: "site", cx: V ? m(r.min.x + r.max.x) / 2 : m(r.min.x + at), cy: V ? m(r.min.y + at) : m(r.min.y + r.max.y) / 2, cz: Math.max(top - t / 2, t / 2), sx: V ? m(r.max.x - r.min.x) : m(len / N), sy: V ? m(len / N) : m(r.max.y - r.min.y), sz: t, rot: 0, storey: 0, label: `ramp ${d.ramp.t} mm` });
+    }
+  }
+  (site.bridges ?? []).forEach((b, i) => {
+    const e = d.bridges[i], L = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y) || 1;
+    if (!e) return;
+    const g = { x: columns.reduce((s, c) => s + c.x, 0) / columns.length, y: columns.reduce((s, c) => s + c.y, 0) / columns.length }, n0 = { x: -(b.b.y - b.a.y) / L, y: (b.b.x - b.a.x) / L }, s = (g.x - b.a.x) * n0.x + (g.y - b.a.y) * n0.y > 0 ? b.span : -b.span;
+    const poly = [b.a, b.b, { x: b.b.x + n0.x * s, y: b.b.y + n0.y * s }, { x: b.a.x + n0.x * s, y: b.a.y + n0.y * s }].map((q) => ({ x: m(q.x), y: m(q.y) })), xs = poly.map((q) => q.x), ys = poly.map((q) => q.y), top = street + m(SITE.entry), t = m(e.t);
+    out.push({ kind: "site", cx: (Math.min(...xs) + Math.max(...xs)) / 2, cy: (Math.min(...ys) + Math.max(...ys)) / 2, cz: top - t / 2, sx: Math.max(...xs) - Math.min(...xs), sy: Math.max(...ys) - Math.min(...ys), sz: t, rot: 0, storey: 0, label: `${e.mark} ${e.t} mm`, poly });
+    if (e.beam) bar(e.beam.from, e.beam.to, e.beam.b, top - m(e.beam.h), top, `${e.beam.mark} ${e.beam.b / 10}×${e.beam.h / 10}`);
+  });
+  if (site.pool && d.pool) {
+    const p = site.pool, t = d.pool.wall.t, roof = storeys.length - (site.rooms ? 2 : 1), z = storeys[roof].z, rise = Math.max(0, ...d.pool.beams.map((q) => q.h)) / 1000, h = m(d.pool.wall.h);
+    for (const q of d.pool.beams) bar(q.from, q.to, q.b, z, z + m(q.h), `${q.mark} ${q.b / 10}×${q.h / 10}`, roof);
+    out.push({ kind: "site", cx: m(p.min.x + p.max.x) / 2, cy: m(p.min.y + p.max.y) / 2, cz: z + rise + m(d.pool.base.t) / 2, sx: m(p.max.x - p.min.x + 2 * t), sy: m(p.max.y - p.min.y + 2 * t), sz: m(d.pool.base.t), rot: 0, storey: roof, label: `pool ${d.pool.base.t} mm` });
+    const c = [{ x: p.min.x - t / 2, y: p.min.y - t / 2 }, { x: p.max.x + t / 2, y: p.min.y - t / 2 }, { x: p.max.x + t / 2, y: p.max.y + t / 2 }, { x: p.min.x - t / 2, y: p.max.y + t / 2 }], base = z + rise + m(d.pool.base.t);
+    c.forEach((a, i) => bar(a, c[(i + 1) % 4], t, base, base + h, `pool wall ${t} mm`, roof));
+  }
+  return out;
 }
 
 /**
@@ -278,8 +326,9 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
   if (detail) model.storeys.forEach((st, storey) => { for (const { stair, t } of detail.stairs(st)) out.push(...stairSolids(stair, t, st.z - st.height + (storey === gf ? rise : 0), st.z, storey)); });
   if (detail) model.storeys.forEach((st, storey) => {
     for (const { c, t } of detail.balconies(st))
-      out.push({ kind: "balcony", cx: (c.min.x + c.max.x) / 2000, cy: (c.min.y + c.max.y) / 2000, cz: st.z - t / 2000, sx: (c.max.x - c.min.x) / 1000, sy: (c.max.y - c.min.y) / 1000, sz: t / 1000, rot: 0, storey, label: `${c.id} ${t} mm` });
+      out.push({ kind: "balcony", cx: (c.min.x + c.max.x) / 2000, cy: (c.min.y + c.max.y) / 2000, cz: st.z - t / 2000, sx: (c.max.x - c.min.x) / 1000, sy: (c.max.y - c.min.y) / 1000, sz: t / 1000, rot: 0, storey, label: `${c.id} ${t} mm`, ...(c.poly ? { poly: c.poly.map((q) => ({ x: q.x / 1000, y: q.y / 1000 })) } : {}) });
   });
+  if (detail?.site) out.push(...detail.site(model.storeys));
   if (detail && plan && gf >= 0) for (const s of detail.entrance) out.push(...entranceSolids(s, plan, model.storeys[gf].z - model.storeys[gf].height, detail.rise ? detail.rise.riser / 1000 : undefined).map((q) => ({ ...q, storey: gf })));
   // the bent concrete walls round the lifts and stairs, from the foundations to the roof
   for (const c of plan?.cores ?? []) for (const l of c.legs) {
@@ -291,8 +340,8 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
   // the foundations: their top at the columns' feet (z = 0)
   if (raft) {
     const x0 = raft.x0 / 1000, x1 = raft.x1 / 1000, y0 = raft.y0 / 1000, y1 = raft.y1 / 1000;
-    const t = raft.h / 1000;
-    out.push({ kind: "footing", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: -t / 2, sx: x1 - x0, sy: y1 - y0, sz: t, rot: 0, storey: -1, label: `raft ${raft.h} mm` });
+    const t = raft.h / 1000, ring = raftRing(raft);
+    out.push({ kind: "footing", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: -t / 2, sx: x1 - x0, sy: y1 - y0, sz: t, rot: 0, storey: -1, label: `raft ${raft.h} mm`, ...(ring ? { poly: ring.map((q) => ({ x: q.x / 1000, y: q.y / 1000 })) } : {}) });
   } else {
     for (const f of footings) {
       const t = f.h / 1000;
@@ -305,6 +354,23 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
     }
   }
   return out;
+}
+
+/** the raft's own outline, its edges end to end; null when it is its box, or is no single ring */
+function raftRing(raft: RaftDesign): Pt[] | null {
+  const left = [...(raft.outline ?? [])], first = left.shift();
+  if (!first) return null;
+  const ring: Pt[] = [first.a, first.b], near = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) < 5;
+  while (left.length) {
+    const end = ring[ring.length - 1], k = left.findIndex((s) => near(s.a, end) || near(s.b, end));
+    if (k < 0) return null;
+    const [s] = left.splice(k, 1);
+    ring.push(near(s.a, end) ? s.b : s.a);
+  }
+  if (!near(ring[0], ring[ring.length - 1])) return null;
+  ring.pop();
+  const area = Math.abs(areaOf(ring));
+  return ring.length < 3 || area > 0.995 * (raft.x1 - raft.x0) * (raft.y1 - raft.y0) ? null : ring;
 }
 
 /** the plan area a slab solid really covers, m²: its outline less its openings (its box when it has no outline) */

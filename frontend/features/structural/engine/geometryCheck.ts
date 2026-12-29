@@ -37,6 +37,7 @@
 // with the elements and where they are.
 import { storeyHeights, storeyHeightsGiven } from "./storeys";
 import { beamsWithoutSlab } from "./beamsWithoutSlab";
+import { onBalcony } from "./cantilevers";
 import type { DesignInputs, Layout, Pt, Segment, SlabPanel } from "./types";
 import { outsideMap } from "./outside";
 import { clipRect, overlapArea, pointInPolygon, polygonArea, polygonIssues, type Region } from "./polygon";
@@ -177,7 +178,7 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
       (layout.openings ?? []).some((o) => Math.abs(p.x - o.at.x) <= o.w / 2 + 100 && Math.abs(p.y - o.at.y) <= o.h / 2 + 100) ||
       (layout.stairs ?? []).some((s) => p.x >= s.min.x - 100 && p.x <= s.max.x + 100 && p.y >= s.min.y - 100 && p.y <= s.max.y + 100) ||
       (layout.roundStairs ?? []).some((s) => dist(p, s.c) <= s.outer + 100) ||
-      (layout.cantilevers ?? []).some((k) => p.x >= k.min.x && p.x <= k.max.x && p.y >= k.min.y && p.y <= k.max.y) ||
+      (layout.cantilevers ?? []).some((k) => onBalcony(k, p)) ||
       // what the engineer cut out of a slab: he said there is no slab there
       (layout.slabCuts ?? []).some((c) => !layout.slabCutsOff?.includes(c.uid) && pointInPolygon(p, c.poly)) ||
       (layout.freeSlabVoids ?? []).some((v) => pointInPolygon(p, v));

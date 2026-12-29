@@ -19,7 +19,7 @@ import { pickDesignFloor } from "../engine/groundFirst";
 import { pickGroundFloor, pickTypicalFloor, type TypicalPick } from "../engine/typicalFloor";
 import { GroundCheckPanel } from "./GroundCheckPanel";
 import { SiteCard } from "./SiteCard";
-import { readSite } from "../engine/siteRead";
+import { readPool, readSite } from "../engine/siteRead";
 import type { GroundCheck } from "../engine/groundCheck";
 import type { Opening } from "../engine/openings";
 import { AreaPicker } from "./AreaPicker";
@@ -37,7 +37,7 @@ import { DrawingSheets } from "./DrawingSheets";
 import { ModelViewer3D } from "./ModelViewer3D";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { FoundationCard } from "./FoundationCard";
-import { roofOverRooms, withRoofPosts } from "../engine/roofRooms";
+import { roofOverRooms, roofPlan, withRoofPosts } from "../engine/roofRooms";
 import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
 import { ReadingReview, groupAsks, type ReviewFloor } from "./ReadingReview";
@@ -73,7 +73,7 @@ import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsAgainstPlans, columnsThroughFloors, levelMarks, listFloors, repeatedFloor, storeyDoubt, storeyLevels, storeysUnderRoof, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
-import { floorSequence, byLevel, layoutOnFloor, shareFloorSlabs, underRoomsAbove } from "../engine/floorDesign";
+import { floorSequence, layoutOnFloor, shareFloorSlabs, storeysOfSite, type FloorMore } from "../engine/floorDesign";
 import { openHall } from "../engine/openHalls";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
 import { FloorPlan, FloorsDesignCard, floorId } from "./FloorsDesignCard";
@@ -894,13 +894,15 @@ export function StructuralAssistantPage() {
       // the first floor above the design floor is the ceiling of its rooms too, those beside it included
       const under = !below && !above && (inputs.site || floors[designFloor].kind !== "basement") && loaded ? { walls: loaded.walls, edges: loaded.edges, offAxis: loaded.offAxis } : undefined;
       if (!below) above = true;
-      const makeWith = (u: typeof under) => (edits?: Edits) => layoutOnFloor(layout, check, inputs, { voids, under: u, edits });
+      const makeWith = (u: typeof under) => (edits?: Edits, more?: FloorMore) => layoutOnFloor(layout, check, inputs, { voids, under: u, edits, ...more });
       const make = makeWith(under), lay = make();
       if ((lay.terrace || lay.closedYard) && count > 1) out.push({ ...one, count: 1, lay, make }, { ...one, count: count - 1, lay: makeWith(undefined)(), make: makeWith(undefined) });
       else out.push({ ...one, count, lay, make });
     });
-    return inputs.site ? underRoomsAbove(layout, byLevel(out), inputs) : out;
-  }, [through, layout, loaded, floors, checkedFloors, designFloor, floorCounts, hallSlab, inputs]);
+    if (!inputs.site || !loaded) return out;
+    const top = floors.find((f) => f.kind === "roof"), roof = inputs.site.rooms && top && raw ? roofPlan(layout, loaded.walls, cropToSheet(raw.drawing, raw.sheets[top.sheet]), inputs) : null;
+    return storeysOfSite(layout, out, inputs, loaded.drawing, roof && top ? { ...roof, sheet: top.sheet, title: top.title } : null);
+  }, [through, layout, loaded, raw, floors, checkedFloors, designFloor, floorCounts, hallSlab, inputs]);
   /** the last storey is the rooms on the roof: their ceiling is the highest slab (roofRooms.ts) */
   const roomsRoof = useMemo(() => {
     const top = inputs.site?.rooms ? floors.find((f) => f.kind === "roof") : undefined;
@@ -920,6 +922,13 @@ export function StructuralAssistantPage() {
     const d = cropToSheet(raw.drawing, raw.sheets[low.sheet]);
     return readSite(d, layout.columns.map((c) => c.at), levelMarks(d));
   }, [floors, designFloor, raw, layout]);
+  /** …and the pool drawn on the roof's plan (P-253) */
+  const poolFound = useMemo(() => {
+    const top = floors.find((f) => f.kind === "roof");
+    if (!siteFound || !top || !raw || !layout || !loaded) return null;
+    const roof = roofPlan(layout, loaded.walls, cropToSheet(raw.drawing, raw.sheets[top.sheet]), inputs);
+    return roof && readPool(roof.check.drawing, roof.names);
+  }, [siteFound, floors, raw, layout, loaded, inputs]);
   /** the storeys' levels for that design, the rooms on the roof told apart by the roof plan's own level when the plans' names do not */
   const siteLevels = useMemo(() => {
     const top = floors.find((f) => f.kind === "roof");
@@ -2769,7 +2778,7 @@ export function StructuralAssistantPage() {
           </div>
 
           <div className={cn("space-y-5", resultTab !== "found" && "hidden")}>
-          {layout && <SiteCard found={siteFound} layout={layout} inputs={inputs} design={design?.site} roofRooms={floors.some((f) => f.kind === "roof")} levels={siteLevels} setInputs={setInputs} />}
+          {layout && <SiteCard found={siteFound && poolFound ? { ...siteFound, pool: poolFound } : siteFound} layout={layout} inputs={inputs} design={design?.site} roofRooms={floors.some((f) => f.kind === "roof")} levels={siteLevels} setInputs={setInputs} />}
           {drawingSet && <FoundationCard set={drawingSet} layout={layout} inputs={inputs} setInputs={setInputs} />}
 
           <SpecialElements inputs={inputs} design={design} minaretDiameter={layout?.minarets?.[0] ? Math.round((2 * layout.minarets[0].r) / 100) / 10 : undefined} onChange={(sp) => setInputs((i) => ({ ...i, special: sp }))} />

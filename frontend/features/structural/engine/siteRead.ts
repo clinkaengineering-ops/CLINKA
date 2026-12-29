@@ -8,7 +8,7 @@
 //
 // Everything here is a proposal from what is drawn; nothing is taken into a design unless it is put in the project's data.
 import type { ParsedDrawing, Pt, Segment } from "./types";
-import type { RampInput, SiteInputs, SiteBridge } from "./siteWorks";
+import type { PoolInput, RampInput, SiteInputs, SiteBridge } from "./siteWorks";
 
 const JOIN = 40; // mm: two lines' ends this near are one corner
 const GATE = 6000; // the widest opening a boundary wall is carried across
@@ -166,6 +166,27 @@ export function readBridges(d: ParsedDrawing, inner: Pt[], columns: Pt[], ramp: 
     }
   }
   return out;
+}
+
+/**
+ * The pool drawn on the roof's plan: the smallest rectangle of lines round its name, its water's edge. Its depth is
+ * written on no plan: what is taken is said with the design (siteWorks.ts).
+ */
+export function readPool(d: ParsedDrawing, names: { at: Pt; text: string }[]): PoolInput | null {
+  const flat = d.segments.filter((s) => len(s) >= 1800 && len(s) <= 15000 && Math.abs(s.a.y - s.b.y) < 5).map((s) => ({ y: s.a.y, x0: Math.min(s.a.x, s.b.x), x1: Math.max(s.a.x, s.b.x) }));
+  const upright = d.segments.filter((s) => len(s) >= 1800 && len(s) <= 15000 && Math.abs(s.a.x - s.b.x) < 5).map((s) => ({ x: s.a.x, y0: Math.min(s.a.y, s.b.y), y1: Math.max(s.a.y, s.b.y) }));
+  const side = (x: number, y0: number, y1: number) => upright.some((q) => Math.abs(q.x - x) < JOIN && Math.abs(q.y0 - y0) < JOIN && Math.abs(q.y1 - y1) < JOIN);
+  let best: PoolInput | null = null;
+  // (as decoded, and as written: Latin letters are not the file's key-coded Arabic)
+  for (const n of [...names, ...d.texts]) {
+    if (!/\bpool\b|سباح/i.test(n.text)) continue;
+    const over = (q: { x0: number; x1: number }) => n.at.x > q.x0 && n.at.x < q.x1;
+    for (const p of flat) if (p.y < n.at.y && over(p)) for (const q of flat) {
+      if (q.y - p.y < 1800 || q.y <= n.at.y || Math.abs(q.x0 - p.x0) > JOIN || Math.abs(q.x1 - p.x1) > JOIN || !side(p.x0, p.y, q.y) || !side(p.x1, p.y, q.y)) continue;
+      if (!best || (p.x1 - p.x0) * (q.y - p.y) < (best.max.x - best.min.x) * (best.max.y - best.min.y)) best = { min: { x: p.x0, y: p.y }, max: { x: p.x1, y: q.y }, depth: 1200 };
+    }
+  }
+  return best;
 }
 
 /** a floor's drawing without the plot's boundary wall: it is no wall of the floor (its lines ran into the slabs' edge, P-235) */

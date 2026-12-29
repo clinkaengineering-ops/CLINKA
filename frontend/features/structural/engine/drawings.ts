@@ -1166,6 +1166,27 @@ function slabSheet(
       const d = cd.get(c.id);
       const a = m.P(c.min), b = m.P(c.max);
       const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+      if (c.poly && c.line) {
+        // along a sloped façade: its own outline, and its bars square to that façade
+        c.poly.forEach((p, k) => pen.line(m.P(p), m.P(c.poly![(k + 1) % c.poly!.length]), "BEAM"));
+        if (!d) continue;
+        const { a: A, b: B } = c.line, L = Math.hypot(B.x - A.x, B.y - A.y) || 1, g = { x: c.poly.reduce((s, q) => s + q.x, 0) / c.poly.length, y: c.poly.reduce((s, q) => s + q.y, 0) / c.poly.length };
+        const s = (g.x - A.x) * -(B.y - A.y) + (g.y - A.y) * (B.x - A.x) > 0 ? 1 : -1, n = { x: (-(B.y - A.y) / L) * s, y: ((B.x - A.x) / L) * s }, on = (f: number, out: number) => m.P({ x: A.x + (B.x - A.x) * f + n.x * out, y: A.y + (B.y - A.y) * f + n.y * out });
+        let turn = (Math.atan2(n.y, n.x) * 180) / Math.PI; if (turn > 90) turn -= 180; if (turn <= -90) turn += 180;
+        let along = (Math.atan2(B.y - A.y, B.x - A.x) * 180) / Math.PI; if (along > 90) along -= 180; if (along <= -90) along += 180;
+        const back = Math.min(d.anchorBack, 2500);
+        pen.line(on(0.5, c.projection - 80), on(0.5, -back), "SLAB-TOP");
+        const len = ((c.projection + d.anchorBack) / 1000).toFixed(2);
+        pen.text(on(0.46, -back / 2), 2, `${d.top.label} TOP L=${len}`, `${arLabel(d.top.label)} علوي ط=${len}`, "SLAB-TOP", { bold: true, rot: Math.round(turn), ltr: true });
+        pen.line(on(0.1, c.projection * 0.55), on(0.9, c.projection * 0.55), "SLAB-BOT");
+        pen.label(on(0.28, c.projection * 0.7), 1.8, d.bottom.label, "SLAB-BOT", { rot: Math.round(along) });
+        pen.text(on(0.8, c.projection * 0.3), 1.9, `${c.id} t=${d.t / 10}${d.ok ? "" : " !"}`, `${c.id} ت=${d.t / 10}${d.ok ? "" : " !"}`, "TEXT", { bold: true, rot: Math.round(along), ltr: true });
+        if (d.solidBehind) {
+          pen.line(on(0.02, -d.solidBehind), on(0.98, -d.solidBehind), "SLAB-TOP", true);
+          pen.text(on(0.75, -d.solidBehind / 2), 1.8, `SOLID ${d.solidBehind / 10} cm`, `مصمت ${d.solidBehind / 10} سم`, "SLAB-TOP", { rot: Math.round(along) });
+        }
+        continue;
+      }
       pen.rect(x0, y0, x1 - x0, y1 - y0, "BEAM");
       if (!d) continue;
       const alongX = c.side === "+X" || c.side === "-X", sign = c.side.startsWith("+") ? 1 : -1;

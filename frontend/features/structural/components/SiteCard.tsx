@@ -34,14 +34,16 @@ export function SiteCard({ found, layout, inputs, design, roofRooms, levels, set
       <ul className="mt-3 list-disc space-y-1 ps-5 text-sm">
         <li>{t("st.site.wall", { t: read.t, d: m(read.yard) })}</li>
         {read.ramp && <li>{t("st.site.ramp", { s: ((100 * read.ramp.drop) / (read.ramp.high === "N" || read.ramp.high === "S" ? read.ramp.max.y - read.ramp.min.y : read.ramp.max.x - read.ramp.min.x)).toFixed(1) })}</li>}
+        {read.pool && <li>{t("st.site.poolRead", { a: m(read.pool.max.x - read.pool.min.x), b: m(read.pool.max.y - read.pool.min.y), d: m(read.pool.depth) })}</li>}
         {!!read.bridges?.length && <li>{t("st.site.bridges", { n: read.bridges.length })}</li>}
       </ul>
       {site ? (
         <>
           <label className="mt-3 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={!!pool} onChange={(e) => change({ pool: e.target.checked ? { min: { x: x0 + 500, y: y0 + 500 }, max: { x: x0 + 5500, y: y0 + 4500 }, depth: 1200 } : undefined })} />
+            <input type="checkbox" checked={!!pool} onChange={(e) => change({ pool: e.target.checked ? found?.pool ?? { min: { x: x0 + 500, y: y0 + 500 }, max: { x: x0 + 5500, y: y0 + 4500 }, depth: 1200 } : undefined })} />
             {t("st.site.pool")}
           </label>
+          {!pool && found?.pool && <p className="mt-1 text-sm text-amber-600">{t("st.site.poolDrawn", { a: m(found.pool.max.x - found.pool.min.x), b: m(found.pool.max.y - found.pool.min.y) })}</p>}
           {pool && (
             <div className="mt-2 flex flex-wrap gap-3">
               {num(t("st.site.x1"), pool.min.x - x0, (v) => change({ pool: { ...pool, min: { ...pool.min, x: x0 + v } } }))}

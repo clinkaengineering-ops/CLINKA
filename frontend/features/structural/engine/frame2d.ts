@@ -96,8 +96,22 @@ function transform(c: number, s: number): number[][] {
   return T;
 }
 
-const mul = (A: number[][], B: number[][]) => A.map((r) => B[0].map((_, j) => r.reduce((s, v, k) => s + v * B[k][j], 0)));
-const mulVec = (A: number[][], v: number[]) => A.map((r) => r.reduce((s, x, k) => s + x * v[k], 0));
+// (plain loops: a building's design solves tens of thousands of these; the sums run in the order they always did, so no
+// figure changes by a bit)
+function mul(A: number[][], B: number[][]): number[][] {
+  const n = B[0].length, m = B.length, out: number[][] = new Array(A.length);
+  for (let i = 0; i < A.length; i++) {
+    const r = A[i], o: number[] = new Array(n);
+    for (let j = 0; j < n; j++) { let s = 0; for (let k = 0; k < m; k++) s += r[k] * B[k][j]; o[j] = s; }
+    out[i] = o;
+  }
+  return out;
+}
+function mulVec(A: number[][], v: number[]): number[] {
+  const out: number[] = new Array(A.length);
+  for (let i = 0; i < A.length; i++) { const r = A[i]; let s = 0; for (let k = 0; k < r.length; k++) s += r[k] * v[k]; out[i] = s; }
+  return out;
+}
 const tr = (A: number[][]) => A[0].map((_, j) => A.map((r) => r[j]));
 
 /** Solves A·x = b in place (Gaussian elimination, partial pivoting). */
@@ -111,10 +125,11 @@ function solve(A: number[][], b: number[]): number[] {
       [A[p], A[k]] = [A[k], A[p]];
       [b[p], b[k]] = [b[k], b[p]];
     }
+    const top = A[k];
     for (let r = k + 1; r < n; r++) {
-      const f = A[r][k] / A[k][k];
+      const row = A[r], f = row[k] / top[k];
       if (f === 0) continue;
-      for (let c = k; c < n; c++) A[r][c] -= f * A[k][c];
+      for (let c = k; c < n; c++) row[c] -= f * top[c];
       b[r] -= f * b[k];
     }
   }

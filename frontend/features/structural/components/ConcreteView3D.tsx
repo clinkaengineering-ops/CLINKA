@@ -31,8 +31,8 @@ interface Props {
 }
 
 /** concrete greys, a little different per element so the eye tells them apart */
-const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, footing: 0x8a867f, stair: 0xb8a98c, balcony: 0xd0cbbd, core: 0x8f8b84 };
-const KINDS: SolidKind[] = ["slab", "beam", "column", "footing", "stair", "balcony", "core"];
+const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, footing: 0x8a867f, stair: 0xb8a98c, balcony: 0xd0cbbd, core: 0x8f8b84, site: 0x7f8a8c };
+const KINDS: SolidKind[] = ["slab", "beam", "column", "footing", "stair", "balcony", "core", "site"];
 
 /**
  * The whole building as concrete: every column, beam, slab and footing a solid
@@ -168,7 +168,7 @@ function Viewer({ layout, design, inputs, footings, raft, hot, onPick }: Props) 
         const slabMat = new THREE.MeshStandardMaterial({ color: COLOR.slab, roughness: 0.92, metalness: 0.02 });
         const shaped: { mesh: InstanceType<typeof THREE.Mesh>; s: Solid }[] = [];
         for (const s of solids) {
-          if (s.kind !== "slab" || !s.poly || s.poly.length < 3) continue;
+          if (!s.poly || s.poly.length < 3) continue;
           const shape = new THREE.Shape(s.poly.map((q) => new THREE.Vector2(q.x - cx, q.y - cy)));
           for (const hole of s.holes ?? []) shape.holes.push(new THREE.Path(hole.map((q) => new THREE.Vector2(q.x - cx, q.y - cy))));
           const geo = new THREE.ExtrudeGeometry(shape, { depth: s.sz, bevelEnabled: false });
@@ -182,7 +182,7 @@ function Viewer({ layout, design, inputs, footings, raft, hot, onPick }: Props) 
         }
         const place = (top: number, withSlabs: boolean, onlyTop = false) => {
           const off = (s: Solid) => (onlyTop ? s.storey !== top : s.storey > top);
-          for (const { mesh, s } of shaped) mesh.visible = withSlabs && !off(s);
+          for (const { mesh, s } of shaped) mesh.visible = (withSlabs || s.kind === "footing" || s.kind === "site") && !off(s);
           for (const [kind, { mesh, items }] of meshes) {
             items.forEach((s, i) => {
               const hidden = off(s) || ((kind === "slab" || kind === "balcony") && !withSlabs);
@@ -221,7 +221,7 @@ function Viewer({ layout, design, inputs, footings, raft, hot, onPick }: Props) 
         // the selected element, on the floors it is selected on, in the selection's colour
         const plain = new THREE.Color(1, 1, 1), lit = new THREE.Color(2.2, 1.25, 0.25);
         const select = (hot: Map<number, string> | undefined) => {
-          const isHot = (s: Solid) => s.kind !== "footing" && s.kind !== "stair" && s.kind !== "balcony" && s.kind !== "core" && hot?.get(s.storey + slab0) === refOf(s);
+          const isHot = (s: Solid) => s.kind !== "footing" && s.kind !== "stair" && s.kind !== "balcony" && s.kind !== "core" && s.kind !== "site" && hot?.get(s.storey + slab0) === refOf(s);
           for (const { mesh, items } of meshes.values()) {
             items.forEach((s, i) => mesh.setColorAt(i, isHot(s) ? lit : plain));
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;

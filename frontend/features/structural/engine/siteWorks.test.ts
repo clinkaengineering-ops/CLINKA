@@ -6,11 +6,13 @@ import { barSchedule } from "./bbs";
 import { columnLevels } from "./levels";
 import { designStructure } from "./design";
 import { columnsThroughFloors, storeysUnderRoof } from "./buildingFloors";
-import { byLevel, layoutOnFloor } from "./floorDesign";
+import { byLevel, eachStoreyOnce, layoutOnFloor } from "./floorDesign";
+import { buildModel } from "./buildingModel";
+import { concreteSolids, floorDetail } from "./solids";
 import { realFloors, storeyName } from "./floorSet";
 import { proposeLayout } from "./layout";
 import { withSite, withoutSite } from "./siteInputs";
-import { readSite, withoutPlotWall } from "./siteRead";
+import { readPool, readSite, withoutPlotWall } from "./siteRead";
 import { designSite, siteConcrete, type SiteInputs } from "./siteWorks";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignInputs, ParsedDrawing, Pt, Segment } from "./types";
@@ -168,5 +170,42 @@ describe("in the building's design", () => {
     expect(byLevel([...g, first, second]).map((q) => q.n)).toEqual(["ground", "ground again", "second", "first"]);
     // the same level on two plans that are not neighbours: it tells nothing
     expect(byLevel([g[0], first, second, g[1]]).map((q) => q.n)).toEqual(["ground", "first", "second", "ground again"]);
+  });
+  it("P-250: a floor drawn again on the site's layout is one storey, the titled plan's", () => {
+    const at = (m: string) => ({ drawing: { ...plan(false), texts: [1, 2].map(() => ({ at: { x: 0, y: 0 }, text: m, height: 200 })) } }) as never;
+    const list = [{ title: "", check: at("+0.90") }, { title: "GROUND FLOOR", check: at("+0.90") }, { title: "FIRST FLOOR", check: at("+4.10") }];
+    expect(eachStoreyOnce(list).map((q) => q.title)).toEqual(["GROUND FLOOR", "FIRST FLOOR"]);
+    // two plans with no level written are two storeys: nothing says they are one
+    expect(eachStoreyOnce([{ title: "A", check: at("room") }, { title: "B", check: at("room") }])).toHaveLength(2);
+  });
+  it("P-252: the 3D shows the works round the building, inside the plot and up to the street", () => {
+    const s: SiteInputs = { ...site(), bridges: [{ a: { x: 1000, y: 14750 }, b: { x: 4000, y: 14750 }, span: 2000 }], pool: { min: { x: 600, y: 600 }, max: { x: 4400, y: 4600 }, depth: 1200 } };
+    const inputs: DesignInputs = { ...INPUTS, foundation: "raft", storeyHeights: [3300, 3200, 3200], site: s }, layout = layoutOf(), design = designStructure(layout, inputs);
+    const set = buildDrawingSet(layout, design, detectWalls(plan(false)), inputs, { project: "T" } as never);
+    const solids = concreteSolids(buildModel(layout, design, inputs), [], set.raft, layout.openings, undefined, floorDetail(layout, design, inputs), layout), works = solids.filter((q) => q.kind === "site");
+    const walls = works.filter((q) => q.label.startsWith("RW"));
+    expect(walls).toHaveLength(4);
+    for (const w of walls) {
+      // from the raft (0) to the street: 3.3 m less the 0.9 m the ground floor stands over it
+      expect(w.cz - w.sz / 2).toBeCloseTo(0, 3);
+      expect(w.cz + w.sz / 2).toBeCloseTo(2.4, 3);
+      expect(Math.abs(w.cx - 5.5)).toBeLessThanOrEqual(8);
+      expect(Math.abs(w.cy - 6)).toBeLessThanOrEqual(9);
+    }
+    const ramp = works.filter((q) => q.label.startsWith("ramp"));
+    // it goes up to the street at its high end, and starts on the raft
+    expect(Math.max(...ramp.map((q) => q.cz + q.sz / 2))).toBeGreaterThan(2.3);
+    expect(Math.min(...ramp.map((q) => q.cz - q.sz / 2))).toBeCloseTo(0, 3);
+    expect(works.some((q) => q.label.startsWith("EB1"))).toBe(true);
+    expect(works.filter((q) => q.label.startsWith("pool wall")).every((q) => q.storey === 2 && q.cz > 9.7)).toBe(true);
+    // and nothing of it in a building without them
+    const plain = designStructure(layout, INPUTS);
+    expect(concreteSolids(buildModel(layout, plain, INPUTS), [], null, layout.openings, undefined, floorDetail(layout, plain, INPUTS), layout).some((q) => q.kind === "site")).toBe(false);
+  });
+  it("P-253: the pool drawn on the roof is read, by the rectangle round its name", () => {
+    const d = plan(false), named = (text: string) => ({ ...d, segments: [...d.segments, ...ring(500, 500, 4700, 4900), ...ring(700, 700, 4500, 4700), seg(2600, -5000, 2600, 20000, "AXIS"), seg(3000, 200, 3000, 5200)], texts: [{ at: { x: 2500, y: 2500 }, text, height: 200 }] }) as unknown as ParsedDrawing;
+    expect(readPool(named("s.pool"), [])).toEqual({ min: { x: 700, y: 700 }, max: { x: 4500, y: 4700 }, depth: 1200 });
+    expect(readPool(named("terrace"), [{ at: { x: 2500, y: 2500 }, text: "حمام سباحة" }])).not.toBeNull();
+    expect(readPool(named("terrace"), [])).toBeNull();
   });
 });

@@ -19,6 +19,7 @@
 // here are for checking the beams this one rests on: a point load the main
 // design took as a spread one.
 import { noSlabBeside, webDepth } from "./beamSelf";
+import { bandLoadOn } from "./cantilevers";
 import type { BarSet, DesignInputs, Layout, Pt } from "./types";
 import type { OffAxisWall } from "./unread";
 import { beamStirrups } from "./stirrups";
@@ -433,6 +434,8 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     const restDead = (2 * onSpan) / L / DEAD_FACTOR;
     const perM = trib / (r.length / 1000); // m² of slab on a metre of beam
     const slabDead = perM * ((slabT / 1000) * CONCRETE_UNIT + inputs.floorCover), slabLive = perM * inputs.liveLoad;
+    // the terrace standing out from it (terraceBands.ts), ultimate
+    const terrace = r.free ? 0 : bandLoadOn(layout, r.a, r.b, slabT, inputs);
     const b0 = r.free?.width ?? (span > 7000 ? 300 : 250);
     const div = n > 1 ? 10 : 8;
     const bare = noSlabBeside(layout, r.a, r.b);
@@ -444,8 +447,8 @@ function impl(layout: Layout, slabT: number, inputs: DesignInputs, walls: OffAxi
     let tried: { b0: number; h: number; wu: number; mPos: number; mNeg: number; vu: number } | null = null;
     // (a drawn beam so long that even its first depth is beyond 1.2 m is tried at 1.2 m, so that it is listed and not skipped)
     for (let h = fixedH ?? Math.min(r.free ? 1200 : Infinity, Math.max(PRACTICE_MIN_BEAM_DEPTH, up(span / (div + 2), 50))); h <= (fixedH ?? 1200); h += 50) {
-      const wd = wallKn(h) + (b0 / 1000) * (webDepth({ h, bare }, slabT) / 1000) * CONCRETE_UNIT + slabDead + restDead; // service, kN/m
-      const wu = gravityUltimate(wd, slabLive);
+      const wd0 = wallKn(h) + (b0 / 1000) * (webDepth({ h, bare }, slabT) / 1000) * CONCRETE_UNIT + slabDead + restDead, wd = wd0 + terrace / DEAD_FACTOR; // service, kN/m
+      const wu = gravityUltimate(wd0, slabLive) + terrace;
       const mPos = (wu * L * L) / div, mNeg = n > 1 ? (wu * L * L) / 10 : 0;
       const vu = ((wu * L) / 2) * (n > 1 ? 1.15 : 1);
       tried = { b0, h, wu: Math.round(wu * 10) / 10, mPos: Math.round(mPos * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, vu: Math.round(vu * 10) / 10 };

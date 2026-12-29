@@ -26,7 +26,7 @@ import { SpaceFrame, hoggingZ, maxSaggingZ, rectSection, type Diaphragm, type En
 import { bayGroup, liveByBays, livePatternForces } from "./livePatterns";
 import { columnLevels } from "./levels";
 import { roofLayoutOf } from "./design";
-import { cantileverStrips } from "./cantilevers";
+import { bandLoadOn, cantileverStrips } from "./cantilevers";
 import { BASEMENT, BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, WIND_FACTOR, concreteE, family, gravityUltimate, shearQmax, withCode } from "./codes/active";
 import { shearDepth, beamStirrups, mostStirrups } from "./stirrups";
 import { ARM_STIFF, wallFramePlan } from "./wallFrame";
@@ -607,6 +607,11 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
           const lo = Math.max(s.from, bmm.from), hi = Math.min(s.to, bmm.to), w = s.w / DEAD_FACTOR;
           if (hi - lo > 1) addStrip("SDL", bmm.m, { a: (lo - bmm.from) / 1000, b: (hi - bmm.from) / 1000, wa: w, wb: w, direct: true });
         }
+      // …and a terrace along a sloped façade, on the beam under it
+      if (v.lay.cantilevers?.some((c) => c.line)) for (const sb of (st.floor !== undefined ? others[st.floor]?.slopedBeams : design.slopedBeams) ?? []) {
+        const w = sb.freeUid ? 0 : bandLoadOn(v.lay, sb.a, sb.b, v.t, inputs) / DEAD_FACTOR;
+        if (w > 0) members.forEach((m, k) => { if (m.sloped && m.storey === si && m.ref === sb.id) addStrip("SDL", k, { a: 0, b: Math.hypot(nodes[m.j].x - nodes[m.i].x, nodes[m.j].y - nodes[m.i].y), wa: w, wb: w, direct: true }); });
+      }
     }
   });
   // the stair room and tanks on the roof, on their columns (ultimate → dead)

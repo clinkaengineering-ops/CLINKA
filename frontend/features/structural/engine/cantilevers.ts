@@ -28,6 +28,27 @@ export interface Cantilever {
   projects?: boolean;
   /** the wall on its tip, mm: thickness and height — left out: a balcony's parapet */
   wall?: { t: number; h: number };
+  /** part of a terrace that runs on round the building (terraceBands.ts) */
+  band?: boolean;
+  /** along a sloped façade: its outline (min–max is the box round it), and the slab's edge it stands out from, on the beam under that façade */
+  poly?: Pt[];
+  line?: { a: Pt; b: Pt };
+  /** posts standing at its tip, mm, and how high they are */
+  posts?: { at: Pt; w: number; h: number; high: number }[];
+}
+
+/** is a point of the plan on the balcony? */
+export const onBalcony = (c: Cantilever, p: Pt) => p.x >= c.min.x && p.x <= c.max.x && p.y >= c.min.y && p.y <= c.max.y && (!c.poly || pointInPolygon(p, c.poly));
+
+/** the line load (kN/m, ultimate) the terraces along a sloped beam a–b put on it */
+export function bandLoadOn(layout: Pick<Layout, "cantilevers">, a: Pt, b: Pt, floorT: number, inputs: DesignInputs): number {
+  const L = Math.hypot(b.x - a.x, b.y - a.y) || 1, off = (p: Pt) => Math.abs((p.x - a.x) * -(b.y - a.y) + (p.y - a.y) * (b.x - a.x)) / L, at = (p: Pt) => ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / L;
+  return (layout.cantilevers ?? []).reduce((s, c) => {
+    if (!c.line || off(c.line.a) > 200 || off(c.line.b) > 200) return s;
+    const t = [at(c.line.a), at(c.line.b)].sort((p, q) => p - q);
+    if (Math.min(L, t[1]) - Math.max(0, t[0]) < 0.5 * (t[1] - t[0])) return s;
+    return s + (designCantilever(c, floorT, inputs).beamLoad * c.length) / L;
+  }, 0);
 }
 
 export interface CantileverDesign {
@@ -56,6 +77,8 @@ export interface CantileverDesign {
   twisted?: boolean;
   /** the hollow-block floor behind it had its ribs along the façade: ribs were added across, from its beam to the next one */
   ribsAdded?: boolean;
+  /** along a sloped façade: the hollow-block floor is solid this far behind its beam, mm */
+  solidBehind?: number;
 }
 
 const NOT_EDGE = /text|txt|dim|axis|axes|grid|cen|hatch|title|frame|border|furn|اثاث|أثاث|نص|ابعاد|أبعاد|محور/i;
@@ -245,8 +268,14 @@ export function balconyBacked(c: Cantilever, layout: Layout): boolean {
   const lo = alongX ? c.min.y : c.min.x, hi = alongX ? c.max.y : c.max.x;
   let hit = 0;
   const pts = [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => lo + (hi - lo) * f);
-  for (const v of pts) {
-    const p = alongX ? { x: inner, y: v } : { x: v, y: inner };
+  // along a sloped façade: square off that line, on the side away from the terrace
+  const skewed = c.line && c.poly ? (() => {
+    const { a, b } = c.line, L = Math.hypot(b.x - a.x, b.y - a.y) || 1, n = { x: -(b.y - a.y) / L, y: (b.x - a.x) / L }, g = { x: c.poly.reduce((s, q) => s + q.x, 0) / c.poly.length, y: c.poly.reduce((s, q) => s + q.y, 0) / c.poly.length };
+    const s = (g.x - a.x) * n.x + (g.y - a.y) * n.y > 0 ? -600 : 600;
+    return [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => ({ x: a.x + (b.x - a.x) * f + n.x * s, y: a.y + (b.y - a.y) * f + n.y * s }));
+  })() : null;
+  for (const [k, v] of pts.entries()) {
+    const p = skewed ? skewed[k] : alongX ? { x: inner, y: v } : { x: v, y: inner };
     const inRect = (r: { min: Pt; max: Pt }) => p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y;
     const slab = layout.slabs.some((s) => inRect(s) && (!s.poly || pointInPolygon(p, s.poly)));
     const stair = (layout.stairs ?? []).some(inRect);
@@ -262,7 +291,9 @@ export function designCantilever(c: Cantilever, floorT: number, inputs: DesignIn
   const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover, balconyLive(inputs.liveLoad));
   const onTip = c.wall ? (c.wall.t / 1000) * Math.max(CANTILEVER.parapetHeight, (c.wall.h - t) / 1000) : CANTILEVER.parapetThickness * CANTILEVER.parapetHeight;
   const parapet = DEAD_FACTOR * onTip * inputs.wallUnitWeight; // kN/m
-  const mu = (wu * L * L) / 2 + parapet * L;
+  // a post at the tip: its weight on the strip that spreads from it to the beam at 45°, on one side only (a corner)
+  const posts = (c.posts ?? []).map((q) => { const w = Math.min(q.w, q.h) / 1000, arm = L - w / 2, P = DEAD_FACTOR * w * (Math.max(q.w, q.h) / 1000) * (q.high / 1000) * inputs.wallUnitWeight; return { P, m: (P * arm) / (w + arm) }; });
+  const mu = (wu * L * L) / 2 + parapet * L + Math.max(0, ...posts.map((q) => q.m));
   const d = t - inputs.cover - 6;
   const asMin = slabMinSteel(inputs.fy, 1000, d, undefined, inputs.fcu);
   const as = flexureSteel(mu, 1000, d, inputs.fcu, inputs.fy);
@@ -271,7 +302,7 @@ export function designCantilever(c: Cantilever, floorT: number, inputs: DesignIn
   return {
     id: c.id, beamId: c.beamId, projection: c.projection, length: c.length, t,
     wu: Math.round(wu * 100) / 100, parapet: Math.round(parapet * 100) / 100, mu: Math.round(mu * 10) / 10,
-    beamLoad: Math.round((wu * L + parapet) * 100) / 100,
+    beamLoad: Math.round((wu * L + parapet + posts.reduce((s, q) => s + q.P, 0) / (c.length / 1000)) * 100) / 100,
     top, bottom, anchorBack: Math.round(Math.max(CANTILEVER.anchorBackRatio * c.projection, 1000)),
     ok: as !== null,
   };
@@ -279,6 +310,7 @@ export function designCantilever(c: Cantilever, floorT: number, inputs: DesignIn
 
 /** the panels a balcony's top bars run back into, the side it stands on and the length of it on each, the widest first */
 export function panelsBehind<P extends { min: Pt; max: Pt }>(c: Cantilever, panels: P[]): { p: P; side: Side; lo: number; hi: number }[] {
+  if (c.line) return []; // (behind a sloped façade: designBalconies)
   const alongX = c.side.endsWith("X"), plus = c.side.startsWith("+");
   const at = alongX ? (plus ? c.min.x : c.max.x) : plus ? c.min.y : c.max.y;
   const side: Side = alongX ? (plus ? "right" : "left") : plus ? "top" : "bottom";
@@ -312,6 +344,22 @@ export function designBalconies(layout: Layout, slabs: SlabDesign[], floorT: num
   return (layout.cantilevers ?? []).map((c) => {
     const d: CantileverDesign = { ...designCantilever(c, floorT, inputs), backed: balconyBacked(c, layout) };
     const across = c.side.endsWith("X") ? "X" : "Y";
+    if (c.line) {
+      // the slab behind a sloped façade: as deep as it goes from that line; its bars run back through all of it
+      const { a, b } = c.line, L = Math.hypot(b.x - a.x, b.y - a.y) || 1, off = (p: Pt) => Math.abs((p.x - a.x) * -(b.y - a.y) + (p.y - a.y) * (b.x - a.x)) / L;
+      for (const p of layout.slabs) {
+        if (!p.poly?.some((q, k) => { const n = p.poly![(k + 1) % p.poly!.length]; return Math.hypot(n.x - q.x, n.y - q.y) > 1000 && off(q) < 60 && off(n) < 60; })) continue;
+        const s = by.get(p.id), deep = Math.max(...p.poly.map(off));
+        if (!s) continue;
+        d.anchorBack = Math.max(d.anchorBack, Math.round(deep));
+        if (!s.rib) continue;
+        const rib = balconyRib(d.mu, s.thickness, deep, inputs);
+        if (!rib) { d.ok = false; continue; }
+        if ((rib.as * 1000) / RIB_SPACING > d.top.area) d.top = slabBars((rib.as * 1000) / RIB_SPACING);
+        d.solidBehind = Math.max(d.solidBehind ?? 0, rib.solid);
+      }
+      return d;
+    }
     for (const { p } of panelsBehind(c, layout.slabs)) {
       const s = by.get(p.id);
       const span = across === "X" ? p.max.x - p.min.x : p.max.y - p.min.y;

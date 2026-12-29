@@ -557,8 +557,8 @@ export function PlanCanvas({ drawing, walls, layout, design, mode, showArch, onT
         {/* balconies (cantilever slabs) */}
         {L.special && (layout.cantilevers ?? []).map((c) => (
           <g key={c.id}>
-            <rect x={c.min.x} y={-c.max.y} width={c.max.x - c.min.x} height={c.max.y - c.min.y} fill="rgba(5,150,105,0.14)" stroke="#047857" strokeWidth={u * 0.15} strokeDasharray={`${u * 0.6} ${u * 0.3}`} />
-            <text x={(c.min.x + c.max.x) / 2} y={-(c.min.y + c.max.y) / 2} fontSize={textH * 0.9} textAnchor="middle" dominantBaseline="middle" fill="#065f46" fontWeight={700}>
+            <polygon points={(c.poly ?? [c.min, { x: c.max.x, y: c.min.y }, c.max, { x: c.min.x, y: c.max.y }]).map((p) => `${p.x},${-p.y}`).join(" ")} fill="rgba(5,150,105,0.14)" stroke="#047857" strokeWidth={u * 0.15} strokeDasharray={`${u * 0.6} ${u * 0.3}`} />
+            <text x={c.poly ? c.poly.reduce((s, p) => s + p.x, 0) / c.poly.length : (c.min.x + c.max.x) / 2} y={-(c.poly ? c.poly.reduce((s, p) => s + p.y, 0) / c.poly.length : (c.min.y + c.max.y) / 2)} fontSize={textH * 0.9} textAnchor="middle" dominantBaseline="middle" fill="#065f46" fontWeight={700}>
               {c.id}
             </text>
           </g>

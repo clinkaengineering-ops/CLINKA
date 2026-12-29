@@ -7,6 +7,7 @@
 //
 // Nothing is changed and nothing is removed: an unusual element is named, not taken out.
 import { beamsWithoutSlab } from "./beamsWithoutSlab";
+import { onBalcony } from "./cantilevers";
 import type { BuildingModel } from "./buildingModel";
 import { checkModelsAgree } from "./modelAgreement";
 import { outsideMap } from "./outside";
@@ -174,7 +175,7 @@ export function findIssues(floors: IssueFloor[], built?: { model: BuildingModel;
         strips.some((s) => p.x >= s.min.x - EDGE && p.x <= s.max.x + EDGE && p.y >= s.min.y - EDGE && p.y <= s.max.y + EDGE) ||
         minarets.some((m) => dist(p, m.c) <= m.r + SHAFT) ||
         (layout.roundStairs ?? []).some((s) => dist(p, s.c) <= s.outer + 150) ||
-        (layout.cantilevers ?? []).some((c) => p.x >= c.min.x && p.x <= c.max.x && p.y >= c.min.y && p.y <= c.max.y) ||
+        (layout.cantilevers ?? []).some((c) => onBalcony(c, p)) ||
         (layout.edgeCells ?? []).some((c) => !c.inside && c.poly.length > 2 && pointInPolygon(p, c.poly)) ||
         (layout.slabCuts ?? []).some((c) => pointInPolygon(p, c.poly)) || (layout.freeSlabVoids ?? []).some((v) => pointInPolygon(p, v));
       const box = { x0: Math.min(...slabs.map((q) => q.s.min.x)), y0: Math.min(...slabs.map((q) => q.s.min.y)), x1: Math.max(...slabs.map((q) => q.s.max.x)), y1: Math.max(...slabs.map((q) => q.s.max.y)) };
