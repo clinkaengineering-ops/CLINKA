@@ -66,8 +66,9 @@ export function zoneStirrups(beams: BeamDesign[], layoutBeams: Beam[], found: Ma
     if (perM > 0 && perM < end.perM) mid.set(type, stirrupLabel({ ...end, perM }));
   }
   return beams.map((b) => {
-    const { stirrupsMid: _was, vMid: _v, ...rest } = b;
-    return mid.has(b.type) ? { ...rest, stirrupsMid: mid.get(b.type)!, vMid: shear.get(b.id)! } : (rest as BeamDesign);
+    const rest: BeamDesign = { ...b };
+    delete rest.stirrupsMid; delete rest.vMid;
+    return mid.has(b.type) ? { ...rest, stirrupsMid: mid.get(b.type)!, vMid: shear.get(b.id)! } : rest;
   });
 }
 
