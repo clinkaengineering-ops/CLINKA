@@ -49,15 +49,25 @@ export const shearDepth = (h: number) => h - barCentre();
  */
 export function beamStirrups(qu: number, b: number, d: number, fc: number): string | null {
   const legs = stirrupLegs(b);
+  for (const dia of [8, 10, 12]) {
+    const set = stirrupsOfSize(qu, b, d, fc, dia, legs);
+    if (set) return stirrupLabel(set);
+  }
+  return null;
+}
+
+/**
+ * Stirrups of a given diameter and number of legs for a shear stress qu (N/mm²) in a beam b × d (mm): how many a
+ * metre, by the same three rules; null when they would be closer than 10 cm. (The stirrups of a beam's middle half,
+ * stirrupZones.ts, are the end ones' size.)
+ */
+export function stirrupsOfSize(qu: number, b: number, d: number, fc: number, dia: number, legs: number): StirrupSet | null {
   const qsu = Math.max(0, qu - shearQcuCracked(fc));
   const need = Math.max((qsu * b) / stirrupFyd(stirrupGrade()), leastStirrupRatio(fc) * b); // mm² per mm of beam
   // (never under 10 cm for the d/2 rule: a slab-deep beam has d/2 of about that)
   const most = qsu > 0 ? Math.max(100, Math.min(200, Math.floor(d / 2 / 25) * 25)) : 200;
-  for (const dia of [8, 10, 12]) {
-    const spacing = Math.min(most, Math.floor((legs * area(dia)) / need / 25) * 25);
-    if (spacing >= 100) return stirrupLabel({ legs, dia, perM: Math.ceil(1000 / spacing) });
-  }
-  return null;
+  const spacing = Math.min(most, Math.floor((legs * area(dia)) / need / 25) * 25);
+  return spacing >= 100 ? { legs, dia, perM: Math.ceil(1000 / spacing) } : null;
 }
 
 /** the shear a beam's stirrups and concrete carry together, kN */

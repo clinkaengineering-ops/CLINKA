@@ -711,6 +711,12 @@ export interface ForceCheck {
   model: number;
   /** design / model; below 0.95 the design is more than 5 % short of the 3-D analysis */
   ratio: number;
+  /** a beam's shear only: the floor its beam is of — "F" the design floor, "R" the roof, "O1" … a different floor, "GF" over a basement */
+  of?: string;
+  /** a beam's shear only: the largest of the combinations with the earthquake or the wind (the same all along the beam: stirrupZones.ts) */
+  lateral?: number;
+  /** a beam's shear only: something frames into it between its ends (it is several members of the model) */
+  split?: boolean;
 }
 
 export interface ModelComparison {
@@ -784,19 +790,22 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
     columns.push({ id: m.ref, type: d.type, design: Math.round(d.pu), model: Math.round(N), ratio: ratio(d.pu, N) });
   });
   // beams of the lowest typical floor (or the only floor) and the roof
-  const beamChecks = (si: number[], list: { id: string; type: string; mPos: number; mNeg: number; vu: number }[]) => {
+  const beamChecks = (si: number[], list: { id: string; type: string; mPos: number; mNeg: number; vu: number }[], of: string) => {
     const pos: ForceCheck[] = [], neg: ForceCheck[] = [], shear: ForceCheck[] = [];
     const by = new Map(list.map((b) => [b.id, b]));
-    const agg = new Map<string, { pos: number; neg: number; v: number }>();
+    const agg = new Map<string, { pos: number; neg: number; v: number; lat: number; parts: Map<number, number> }>();
     model.members.forEach((m, k) => {
       if (m.kind !== "beam" || !si.includes(m.storey)) return;
-      const a = agg.get(m.ref) ?? { pos: 0, neg: 0, v: 0 };
-      for (const e of beamEnvs) {
+      const a = agg.get(m.ref) ?? { pos: 0, neg: 0, v: 0, lat: 0, parts: new Map<number, number>() };
+      a.parts.set(m.storey, (a.parts.get(m.storey) ?? 0) + 1);
+      beamEnvs.forEach((e, q) => {
         a.pos = Math.max(a.pos, maxSaggingZ(e.ends[k]));
         const h = hoggingZ(e.ends[k]);
         a.neg = Math.max(a.neg, h.i, h.j);
-        a.v = Math.max(a.v, Math.abs(e.ends[k].i[1]), Math.abs(e.ends[k].j[1]));
-      }
+        const v = Math.max(Math.abs(e.ends[k].i[1]), Math.abs(e.ends[k].j[1]));
+        a.v = Math.max(a.v, v);
+        if (q >= envs.length) a.lat = Math.max(a.lat, v); // (the combinations with the earthquake or the wind come after the gravity ones)
+      });
       // and with the live load on the bays that make each of them largest
       const w = worstLive?.(k);
       if (w) { a.pos = Math.max(a.pos, w.pos); a.neg = Math.max(a.neg, w.neg); a.v = Math.max(a.v, w.v); }
@@ -808,7 +817,7 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
       const tag = si.length > 1 ? "F*" : model.storeys[si[0]].name;
       pos.push({ id: `${id} ${tag}`, type: d.type, design: r2(d.mPos), model: r2(a.pos), ratio: ratio(d.mPos, a.pos) });
       if (a.neg > 1) neg.push({ id: `${id} ${tag}`, type: d.type, design: r2(d.mNeg), model: r2(a.neg), ratio: ratio(d.mNeg, a.neg) });
-      if (a.v > 1) shear.push({ id: `${id} ${tag}`, type: d.type, design: r2(d.vu), model: r2(a.v), ratio: ratio(d.vu, a.v) });
+      if (a.v > 1) shear.push({ id: `${id} ${tag}`, type: d.type, design: r2(d.vu), model: r2(a.v), ratio: ratio(d.vu, a.v), of, ...(a.lat > 0 ? { lateral: r2(a.lat) } : {}), ...([...a.parts.values()].some((n) => n > 1) ? { split: true } : {}) });
     }
     return { pos, neg, shear };
   };
@@ -818,18 +827,18 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
   // the roof's own beams are in the model, on whatever plan it is built (a design saved before that: only on the design floor's)
   const ownRoof = model.storeys[roofIdx].floor === undefined || !!design.roof?.layout;
   const none = { pos: [] as ForceCheck[], neg: [] as ForceCheck[], shear: [] as ForceCheck[] };
-  const t = typ.length ? beamChecks(typ, design.beams) : hasOther ? none : beamChecks([roofIdx], design.beams);
-  const r = (typ.length || hasOther) && design.roof && ownRoof ? beamChecks([roofIdx], design.roof.beams) : none;
+  const t = typ.length ? beamChecks(typ, design.beams, "F") : hasOther ? none : beamChecks([roofIdx], design.beams, "F");
+  const r = (typ.length || hasOther) && design.roof && ownRoof ? beamChecks([roofIdx], design.roof.beams, "R") : none;
   // each different floor against its own beams (tag O1, O2 …: never mixed with the design floor's beams)
   const o = (design.otherFloors ?? []).map((f, k) => {
     const si = model.storeys.map((st, i) => (st.kind === "other" && st.floor === k ? i : -1)).filter((i) => i >= 0);
-    const c = si.length ? beamChecks(si, f.beams) : none;
+    const c = si.length ? beamChecks(si, f.beams, `O${k + 1}`) : none;
     const tag = (x: ForceCheck): ForceCheck => ({ ...x, id: `${x.id.split(" ")[0]} O${k + 1}` });
     return { pos: c.pos.map(tag), neg: c.neg.map(tag), shear: c.shear.map(tag) };
   });
   // the ground floor's slab over a basement, against its own beams (tag GF)
   const gi = model.storeys.findIndex((q) => q.kind === "ground");
-  const g = gi >= 0 && design.basement ? beamChecks([gi], design.basement.beams) : none;
+  const g = gi >= 0 && design.basement ? beamChecks([gi], design.basement.beams, "GF") : none;
   // drift: storey by storey at the masters
   const drift = { x: 0, y: 0 };
   for (const [p, d] of [["EQX", 0], ["EQY", 1]] as const) {

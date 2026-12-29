@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { DesignInputs, DesignResult, Layout, PanelSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
+import { stirrupsShown } from "../engine/stirrupZones";
 import type { FootingDesign, RaftDesign } from "../engine/footings";
 import type { SlopedBeamDesign } from "../engine/slopedBeams";
 import { beamUid, columnUid, openingKey, slabUid, slopedKey, type FreeBeam, type FreeColumn, type FreeElements } from "../engine/freeElements";
@@ -1182,7 +1183,7 @@ function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBea
             <Row k={t("st.ed.p.size")} v={`${d.b} × ${d.h} mm`} ltr />
             <Row k={t("st.ed.p.bottom")} v={d.bottom.label} ltr />
             <Row k={t("st.ed.p.top")} v={d.top.label} ltr />
-            <Row k={t("st.ed.p.stirrups")} v={d.stirrups} ltr />
+            <Row k={t("st.ed.p.stirrups")} v={stirrupsShown(d)} ltr />
             <Row k={t("st.ed.p.wu")} v={`${d.wu.toFixed(1)} kN/m`} ltr />
             <Row k={t("st.ed.p.status")} v={state(d.ok)} />
           </>

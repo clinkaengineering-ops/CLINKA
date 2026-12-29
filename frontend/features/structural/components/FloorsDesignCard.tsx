@@ -9,6 +9,7 @@ import { columnPlans, realFloors, storeyRange, type RealFloor } from "../engine/
 import type { ColumnTypeLevels } from "../engine/levels";
 import { columnOrientation, columnRect } from "../engine/orientation";
 import { beamSchedule } from "../engine/schedules";
+import { stirrupsShown } from "../engine/stirrupZones";
 import type { DesignInputs, DesignResult, Layout, Wall } from "../engine/types";
 
 interface Props {
@@ -89,7 +90,7 @@ export function FloorsDesignCard({ layout, design, inputs, levels, walls, select
           <Rows
             head={[t("st.col.type"), t("st.col.size"), t("st.col.count"), t("st.col.span"), t("st.col.bottom"), t("st.col.top"), t("st.col.stirrups")]}
             rows={[
-              ...beamSchedule(d).map((b) => [b.ok ? b.type : `${b.type} ⚠`, `${b.b}×${b.h}`, b.count, (b.maxLength / 1000).toFixed(2), lab(b.bottom.label), lab(b.top.label), lab(b.stirrups)]),
+              ...beamSchedule(d).map((b) => [b.ok ? b.type : `${b.type} ⚠`, `${b.b}×${b.h}`, b.count, (b.maxLength / 1000).toFixed(2), lab(b.bottom.label), lab(b.top.label), lab(stirrupsShown(b))]),
               ...(d.slopedBeams ?? []).map((b) => [b.ok ? b.id : `${b.id} ⚠`, `${b.b0}×${b.h}`, 1, (b.length / 1000).toFixed(2), lab(b.bottom.label), lab(b.top.label), lab(b.stirrups)]),
             ]}
           />

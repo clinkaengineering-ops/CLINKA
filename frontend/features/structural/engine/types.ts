@@ -458,6 +458,10 @@ export interface BeamDesign {
   bottom: BarSet;
   top: BarSet;
   stirrups: string;
+  /** the stirrups of the middle half of the span, where they are fewer than `stirrups` (those of the two end quarters): stirrupZones.ts */
+  stirrupsMid?: string;
+  /** with `stirrupsMid`: the shear the middle half of this beam was designed for, kN — 0.8 of its largest, and never less than the earthquake's or the wind's */
+  vMid?: number;
   ok: boolean;
   notes: string[];
   /** hidden in the slab depth (hourdi) instead of dropped */

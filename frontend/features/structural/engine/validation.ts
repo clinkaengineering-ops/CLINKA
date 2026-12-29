@@ -13,6 +13,7 @@ import { beamHalves } from "./drawings";
 import { buildingHeight } from "./storeys";
 import type { DesignInputs, DesignResult, Layout } from "./types";
 import { shearCapacity } from "./stirrups";
+import { middleStirrups } from "./stirrupZones";
 import { BEAM_COVER, COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, deflectionLimits, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
 import { roofRoomLoads } from "./roofRoom";
 import { specialElements } from "./special/link";
@@ -144,7 +145,9 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     const pos = b.mPos / Math.max(1e-9, mCap(b.bottom.area, b.b, d));
     const neg = b.mNeg > 0 ? b.mNeg / Math.max(1e-9, mCap(b.top.area, b.b, d)) : 0;
     // the most the section takes, and what its own stirrups carry with the concrete
-    const shear = Math.max((b.vu * 1000) / (b.b * d) / qmax, b.ok ? b.vu / Math.max(1e-9, shearCapacity(b.stirrups, b.b, d, inputs.fcu)) : 0);
+    // (and, where the middle half of the span has its own stirrups, what those carry against the shear there)
+    const mid = middleStirrups(b);
+    const shear = Math.max((b.vu * 1000) / (b.b * d) / qmax, b.ok ? b.vu / Math.max(1e-9, shearCapacity(b.stirrups, b.b, d, inputs.fcu)) : 0, b.ok && mid ? (b.vMid ?? b.vu) / Math.max(1e-9, shearCapacity(mid, b.b, d, inputs.fcu)) : 0);
     const r = Math.max(pos, neg, shear);
     worst = Math.max(worst, r);
     // the designer sizes beams to their capacity, so up to 1.00 is normal

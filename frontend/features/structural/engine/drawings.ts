@@ -32,6 +32,7 @@ import { groundRise } from "./stairs";
 import { crossTieAt, tieZones, extraBars } from "./columnDetailing";
 import { storeyHeights as storeyHeightsOf } from "./storeys";
 import { barSchedule } from "./bbs";
+import { END_ZONE, middleStirrups, stirrupsShown } from "./stirrupZones";
 import { BAR_MARK_HEAD, barMarks, floorBarMarks, onFloor, withBarSchedule, withMarks } from "./barMarks";
 import { buildingQuantities, type BuildingQuantities } from "./quantities";
 import { siteDatum, slabLevels, storeyHeights } from "./storeys";
@@ -2479,7 +2480,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     ],
     types.map((b) =>
       b.ok
-        ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h, b.side)?.label ?? "—", b.stirrups]
+        ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h, b.side)?.label ?? "—", stirrupsShown(b)]
         : [b.type, `${b.b / 10}×${b.h / 10}`, { en: "span too long", ar: "البحر كبير" }, "—", { en: "add column", ar: "يلزم عمود" }, "—", "—"],
     ),
     types.map((b) => floorBarMarks("beam", b.type))),
@@ -2487,6 +2488,10 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
   );
   if (allTypes.length > types.length) {
     pen.text({ x: x + 2, y: y - 1 }, 2.4, `${types.length} of ${allTypes.length} beam types listed here; every type is in the schedules of the beam detail sheets.`, `المذكور هنا ${types.length} من ${allTypes.length} نموذج كمرات؛ كل النماذج في جداول لوحات تفاصيل الكمرات.`, "TEXT", { align: "l", arRight: x + w - 2, bold: true });
+    y -= 6;
+  }
+  if (types.some((b) => middleStirrups(b))) {
+    pen.text({ x: x + 2, y: y - 1 }, 2.4, "Stirrups written a/b: a in the two end quarters of the span, b in its middle half.", "الكانات المكتوبة أ/ب: (أ) في ربعي البحر عند الركيزتين، و(ب) في نصفه الأوسط.", "TEXT", { align: "l", arRight: x + w - 2 });
     y -= 6;
   }
 
@@ -2867,7 +2872,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     ],
     types.map((b) =>
       b.ok
-        ? [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h, b.side)?.label ?? "—", b.stirrups]
+        ? [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h, b.side)?.label ?? "—", stirrupsShown(b)]
         : [`${b.type} ⚠`, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), { en: "SPAN TOO LONG", ar: "البحر كبير جداً" }, "—", { en: "add a column", ar: "يلزم عمود وسطي" }, "—", "—"],
     ),
     types.map((b) => floorBarMarks("beam", b.type))),
@@ -2922,10 +2927,17 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     pen.line({ x: ex + sw + len - qe, y: yt - 1.2 }, { x: ce0 ? ex + 2 * sw + len - 0.4 : xz, y: yt - 1.2 }, "STEEL");
     if (!cs0) pen.line({ x: xa, y: yt - 1.2 }, { x: xa, y: yt - 4 }, "STEEL");
     if (!ce0) pen.line({ x: xz, y: yt - 1.2 }, { x: xz, y: yt - 4 }, "STEEL");
-    // stirrups: one spacing along the whole span, designed for the largest shear
-    const n = Number(/^(\d+)/.exec(b.stirrups)?.[1] ?? 5);
-    const s = 1000 / n / ds;
-    for (let k = ex + sw + s / 2; k < ex + sw + len; k += s) pen.line({ x: k, y: ey - hh + cov * 0.6 }, { x: k, y: ey - cov * 0.6 }, "STEEL");
+    // stirrups: designed for the largest shear; in the middle half of the span at their own spacing where the type
+    // has one (stirrupZones.ts), else one spacing along the whole span
+    const n = Number(/^(\d+)/.exec(b.stirrups)?.[1] ?? 5), midSt = middleStirrups(b), nMid = midSt ? parseStirrups(midSt)!.perM : n;
+    const z0 = ex + sw + len * END_ZONE, z1 = ex + sw + len * (1 - END_ZONE);
+    for (let k = ex + sw + 1000 / n / ds / 2; k < ex + sw + len; k += 1000 / (k >= z0 && k < z1 ? nMid : n) / ds) pen.line({ x: k, y: ey - hh + cov * 0.6 }, { x: k, y: ey - cov * 0.6 }, "STEEL");
+    if (midSt) {
+      // the two zones, under the beam: where each spacing begins and ends
+      const yz = ey - hh - 1.2, zone = (x0: number, x1: number, st: string) => { pen.line({ x: x0, y: yz }, { x: x1, y: yz }, "DIM"); pen.label({ x: (x0 + x1) / 2, y: yz - 2.2 }, 1.7, st, "DIM"); };
+      for (const x of [ex + sw, z0, z1, ex + sw + len]) pen.line({ x, y: yz - 0.8 }, { x, y: yz + 0.8 }, "DIM");
+      zone(ex + sw, z0, b.stirrups); zone(z0, z1, midSt); zone(z1, ex + sw + len, b.stirrups);
+    }
     // curtailment dimensions
     const cutTxt = (cont: boolean) => `${cont ? "L/4" : "L/5"} = ${(b.maxLength / (cont ? 4000 : 5000)).toFixed(2)}`;
     pen.line({ x: ex + sw, y: ey + 3 }, { x: ex + sw + qs, y: ey + 3 }, "DIM");
@@ -2944,7 +2956,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     pen.label({ x: ex + sw + qs / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
     pen.label({ x: ex + sw + len - qe / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
     pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, BEAM_HANGERS.label, "STEEL");
-    pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${b.stirrups}, the same spacing along the span${sideBarsOf(b.h, b.side) ? ` — side bars ${sideBarsOf(b.h, b.side)!.label}` : ""} — laps ${lap}Φ`, `كانات ${arLabel(b.stirrups)} بتقسيط واحد على طول البحر${sideBarsOf(b.h, b.side) ? ` — برندات ${sideBarsOf(b.h, b.side)!.label}` : ""} — وصلات ${lap}Φ`, "TEXT");
+    pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${midSt ? `${b.stirrups} in the end quarters of the span, ${midSt} in its middle half` : `${b.stirrups}, the same spacing along the span`}${sideBarsOf(b.h, b.side) ? ` — side bars ${sideBarsOf(b.h, b.side)!.label}` : ""} — laps ${lap}Φ`, `كانات ${midSt ? `${arLabel(b.stirrups)} في ربعي البحر عند الركيزتين، و${arLabel(midSt)} في نصفه الأوسط` : `${arLabel(b.stirrups)} بتقسيط واحد على طول البحر`}${sideBarsOf(b.h, b.side) ? ` — برندات ${sideBarsOf(b.h, b.side)!.label}` : ""} — وصلات ${lap}Φ`, "TEXT");
     // section marks on the elevation
     const mark = (x: number, t: string) => {
       pen.line({ x, y: ey + 7 }, { x, y: ey - hh - 2 }, "DIM", true);

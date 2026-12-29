@@ -51,6 +51,9 @@ import { MissingDataError, checkDesignInputs } from "./codes/basis";
 import { validateDesign } from "./validation";
 
 import { check3d } from "./buildingModel";
+import { zoneStirrups } from "./stirrupZones";
+import { beamsOnWalls } from "./coreSupport";
+import { roofPlan } from "./floorSet";
 import { designWalls } from "./wallDesign";
 import { columnsFromModel, swaySteel } from "./columnSway";
 import { columnLevels } from "./levels";
@@ -1395,7 +1398,30 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     const own = result.warnings.filter((w) => w.startsWith("column-section-grown:")), all = [...new Set([...swayGrown, ...own.flatMap((w) => w.slice(21).split(","))])];
     if (all.length) result = { ...result, warnings: [...result.warnings.filter((w) => !own.includes(w)), `column-section-grown:${all.join(",")}`] };
   }
+  result = withStirrupZones(layout, result, inputs);
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs), geometry };
+}
+
+/**
+ * The stirrups of the beams' middle halves (stirrupZones.ts), last of all: on the final sections and shears, floor by
+ * floor, each with what the 3-D analysis found in its own beams. A building that was not analysed keeps one spacing
+ * along every beam: the earthquake's shear in its beams is not known.
+ */
+function withStirrupZones(layout: Layout, r: DesignResult, inputs: DesignInputs): DesignResult {
+  const shears = r.model3d?.comparison?.beamsShear ?? [];
+  const zoned = (beams: BeamDesign[], lay: Layout, of: string, t: number) => {
+    const found = new Map(shears.filter((x) => x.of === of).map((x) => [x.id.split(" ")[0], { model: x.model, lateral: x.lateral, split: x.split }]));
+    // what loads a beam at a point, or holds it in its span: the beams off the grid and the stairs resting on it, a concrete wall under it
+    const points = new Set<string>([...slopedLoadsOnGrid(lay, t, inputs).keys(), ...stairLoadsOnGrid(lay, inputs, designStair).keys(), ...beamsOnWalls(lay, beams, inputs).map((w) => w.beam)]);
+    return zoneStirrups(beams, lay.beams, found, points, inputs.fcu);
+  };
+  return {
+    ...r,
+    beams: zoned(r.beams, layout, "F", r.slabThickness),
+    ...(r.roof ? { roof: { ...r.roof, beams: zoned(r.roof.beams, roofPlan(layout, r), "R", r.roof.slabThickness) } } : {}),
+    ...(r.otherFloors ? { otherFloors: r.otherFloors.map((f, k) => ({ ...f, beams: zoned(f.beams, f.layout, `O${k + 1}`, f.slabThickness) })) } : {}),
+    ...(r.basement ? { basement: { ...r.basement, beams: zoned(r.basement.beams, layout, "GF", r.basement.slabThickness) } } : {}),
+  };
 }
 
 /**

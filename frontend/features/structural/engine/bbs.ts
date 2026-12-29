@@ -21,6 +21,7 @@ import { storeyHeights } from "./storeys";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { BEAM_COVER, withCode } from "./codes/active";
 import { parseStirrups } from "./stirrups";
+import { stirrupCount } from "./stirrupZones";
 import { builtTransfers, transferAnchor } from "./transferBeams";
 import { columnsStanding, roofPlan } from "./floorSet";
 import type { ColumnTypeLevels } from "./levels";
@@ -145,10 +146,12 @@ function barScheduleImpl(
     // closed stirrups along the span
     const st = stirrupOf(b.stirrups);
     const perim = (2 * (b.b + b.h) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * st.dia) / 1000;
-    add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil(st.perM * L) + 1, members: n, length: perim, dims: `${b.b - 2 * BEAM_COVER}×${b.h - 2 * BEAM_COVER}` });
+    // (the end quarters at the end spacing, the middle half at its own where the type has one: stirrupZones.ts)
+    const sets = stirrupCount(b, L);
+    add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: sets, members: n, length: perim, dims: `${b.b - 2 * BEAM_COVER}×${b.h - 2 * BEAM_COVER}` });
     if (st.legs > 2) {
       const inner = innerStirrup(b.b, st.legs);
-      add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: (st.legs / 2 - 1) * (Math.ceil(st.perM * L) + 1), members: n, length: (2 * (inner + b.h - 2 * BEAM_COVER)) / 1000 + (2 * HOOK * st.dia) / 1000, dims: `${inner}×${b.h - 2 * BEAM_COVER}` });
+      add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: (st.legs / 2 - 1) * sets, members: n, length: (2 * (inner + b.h - 2 * BEAM_COVER)) / 1000 + (2 * HOOK * st.dia) / 1000, dims: `${inner}×${b.h - 2 * BEAM_COVER}` });
     }
   }
 

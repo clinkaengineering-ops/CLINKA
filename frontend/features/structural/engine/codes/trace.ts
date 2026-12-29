@@ -27,6 +27,7 @@ import { ECP201, ECP201_RULES } from "./ecp201";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 import { builtFloors } from "../floorSet";
 import { beamStirrups, shearCapacity, shearDepth } from "../stirrups";
+import { MID_SHEAR, middleStirrups } from "../stirrupZones";
 import { designTwist } from "../torsion";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -193,6 +194,18 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
         check: { demand: r2(b.vu), capacity: r2(cap), unit: "kN", ok: b.vu <= cap * 1.02 },
       });
     }
+  }
+  // …and the stirrups of the middle half of the span, where a type has its own there (stirrupZones.ts): the beam of the
+  // type with the largest shear in its middle half
+  for (const f of floors) for (const b of worstOfType(f.beams.filter((k) => k.ok && middleStirrups(k) && k.vMid !== undefined), (k) => k.vMid!)) {
+    const d = shearDepth(b.h), mid = middleStirrups(b)!, cap = shearCapacity(mid, b.b, d, inputs.fcu);
+    out.push({
+      rule: pick(ECP203_RULES.shearQmax, "shear"),
+      subject: { en: `beam ${b.type} (${b.id}), stirrups of the middle half of the span — ${f.title.en}`, ar: `الكمرة ${b.type} (${b.id})، كانات النصف الأوسط من البحر — ${f.title.ar}` },
+      inputs: { b: b.b, d, stirrups: mid, fcu: inputs.fcu, "largest Vu kN": r2(b.vu), "share of it taken": MID_SHEAR },
+      output: { "Vu in the middle half kN": r2(b.vMid!), "concrete + stirrups kN": r2(cap) },
+      check: { demand: r2(b.vMid!), capacity: r2(cap), unit: "kN", ok: b.vMid! <= cap * 1.02 },
+    });
   }
 
   // Beams a balcony twists: the strut under shear and torsion together
