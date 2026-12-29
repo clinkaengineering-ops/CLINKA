@@ -54,7 +54,7 @@ export interface WallDesign {
   earth: BarSet; inner: BarSet; horizontal: BarSet; crack: number; ok: boolean;
 }
 export interface StripDesign { span: number; t: number; wu: number; mu: number; vu: number; main: BarSet; top: BarSet; spread: BarSet; deflection: number; ok: boolean }
-export interface RampDesign extends StripDesign { width: number; length: number; drop: number; slope: number; /** length needed for 18 % and for 15 % */ need: [number, number]; walls: { t: number; bars: BarSet; load: number }; steep: boolean }
+export interface RampDesign extends StripDesign { width: number; length: number; drop: number; slope: number; /** length needed for 18 % and for 15 % */ need: [number, number]; walls: { t: number; bars: BarSet; load: number }; steep: boolean; /** the flat at its head, at the street's level, mm */ flat?: number }
 export interface PoolBeam { mark: string; span: number; b: number; h: number; mu: number; vu: number; bottom: BarSet; top: BarSet; stirrups: string; ends: [string | null, string | null]; /** where it runs */ from: Pt; to: Pt; ok: boolean }
 export interface PoolDesign { lx: number; ly: number; depth: number; wall: { h: number; t: number; m: number; bars: BarSet; horizontal: BarSet }; base: StripDesign & { short: number }; beams: PoolBeam[]; weight: number; /** the pool, its water and its beams, unfactored, kN */ mass: number; perColumn: Record<string, number>; ok: boolean }
 export interface SiteDesign {
@@ -134,6 +134,30 @@ export function strip(span: number, dead: number, live: number, inputs: DesignIn
     const main = slabBars(Math.max(as ?? 0, min));
     return { span, t, wu: r1(wu), mu: r1(mu), vu: r1(vu), main, top: slabBars(Math.max(flexureSteel(mu / 2, 1000, d, inputs.fcu, inputs.fy) ?? 0, min)), spread: slabBars(Math.max(0.2 * main.area, min / 2)), deflection: r1(sag), ok };
   }
+}
+
+/** the plot's sides, end to end */
+export const outerRing = (site: Pick<SiteInputs, "outer">): { a: Pt; b: Pt }[] => site.outer.map((a, i) => ({ a, b: site.outer[(i + 1) % site.outer.length] }));
+
+/** The flat between the ramp's head and the plot's wall, at the street's level, as wide as the ramp; null where the ramp reaches the wall (P-271). */
+export function rampFlat(site: Pick<SiteInputs, "outer" | "inner" | "ramp">): { min: Pt; max: Pt; run: number } | null {
+  const r = site.ramp;
+  if (!r) return null;
+  const V = r.high === "N" || r.high === "S", up = r.high === "N" || r.high === "E", head = V ? (up ? r.max.y : r.min.y) : up ? r.max.x : r.min.x;
+  const mid = V ? (r.min.x + r.max.x) / 2 : (r.min.y + r.max.y) / 2, ring = site.inner.length >= 4 ? site.inner : site.outer;
+  const hits = ring.flatMap((p, k) => { const q = ring[(k + 1) % ring.length], [a, b, c, d] = V ? [p.x, q.x, p.y, q.y] : [p.y, q.y, p.x, q.x]; return (a <= mid) !== (b <= mid) ? [(c + ((d - c) * (mid - a)) / (b - a) - head) * (up ? 1 : -1)] : []; }).filter((v) => v > 0);
+  const run = hits.length ? Math.min(...hits) : 0;
+  if (run < 100 || run > 5000) return null;
+  const [lo, hi] = up ? [head, head + run] : [head - run, head];
+  return { run: Math.round(run), min: V ? { x: r.min.x, y: lo } : { x: lo, y: r.min.y }, max: V ? { x: r.max.x, y: hi } : { x: hi, y: r.max.y } };
+}
+
+/** Where the ramp's inner wall stands across it: the outer face and the way out of the ramp, on the side away from the plot's wall. */
+export function rampInner(site: Pick<SiteInputs, "outer" | "ramp">): { face: number; out: 1 | -1 } | null {
+  const r = site.ramp;
+  if (!r) return null;
+  const V = r.high === "N" || r.high === "S", v = site.outer.map((p) => (V ? p.x : p.y)), [lo, hi] = V ? [r.min.x, r.max.x] : [r.min.y, r.max.y];
+  return lo - Math.min(...v) >= Math.max(...v) - hi ? { face: lo, out: -1 } : { face: hi, out: 1 };
 }
 
 function designRamp(r: RampInput, inputs: DesignInputs): RampDesign {
@@ -279,7 +303,7 @@ export function designSite(layout: Layout, inputs: DesignInputs): SiteDesign | n
   const walls: WallDesign[] = [];
   if (sums.free > 0) walls.push(designWall("free", "RW1", r1(sums.free), site, inputs));
   if (sums.propped > 0) walls.push(designWall("propped", "RW2", r1(sums.propped), site, inputs));
-  const ramp = site.ramp ? designRamp(site.ramp, inputs) : undefined, pool = site.pool ? designPool(site.pool, layout, inputs) : undefined;
+  const flat = rampFlat(site)?.run, ramp0 = site.ramp ? designRamp(site.ramp, inputs) : undefined, ramp = ramp0 && flat ? { ...ramp0, flat } : ramp0, pool = site.pool ? designPool(site.pool, layout, inputs) : undefined;
   const bridges = (site.bridges ?? []).map((b, i) => designBridge(b, i, site, layout, inputs));
   const fence = ((site.fence ?? SITE.fence) / 1000) * SITE.fenceWeight;
   const notes = [
@@ -291,7 +315,7 @@ export function designSite(layout: Layout, inputs: DesignInputs): SiteDesign | n
     walls, ...(ramp ? { ramp } : {}), bridges, ...(pool ? { pool } : {}), raftEdge: Math.max(0, ...walls.map((w) => w.m)),
     // (with the ramp, its inner wall and the entrances' slabs, which stand on the same raft)
     wallWeight: r1(walls.reduce((s, w) => s + w.length * ((w.t / 1000) * (w.Hw / 1000) * CONCRETE_UNIT + (w.kind === "free" ? fence : 0)), 0)
-      + (ramp ? (ramp.length / 1000) * ((ramp.width / 1000) * ((ramp.t / 1000) * CONCRETE_UNIT + SITE.finish) + (ramp.walls.t / 1000) * (ramp.drop / 2000) * CONCRETE_UNIT) : 0)
+      + (ramp ? ((ramp.flat ?? 0) / 1000) * ((ramp.width / 1000) * ((ramp.t / 1000) * CONCRETE_UNIT + SITE.finish) + (ramp.walls.t / 1000) * (ramp.drop / 1000) * CONCRETE_UNIT) + (ramp.length / 1000) * ((ramp.width / 1000) * ((ramp.t / 1000) * CONCRETE_UNIT + SITE.finish) + (ramp.walls.t / 1000) * (ramp.drop / 2000) * CONCRETE_UNIT) : 0)
       + bridges.reduce((s, b) => s + (b.width / 1000) * (b.span / 1000) * ((b.t / 1000) * CONCRETE_UNIT + SITE.finish), 0)),
     plot: r1(Math.abs(areaOf(site.outer)) / 1e6), notes,
   };
@@ -323,7 +347,7 @@ export function siteConcrete(d: SiteDesign | undefined): [number, number] {
   let c = 0, f = 0;
   const take = (area: number, t: number, faces: number) => { c += (area * t) / 1000; f += area * faces; };
   for (const w of d.walls) take((w.length * w.Hw) / 1000, w.t, 2);
-  if (d.ramp) { const on = Math.hypot(d.ramp.length, d.ramp.drop) / 1000; take((on * d.ramp.width) / 1000, d.ramp.t, 1); take((d.ramp.length * d.ramp.drop) / 2e6, d.ramp.walls.t, 2); }
+  if (d.ramp) { const on = Math.hypot(d.ramp.length, d.ramp.drop) / 1000; take((on * d.ramp.width) / 1000, d.ramp.t, 1); take((d.ramp.length * d.ramp.drop) / 2e6, d.ramp.walls.t, 2); if (d.ramp.flat) { take((d.ramp.flat * d.ramp.width) / 1e6, d.ramp.t, 1); take((d.ramp.flat * d.ramp.drop) / 1e6, d.ramp.walls.t, 2); } }
   const beams = [...d.bridges.flatMap((b) => (b.beam ? [b.beam] : [])), ...(d.pool?.beams ?? [])];
   for (const b of beams) { c += (b.b * b.h * b.span) / 1e9; f += ((b.b + 2 * b.h) * b.span) / 1e6; }
   for (const b of d.bridges) { take((b.width * b.span) / 1e6, b.t, 1); take((b.width * b.steps * 300 * 1.25) / 1e6, b.t * 1.5, 1); }

@@ -556,11 +556,16 @@ export function markWetPanels(layout: Layout, rooms: { at: { x: number; y: numbe
     const named = wetAt.some((r) => r.at.x > p.min.x && r.at.x < p.max.x && r.at.y > p.min.y && r.at.y < p.max.y);
     const guess = !named && besideWell(p);
     if (guess) guessed++;
-    return { ...p, wet: named || guess };
+    // the bay holds other rooms too, or is larger than a bathroom ever is: the drop is the room's, not the bay's
+    const inP = (r: { at: { x: number; y: number } }) => r.at.x > p.min.x && r.at.x < p.max.x && r.at.y > p.min.y && r.at.y < p.max.y;
+    const part = named && (((p.max.x - p.min.x) * (p.max.y - p.min.y)) / 1e6 > WET_BAY || rooms.some((r) => inP(r) && !WET.test(r.text) && ROOM.test(r.text)));
+    return { ...p, wet: named || guess, ...(part ? { wetPart: true } : {}) };
   });
   return { ...layout, slabs, warnings: guessed ? [...(layout.warnings ?? []).filter((w) => !w.startsWith("wet-guessed")), `wet-guessed:${guessed}`] : layout.warnings };
 }
 
+/** a panel larger than this is not one wet room, m² */
+const WET_BAY = 15;
 const ROOM = /نوم|صالة|صاله|ريسبشن|استقبال|معيشة|موزع|طرقة|بلكونة|bed|living|hall|corridor|balcony|room/i;
 
 // ---------------------------------------------------------------- mixed floors

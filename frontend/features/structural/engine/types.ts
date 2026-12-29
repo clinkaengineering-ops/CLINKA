@@ -135,6 +135,8 @@ export interface DesignInputs {
   flatNeeds?: { t: number; strips: Record<string, { csTop: number; csBot: number; msTop: number; msBot: number }>; shares: Record<string, number> };
   /** not an input: what the balconies with no slab behind them ask of their beams and of the columns at their ends, given back to the design (balconyBeams.ts) */
   twistNeeds?: import("./balconyBeams").TwistNeeds;
+  /** not an input: the moments of the columns that stand inside the façade's face, given back to the design (columnFace.ts) */
+  faceNeeds?: import("./columnFace").FaceMoments;
   soilSource?: "report" | "sand" | "clay" | "fill" | "rock";
   /**
    * the foundation system: left to the platform (isolated footings, a raft when
@@ -212,6 +214,8 @@ export interface Column {
   inRoom: boolean;
   /** the way its long side runs on the sheets (orientation.ts), for the 3-D model to stand it the same way; a drawn size says it itself */
   along?: "X" | "Y";
+  /** the façade's outer face it must not pass (columnFace.ts): set where the works round the building are designed */
+  face?: import("./columnFace").ColumnFaces;
   /** set by the engineer */
   manual?: boolean;
   /** added by the platform where the architect's columns left too long a beam (needs agreement) */
@@ -272,6 +276,8 @@ export interface SlabPanel {
   cont: { left: boolean; right: boolean; bottom: boolean; top: boolean };
   /** a wet room (bathroom, kitchen) from the architect's room names: solid slab, lowered */
   wet?: boolean;
+  /** the wet room is only a part of this panel: the panel stays solid at the floor's level, and only the room drops (P-269) */
+  wetPart?: boolean;
   /** weight of the brick walls standing inside the panel (not on its beams), kN */
   wallLoad?: number;
   /** its own system when the floor mixes systems */
@@ -542,6 +548,8 @@ export interface OtherFloorDesign {
 }
 
 export interface DesignResult {
+  /** the moments of the columns whose centre stands off the beams' axis, inside the façade's face (columnFace.ts), kN·m */
+  faceMoments?: import("./columnFace").FaceMoments;
   /** beams under sloped walls, designed apart from the grid (the design floor) */
   slopedBeams?: import("./slopedBeams").SlopedBeamDesign[];
   slabThickness: number; // uniform thickness used for the floor (a mixed floor: its deep zone)

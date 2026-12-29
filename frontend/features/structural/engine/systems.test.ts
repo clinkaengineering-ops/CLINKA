@@ -83,6 +83,17 @@ describe("hourdi (hollow-block ribbed) system", () => {
     expect(s.notes).toContain("wet-lowered");
   });
 
+  it("P-269: a bathroom that is only a part of a bay does not sink the whole bay", () => {
+    const p = layout.slabs[0], c = { x: (p.min.x + p.max.x) / 2, y: (p.min.y + p.max.y) / 2 };
+    const wet = markWetPanels(layout, [{ at: c, text: "حمام" }, { at: { x: c.x + 600, y: c.y }, text: "غرفة نوم" }]), rw = designStructure(wet, inputs);
+    expect(wet.slabs.find((q) => q.id === p.id)).toMatchObject({ wet: true, wetPart: true });
+    // the slab stays solid with its fill's load: only what the sheet asks to be lowered changes
+    expect(rw.slabs.find((q) => q.id === p.id)!.kind).toBe("solid");
+    const set = buildDrawingSet(wet, rw, walls, inputs, { project: "x", date: "-" }), slab = set.sheets.find((s) => s.title.en.startsWith("TYPICAL FLOOR SLAB REINFORCEMENT"))!;
+    const said = slab.items.flatMap((i) => (i.k === "text" ? [i.en] : []));
+    expect(said.some((x) => /only the wet room drops 10 cm/.test(x))).toBe(true);
+    expect(said.some((x) => /solid, lowered 10 cm/.test(x))).toBe(false);
+  });
   it("draws blocks and hidden beams on the slab sheet", () => {
     const set = buildDrawingSet(layout, r, walls, inputs, { project: "x", date: "-" });
     const slab = set.sheets.find((s) => s.title.en.startsWith("TYPICAL FLOOR SLAB REINFORCEMENT"))!;

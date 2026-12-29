@@ -2,6 +2,7 @@
 // sits in, so it hides inside the wall.
 import type { Column, Wall } from "./types";
 import { distToWall } from "./walls";
+import { faceShift } from "./columnFace";
 
 export function columnOrientation(c: Column, walls: Wall[]): "X" | "Y" {
   if (c.arch && c.arch.w !== c.arch.h) return c.arch.w > c.arch.h ? "X" : "Y";
@@ -19,9 +20,10 @@ export function columnOrientation(c: Column, walls: Wall[]): "X" | "Y" {
 /** the same way for the building's model as on the sheets: every column of the plan told which way it stands */
 export const standAlong = <L extends { columns: Column[] }>(l: L, walls: Wall[]): L => ({ ...l, columns: l.columns.map((c) => ({ ...c, along: columnOrientation(c, walls) })) });
 
-/** Rectangle corners of a column (mm), long side `t` along the chosen axis. */
+/** Rectangle corners of a column (mm), long side `t` along the chosen axis; a façade's column stays inside its outer face (columnFace.ts). */
 export function columnRect(c: Column, b: number, t: number, orient: "X" | "Y") {
   const hx = (orient === "X" ? t : b) / 2;
   const hy = (orient === "X" ? b : t) / 2;
-  return { minX: c.at.x - hx, minY: c.at.y - hy, maxX: c.at.x + hx, maxY: c.at.y + hy };
+  const s = faceShift(c, hx, hy);
+  return { minX: c.at.x + s.x - hx, minY: c.at.y + s.y - hy, maxX: c.at.x + s.x + hx, maxY: c.at.y + s.y + hy };
 }

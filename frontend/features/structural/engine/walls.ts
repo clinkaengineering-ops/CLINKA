@@ -119,6 +119,8 @@ export const wallReading: {
   /** a wall whose inner face is broken by the walls that meet it is read along all its pieces (pairUp) */
   brokenFaces: boolean;
   completeNamed: boolean;
+  /** a wall between columns whose two faces are on different layers is read by the columns' own faces (betweenColumns) */
+  betweenColumns: boolean;
   /**
    * The platform's own layer model (readingModel.ts sets it): what it takes every
    * layer of a drawing for. Null: the hand rules alone, as before the model.
@@ -153,7 +155,7 @@ export const wallReading: {
   pairs: ((d: ParsedDrawing) => { line: Map<Segment, number>; pair: Map<Segment, Map<Segment, number>> }) | null;
   /** from: a pair is kept as a wall from this share of the votes */
   pair: { from: number };
-} = { byContent: true, frameRule: true, paperRule: true, dimensionRule: true, mostRule: true, brokenFaces: true, completeNamed: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 }, pairs: null, pair: { from: 0.6 } };
+} = { byContent: true, frameRule: true, paperRule: true, dimensionRule: true, mostRule: true, brokenFaces: true, completeNamed: true, betweenColumns: true, judge: null, model: { wall: 0.35, notWall: 0.45, shareNeeds: 0.2 }, lines: null, line: { from: 0.5, picked: false, clean: 0.85, least: 0.2 }, pairs: null, pair: { from: 0.6 } };
 // (measured on 154 real plans with every layer merged into one, each read by a model that never saw it: 36 % of
 // the floors within 15 % of the walls read from the named layer, median 1.16 times; without the model 3 %, 2.5 times.
 // Sifting the layers picked by content as well cut the plans with many unnamed layers from 84 % to 61 %: left off.
@@ -510,7 +512,50 @@ export function detectWalls(d0: ParsedDrawing): Wall[] {
   for (const w of merge([...pairUp(v, ok), ...pairUp(own("V"))])) {
     walls.push({ a: { x: w.c, y: w.lo }, b: { x: w.c, y: w.hi }, thickness: Math.round(w.t), orientation: "V" });
   }
-  return walls;
+  return wallReading.betweenColumns ? [...walls, ...betweenColumns(d, walls)] : walls;
+}
+
+const COLUMN_LAYER = /col|عمود|اعمدة|أعمدة/i;
+/**
+ * The walls that fill a line of columns, one face drawn on the walls' layer and the other on a layer of its own (the
+ * façade's lines, thicker on paper): no pair was found, and the façade put no load on its beams (P-275). The columns say
+ * where both faces are: a line along the one face and a line along the other, between columns, are a wall — where the
+ * walls' layer has a part in that line.
+ */
+function betweenColumns(d: ParsedDrawing, read: Wall[]): Wall[] {
+  const out: Wall[] = [];
+  const cols = d.segments.filter((s) => COLUMN_LAYER.test(s.layer)), rest = d.segments.filter((s) => !COLUMN_LAYER.test(s.layer) && !OPENING_LAYER.test(s.layer) && !IGNORE_LAYER.test(s.layer));
+  if (!cols.length) return out;
+  const glass = d.segments.filter((s) => OPENING_LAYER.test(s.layer) && !COLUMN_LAYER.test(s.layer));
+  for (const axis of ["H", "V"] as const) {
+    const of = (list: Segment[]) => list.flatMap((s) => { const k = classify(s); return k?.axis === axis ? [{ ...k.seg, wall: WALL_LAYER.test(s.layer) }] : []; });
+    const sides = of(cols).filter((s) => s.hi - s.lo >= 150 && s.hi - s.lo <= 1500).sort((p, q) => p.c - q.c), lines = of(rest);
+    // each column's two opposite faces, and the columns that share them
+    const bands: { c1: number; c2: number; at: number[] }[] = [];
+    sides.forEach((a, i) => {
+      for (let j = i + 1; j < sides.length && sides[j].c - a.c <= MAX_WALL; j++) {
+        const b = sides[j];
+        if (b.c - a.c < 150 || Math.abs(a.lo - b.lo) > 10 || Math.abs(a.hi - b.hi) > 10) continue;
+        const band = bands.find((q) => Math.abs(q.c1 - a.c) < 20 && Math.abs(q.c2 - b.c) < 20), mid = (a.lo + a.hi) / 2;
+        if (!band) bands.push({ c1: a.c, c2: b.c, at: [mid] });
+        else if (!band.at.some((v) => Math.abs(v - mid) < 100)) band.at.push(mid);
+      }
+    });
+    for (const { c1, c2, at } of bands) {
+      if (at.length < 2) continue;
+      const on = (c: number) => lines.filter((s) => Math.abs(s.c - c) < 20 && s.hi - s.lo > 100), one = on(c1), two = on(c2), lo = Math.min(...at), hi = Math.max(...at);
+      if (![...one, ...two].some((s) => s.wall && s.lo < hi && s.hi > lo)) continue;
+      const pieces = one.flatMap((a) => two.flatMap((b) => { const p = Math.max(a.lo, b.lo, lo), q = Math.min(a.hi, b.hi, hi); return q - p >= MIN_OVERLAP ? [{ c: (c1 + c2) / 2, lo: p, hi: q, t: c2 - c1 }] : []; }));
+      // a window or a door drawn inside the wall's thickness, its sill lines on the walls' layer: no wall there
+      const open = of(glass).filter((s) => s.c > c1 + 20 && s.c < c2 - 20 && s.hi - s.lo > 250);
+      for (const w of merge(pieces)) {
+        if (open.reduce((n, s) => Math.max(n, Math.min(s.hi, w.hi) - Math.max(s.lo, w.lo)), 0) > 0.3 * (w.hi - w.lo)) continue;
+        const known = read.filter((r) => r.orientation === axis && Math.abs(spanOf(r).c - w.c) < 200).reduce((n, r) => n + Math.max(0, Math.min(spanOf(r).hi, w.hi) - Math.max(spanOf(r).lo, w.lo)), 0);
+        if (known < 0.3 * (w.hi - w.lo)) out.push(wallFrom(axis, w));
+      }
+    }
+  }
+  return out;
 }
 
 const spanOf = (w: Wall) => (w.orientation === "H" ? { c: w.a.y, lo: Math.min(w.a.x, w.b.x), hi: Math.max(w.a.x, w.b.x) } : { c: w.a.x, lo: Math.min(w.a.y, w.b.y), hi: Math.max(w.a.y, w.b.y) });

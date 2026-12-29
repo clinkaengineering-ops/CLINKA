@@ -13,7 +13,8 @@ import { realFloors, storeyName } from "./floorSet";
 import { proposeLayout } from "./layout";
 import { withSite, withoutSite } from "./siteInputs";
 import { readPool, readSite, withoutPlotWall } from "./siteRead";
-import { designSite, siteConcrete, type SiteInputs } from "./siteWorks";
+import { designSite, rampFlat, rampInner, siteConcrete, type SiteInputs } from "./siteWorks";
+import { yardCover } from "./yardCover";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignInputs, ParsedDrawing, Pt, Segment } from "./types";
 import { detectDoors, detectWalls } from "./walls";
@@ -207,5 +208,31 @@ describe("in the building's design", () => {
     expect(readPool(named("s.pool"), [])).toEqual({ min: { x: 700, y: 700 }, max: { x: 4500, y: 4700 }, depth: 1200 });
     expect(readPool(named("terrace"), [{ at: { x: 2500, y: 2500 }, text: "حمام سباحة" }])).not.toBeNull();
     expect(readPool(named("terrace"), [])).toBeNull();
+  });
+  it("P-271: between the ramp's head and the plot's wall there is a slab at the street's level, and the ramp's inner wall stands on the building's side", () => {
+    const s0 = site(), head = s0.ramp!.max.y, short: SiteInputs = { ...s0, ramp: { ...s0.ramp!, high: "N", max: { ...s0.ramp!.max, y: head - 800 } } };
+    expect(rampFlat(s0)).toBeNull();
+    expect(rampFlat(short)!.run).toBeCloseTo(800, -1);
+    expect(rampInner(short)).toEqual({ face: short.ramp!.min.x, out: -1 });
+    const mirrored: SiteInputs = { ...short, outer: short.outer.map((p) => ({ x: -p.x, y: p.y })), ramp: { ...short.ramp!, min: { x: -short.ramp!.max.x, y: short.ramp!.min.y }, max: { x: -short.ramp!.min.x, y: short.ramp!.max.y } } };
+    expect(rampInner(mirrored)).toEqual({ face: -short.ramp!.min.x, out: 1 });
+    const inputs: DesignInputs = { ...INPUTS, foundation: "raft", storeyHeights: [3300, 3200, 3200], site: short }, layout = layoutOf(), design = designStructure(layout, inputs);
+    expect(design.site!.ramp!.flat).toBeCloseTo(800, -1);
+    const works = concreteSolids(buildModel(layout, design, inputs), [], null, layout.openings, undefined, floorDetail(layout, design, inputs), layout).filter((q) => q.kind === "site");
+    // the flat's top is the street, 2.4 m over the raft, and reaches the plot wall's inner face
+    const flat = works.filter((q) => /^ramp \d/.test(q.label)).sort((a, b) => b.cy + b.sy / 2 - (a.cy + a.sy / 2))[0];
+    expect(flat.cz + flat.sz / 2).toBeCloseTo(2.4, 3);
+    expect(flat.cy + flat.sy / 2).toBeCloseTo(14.75, 2);
+    const inner = works.filter((q) => q.label.startsWith("ramp wall"));
+    expect(inner.length).toBeGreaterThan(4);
+    for (const q of inner) expect(q.cx + q.sx / 2 <= short.ramp!.min.x / 1000 + 0.001 || q.cx + q.sy / 2 <= short.ramp!.min.x / 1000 + 0.001).toBe(true);
+  });
+  it("P-270: the covering of the yard beside the ground floor is named; a room of the floor is not", () => {
+    const s = site(), slab = (id: string, x0: number, y0: number, x1: number, y1: number) => ({ id, min: { x: x0, y: y0 }, max: { x: x1, y: y1 } });
+    const layout = { slabs: [slab("S1", 0, -2900, 5000, 0), slab("S2", 5000, -2900, 10000, 0), slab("S3", 0, 0, 5000, 6000)] } as never, walls = detectWalls(plan(false));
+    expect(yardCover(layout, walls, [], s)).toEqual(["S1", "S2"]);
+    // with a room's name in it, it is a room; and without the site works nothing is said
+    expect(yardCover(layout, walls, [{ at: { x: 2000, y: -1500 } }], s)).toEqual(["S2"]);
+    expect(yardCover(layout, walls, [], undefined)).toEqual([]);
   });
 });

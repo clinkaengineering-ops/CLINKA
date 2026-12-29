@@ -19,6 +19,7 @@ import { findCantilevers } from "./cantilevers";
 import { applySlabEdges } from "./slabEdges";
 import { glazedFacades, offAxisWalls, type OffAxisWall } from "./unread";
 import { standAlong } from "./orientation";
+import { withFaces } from "./columnFace";
 import { staleEdits } from "./editIdentity";
 import { beamRuns } from "./slopedBeams";
 import { applyFreeOpenings, bakeFreeAxes, openingKey, resolveFreeColumns, slopedKey, type FreeElements } from "./freeElements";
@@ -132,7 +133,7 @@ export function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?:
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: applyFreeOpenings([...ld.openings, ...roundStairOpenings(round), ...corners], free), roundStairs: round, minarets, ...(ld.cores ? { cores: ld.cores } : {}), ...(domes.length ? { domes } : {}), stairs: stairsWithin(st.inside, l), steps, unreadStairs: ld.unreadStairs, cantilevers: findCantilevers(ld.drawing, l) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
-  return { ...withStairTrimmers(standAlong(applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), ld.walls), inputs.system), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
+  return { ...withStairTrimmers(withFaces(standAlong(applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), ld.walls), ld.walls, inputs), inputs.system), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
 
 

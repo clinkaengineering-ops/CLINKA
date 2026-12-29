@@ -59,7 +59,7 @@ import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { newUid, type FreeBeam, type FreeColumn } from "../engine/freeElements";
 import { EditorWorkspace, type EditorFloor, type EditorStart } from "./EditorWorkspace";
 import { RecentProjects } from "./RecentProjects";
-import { loadProject, projectId, sizeMark, projectToRestore, saveDrawing, saveState, setOpenProject, setRestoring } from "./projectStore";
+import { loadProject, NEWER, projectId, sizeMark, projectToRestore, saveDrawing, saveState, stampSave, laterSave, setOpenProject, setRestoring } from "./projectStore";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { QualityPanel } from "./QualityPanel";
 import type { QualityContext } from "../engine/quality/independent";
@@ -1190,11 +1190,14 @@ export function StructuralAssistantPage() {
     edit((e, c) => setPanelSystem(e, c, key, current === "solid" || !current ? "hourdi" : current === "hourdi" ? "hidden" : "solid"));
   const placeAxis = (axis: "X" | "Y", pos: number) => edit((e, c) => addAxisAt(e, c, axis, pos));
   const removeAxis = (axis: "X" | "Y", index: number) => edit((e, c) => deleteAxisAt(e, c, axis, index));
+  /** the save this tab last read or made of its project: a later one is another tab's, and is not written over */
+  const seenRef = useRef<{ id: string; at: number } | null>(null);
   // keep the edits of this drawing in the browser, so closing the page loses nothing
   useEffect(() => {
     if (stage !== "result" || !loaded) return;
     try {
-      const key = editsKey(fileId(), plain?.key ?? "0");
+      const id = fileId(), key = editsKey(id, plain?.key ?? "0");
+      if (laterSave(id, seenRef.current?.id === id ? seenRef.current.at : null)) return; // (another tab's work is later: the save below says so)
       if (isEdited(edits)) localStorage.setItem(key, JSON.stringify(edits));
       else { localStorage.removeItem(key); localStorage.removeItem(oldEditsKey(loaded.name, loaded.walls.length)); }
     } catch {
@@ -1204,7 +1207,9 @@ export function StructuralAssistantPage() {
   }, [edits, stage, loaded, plain]);
 
   // ── the whole project in the browser (projectStore.ts): a refresh comes back to where the engineer was ──
-  const [savedAt, setSavedAt] = useState<number | "failed" | null>(null);
+  const [savedAt, setSavedAt] = useState<number | "failed" | "newer" | null>(null);
+  /** what is in that save: a tab where nothing was changed since writes nothing (opening a project is not a change of it) */
+  const keptRef = useRef<string | null>(null);
   const [restoring, setRestoringState] = useState(false);
   // the drawing: written when it is read again (it is large)
   useEffect(() => {
@@ -1219,11 +1224,16 @@ export function StructuralAssistantPage() {
   useEffect(() => {
     if (stage === "upload" || sampleLoaded || (!raw && !base && !scan)) return;
     const timer = window.setTimeout(() => {
-      const id = fileId(), now = Date.now();
+      const id = fileId(), now = Date.now(), seen = seenRef.current?.id === id ? seenRef.current.at : null;
+      const record = { stage, edits, inputs, roleOverride, refPick, answers, answersKey: answersOf.current, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, onePlanSet, autoPick, groundSheet, reviewTab } satisfies StateRecord, sheet = loaded?.sheetTitle ?? "", content = JSON.stringify([id, sheet, record]), kept = keptRef.current;
+      if (content === kept) return;
+      keptRef.current = content;
+      seenRef.current = { id, at: now }; // (the next save may be asked for before this one is done)
       saveState(
-        { id, name: raw?.name ?? base?.name ?? scan!.name, sheet: loaded?.sheetTitle ?? "", project: project.trim(), savedAt: now },
-        { stage, edits, inputs, roleOverride, refPick, answers, answersKey: answersOf.current, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, onePlanSet, autoPick, groundSheet, reviewTab } satisfies StateRecord,
-      ).then(() => { setOpenProject(id); setSavedAt(now); }, () => setSavedAt("failed"));
+        { id, name: raw?.name ?? base?.name ?? scan!.name, sheet, project: project.trim(), savedAt: now },
+        record,
+        seen,
+      ).then(() => { stampSave(id, now); setOpenProject(id); setSavedAt(now); }, (e) => { keptRef.current = kept; seenRef.current = seen === null ? null : { id, at: seen }; setSavedAt(e instanceof Error && e.message === NEWER ? "newer" : "failed"); });
     }, 400);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1241,6 +1251,9 @@ export function StructuralAssistantPage() {
       return;
     }
     const d = p.drawing, v = p.state;
+    seenRef.current = p.savedAt === null ? null : { id, at: p.savedAt };
+    keptRef.current = JSON.stringify([id, d.loaded?.sheetTitle ?? "", v]);
+    setSavedAt(null);
     rawOrigRef.current = d.rawOrig;
     rolesRef.current = v.layerRoles;
     answersOf.current = v.answersKey;
@@ -1277,7 +1290,7 @@ export function StructuralAssistantPage() {
     if (id) void openSavedRef.current(id);
   }, []);
   /** back to the upload step: the project stays in the list there, and a refresh does not come back to it */
-  const leaveProject = () => { setOpenProject(null); setSavedAt(null); setStage("upload"); setLoaded(null); setRaw(null); setBase(null); setScan(null); setScanPdf(null); };
+  const leaveProject = () => { seenRef.current = null; setOpenProject(null); setSavedAt(null); setStage("upload"); setLoaded(null); setRaw(null); setBase(null); setScan(null); setScanPdf(null); };
   // Ctrl+Z undoes the last edit
   useEffect(() => {
     if (stage !== "result") return;
@@ -1695,8 +1708,8 @@ export function StructuralAssistantPage() {
 
       {restoring && <div role="status" className="rounded-xl border border-teal-300 bg-teal-50 px-4 py-3 text-sm font-semibold text-teal-900 dark:border-teal-500/40 dark:bg-teal-500/10 dark:text-teal-100">{t("st.recent.opening")}</div>}
       {stage !== "upload" && savedAt !== null && (
-        <p role="status" className={cn("text-xs", savedAt === "failed" ? "font-semibold text-rose-700 dark:text-rose-300" : "text-slate-500")}>
-          {savedAt === "failed" ? t("st.recent.failed") : t("st.recent.saved", { at: new Date(savedAt).toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB") })}
+        <p role="status" className={cn("text-xs", savedAt === "failed" || savedAt === "newer" ? "font-semibold text-rose-700 dark:text-rose-300" : "text-slate-500")}>
+          {savedAt === "newer" ? <>{t("st.recent.newer")} <button type="button" className="underline" onClick={() => { const id = seenRef.current?.id; if (id) void openSaved(id); }}>{t("st.recent.newer.open")}</button></> : savedAt === "failed" ? t("st.recent.failed") : t("st.recent.saved", { at: new Date(savedAt).toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB") })}
         </p>
       )}
 

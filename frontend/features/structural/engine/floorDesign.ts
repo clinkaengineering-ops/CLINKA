@@ -12,6 +12,7 @@ import { pocketBalconies, pocketCells, standingPockets, wholeBelow } from "./poc
 import type { DesignInputs, Layout, ParsedDrawing, Pt, Segment, Wall } from "./types";
 import { levelMarks, placedLevels } from "./buildingFloors";
 import { sayPanelLevels } from "./panelLevels";
+import { sayYardCover } from "./yardCover";
 import type { GroundCheck } from "./groundCheck";
 import { detectDoors, outlineEdges } from "./walls";
 import { noSlabBeside } from "./beamSelf";
@@ -464,13 +465,15 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
     if (bare) edged.warnings = [...edged.warnings, `terrace-bare:${bare}`];
   }
   const cut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged, cutOut = more.lowest && !more.only ? openEntrances(cut, inputs.site) : cut;
-  const layout0 = withStairTrimmers(yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut), inputs.system), layout = more.only || more.standing ? layout0 : sayPanelLevels(layout0, placedLevels(d));
+  const layout0 = withStairTrimmers(yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut), inputs.system), layout1 = more.only || more.standing ? layout0 : sayPanelLevels(layout0, placedLevels(d)), layout = more.lowest && !more.only ? sayYardCover(layout1, check.walls, roomNames(on), inputs.site) : layout1;
   const ids: Record<string, string> = {};
   for (const c of layout.columns) {
     const b = at.get(`${c.xi},${c.yi}`);
     if (b) ids[c.id] = b.id;
   }
-  return { layout, ids, ended, yards };
+  // the building's own columns, held by the same face on every floor (columnFace.ts)
+  const held = new Map(design.columns.map((c) => [c.id, c.face])), faced = design.columns.some((c) => c.face) ? { ...layout, columns: layout.columns.map((c) => { const face = held.get(ids[c.id] ?? ""); return { ...c, face }; }) } : layout;
+  return { layout: faced, ids, ended, yards };
 }
 
 /**

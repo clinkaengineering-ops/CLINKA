@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { beyondKept, projectId, projectToRestore, setOpenProject, setRestoring, sizeMark, type ProjectMeta } from "./projectStore";
+import { beyondKept, savedElsewhere, projectId, projectToRestore, setOpenProject, setRestoring, sizeMark, type ProjectMeta } from "./projectStore";
 
 const p = (id: string, savedAt: number): ProjectMeta => ({ id, name: id, sheet: "", project: "", savedAt });
 
@@ -41,5 +41,14 @@ describe("the projects kept in the browser", () => {
     expect(projectToRestore()).toBeNull();
     setOpenProject("m.dxf:10");
     expect(projectToRestore()).toBe("m.dxf:10");
+  });
+
+  it("P-274: a page left on an older save does not write over a later one", () => {
+    // this tab read the save of 10; another has written at 20 since
+    expect(savedElsewhere(p("a", 20), 10)).toBe(true);
+    // its own last save, a first save, and a project begun again from its file
+    expect(savedElsewhere(p("a", 20), 20)).toBe(false);
+    expect(savedElsewhere(undefined, 10)).toBe(false);
+    expect(savedElsewhere(p("a", 20), null)).toBe(false);
   });
 });

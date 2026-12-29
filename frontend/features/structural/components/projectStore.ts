@@ -71,14 +71,41 @@ export async function saveDrawing(id: string, data: unknown): Promise<void> {
   for (const p of beyondKept(await listProjects(), id, KEEP - 1)) await deleteProject(p.id);
   await run(["drawing"], "readwrite", (t) => { t.objectStore("drawing").put({ id, v: SCHEMA, data } satisfies Row); });
 }
-export async function saveState(meta: ProjectMeta, data: unknown): Promise<void> {
-  await run(["meta", "state"], "readwrite", (t) => { t.objectStore("meta").put(meta); t.objectStore("state").put({ id: meta.id, v: SCHEMA, data } satisfies Row); });
+/** another tab has saved the project since this one last read or wrote it (`seen`: that time; null: this tab began it from its file) */
+export const savedElsewhere = (now: Pick<ProjectMeta, "savedAt"> | undefined, seen: number | null): boolean => !!now && seen !== null && now.savedAt > seen;
+/** what a save that would put an older page over a newer one fails with */
+export const NEWER = "newer";
+/**
+ * The state, unless another tab has saved a later one: a page left open on an old state wrote itself over the project as
+ * soon as anything redrew it, and the engineer's work went back (P-274). The look and the write are one transaction.
+ */
+export async function saveState(meta: ProjectMeta, data: unknown, seen: number | null = null): Promise<void> {
+  let late = false;
+  await run(["meta", "state"], "readwrite", (t) => {
+    const q = t.objectStore("meta").get(meta.id) as IDBRequest<ProjectMeta | undefined>;
+    q.onsuccess = () => {
+      if (savedElsewhere(q.result, seen)) { late = true; return; }
+      t.objectStore("meta").put(meta); t.objectStore("state").put({ id: meta.id, v: SCHEMA, data } satisfies Row);
+    };
+  });
+  if (late) throw new Error(NEWER);
 }
 /** both records, or null when one is missing or was written by another version of the platform */
-export async function loadProject<D, S>(id: string): Promise<{ drawing: D; state: S } | null> {
+export async function loadProject<D, S>(id: string): Promise<{ drawing: D; state: S; savedAt: number | null } | null> {
   const get = (s: string) => run<Row | undefined>([s], "readonly", (t) => t.objectStore(s).get(id) as IDBRequest<Row | undefined>);
-  const [d, s] = await Promise.all([get("drawing"), get("state")]);
-  return d && s && d.v === SCHEMA && s.v === SCHEMA ? { drawing: d.data as D, state: s.data as S } : null;
+  const [d, s, m] = await Promise.all([get("drawing"), get("state"), run<ProjectMeta | undefined>(["meta"], "readonly", (t) => t.objectStore("meta").get(id) as IDBRequest<ProjectMeta | undefined>)]);
+  return d && s && d.v === SCHEMA && s.v === SCHEMA ? { drawing: d.data as D, state: s.data as S, savedAt: m?.savedAt ?? null } : null;
+}
+
+/**
+ * When a project was last saved, by whichever tab: read at once, for what is written at once (the edits' own copy). A tab
+ * that saw an earlier save does not write its edits over the later ones.
+ */
+const STAMP = "clinka.st.at:";
+export const stampSave = (id: string, at: number): void => { try { localStorage.setItem(STAMP + id, String(at)); } catch { /* full or blocked: the check is only skipped */ } };
+export function laterSave(id: string, seen: number | null): boolean {
+  if (seen === null) return false;
+  try { return Number(localStorage.getItem(STAMP + id) ?? 0) > seen; } catch { return false; }
 }
 
 // ── which project this tab has open: a refresh comes back to it, a new tab starts at the upload step ──

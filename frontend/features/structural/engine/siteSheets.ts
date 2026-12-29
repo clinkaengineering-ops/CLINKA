@@ -5,7 +5,7 @@ import { toSide } from "./siteRead";
 import { columnName } from "./elementNames";
 import { AREA, Pen, arLabel, frame, wrapNotes, type DrawingSheet, type SheetMeta } from "./drawings";
 import { lapDiameters } from "./codes/active";
-import { SITE, wallRuns, type SiteDesign, type PoolBeam, type SiteInputs, type WallDesign } from "./siteWorks";
+import { SITE, rampFlat, rampInner, wallRuns, type SiteDesign, type PoolBeam, type SiteInputs, type WallDesign } from "./siteWorks";
 import type { DesignInputs, Layout, Pt } from "./types";
 
 const v = (en: string, ar: string) => ({ en, ar });
@@ -87,9 +87,13 @@ function sitePlan(meta: SheetMeta, layout: Layout, site: SiteInputs, d: SiteDesi
     pen.text({ x: (a.x + b.x) / 2 - 3, y: (a.y + b.y) / 2 }, 2.8, `RAMP  ${(d.ramp.slope * 100).toFixed(1)}%`, `رامب السيارات  ${(d.ramp.slope * 100).toFixed(1)}%`, "TEXT", { rot: V ? 90 : 0, bold: true });
     pen.text({ x: lo.x + (V ? 8 : 0), y: lo.y - 4 }, 2.5, lvl(-site.yard), lvl(-site.yard), "DIM", { ltr: true });
     pen.text({ x: hi.x + (V ? 8 : 0), y: hi.y + 2 }, 2.5, lvl(site.ramp.drop - site.yard), lvl(site.ramp.drop - site.yard), "DIM", { ltr: true });
+    // the flat at its head, up to the plot's wall
+    const fl = rampFlat(site);
+    if (fl) { const p = at(fl.min), q = at(fl.max); pen.rect(p.x, p.y, q.x - p.x, q.y - p.y, "COLUMN"); pen.text({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 1 }, 2, `flat RS1 ${(fl.run / 1000).toFixed(2)} m`, `بلاطة مستوية RS1 ${(fl.run / 1000).toFixed(2)} م`, "TEXT"); }
     // its inner wall, where the building's edge is
-    pen.rect(V ? a.x - 200 * k : a.x, V ? a.y : a.y - 200 * k, V ? 200 * k : b.x - a.x, V ? b.y - a.y : 200 * k, "COLUMN", { fill: true });
-    pen.label({ x: V ? a.x - 200 * k - 5 : (a.x + b.x) / 2, y: V ? (a.y + b.y) / 2 : a.y - 200 * k - 4 }, 2.8, "RW3", "TEXT", { bold: true, ...(V ? { rot: 90 } : {}) });
+    const far = (rampInner(site)?.out ?? -1) > 0; // (on the building's side, whichever side of the plot the ramp is on)
+    pen.rect(V ? (far ? b.x : a.x - 200 * k) : a.x, V ? a.y : far ? b.y : a.y - 200 * k, V ? 200 * k : b.x - a.x, V ? b.y - a.y : 200 * k, "COLUMN", { fill: true });
+    pen.label({ x: V ? (far ? b.x + 200 * k + 5 : a.x - 200 * k - 5) : (a.x + b.x) / 2, y: V ? (a.y + b.y) / 2 : far ? b.y + 200 * k + 4 : a.y - 200 * k - 4 }, 2.8, "RW3", "TEXT", { bold: true, ...(V ? { rot: 90 } : {}) });
   }
   (site.bridges ?? []).forEach((b, i) => {
     const l = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y);

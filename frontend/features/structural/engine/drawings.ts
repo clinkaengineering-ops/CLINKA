@@ -916,7 +916,9 @@ function slabSheet(
       drawRibbedPanel(pen, m, p, s, [...(layout.openings ?? []), ...(layout.stairs ?? []).map(boxOpening)], beamHalves(layout, design, p));
       continue;
     }
-    if (s.notes.includes("wet-lowered")) {
+    if (s.notes.includes("wet-lowered") && p.wetPart) {
+      pen.text({ x: cx, y: b.y - Math.min(5, wy * 0.25) }, Math.min(2.4, wy / 6), "solid; only the wet room drops 10 cm", "مصمتة؛ تهبط غرفة الحمام أو المطبخ وحدها 10 سم", "TEXT", { bold: true });
+    } else if (s.notes.includes("wet-lowered")) {
       // lowered wet-room slab: diagonal hatch like the engineers' sheets
       for (let k = -wy; k < wx; k += 2.5) {
         const x0 = Math.max(0, k), y0 = Math.max(0, -k);
@@ -1864,6 +1866,7 @@ function quantitiesSheet(meta: SheetMeta, q: BuildingQuantities, no: string): Dr
     v("Formwork: slab soffits; sides and soffit of dropped beams; the four faces of columns; sides of footings and tie beams.", "الشدة: بطنيات البلاطات؛ جوانب وبطنيات الكمرات الساقطة؛ أوجه الأعمدة الأربعة؛ جوانب القواعد والميدات."),
     v("Openings in the slabs are not deducted and nothing is added for waste. Piles and special elements are not in this table.", "لا تُخصم فتحات البلاطات ولا تُضاف نسبة هالك. الخوازيق والعناصر الخاصة خارج هذا الجدول."),
     v("Measured quantities of the design as it stands, for a first estimate — not a contractor's bill of quantities.", "كميات مقيسة للتصميم كما هو، لتقدير أولي — وليست مقايسة مقاول."),
+    v("The full bar bending schedule, bar by bar, is a table of its own issued with these sheets (a file for Excel): it is not printed here.", "جدول تفريد الحديد الكامل، سيخاً سيخاً، ملف مستقل يُسلَّم مع هذه اللوحات (Excel) وليس مطبوعاً هنا."),
   ];
   notes.forEach((n, i) => pen.text({ x, y: yLow - 6 - i * 6.5 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + w + 170 }));
   return { no, title, scale: 1, items: pen.items, concrete: pen.concrete };
@@ -2557,7 +2560,7 @@ function slabNotes(inputs: DesignInputs, design: DesignResult): Note[] {
       : design.system === "hourdi"
         ? { en: `Hollow-block slab ${t} cm thick unless noted otherwise.`, ar: `سمك بلاطات الهوردي ${t} سم ما لم يُذكر خلاف ذلك.` }
         : { en: `Solid slabs ${t} cm thick unless noted otherwise.`, ar: `سمك البلاطات المصمتة ${t} سم ما لم يُذكر خلاف ذلك.` },
-    { en: "Bathrooms and kitchens (hatched): solid slab lowered 10 cm.", ar: "الحمامات والمطابخ (المهشّرة): بلاطة مصمتة هابطة 10 سم." },
+    { en: "Bathrooms and kitchens: solid slab. A hatched panel is lowered 10 cm whole; in the others only the room drops, within its own walls, the bars bent at the step as the engineer details.", ar: "الحمامات والمطابخ: بلاطة مصمتة. الباكية المهشّرة تهبط كلها 10 سم؛ وفي غيرها تهبط الغرفة وحدها داخل حوائطها، ويُكسح الحديد عند الدرجة بتفصيلة المهندس." },
     ...materialNotes(inputs, gradeOf(inputs)),
     { en: "Clear cover to slab bars 20 mm.", ar: "الغطاء الخرساني لتسليح البلاطات 20 مم." },
     { en: "Bottom bars run into the supporting beams at least to the beam axis.", ar: "يدخل التسليح السفلي في الكمرات الحاملة حتى محور الكمرة على الأقل." },
@@ -3042,7 +3045,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     notes.push(
       { en: `Hollow-block ribbed slabs ${design.slabThickness / 10} cm (${(rib?.blockH ?? 200) / 10} cm blocks 40 cm wide + 5 cm topping); ribs 10 cm @ 50 cm.`, ar: `بلاطات هوردي سمك ${design.slabThickness / 10} سم (بلوك ${(rib?.blockH ?? 200) / 10} سم بعرض 40 سم + بلاطة علوية 5 سم)، وأعصاب 10 سم كل 50 سم.` },
       { en: "Rib bars: one straight + one bent bar per rib, extra top bars over the beams where shown, and a top mesh in the topping. Hidden beams have the slab depth.", ar: "تسليح الأعصاب: سيخ مستقيم + سيخ مثني لكل عصب، وتسليح علوي إضافي فوق الكمرات حيث مبيّن، مع شبكة علوية في البلاطة، والكمرات المخفية بنفس سمك البلاطة." },
-      { en: "Bathrooms and kitchens: solid slabs lowered 10 cm below the floor slab.", ar: "الحمامات والمطابخ بلاطات مصمتة منخفضة 10 سم عن منسوب البلاطة." },
+      { en: "Bathrooms and kitchens: solid slabs lowered 10 cm below the floor slab; where the panel holds other rooms, only the wet room is lowered.", ar: "الحمامات والمطابخ بلاطات مصمتة منخفضة 10 سم عن منسوب البلاطة؛ وإن ضمت الباكية غرفًا أخرى فتنخفض الغرفة المبللة وحدها." },
     );
     const crossed = design.slabs.filter((s) => s.rib?.cross).map((s) => s.id);
     if (crossed.length)
@@ -3355,10 +3358,39 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   const notes = [
     w("Each beam carries the wall on it and its own weight; top and bottom bars run its whole length. Length / number of spans.", "كل كمرة تحمل الحائط الذي فوقها ووزنها الذاتي، والتسليح العلوي والسفلي بطولها كله. الطول / عدد البحور."),
     w("Where a beam rests on another beam, the point load (kN, ultimate, one floor) is given, and the HANGERS: closed two-leg stirrups that hang the whole of it up into the carrying beam, placed at the crossing within the resting beam's width and half the carrying beam's depth each side, in addition to the carrying beam's own stirrups.", "حيث ترتكز الكمرة على كمرة أخرى ذُكر الحمل المركز (ك.ن، أقصى، لدور واحد) وكانات التعليق: كانات مقفولة بفرعين ترفع الحمل كله إلى الكمرة الحاملة، وتوضع عند التقاطع في عرض الكمرة المرتكزة ونصف عمق الكمرة الحاملة من كل جانب، زيادةً على كانات الكمرة الحاملة."),
+    w(`Bars are anchored into the support with a standard hook; a bar longer than 12 m is lapped once. Top bars lap at mid-span, bottom bars at the supports.`, `تُثبَّت الأسياخ داخل الركيزة بجنش قياسي؛ والسيخ الأطول من 12 م يوصل مرة واحدة: العلوي عند منتصف البحر، والسفلي عند الركائز.`),
     w("NEW COL.: no column or beam under this support — a column and its footing are to be added by the engineer (dashed square on the plan).", "عمود جديد: لا يوجد عمود ولا كمرة تحت هذه الركيزة — يضيف المهندس عموداً وقاعدته (المربع المتقطع على المسقط)."),
   ];
-  wrapNotes(pen, x, y - 3, panelW, notes, 2.6);
+  y = wrapNotes(pen, x, y - 3, panelW, notes, 2.6);
+  offAxisSections(pen, x, Number.isFinite(y) ? y : AREA.y0, panelW, beams);
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+}
+
+/** The section of every different beam of the schedule with its bars, 1:20, under it: as many rows as the sheet has room for (P-276). */
+function offAxisSections(pen: Pen, x: number, top: number, w: number, beams: NonNullable<DesignResult["slopedBeams"]>) {
+  const k = 1 / 20, kinds = new Map<string, typeof beams>();
+  for (const b of beams) { const key = [b.b0, b.h, b.bottom.label, b.top.label, b.stirrups].join("|"); kinds.set(key, [...(kinds.get(key) ?? []), b]); }
+  const list = [...kinds.values()], each = 46, a = Math.max(1, Math.floor(w / each));
+  let y = top - 14, left = 0;
+  for (let r = 0; r * a < list.length; r++) {
+    const row = list.slice(r * a, (r + 1) * a), deep = Math.max(...row.map((q) => q[0].h)) * k;
+    if (y - deep - 18 < AREA.y0) { left = list.length - r * a; break; }
+    row.forEach((q, i) => {
+      const b = q[0], bw = b.b0 * k, h = b.h * k, x0 = x + i * each + (each - bw) / 2, y0 = y - h, c = BEAM_COVER * k + 0.4, side = sideBarsOf(b.h);
+      pen.rect(x0, y0, bw, h, "BEAM");
+      pen.rect(x0 + c, y0 + c, bw - 2 * c, h - 2 * c, "STEEL");
+      for (const [s, at] of [[b.bottom, y0 + c + 0.9], [b.top, y0 + h - c - 0.9]] as const) for (let n = 0; n < s.count; n++) pen.circle({ x: x0 + c + 0.9 + ((bw - 2 * c - 1.8) * n) / Math.max(1, s.count - 1), y: at }, Math.max(0.45, (s.dia * k) / 2), "STEEL", true);
+      if (side) { const rows = Math.max(1, Math.round(side.count / 2)); for (let n = 1; n <= rows; n++) for (const sx of [x0 + c + 0.9, x0 + bw - c - 0.9]) pen.circle({ x: sx, y: y0 + c + ((h - 2 * c) * n) / (rows + 1) }, 0.45, "STEEL", true); }
+      const mid = x0 + bw / 2;
+      pen.label({ x: mid, y: y + 2.2 }, 2.3, b.top.label, "STEEL");
+      if (side) pen.label({ x: x0 + bw + 1.5, y: y0 + h / 2 }, 2.1, side.label, "STEEL", { align: "l" });
+      pen.label({ x: mid, y: y0 - 3.6 }, 2.3, b.bottom.label, "STEEL");
+      pen.label({ x: mid, y: y0 - 7 }, 2.3, b.stirrups, "STEEL");
+      pen.label({ x: mid, y: y0 - 11.4 }, 2.7, `${q.map((v) => v.id).join(", ")}  ${b.b0}×${b.h}`, "TEXT", { bold: true });
+    });
+    y -= deep + 26;
+  }
+  pen.text({ x: x + w / 2, y: top - 6 }, 3.4, `BEAM SECTIONS  1:20${left ? ` (${left} more: see the schedule)` : ""}`, `قطاعات الكمرات  1:20${left ? ` (${left} غيرها في الجدول)` : ""}`, "TEXT", { bold: true });
 }
 
 /**

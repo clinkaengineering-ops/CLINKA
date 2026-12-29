@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { floorEnd, sameLanes, stairWell } from "./stairEnds";
-import { stairSolids } from "./solids";
+import { landingBeamSolid, stairSolids } from "./solids";
 import { stairSupports } from "./stairSupports";
 import type { Flight, Stair } from "./stairs";
 import type { Layout } from "./types";
@@ -38,5 +38,14 @@ describe("the two ends of a dog-leg stair", () => {
   it("P-254: every storey is climbed in the same lane, whatever order its plan lists the flights in", () => {
     const all = [stair(0, 1400), stair(1400, 0), stair(1400, 0)];
     expect(all.map((s) => sameLanes(s, all).flights[0].min.y)).toEqual([1400, 1400, 1400]);
+  });
+  it("P-272: the 3D shows the landing's beam, under the landing on the wall's side", () => {
+    const [q] = landingBeamSolid(stair(0, 1400), { b: 250, h: 400 }, 0, 3.2, 0, "lo");
+    // the landing is half-way up; the beam hangs under it at the far side: 10.7 + 1.1 m
+    expect(q.cx).toBeCloseTo(11.8, 3);
+    expect(q.cz + q.sz / 2).toBeCloseTo(1.6, 3);
+    expect(q.sy).toBeCloseTo(2.5, 3);
+    // which end the stair starts from is not known: nothing is shown in a guessed place
+    expect(landingBeamSolid(stair(0, 1400), { b: 250, h: 400 }, 0, 3.2, 0, null)).toEqual([]);
   });
 });

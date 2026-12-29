@@ -24,6 +24,7 @@ import type {
 import { blocksApart, floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
 import { settleFlat } from "./flatPlate";
 import { settleTwist } from "./balconyBeams";
+import { settleFaces } from "./columnFace";
 import { settleRibs } from "./grillage";
 import { punchEveryFloor } from "./punching";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
@@ -567,7 +568,8 @@ export function designColumns(
     // when there is one, else the floor moment of the coefficients shared ½ / all.
     const fm = frame?.get(c.id);
     // (…and what a balcony gives it by twisting its beam: balconyBeams.ts)
-    const tw = twisted?.[c.id], plus = (m: number, by = 0) => m + (m < 0 ? -by : by);
+    // (…and what standing inside the façade's face gives it: columnFace.ts)
+    const t1 = twisted?.[c.id], t2 = inputs.faceNeeds?.[c.id], tw = t1 && t2 ? { mX: t1.mX + t2.mX, mY: t1.mY + t2.mY, mXTop: t1.mXTop + t2.mXTop, mYTop: t1.mYTop + t2.mYTop } : t1 ?? t2, plus = (m: number, by = 0) => m + (m < 0 ? -by : by);
     const typ0 = fm ? { mX: fm.mX, mY: fm.mY } : { mX: gms[ci].mX / 2, mY: gms[ci].mY / 2 };
     const roof0 = fm ? { mX: fm.mXTop, mY: fm.mYTop } : { mX: gms[ci].mX, mY: gms[ci].mY };
     const typ = tw ? { mX: plus(typ0.mX, tw.mX), mY: plus(typ0.mY, tw.mY) } : typ0, roof = tw ? { mX: plus(roof0.mX, tw.mXTop), mY: plus(roof0.mY, tw.mYTop) } : roof0;
@@ -889,7 +891,8 @@ export function designStructure(layout: Layout, inputs: DesignInputs, building: 
   // (…and a hollow-block floor's ribs, with the beams and columns the building ended with: designed again where they take more)
   // (…and a flat floor's strips, thickness and columns' loads, from the floor as one plate)
   // (…and the beams a balcony twists, with the columns at their ends)
-  return settleTwist(layout, inputs, (twisted) => settleFlat(layout, twisted, (flat) => punchEveryFloor(layout, settleRibs(layout, flat, (given) => designWhole(layout, given, building)), flat)));
+  // (…and the columns that stand inside the façade's outer face, off the beams' axis)
+  return settleFaces(layout, inputs, (faced) => settleTwist(layout, faced, (twisted) => settleFlat(layout, twisted, (flat) => punchEveryFloor(layout, settleRibs(layout, flat, (given) => designWhole(layout, given, building)), flat))), (quick) => designWhole(layout, quick, building));
 }
 
 function designWhole(layout: Layout, inputs: DesignInputs, building: BuildingFloors): DesignResult {
@@ -957,14 +960,14 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
   // (slabs named one by one: the building may have fewer storeys now than when they were edited)
   list.forEach((o, k) => { if (o.levels) counts[k] = o.levels.filter((l) => l < n).length; });
   // the design floor's own load on each column (one floor)
-  const typical = designGravity(layout, { ...inputs, floors: 1, twistNeeds: inputs.twistNeeds && { beams: inputs.twistNeeds.beams } });
+  const typical = designGravity(layout, { ...inputs, floors: 1, faceNeeds: undefined, twistNeeds: inputs.twistNeeds && { beams: inputs.twistNeeds.beams } });
   const typicalLoad = new Map(typical.columns.map((c) => [c.id, c.perFloor ?? 0]));
   const change: Record<string, number> = {};
   const floors: OtherFloorDesign[] = [];
   const tops: (OtherFloorLayout["top"])[] = [];
   const add = (o: OtherFloorLayout, count: number) => {
     const under = (o.levels ?? []).map((l) => storeyHeights({ ...inputs, floors: n })[l - 1]).filter((h) => h > 0);
-    const g = designGravity(o.layout, { ...inputs, floors: 1, twistNeeds: inputs.twistNeeds?.floors?.[floors.length] }, { storeyUnder: under.length ? Math.min(...under) : inputs.floorHeight });
+    const g = designGravity(o.layout, { ...inputs, floors: 1, faceNeeds: undefined, twistNeeds: inputs.twistNeeds?.floors?.[floors.length] }, { storeyUnder: under.length ? Math.min(...under) : inputs.floorHeight });
     const columnLoads: Record<string, number> = {};
     for (const c of g.columns) {
       const id = o.ids[c.id];
@@ -1096,7 +1099,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     const open = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => b.supports.some((s) => s.kind === "new")).map((b) => `F${k + 1}-${b.id}`));
     const past = other.floors.flatMap((f) => (f.count > 0 ? f.layout.cantilevers ?? [] : []).filter((c) => c.projects)), far = Math.max(0, ...past.map((c) => c.projection));
     const bare = other.floors.flatMap((f, k) => (f.count > 0 && f.layout.warnings.some((w) => w.startsWith("terrace-bare:")) ? [f.title || `F${k + 1}`] : []));
-    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, ...(past.length ? [`floor-stands-out:${(far / 1000).toFixed(2)}`] : []), ...(other.floors.some((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))) ? [`open-corner-above:${other.floors.filter((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))).length}`] : []), ...(bare.length ? [`terrace-bare:${bare.join("، ")}`] : []), `other-floors:${other.floors.filter((f) => f.count > 0).length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
+    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, ...(past.length ? [`floor-stands-out:${(far / 1000).toFixed(2)}`] : []), ...(other.floors.some((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))) ? [`open-corner-above:${other.floors.filter((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))).length}`] : []), ...(bare.length ? [`terrace-bare:${bare.join("، ")}`] : []), ...other.floors.flatMap((f) => (f.count > 0 ? f.layout.warnings.filter((w) => w.startsWith("yard-cover:") || w.startsWith("panel-level:")) : [])), `other-floors:${other.floors.filter((f) => f.count > 0).length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
   }
   // a different floor was given (a mezzanine's plan) but the number of floors leaves it no slab: it is NOT designed — said,
   // so that it is not taken as part of the design (a mosque: ground plan + mezzanine plan, floors = 1)
@@ -1482,7 +1485,7 @@ export function mergeLoads(a?: Map<string, number>, b?: Record<string, number>):
 
 /** The roof's loads: roof finishes, roof live load, the parapet (set by the caller). */
 export function roofInputsOf(inputs: DesignInputs): DesignInputs {
-  return { ...inputs, twistNeeds: inputs.twistNeeds?.roof, floorCover: ROOF.finishes, liveLoad: inputs.roofAccessible === false ? ROOF.liveInaccessible : ROOF.liveAccessible };
+  return { ...inputs, faceNeeds: undefined, twistNeeds: inputs.twistNeeds?.roof, floorCover: ROOF.finishes, liveLoad: inputs.roofAccessible === false ? ROOF.liveInaccessible : ROOF.liveAccessible };
 }
 
 /** the terraces along sloped façades named by the beam that carries them; one with no such beam is not carried */

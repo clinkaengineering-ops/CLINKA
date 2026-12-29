@@ -9,7 +9,7 @@ import { detectDoors, detectWalls } from "./walls";
 import { proposeLayout } from "./layout";
 import { designStructure } from "./design";
 import { buildDrawingSet } from "./drawings";
-import { barSchedule } from "./bbs";
+import { barSchedule } from "./bbs"; import { sideBarsOf } from "./beamDetailing";
 import { buildCalcReport } from "./codes/report";
 
 const k = Math.SQRT1_2;
@@ -109,6 +109,15 @@ describe("beams under sloped walls on the deliverables", () => {
     expect(texts).toContain(`${sloped[0].b0 / 10}×${sloped[0].h / 10}`);
     // sheet numbers stay in order with no gap
     expect(set.sheets.map((s) => s.no)).toEqual(set.sheets.map((_, i) => `S-${String(i + 1).padStart(2, "0")}`));
+  });
+
+  it("P-276: the section of every different beam is drawn, with as many bars as its schedule says", () => {
+    const sheet = buildDrawingSet(layout, design, walls, vin, meta).sheets.find((s) => s.title.en.startsWith("BEAMS UNDER SLOPED WALLS"))!, b = sloped[0];
+    const texts = sheet.items.flatMap((i) => (i.k === "text" ? [i.en] : []));
+    expect(texts).toContain("BEAM SECTIONS  1:20");
+    expect(texts).toContain(`${b.id}  ${b.b0}×${b.h}`);
+    const side = sideBarsOf(b.h), dots = sheet.items.filter((i) => i.k === "circle" && i.layer === "STEEL").length;
+    expect(dots).toBe(b.bottom.count + b.top.count + (side ? 2 * Math.max(1, Math.round(side.count / 2)) : 0));
   });
 
   it("are in the bar schedule, once per floor that has them, and add to the steel", () => {
