@@ -32,6 +32,7 @@ import { groundRise } from "./stairs";
 import { crossTieAt, tieZones, extraBars } from "./columnDetailing";
 import { storeyHeights as storeyHeightsOf } from "./storeys";
 import { barSchedule } from "./bbs";
+import { BAR_MARK_HEAD, barMarks, floorBarMarks, onFloor, withBarSchedule, withMarks } from "./barMarks";
 import { buildingQuantities, type BuildingQuantities } from "./quantities";
 import { siteDatum, slabLevels, storeyHeights } from "./storeys";
 import { columnPlans, columnsStanding, realFloors, storeyRange, type RealFloor } from "./floorSet";
@@ -82,6 +83,10 @@ export const AREA = { x0: FRAME.x0 + 6, y0: FRAME.y0 + 6, x1: FRAME.x1 - TB_W - 
 const SCALES = [50, 75, 100, 125, 150, 200, 250, 300, 400, 500];
 
 /** ECP 203 development / lap length in bar diameters for deformed bars. */
+/** the numbers, in the bar schedule, of the rows of a footing type (a pile cap, the raft) and of a tie beam type */
+const footingMarks = (type: string, bar?: (b: string) => boolean) => barMarks((r) => r.element === "footing" && r.mark === type && r.bar !== "starter" && (!bar || bar(r.bar)));
+const tieMarks = (type: string) => barMarks((r) => r.element === "tie-beam" && r.mark === type);
+
 export function lapDiameters(inputs: DesignInputs): number {
   return codeLap(inputs.fcu, inputs.fy);
 }
@@ -587,7 +592,9 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   ]);
   let y = box.yTop;
   // no column at all (a plan read without one): no schedule rather than a crash
-  if (levels.length) y -= pen.table(x, y, [first, cnt, ...ranges.map(() => per)], head, rows, { en: "COLUMNS SCHEDULE (cm)", ar: "جدول الأعمدة (سم)" });
+  // (a type's rows in the bar schedule: its bars and ties storey by storey, and its starter bars in the foundation)
+  const colMarks = levels.map((r) => barMarks((q) => (q.element === "column" && q.mark.startsWith(`${r.type} (`)) || (q.element === "footing" && q.bar === "starter" && q.mark === r.type)));
+  if (levels.length) y -= pen.table(x, y, ...withMarks([first, cnt, ...ranges.map(() => per)], head, rows, colMarks), { en: "COLUMNS SCHEDULE (cm)", ar: "جدول الأعمدة (سم)" });
   const ties = [...new Set(levels.flatMap((r) => r.levels.map((l) => l.ties)))].join(" / ");
   pen.text({ x, y: y - 2 }, 2.4, `Ties ${ties} — max spacing ${family === "ACI" ? "16Φ (48Φ of the tie, least side)" : "15Φ"}; 2 sets at every slab level`, `الكانات ${ties} — بحد أقصى ${family === "ACI" ? "16Φ (و48 مرة قطر الكانة، وأصغر بعد)" : "15Φ"}، وكانتان عند منسوب كل بلاطة`, "TEXT", { align: "l", arRight: x + W });
   pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });
@@ -769,9 +776,10 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       const caps = [...new Map(piles.caps.map((c) => [c.type, c])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
       y -= pen.table(
         x, y,
-        [W * 0.1, W * 0.08, W * 0.1, W * 0.1, W * 0.1, W * 0.1, W * 0.21, W * 0.21],
+        ...withMarks([W * 0.1, W * 0.08, W * 0.1, W * 0.1, W * 0.1, W * 0.1, W * 0.21, W * 0.21],
         [v2("CAP", "الهامة"), v2("No.", "العدد"), v2("PILES", "الخوازيق"), v2("L", "الطول"), v2("B", "العرض"), v2("t", "الارتفاع"), v2("BOTTOM // L", "سفلي في الطول"), v2("BOTTOM // B", "سفلي في العرض")],
         caps.map((c) => [c.type, String(piles.caps.filter((g) => g.type === c.type).length), String(c.piles.length), mm(c.L), mm(c.B), mm(c.h), c.bottomX.label, c.bottomY.label]),
+        caps.map((c) => footingMarks(c.type))),
         v2("PILE CAPS SCHEDULE (m)", "جدول هامات الخوازيق (م)"),
       );
       y -= 4;
@@ -807,7 +815,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     } else
     y -= pen.table(
       x, y,
-      [W * 0.08, W * 0.07, W * 0.085, W * 0.085, W * 0.08, W * 0.085, W * 0.085, W * 0.08, W * 0.175, W * 0.175],
+      ...withMarks([W * 0.08, W * 0.07, W * 0.085, W * 0.085, W * 0.08, W * 0.085, W * 0.085, W * 0.08, W * 0.175, W * 0.175],
       [
         v2("TYPE", "نموذج"), v2("No.", "العدد"),
         v2("PC L", "عادية طول"), v2("PC B", "عادية عرض"), v2("PC t", "عادية ارتفاع"),
@@ -820,6 +828,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         mm(f.L), mm(f.B), mm(f.h),
         f.top ? `${f.meshL.label} + top ${f.top.label}` : f.meshL.label, f.meshB.label,
       ]),
+      types.map((f) => footingMarks(f.type))),
       v2("PLAIN & REINFORCED FOOTINGS SCHEDULE (m)", "جدول القواعد العادية والمسلحة (م)"),
     );
     // the tie beams on the same sheet, as the engineers put them under the footings
@@ -828,9 +837,10 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       y -= 4;
       y -= pen.table(
         x, y,
-        [W * 0.12, W * 0.1, W * 0.18, W * 0.2, W * 0.2, W * 0.2],
+        ...withMarks([W * 0.12, W * 0.1, W * 0.18, W * 0.2, W * 0.2, W * 0.2],
         [v2("TYPE", "نموذج"), v2("No.", "العدد"), v2("b×h cm", "القطاع سم"), v2("TOP", "علوي"), v2("BOTTOM", "سفلي"), v2("STIRRUPS", "كانات")],
         tt.map((t) => [t.type, String(ties.filter((u) => u.type === t.type).length), `${t.b / 10}×${t.h / 10}`, t.top.label, t.bottom.label, t.stirrups]),
+        tt.map((t) => tieMarks(t.type))),
         v2("TIE BEAMS SCHEDULE", "جدول الميدات"),
       );
       // a section of every tie beam type beside the schedule, 1:20, as the engineers
@@ -1670,18 +1680,18 @@ function raftDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignIn
   const v = (en: string, ar: string) => ({ en, ar });
   const tw = Math.min(260, AREA.x1 - AREA.x0 - 20);
   let y = AREA.y1 - 6;
-  y -= pen.table(AREA.x0 + 10, y, [tw * 0.3, tw * 0.25, tw * 0.45],
+  y -= pen.table(AREA.x0 + 10, y, ...withMarks([tw * 0.3, tw * 0.25, tw * 0.45],
     [v("MESH", "الشبكة"), v("BARS EACH WAY", "التسليح في الاتجاهين"), v("LAPS", "الوصلات")],
     [
       [v("Bottom", "السفلية"), raft.bottom.label, v(`${lapDiameters(inputs)}Φ, staggered, in the middle of the spans between columns — never under a column`, `${lapDiameters(inputs)} مرة القطر بالتبادل، في منتصف البحور بين الأعمدة — وتُمنع تحت الأعمدة`)],
       [v("Top", "العلوية"), raft.top.label, v(`${lapDiameters(inputs)}Φ, staggered, on the column lines — never in the middle of a span`, `${lapDiameters(inputs)} مرة القطر بالتبادل، على خطوط الأعمدة — وتُمنع في منتصف البحور`)],
-    ], v(`RAFT REINFORCEMENT — t = ${raft.h / 10} cm`, `تسليح اللبشة — السُمك ${raft.h / 10} سم`));
+    ], [footingMarks("RAFT", (b) => b.startsWith("bottom")), footingMarks("RAFT", (b) => b.startsWith("top"))], [0, 1]), v(`RAFT REINFORCEMENT — t = ${raft.h / 10} cm`, `تسليح اللبشة — السُمك ${raft.h / 10} سم`));
   const kinds = [...new Map(raft.extra.map((e) => [e.mark, e])).values()].sort((a, b) => a.mark.localeCompare(b.mark, "en", { numeric: true }));
   if (kinds.length) {
     // two marks a row: a raft of many column loads has many kinds
-    const cell = (e: (typeof kinds)[number] | undefined) => (e ? [`${e.mark} ×${raft.extra.filter((q) => q.mark === e.mark).length}`, `${e.count}Φ${e.bars.dia}`, `${(e.width / 1000).toFixed(2)} / ${((e.back + e.fore) / 1000).toFixed(2)}`] : ["", "", ""]);
-    const half = Math.ceil(kinds.length / 2), head = [v("MARK", "الرمز"), v("BARS", "الأسياخ"), v("WIDTH / LENGTH m", "العرض / الطول م")];
-    y -= 4 + pen.table(AREA.x0 + 10, y - 4, [0.14, 0.14, 0.22, 0.14, 0.14, 0.22].map((s) => s * tw), [...head, ...head], Array.from({ length: half }, (_, i) => [...cell(kinds[i]), ...cell(kinds[i + half])]), v("EXTRA BOTTOM BARS UNDER THE COLUMNS", "حديد سفلي إضافي تحت الأعمدة"));
+    const cell = (e: (typeof kinds)[number] | undefined) => (e ? [`${e.mark} ×${raft.extra.filter((q) => q.mark === e.mark).length}`, `${e.count}Φ${e.bars.dia}`, `${(e.width / 1000).toFixed(2)} / ${((e.back + e.fore) / 1000).toFixed(2)}`, footingMarks(`RAFT ${e.mark}`) || "—"] : ["", "", "", ""]);
+    const half = Math.ceil(kinds.length / 2), head = [v("MARK", "الرمز"), v("BARS", "الأسياخ"), v("WIDTH / LENGTH m", "العرض / الطول م"), BAR_MARK_HEAD];
+    y -= 4 + pen.table(AREA.x0 + 10, y - 4, [0.12, 0.11, 0.17, 0.1, 0.12, 0.11, 0.17, 0.1].map((s) => s * tw), [...head, ...head], Array.from({ length: half }, (_, i) => [...cell(kinds[i]), ...cell(kinds[i + half])]), v("EXTRA BOTTOM BARS UNDER THE COLUMNS", "حديد سفلي إضافي تحت الأعمدة"));
   }
   const notes = [
     v("The raft bends upward between the columns: the bottom mesh is in tension under the columns and the top mesh in the spans. The laps are placed away from each mesh's tension.", "اللبشة تنحني لأعلى بين الأعمدة: الشبكة السفلية مشدودة تحت الأعمدة والعلوية مشدودة في البحور، ولذلك تُبعَد الوصلات عن مناطق الشد لكل شبكة."),
@@ -1871,6 +1881,7 @@ function quantitiesSheet(meta: SheetMeta, q: BuildingQuantities, no: string): Dr
     v("Openings in the slabs are not deducted and nothing is added for waste. Piles and special elements are not in this table.", "لا تُخصم فتحات البلاطات ولا تُضاف نسبة هالك. الخوازيق والعناصر الخاصة خارج هذا الجدول."),
     v("Measured quantities of the design as it stands, for a first estimate — not a contractor's bill of quantities.", "كميات مقيسة للتصميم كما هو، لتقدير أولي — وليست مقايسة مقاول."),
     v("The full bar bending schedule, bar by bar, is a table of its own issued with these sheets (a file for Excel): it is not printed here.", "جدول تفريد الحديد الكامل، سيخاً سيخاً، ملف مستقل يُسلَّم مع هذه اللوحات (Excel) وليس مطبوعاً هنا."),
+    v("The column «BBS No.» in the tables of these sheets gives, for every element, the numbers of its rows in that schedule.", "عمود «رقم التفريد» في جداول هذه اللوحات يعطي لكل عنصر أرقام بنوده في ذلك الجدول."),
   ];
   notes.forEach((n, i) => pen.text({ x, y: yLow - 6 - i * 6.5 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + w + 170 }));
   return { no, title, scale: 1, items: pen.items, concrete: pen.concrete };
@@ -2009,9 +2020,10 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     const x = AREA.x0 + 4, v = (en: string, ar: string) => ({ en, ar });
     let y = AREA.y1 - 6;
     const tt = [...new Map(ties.map((t) => [t.type, t])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
-    y -= pen.table(x, y, [tieW * 0.12, tieW * 0.08, tieW * 0.2, tieW * 0.16, tieW * 0.15, tieW * 0.15, tieW * 0.14],
+    y -= pen.table(x, y, ...withMarks([tieW * 0.12, tieW * 0.08, tieW * 0.2, tieW * 0.16, tieW * 0.15, tieW * 0.15, tieW * 0.14],
       [v("TYPE", "النوع"), v("No.", "العدد"), v("ROLE", "الوظيفة"), v("b×h cm", "القطاع سم"), v("TOP", "علوي"), v("BOTTOM", "سفلي"), v("STIRRUPS", "كانات")],
       tt.map((t) => [`${t.type}${t.ok ? "" : " !"}`, String(ties.filter((u) => u.type === t.type).length), t.role === "wall" ? v(`under wall ${t.wall / 10}`, `سمل تحت حائط ${t.wall / 10}`) : v("tie only", "شداد (ربط فقط)"), `${t.b / 10}×${t.h / 10}`, t.top.label, t.bottom.label, t.stirrups]),
+      tt.map((t) => tieMarks(t.type))),
       v("TIE BEAMS SCHEDULE", "جدول الميدات"));
     // typical section of the deepest type
     const t0 = tt[0], ks = 1 / 20;
@@ -2206,9 +2218,12 @@ function stairSheet(meta: SheetMeta, layout: Layout, design: DesignResult, input
   const x = AREA.x0 + 4;
   let y = AREA.y1 - 6;
   const v = (en: string, ar: string) => ({ en, ar });
-  y -= pen.table(x, y, [tableW * 0.1, tableW * 0.13, tableW * 0.1, tableW * 0.17, tableW * 0.17, tableW * 0.17, tableW * 0.16],
+  // (a type's rows in the bar schedule: the flights of every stair of this design, and their landing beams)
+  const sameStair = (s: (typeof types)[number]) => new Set((design.stairs ?? []).filter((q) => q.span === s.span && q.t === s.t && q.main.label === s.main.label && q.going === s.going && q.riser === s.riser).flatMap((q) => [q.id, `${q.id}-LB`]));
+  y -= pen.table(x, y, ...withMarks([tableW * 0.1, tableW * 0.13, tableW * 0.1, tableW * 0.17, tableW * 0.17, tableW * 0.17, tableW * 0.16],
     [v("TYPE", "النوع"), v("SPAN m", "البحر م"), v("t cm", "السمك سم"), v("STEPS", "الدرج"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("DIST.", "توزيع")],
     types.map((s, i) => [`ST${i + 1}${s.ok ? "" : " !"}`, (s.span / 1000).toFixed(2), String(s.t / 10), `${s.riser}/${s.going}`, s.main.label, s.top.label, s.distribution.label]),
+    types.map((s) => { const ids = sameStair(s); return barMarks((r) => r.element === "stair" && ids.has(r.mark)); })),
     v("STAIR SCHEDULE", "جدول السلالم"));
   const notes = [
     v("Flight and landing act as one waist slab simply supported between the floor beam and the landing beam (wL²/8, on the safe side).", "الشاحط والبسطة بلاطة واحدة بسيطة الارتكاز بين كمرة الدور وكمرة البسطة (wL²/8 في جانب الأمان)."),
@@ -2292,6 +2307,7 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
   const x = AREA.x0 + 4, panelW = (AREA.x1 - AREA.x0) * 0.4;
   let y = AREA.y1 - 6;
   const v = (en: string, ar: string) => ({ en, ar });
+  const wallMarks = barMarks((r) => r.element === "wall" && r.mark === "W");
   y -= pen.table(x, y, [panelW * 0.6, panelW * 0.4], [v("ITEM", "البند"), v("VALUE", "القيمة")], [
     [v("Retained height", "ارتفاع الردم"), `${(w.H / 1000).toFixed(2)} m`],
     [v("Wall thickness", "سمك الحائط"), `${w.t / 10} cm`],
@@ -2304,6 +2320,7 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
     [v("Inside vertical", "رأسي داخلي"), w.inside.label],
     [v("Horizontal, each face", "أفقي لكل وجه"), w.horizontal.label],
     [v("Wall length around the basement", "طول الجدار حول البدروم"), `${w.perimeter.toFixed(1)} m`],
+    ...(wallMarks ? [[BAR_MARK_HEAD, wallMarks]] : []),
   ], v("RETAINING WALL DESIGN", "تصميم حائط السند"));
   const u = design.basement!.uplift;
   if (u) {
@@ -2455,7 +2472,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     x, y,
     // the Egyptian beam schedule: bars lettered as on the typical beams below —
     // bottom (أ) main, (ب) extra; top (ج) hangers, (د) over the supports
-    [w * 0.13, w * 0.14, w * 0.17, w * 0.12, w * 0.17, w * 0.12, w * 0.15],
+    ...withMarks([w * 0.13, w * 0.14, w * 0.17, w * 0.12, w * 0.17, w * 0.12, w * 0.15],
     [
       { en: "TYPE", ar: "نموذج" }, { en: "b×h (cm)", ar: "القطاع (سم)" }, { en: "BOTTOM a", ar: "سفلي (أ)" },
       { en: "HANGERS b", ar: "علاقات (ب)" }, { en: "TOP c", ar: "علوي (ج)" }, { en: "SIDE", ar: "جانبي" }, { en: "STIRRUPS", ar: "الكانات" },
@@ -2465,6 +2482,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
         ? [b.hidden ? `${b.type} hidden` : b.type, `${b.b / 10}×${b.h / 10}`, b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h, b.side)?.label ?? "—", b.stirrups]
         : [b.type, `${b.b / 10}×${b.h / 10}`, { en: "span too long", ar: "البحر كبير" }, "—", { en: "add column", ar: "يلزم عمود" }, "—", "—"],
     ),
+    types.map((b) => floorBarMarks("beam", b.type))),
     { en: "BEAMS REINFORCEMENT SCHEDULE", ar: "جدول تسليح الكمرات" },
   );
   if (allTypes.length > types.length) {
@@ -2841,7 +2859,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
   let y = AREA.y1 - 4;
   y -= pen.table(
     AREA.x0, y,
-    [W * 0.08, W * 0.07, W * 0.12, W * 0.09, W * 0.17, W * 0.1, W * 0.17, W * 0.1, W * 0.1],
+    ...withMarks([W * 0.08, W * 0.07, W * 0.12, W * 0.09, W * 0.17, W * 0.1, W * 0.17, W * 0.1, W * 0.1],
     [
       { en: "TYPE", ar: "النوع" }, { en: "No.", ar: "العدد" }, { en: "b×h (cm)", ar: "القطاع (سم)" },
       { en: "SPAN (m)", ar: "البحر (م)" }, { en: "BOTTOM", ar: "تسليح سفلي" }, { en: "HANGERS", ar: "علاقات" }, { en: "TOP (at supports)", ar: "تسليح علوي (عند الركائز)" },
@@ -2852,6 +2870,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
         ? [b.type, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), b.bottom.label, BEAM_HANGERS.label, b.top.label, sideBarsOf(b.h, b.side)?.label ?? "—", b.stirrups]
         : [`${b.type} ⚠`, String(b.count), `${b.b / 10}×${b.h / 10}`, (b.maxLength / 1000).toFixed(2), { en: "SPAN TOO LONG", ar: "البحر كبير جداً" }, "—", { en: "add a column", ar: "يلزم عمود وسطي" }, "—", "—"],
     ),
+    types.map((b) => floorBarMarks("beam", b.type))),
     { en: "BEAMS SCHEDULE", ar: "جدول الكمرات" },
   );
   // one beam type a row: a large elevation with the bar curtailment, and two
@@ -3163,9 +3182,10 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     w("STOREY FORCES", "القوى عند الأدوار"));
 
   if (L.walls.length) {
-    y -= pen.table(x, y, [panelW * 0.1, panelW * 0.2, panelW * 0.14, panelW * 0.14, panelW * 0.2, panelW * 0.22],
+    y -= pen.table(x, y, ...withMarks([panelW * 0.1, panelW * 0.2, panelW * 0.14, panelW * 0.14, panelW * 0.2, panelW * 0.22],
       [w("WALL", "الحائط"), w("SIZE (cm)", "القطاع (سم)"), w("Vu kN", "Vu"), w("Mu kN.m", "Mu"), w("WEB EACH FACE", "أفقي/رأسي كل وجه"), w("EACH END", "كل طرف")],
       L.walls.map((wl) => [wl.id, `${wl.thickness / 10}×${wl.length / 10}`, String(wl.vu), String(wl.mu), wl.web, `${wl.ends}${wl.ok ? "" : " !"}`]),
+      L.walls.map((wl) => barMarks((r) => r.element === "core-wall" && r.mark === wl.id))),
       w("SHEAR WALL SCHEDULE", "جدول الحوائط الخرسانية"));
   }
 
@@ -3204,9 +3224,10 @@ function coreBeamSheet(meta: SheetMeta, layout: Layout, building: DesignResult, 
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: planArea.y0 + 2 }, 5, `KEY PLAN  1:${m.scale}`, `مسقط مفتاحي  1:${m.scale}`, "TEXT", { bold: true });
   const x = AREA.x0 + 4;
   let y = AREA.y1 - 4;
-  y -= pen.table(x, y, [panelW * 0.08, panelW * 0.2, panelW * 0.12, panelW * 0.14, panelW * 0.18, panelW * 0.28],
+  y -= pen.table(x, y, ...withMarks([panelW * 0.08, panelW * 0.2, panelW * 0.12, panelW * 0.14, panelW * 0.18, panelW * 0.28],
     [w("PLACE", "الموضع"), w("BEAM", "الكمرة"), w("Mu kN.m", "Mu"), w("TOP BARS", "علوي"), w("EACH SIDE m", "كل جهة م"), w("STIRRUPS THERE", "الكانات عندها")],
     rows.map((r, i) => [`T${(part - 1) * 22 + i + 1}`, `${r.beam} (${r.type})`, String(r.m), `${r.top.label}${r.ok ? "" : " !"}`, `${(r.back / 1000).toFixed(2)} / ${(r.fore / 1000).toFixed(2)}`, r.stirrups]),
+    rows.map((r) => floorBarMarks("beam", `${r.type}-${r.beam}@${r.core}`))),
     w("TOP BARS OVER THE CONCRETE WALLS", "الحديد العلوي فوق الحوائط الخرسانية"));
   wrapNotes(pen, x, y - 3, panelW, [
     w("The wall holds the beam up, so the beam hogs over it. These top bars run each side of the wall's middle by the lengths given, beside the beam's own steel, which stays as designed without the wall.", "الحائط يسند الكمرة فينشأ فوقه عزم سالب. يمتد هذا الحديد العلوي من منتصف الحائط بالطولين المبينين في الجهتين، مع حديد الكمرة نفسه الذي يبقى كما صُمم دون الحائط."),
@@ -3222,9 +3243,10 @@ function transferSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wa
   frame(pen, meta, no, title, "AS SHOWN");
   const W = AREA.x1 - AREA.x0, scales = [25];
   let y = AREA.y1 - 4;
-  y -= pen.table(AREA.x0, y, [0.08, 0.1, 0.14, 0.1, 0.08, 0.1, 0.12, 0.12, 0.16].map((k) => k * W),
+  y -= pen.table(AREA.x0, y, ...withMarks([0.08, 0.1, 0.14, 0.1, 0.08, 0.1, 0.12, 0.12, 0.16].map((k) => k * W),
     [w("BEAM", "الكمرة"), w("CARRIES", "تحمل العمود"), w("RESTS ON", "الارتكاز"), w("b×h (cm)", "القطاع (سم)"), w("SPAN (m)", "البحر (م)"), w("LOAD (kN)", "الحمل (ك.ن)"), w("BOTTOM", "سفلي"), w("TOP", "علوي"), w("STIRRUPS", "الكانات")],
     beams.map((t) => [t.id, t.column, t.supports.filter(Boolean).join(" / "), `${t.b0 / 10}×${t.h / 10}`, (t.span / 1000).toFixed(2), String(t.P), t.bottom.label, t.top.label, t.stirrups]),
+    beams.map((t) => barMarks((r) => r.element === "beam" && r.mark === t.id))),
     w("TRANSFER BEAMS SCHEDULE", "جدول كمرات التحويل"));
   y = wrapNotes(pen, AREA.x0, y - 2, W, [
     w("PRELIMINARY: sized for bending and shear by statics and for no less than the 3-D analysis finds. Its deflection under the column, its supports and its behaviour in an earthquake are to be checked by the engineer before it is built.", "تصميم مبدئي: القطاع محسوب للعزم والقص بالاستاتيكا وبما لا يقل عن نتائج التحليل ثلاثي الأبعاد. يراجع المهندس الترخيم تحت العمود ومناطق الارتكاز والسلوك في الزلازل قبل التنفيذ."),
@@ -3355,9 +3377,10 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     }
     return { en: en.join(", "), ar: ar.join("، ") };
   };
-  y -= pen.table(x, y, [panelW * 0.08, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.08, panelW * 0.1, panelW * 0.34],
+  y -= pen.table(x, y, ...withMarks([panelW * 0.08, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.08, panelW * 0.1, panelW * 0.34],
     [w("BEAM", "الكمرة"), w("LENGTH m", "الطول م"), w("SIZE cm", "القطاع سم"), w("BOTTOM", "سفلي"), w("TOP", "علوي"), w("SIDE", "جانبي"), w("STIRRUPS", "كانات"), w("RESTS ON", "الارتكاز")],
     beams.map((b) => [b.id, b.spans > 1 ? `${(b.length / 1000).toFixed(2)} / ${b.spans}` : (b.length / 1000).toFixed(2), `${b.b0 / 10}×${b.h / 10}`, b.bottom.label, b.top.label, sideBarsOf(b.h)?.label ?? "—", b.stirrups, rest(b)]),
+    beams.map((b) => floorBarMarks("beam", b.id, (m) => m.startsWith(`${b.id}→`)))),
     w("SCHEDULE OF BEAMS UNDER SLOPED WALLS", "جدول كمرات الحوائط المائلة"));
   const notes = [
     w("Each beam carries the wall on it and its own weight; top and bottom bars run its whole length. Length / number of spans.", "كل كمرة تحمل الحائط الذي فوقها ووزنها الذاتي، والتسليح العلوي والسفلي بطولها كله. الطول / عدد البحور."),
@@ -3517,6 +3540,9 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
         const b = t.axis === "X" ? footingAt(gxs[t.to], gys[t.line]) : footingAt(gxs[t.line], gys[t.to]);
         return !(a?.parts && a === b);
       });
+  // the bar schedule first: the tables of the sheets give each element's numbers in it (barMarks.ts)
+  const bbs = barSchedule(layout, design, inputs, levels, { footings: raft ? [] : footings, ties, raft });
+  return withBarSchedule(bbs.rows, () => {
   const sheets: DrawingSheet[] = [
     axesColumnsSheet(meta, layout, design, walls, levels, inputs),
     foundationSheet(meta, layout, design, walls, footings, raft, warnings, inputs, ties, piles),
@@ -3540,7 +3566,7 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     const weak = [...new Set(floors.flatMap((f) => beamsOnWalls(f.layout, f.design.beams, inputs)).filter((b) => !b.ok).map((b) => b.beam))], through = [...new Set(floors.flatMap((f) => beamsThroughShafts(f.layout)))];
     if (weak.length) warnings.push(`core-beam-weak:${weak.join("، ")}`);
     if (through.length) warnings.push(`core-beam-through:${through.join("، ")}`); }
-  for (const f of floors) { const at = sheets.length; sheets.push(...floorSheets(meta, f, design, walls, inputs, (made) => `S-${String(at + made + 1).padStart(2, "0")}`, floors, layout)); }
+  for (const f of floors) { const at = sheets.length; sheets.push(...onFloor(f.kind === "roof" && !design.roof ? "" : floorMark(f), () => floorSheets(meta, f, design, walls, inputs, (made) => `S-${String(at + made + 1).padStart(2, "0")}`, floors, layout))); }
   if (!floors.length) {
     sheets.push(slabSheet(meta, layout, design, walls, { no: next(), inputs }));
     sheets.push(beamSheet(meta, design, inputs, next(), 1, beamSchedule(design).slice(0, 4), undefined, layout));
@@ -3564,7 +3590,6 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   // a section through the structure, and the quantities of the whole building
   const section = sectionSheet(meta, layout, design, walls, inputs, levels, footings, raft, ties, next());
   if (section) sheets.push(section);
-  const bbs = barSchedule(layout, design, inputs, levels, { footings: raft ? [] : footings, ties, raft });
   const quantities = buildingQuantities(layout, design, inputs, { levels, footings, raft, ties }, bbs);
   sheets.push(quantitiesSheet(meta, quantities, next()));
   if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`));
@@ -3575,4 +3600,5 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   noteChecks(design, designChecks({ layout, design, inputs, set, bbs }));
   restamp(set, design);
   return set;
+  });
 }

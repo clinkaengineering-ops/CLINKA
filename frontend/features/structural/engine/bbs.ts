@@ -121,7 +121,9 @@ function barScheduleImpl(
     if (g) g.n++;
     else beamGroups.set(key, { mark: b.type, n: 1, L: b.length / 1000, b, cs, ce });
   }
-  for (const { mark, n, L, b, cs, ce } of beamGroups.values()) {
+  // the rows of a type together, B1 before B2 before B10: the sheets give a type its rows as one range of numbers
+  const byType = [...beamGroups.values()].sort((p, q) => p.mark.localeCompare(q.mark, "en", { numeric: true }));
+  for (const { mark, n, L, b, cs, ce } of byType) {
     const bars = (s: BarSet) => s.count;
     const anchor = (dia: number) => (lap * dia) / 1000; // m
     // a bar longer than 12 m cannot be supplied: such a run is several bars, lapped
@@ -458,7 +460,8 @@ function barScheduleImpl(
       if (g) g.n++;
       else tgroups.set(key, { t, n: 1 });
     }
-    for (const { t, n } of tgroups.values()) {
+    // (a type's rows together, as the beams')
+    for (const { t, n } of [...tgroups.values()].sort((p, q) => p.t.type.localeCompare(q.t.type, "en", { numeric: true }))) {
       const L = t.length / 1000;
       add({ element: "tie-beam", mark: t.type, bar: "bottom", dia: t.bottom.dia, shape: "straight", perMember: t.bottom.count, members: n, length: L + (lap * t.bottom.dia) / 1000 });
       add({ element: "tie-beam", mark: t.type, bar: "top", dia: t.top.dia, shape: "straight", perMember: t.top.count, members: n, length: L + (lap * t.top.dia) / 1000 });

@@ -5,6 +5,10 @@ import { toSide } from "./siteRead";
 import { columnName } from "./elementNames";
 import { AREA, Pen, arLabel, frame, wrapNotes, type DrawingSheet, type SheetMeta } from "./drawings";
 import { lapDiameters } from "./codes/active";
+import { barMarks, withMarks } from "./barMarks";
+
+/** the numbers, in the bar schedule, of the rows of the site's elements with these marks (walls, slabs, beams) */
+const siteMarks = (marks: string[]) => barMarks((r) => (r.element === "wall" || r.element === "slab" || r.element === "beam") && marks.includes(r.mark));
 import { SITE, rampFlat, rampInner, wallRuns, type SiteDesign, type PoolBeam, type SiteInputs, type WallDesign } from "./siteWorks";
 import type { DesignInputs, Layout, Pt } from "./types";
 
@@ -109,11 +113,15 @@ function sitePlan(meta: SheetMeta, layout: Layout, site: SiteInputs, d: SiteDesi
   caption(pen, ox + (W * k) / 2, AREA.y0 + 12, `SITE WORKS PLAN  1:${sc}`, `مسقط أعمال الموقع  1:${sc}`);
   const x = AREA.x0 + (AREA.x1 - AREA.x0) * 0.66, w = AREA.x1 - x - 4;
   let y = AREA.y1 - 6;
-  y -= pen.table(x, y, [w * 0.18, w * 0.42, w * 0.2, w * 0.2], [v("MARK", "الرمز"), v("ELEMENT", "العنصر"), v("THICKNESS", "السمك"), v("SHEET", "اللوحة")], [
+  const index = [
     ...d.walls.map((q) => [q.mark, q.kind === "free" ? v("Boundary wall, free top", "حائط السور، حر من أعلى") : v("Boundary wall held by the ground slab", "حائط السور المسنود بسقف الجراج"), `${q.t} mm`, d.sheets?.walls ?? ""]),
     ...(d.ramp ? [["RW3", v("Ramp's inner wall", "حائط الرامب الداخلي"), `${d.ramp.walls.t} mm`, d.sheets?.ramp ?? ""], ["RS1", v("Ramp slab", "بلاطة الرامب"), `${d.ramp.t} mm`, d.sheets?.ramp ?? ""]] : []),
     ...d.bridges.map((q) => [q.mark, v("Entrance slab over the yard", "بلاطة مدخل فوق المنور"), `${q.t} mm`, d.sheets?.bridges ?? ""]),
-  ] as (string | Words)[][], v("SITE WORKS", "أعمال الموقع"));
+  ] as (string | Words)[][];
+  // (an entrance slab's rows in the bar schedule: the slab, its steps and its dropped beam)
+  const beamOf = new Map(d.bridges.map((q) => [q.mark, q.beam?.mark]));
+  y -= pen.table(x, y, ...withMarks([w * 0.18, w * 0.42, w * 0.2, w * 0.2], [v("MARK", "الرمز"), v("ELEMENT", "العنصر"), v("THICKNESS", "السمك"), v("SHEET", "اللوحة")], index,
+    index.map(([m]) => siteMarks([m as string, `${m as string}-ST`, ...(beamOf.get(m as string) ? [beamOf.get(m as string)!] : [])]))), v("SITE WORKS", "أعمال الموقع"));
   wrapNotes(pen, x, y - 6, w, [
     v(`The raft runs under the whole plot to the outer face of the boundary wall (${d.plot} m²) and does not pass it.`, `اللبشة تحت كامل الأرض حتى الوجه الخارجي لحائط السور (${d.plot} م²) ولا تتجاوزه إلى أرض الجار.`),
     v("The sides of the excavation next to neighbours and streets must be shored: the shoring is not part of this design.", "جوانب الحفر الملاصقة للجيران والشوارع تحتاج سندًا أثناء الحفر، وتصميم السند ليس ضمن هذا العمل."),
@@ -260,10 +268,10 @@ function bridgeSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteD
   caption(pen, x0 + S, y0 - 84, `SECTION THROUGH THE ENTRANCE  1:${sc}`, `قطاع في المدخل  1:${sc}`);
   const x = AREA.x0 + (AREA.x1 - AREA.x0) * 0.6, w = AREA.x1 - x - 4;
   let y = AREA.y1 - 6;
-  y -= pen.table(x, y, [0.12, 0.16, 0.16, 0.12, 0.22, 0.22].map((q) => q * w), [v("SLAB", "البلاطة"), v("SPAN", "البحر"), v("WIDTH", "العرض"), v("t", "السمك"), v("BOTTOM", "سفلي"), v("TOP", "علوي")], d.bridges.map((q) => [q.mark, `${m2(q.span)} m`, `${m2(q.width)} m`, String(q.t), q.main.label, q.top.label]), v("ENTRANCE SLABS", "بلاطات المداخل"));
+  y -= pen.table(x, y, ...withMarks([0.12, 0.16, 0.16, 0.12, 0.22, 0.22].map((q) => q * w), [v("SLAB", "البلاطة"), v("SPAN", "البحر"), v("WIDTH", "العرض"), v("t", "السمك"), v("BOTTOM", "سفلي"), v("TOP", "علوي")], d.bridges.map((q) => [q.mark, `${m2(q.span)} m`, `${m2(q.width)} m`, String(q.t), q.main.label, q.top.label]), d.bridges.map((q) => siteMarks([q.mark, `${q.mark}-ST`]))), v("ENTRANCE SLABS", "بلاطات المداخل"));
   const beams = d.bridges.flatMap((q) => (q.beam ? [q.beam] : []));
   if (beams.length) beamSections(pen, x + 10, AREA.y0 + 100, beams);
-  if (beams.length) y -= 4 + pen.table(x, y - 4, [0.24, 0.12, 0.14, 0.13, 0.12, 0.11, 0.14].map((q) => q * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("SIDE", "جانبي"), v("STIRRUPS", "الكانات")], beams.map((q) => [v(`${q.mark} (${q.ends.map((c) => columnName(layout, c).en.replace("column ", "")).join(" / ")})`, `${q.mark} (${q.ends.map((c) => columnName(layout, c).ar.replace("عمود ", "")).join(" / ")})`), `${m2(q.span)} m`, `${q.b}×${q.h}`, q.bottom.label, q.top.label, sideBarsOf(q.h)?.label ?? "—", q.stirrups]), v("DROPPED BEAMS AT THE ENTRANCES", "الكمرات الساقطة عند المداخل"));
+  if (beams.length) y -= 4 + pen.table(x, y - 4, ...withMarks([0.24, 0.12, 0.14, 0.13, 0.12, 0.11, 0.14].map((q) => q * w),[v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("SIDE", "جانبي"), v("STIRRUPS", "الكانات")], beams.map((q) => [v(`${q.mark} (${q.ends.map((c) => columnName(layout, c).en.replace("column ", "")).join(" / ")})`, `${q.mark} (${q.ends.map((c) => columnName(layout, c).ar.replace("عمود ", "")).join(" / ")})`), `${m2(q.span)} m`, `${q.b}×${q.h}`, q.bottom.label, q.top.label, sideBarsOf(q.h)?.label ?? "—", q.stirrups]), beams.map((q) => siteMarks([q.mark]))), v("DROPPED BEAMS AT THE ENTRANCES", "الكمرات الساقطة عند المداخل"));
   wrapNotes(pen, x, y - 8, w, [
     v(`The ground floor's edge beam would close the entrance (slab ${lvl(ground)}, entrance ${lvl(SITE.entry)}): at each entrance it is this dropped beam, its top at ${lvl(SITE.entry)}, between the same columns.`, `كمرة حافة سقف الجراج تسد المدخل (السقف ${lvl(ground)} والمدخل ${lvl(SITE.entry)}): عند كل مدخل تكون هذه الكمرة الساقطة، وسطحها عند ${lvl(SITE.entry)}، بين العمودين نفسيهما.`),
     v(`The steps are a slab of the same thickness and bars as the entrance slab, from the dropped beam to the ground floor's slab.`, `الدرجات بلاطة بنفس سمك وتسليح بلاطة المدخل، من الكمرة الساقطة إلى سقف الجراج.`),
@@ -337,7 +345,7 @@ function poolSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDes
   beamSections(pen, x + 10, AREA.y0 + 110, p.beams);
   if (stubs.length) poolStubs(pen, AREA.x0 + 24, AREA.y0 + 200, x - AREA.x0 - 40, stubs, Math.max(...p.beams.map((u) => u.h)), p.base.t);
   let y = AREA.y1 - 6;
-  y -= pen.table(x, y, [0.1, 0.12, 0.14, 0.12, 0.13, 0.12, 0.11, 0.16].map((u) => u * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("Mu kN.m", "العزم"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("SIDE", "جانبي"), v("STIRRUPS", "الكانات")], p.beams.map((u) => [u.mark, `${m2(u.span)} m`, `${u.b}×${u.h}`, String(u.mu), u.bottom.label, u.top.label, sideBarsOf(u.h)?.label ?? "—", u.stirrups]), v("POOL BEAMS", "كمرات الحمام"));
+  y -= pen.table(x, y, ...withMarks([0.1, 0.12, 0.14, 0.12, 0.13, 0.12, 0.11, 0.16].map((u) => u * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("Mu kN.m", "العزم"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("SIDE", "جانبي"), v("STIRRUPS", "الكانات")], p.beams.map((u) => [u.mark, `${m2(u.span)} m`, `${u.b}×${u.h}`, String(u.mu), u.bottom.label, u.top.label, sideBarsOf(u.h)?.label ?? "—", u.stirrups]), p.beams.map((u) => siteMarks([u.mark]))), v("POOL BEAMS", "كمرات الحمام"));
   y -= 4 + pen.table(x, y - 4, [w * 0.5, w * 0.5], [v("COLUMN", "العمود"), v("ULTIMATE LOAD FROM THE POOL", "الحمل الأقصى من الحمام")], Object.entries(p.perColumn).map(([id, n]) => [id, `${n} kN`]), v("LOAD ON THE COLUMNS (IN THEIR DESIGN)", "الحمل على الأعمدة (داخل في تصميمها)"));
   wrapNotes(pen, x, y - 8, w, [
     v(`ASSUMED: the drawing gives no depth. Water ${m2(p.depth)} m, freeboard ${SITE.freeboard} mm. Another depth is another design.`, `مفترض: الرسم لا يذكر العمق. المياه ${m2(p.depth)} م وفوقها ${SITE.freeboard} مم. أي عمق آخر يحتاج تصميمًا جديدًا.`),
