@@ -10,12 +10,13 @@ import { pointInPolygon } from "./polygon";
 import { SITE, rampFlat, rampInner, wallRuns } from "./siteWorks";
 import type { TieBeamDesign } from "./tieBeams";
 import { areaOf } from "./siteRead";
-import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
+import type { DesignInputs, DesignResult, Layout, Pt, SlabPanel } from "./types";
+import { LEAST_BLOCKS, TOPPING, blocksFrom, type Side } from "./hourdi";
 import type { DropPanel } from "./punching";
 import { faceShift } from "./columnFace";
 import type { FootingDesign, RaftDesign } from "./footings";
 
-export type SolidKind = "column" | "beam" | "slab" | "footing" | "stair" | "balcony" | "core" | "site";
+export type SolidKind = "column" | "beam" | "slab" | "rib" | "footing" | "stair" | "balcony" | "core" | "site";
 
 /** A box, metres: centre, size along its own x / y / z, and its turn about the vertical axis (radians). */
 export interface Solid {
@@ -54,6 +55,8 @@ export interface FloorDetail {
   openings: (st: ModelStorey) => FloorOpening[];
   /** mm; undefined: the storey's slab thickness */
   thickness: (st: ModelStorey, panel: string) => number | undefined;
+  /** a hollow-block panel's ribs, as it was designed; undefined: the panel is not ribbed */
+  rib?: (st: ModelStorey, panel: string) => NonNullable<DesignResult["slabs"][number]["rib"]> | undefined;
   /** the stairs from the floor below up to this storey's slab, and their waist, mm */
   stairs: (st: ModelStorey) => { stair: Stair; t: number; end?: "lo" | "hi" | null; /** its landing beam, mm */ beam?: { b: number; h: number } }[];
   /** the balconies of this storey's slab, and where the floor stands out past the axes, with their thickness, mm */
@@ -99,6 +102,7 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
       if (!m) maps.set(st.name, (m = new Map(slabsOf(st).map((s) => [s.id, s.thickness]))));
       return m.get(panel);
     },
+    rib: (st, panel) => { const s = slabsOf(st).find((q) => q.id === panel); return s?.kind === "ribbed" ? s.rib : undefined; },
     drops: (st) =>
       ((st.kind === "ground" ? design.basement?.punching : st.kind === "roof" && design.roof ? design.roof.punching : st.floor !== undefined ? others[st.floor]?.punching : design.punching) ?? [])
         .flatMap((p) => (p.panel ? [{ id: p.id, panel: p.panel }] : [])),
@@ -363,11 +367,21 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
         }
     }
     const shaped = outline !== boxMm || holes.length > 0;
+    // A hollow-block panel is its topping, with its ribs and its solid zones under it (it was one solid box of its whole
+    // thickness, as if no block were in it: P-291). The panel's solid stays one, of the topping's depth.
+    const rib = tmm > TOPPING ? detail?.rib?.(st, p.panel.id) : undefined, top = rib ? TOPPING / 1000 : t;
     out.push({
-      kind: "slab", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: st.z - t / 2, sx: x1 - x0, sy: y1 - y0, sz: t, rot: 0, storey: p.storey, label: `${p.panel.id} ${tmm} mm`,
+      kind: "slab", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: st.z - top / 2, sx: x1 - x0, sy: y1 - y0, sz: top, rot: 0, storey: p.storey, label: `${p.panel.id} ${tmm} mm`,
       ...(shaped ? { poly: outline.map((q) => ({ x: q.x / 1000, y: q.y / 1000 })) } : {}),
       ...(holes.length ? { holes } : {}),
     });
+    if (rib) {
+      // (only what lies wholly in the panel's own outline and clear of its openings: a rib is not cut to a sloped edge here)
+      const clear = (a: number, b: number, c: number, d: number) =>
+        (outline === boxMm || [{ x: a, y: b }, { x: c, y: b }, { x: c, y: d }, { x: a, y: d }].every((q) => pointInPolygon(q, outline))) &&
+        !holes.some((h) => { const hx = h.map((q) => q.x * 1000), hy = h.map((q) => q.y * 1000); return Math.min(...hx) < c && Math.max(...hx) > a && Math.min(...hy) < d && Math.max(...hy) > b; });
+      out.push(...ribSolids(p.panel, rib, tmm, st.z, p.storey, clear));
+    }
   }
   // the pieces of slab outside the grid, up to a sloped wall: real slab, carried by the panel beside them
   if (pieces)
@@ -420,6 +434,43 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
     }
   }
   out.push(...tieSolids(ties));
+  return out;
+}
+
+/**
+ * What is under the topping of a hollow-block panel, as it is cast (hourdi.ts): a solid zone along each side, from the
+ * beam's axis to where the blocks start, and between the zones the ribs, one every spacing along the way they run (both
+ * ways in a two-way panel), with the cross ribs of a one-way panel. A panel too narrow for blocks is solid.
+ * `clear`: is this rectangle (mm) wholly in the panel and off its openings?
+ */
+export function ribSolids(panel: SlabPanel, rib: NonNullable<DesignResult["slabs"][number]["rib"]>, thickness: number, zTop: number, storey: number, clear: (x0: number, y0: number, x1: number, y1: number) => boolean = () => true): Solid[] {
+  const half = (s: Side) => (panel.cont[s] ? 200 : 125), from = (s: Side) => blocksFrom(Math.max(rib.solidStrip ?? 0, rib.solidSides?.[s] ?? 0), half(s));
+  const X0 = panel.min.x, X1 = panel.max.x, Y0 = panel.min.y, Y1 = panel.max.y, depth = thickness - TOPPING;
+  const hx0 = X0 + from("left"), hx1 = X1 - from("right"), hy0 = Y0 + from("bottom"), hy1 = Y1 - from("top");
+  const cz = zTop - TOPPING / 1000 - depth / 2000, out: Solid[] = [];
+  // What is not wholly clear (a sloped edge crosses it, an opening lies in it) is halved along its length, down to
+  // 30 cm, and the clear parts kept: a rib runs up to an opening and goes on past it.
+  const box = (x0: number, y0: number, x1: number, y1: number, label: string) => {
+    if (x1 - x0 <= 1 || y1 - y0 <= 1) return;
+    if (clear(x0, y0, x1, y1)) { out.push({ kind: "rib", cx: (x0 + x1) / 2000, cy: (y0 + y1) / 2000, cz, sx: (x1 - x0) / 1000, sy: (y1 - y0) / 1000, sz: depth / 1000, rot: 0, storey, label }); return; }
+    if (Math.max(x1 - x0, y1 - y0) <= 300) return;
+    if (x1 - x0 >= y1 - y0) { const m = (x0 + x1) / 2; box(x0, y0, m, y1, label); box(m, y0, x1, y1, label); }
+    else { const m = (y0 + y1) / 2; box(x0, y0, x1, m, label); box(x0, m, x1, y1, label); }
+  };
+  const solid = `${panel.id} solid ${thickness} mm`, name = `${panel.id} rib ${rib.width / 10}×${thickness / 10}`;
+  if (hx1 - hx0 < LEAST_BLOCKS || hy1 - hy0 < LEAST_BLOCKS) { box(X0, Y0, X1, Y1, solid); return out; }
+  box(X0, Y0, hx0, Y1, solid); box(hx1, Y0, X1, Y1, solid); box(hx0, Y0, hx1, hy0, solid); box(hx0, hy1, hx1, Y1, solid);
+  const w = rib.width / 2;
+  // ribs along X stand at their spacing across Y, and the other way about
+  const alongX = (y: number) => box(hx0, y - w, hx1, y + w, name), alongY = (x: number) => box(x - w, hy0, x + w, hy1, name);
+  const lines = (lo: number, hi: number) => { const v: number[] = []; for (let q = lo + rib.spacing; q < hi - 1; q += rib.spacing) v.push(q); return v; };
+  if (rib.dir === "X" || rib.dir === "both") lines(hy0, hy1).forEach(alongX);
+  if (rib.dir === "Y" || rib.dir === "both") lines(hx0, hx1).forEach(alongY);
+  // the cross ribs of a one-way panel, evenly along its ribs
+  if (rib.dir !== "both") for (let k = 1; k <= (rib.cross ?? 0); k++) {
+    const f = k / ((rib.cross ?? 0) + 1);
+    if (rib.dir === "X") alongY(hx0 + f * (hx1 - hx0)); else alongX(hy0 + f * (hy1 - hy0));
+  }
   return out;
 }
 

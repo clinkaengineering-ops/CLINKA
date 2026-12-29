@@ -3587,6 +3587,7 @@
   "st.c3d.kind.column": "Columns",
   "st.c3d.kind.beam": "Beams",
   "st.c3d.kind.slab": "Slabs",
+  "st.c3d.kind.rib": "Hourdi ribs",
   "st.c3d.kind.footing": "Foundations",
   "st.c3d.kind.stair": "Stairs",
   "st.c3d.kind.balcony": "Balconies",

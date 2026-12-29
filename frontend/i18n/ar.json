@@ -3587,6 +3587,7 @@
   "st.c3d.kind.column": "الأعمدة",
   "st.c3d.kind.beam": "الكمرات",
   "st.c3d.kind.slab": "البلاطات",
+  "st.c3d.kind.rib": "أعصاب الهوردي",
   "st.c3d.kind.footing": "الأساسات",
   "st.c3d.kind.stair": "السلالم",
   "st.c3d.kind.balcony": "البلكونات",

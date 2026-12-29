@@ -34,8 +34,8 @@ interface Props {
 }
 
 /** concrete greys, a little different per element so the eye tells them apart */
-const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, footing: 0x8a867f, stair: 0xb8a98c, balcony: 0xd0cbbd, core: 0x8f8b84, site: 0x7f8a8c };
-const KINDS: SolidKind[] = ["slab", "beam", "column", "footing", "stair", "balcony", "core", "site"];
+const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, rib: 0xb7b3a8, footing: 0x8a867f, stair: 0xb8a98c, balcony: 0xd0cbbd, core: 0x8f8b84, site: 0x7f8a8c };
+const KINDS: SolidKind[] = ["slab", "rib", "beam", "column", "footing", "stair", "balcony", "core", "site"];
 /** the face a section cuts through the concrete */
 const CUT_COLOR = 0xb4533c;
 
