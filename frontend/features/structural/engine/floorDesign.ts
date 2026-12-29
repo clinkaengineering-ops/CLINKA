@@ -10,7 +10,8 @@ import { withStairTrimmers } from "./stairTrimmers";
 import { MAX_WELL, type Opening } from "./openings";
 import { pocketBalconies, pocketCells, standingPockets, wholeBelow } from "./pocketCorner";
 import type { DesignInputs, Layout, ParsedDrawing, Pt, Segment, Wall } from "./types";
-import { levelMarks } from "./buildingFloors";
+import { levelMarks, placedLevels } from "./buildingFloors";
+import { sayPanelLevels } from "./panelLevels";
 import type { GroundCheck } from "./groundCheck";
 import { detectDoors, outlineEdges } from "./walls";
 import { noSlabBeside } from "./beamSelf";
@@ -463,7 +464,7 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
     if (bare) edged.warnings = [...edged.warnings, `terrace-bare:${bare}`];
   }
   const cut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged, cutOut = more.lowest && !more.only ? openEntrances(cut, inputs.site) : cut;
-  const layout = withStairTrimmers(yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut), inputs.system);
+  const layout0 = withStairTrimmers(yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut), inputs.system), layout = more.only || more.standing ? layout0 : sayPanelLevels(layout0, placedLevels(d));
   const ids: Record<string, string> = {};
   for (const c of layout.columns) {
     const b = at.get(`${c.xi},${c.yi}`);

@@ -1,5 +1,6 @@
 // The shop drawings of the site works (siteWorks.ts): the plan of the yard, the boundary walls, the ramp, the entrances,
 // the pool. Every number on them is the design's own; what the design assumed is written on the sheet that uses it.
+import { sideBarsOf } from "./beamDetailing";
 import { toSide } from "./siteRead";
 import { columnName } from "./elementNames";
 import { AREA, Pen, arLabel, frame, wrapNotes, type DrawingSheet, type SheetMeta } from "./drawings";
@@ -254,7 +255,7 @@ function bridgeSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteD
   y -= pen.table(x, y, [0.12, 0.16, 0.16, 0.12, 0.22, 0.22].map((q) => q * w), [v("SLAB", "البلاطة"), v("SPAN", "البحر"), v("WIDTH", "العرض"), v("t", "السمك"), v("BOTTOM", "سفلي"), v("TOP", "علوي")], d.bridges.map((q) => [q.mark, `${m2(q.span)} m`, `${m2(q.width)} m`, String(q.t), q.main.label, q.top.label]), v("ENTRANCE SLABS", "بلاطات المداخل"));
   const beams = d.bridges.flatMap((q) => (q.beam ? [q.beam] : []));
   if (beams.length) beamSections(pen, x + 10, AREA.y0 + 100, beams);
-  if (beams.length) y -= 4 + pen.table(x, y - 4, [0.12, 0.14, 0.16, 0.18, 0.16, 0.24].map((q) => q * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("STIRRUPS", "الكانات")], beams.map((q) => [v(`${q.mark} (${q.ends.map((c) => columnName(layout, c).en.replace("column ", "")).join(" / ")})`, `${q.mark} (${q.ends.map((c) => columnName(layout, c).ar.replace("عمود ", "")).join(" / ")})`), `${m2(q.span)} m`, `${q.b}×${q.h}`, q.bottom.label, q.top.label, q.stirrups]), v("DROPPED BEAMS AT THE ENTRANCES", "الكمرات الساقطة عند المداخل"));
+  if (beams.length) y -= 4 + pen.table(x, y - 4, [0.24, 0.12, 0.14, 0.13, 0.12, 0.11, 0.14].map((q) => q * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("SIDE", "جانبي"), v("STIRRUPS", "الكانات")], beams.map((q) => [v(`${q.mark} (${q.ends.map((c) => columnName(layout, c).en.replace("column ", "")).join(" / ")})`, `${q.mark} (${q.ends.map((c) => columnName(layout, c).ar.replace("عمود ", "")).join(" / ")})`), `${m2(q.span)} m`, `${q.b}×${q.h}`, q.bottom.label, q.top.label, sideBarsOf(q.h)?.label ?? "—", q.stirrups]), v("DROPPED BEAMS AT THE ENTRANCES", "الكمرات الساقطة عند المداخل"));
   wrapNotes(pen, x, y - 8, w, [
     v(`The ground floor's edge beam would close the entrance (slab ${lvl(ground)}, entrance ${lvl(SITE.entry)}): at each entrance it is this dropped beam, its top at ${lvl(SITE.entry)}, between the same columns.`, `كمرة حافة سقف الجراج تسد المدخل (السقف ${lvl(ground)} والمدخل ${lvl(SITE.entry)}): عند كل مدخل تكون هذه الكمرة الساقطة، وسطحها عند ${lvl(SITE.entry)}، بين العمودين نفسيهما.`),
     v(`The steps are a slab of the same thickness and bars as the entrance slab, from the dropped beam to the ground floor's slab.`, `الدرجات بلاطة بنفس سمك وتسليح بلاطة المدخل، من الكمرة الساقطة إلى سقف الجراج.`),
@@ -298,7 +299,7 @@ function poolSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDes
   const x = AREA.x0 + (AREA.x1 - AREA.x0) * 0.6, w = AREA.x1 - x - 4;
   beamSections(pen, x + 10, AREA.y0 + 110, p.beams);
   let y = AREA.y1 - 6;
-  y -= pen.table(x, y, [0.1, 0.14, 0.14, 0.14, 0.14, 0.14, 0.2].map((u) => u * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("Mu kN.m", "العزم"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("STIRRUPS", "الكانات")], p.beams.map((u) => [u.mark, `${m2(u.span)} m`, `${u.b}×${u.h}`, String(u.mu), u.bottom.label, u.top.label, u.stirrups]), v("POOL BEAMS", "كمرات الحمام"));
+  y -= pen.table(x, y, [0.1, 0.12, 0.14, 0.12, 0.13, 0.12, 0.11, 0.16].map((u) => u * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("Mu kN.m", "العزم"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("SIDE", "جانبي"), v("STIRRUPS", "الكانات")], p.beams.map((u) => [u.mark, `${m2(u.span)} m`, `${u.b}×${u.h}`, String(u.mu), u.bottom.label, u.top.label, sideBarsOf(u.h)?.label ?? "—", u.stirrups]), v("POOL BEAMS", "كمرات الحمام"));
   y -= 4 + pen.table(x, y - 4, [w * 0.5, w * 0.5], [v("COLUMN", "العمود"), v("ULTIMATE LOAD FROM THE POOL", "الحمل الأقصى من الحمام")], Object.entries(p.perColumn).map(([id, n]) => [id, `${n} kN`]), v("LOAD ON THE COLUMNS (IN THEIR DESIGN)", "الحمل على الأعمدة (داخل في تصميمها)"));
   wrapNotes(pen, x, y - 8, w, [
     v(`ASSUMED: the drawing gives no depth. Water ${m2(p.depth)} m, freeboard ${SITE.freeboard} mm. Another depth is another design.`, `مفترض: الرسم لا يذكر العمق. المياه ${m2(p.depth)} م وفوقها ${SITE.freeboard} مم. أي عمق آخر يحتاج تصميمًا جديدًا.`),

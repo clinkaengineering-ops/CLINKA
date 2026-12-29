@@ -170,6 +170,12 @@ export function roleFromTitle(title: string): SheetRole | null {
   return null;
 }
 
+/** the same with their places on the plan */
+export function placedLevels(d: ParsedDrawing): { at: Pt; level: number }[] {
+  const kc = fileUsesKeyCodedArabic(d.texts);
+  return d.texts.flatMap((t) => { const m = LEVEL_MARK.exec(decodeArabic(t.text, kc).trim()); return m ? [{ at: t.at, level: (m[1] === "-" ? -1 : 1) * Number(m[2].replace(",", ".")) }] : []; });
+}
+
 export function levelMarks(d: ParsedDrawing): number[] {
   const kc = fileUsesKeyCodedArabic(d.texts);
   const out: number[] = [];

@@ -12,7 +12,7 @@ import type { DesignInputs, DesignResult, Layout, Pt, SlabDesign, Wall } from ".
 import { columnOrientation, columnRect } from "./orientation";
 import { builtTransfers, transferAnchor } from "./transferBeams";
 import { capsAsFootings, designPiles, type PileFoundation } from "./piles";
-import { columnLevels, floorRange, type ColumnTypeLevels } from "./levels";
+import { columnLevels, sectionInStorey, floorRange, type ColumnTypeLevels } from "./levels";
 import { designFootings, designRaft, onGround, PC_PROJECTION, PC_THICKNESS, type FootingDesign, type RaftDesign } from "./footings";
 import { beamSchedule } from "./schedules";
 import { verificationSummary } from "./codes";
@@ -1194,7 +1194,7 @@ function slabSheet(
       // the beam line and the tip, along the direction the balcony projects
       const beamAt = alongX ? (sign > 0 ? c.min.x : c.max.x) : (sign > 0 ? c.min.y : c.max.y);
       const tip = beamAt + sign * c.projection, back = beamAt - sign * d.anchorBack;
-      const midAcross = alongX ? (c.min.y + c.max.y) / 2 : (c.min.x + c.max.x) / 2;
+      const midAcross = d.anchorAt ?? (alongX ? (c.min.y + c.max.y) / 2 : (c.min.x + c.max.x) / 2);
       const q = (along: number, across: number) => m.P(alongX ? { x: along, y: across } : { x: across, y: along });
       const t0 = q(tip - sign * 50, midAcross), t1 = q(back, midAcross);
       pen.line(t0, t1, "SLAB-TOP");
@@ -1218,6 +1218,10 @@ function slabSheet(
       else pen.label({ x: dm.x, y: dm.y + 0.7 }, 1.8, d.bottom.label, "SLAB-BOT");
       const tag = q(beamAt + sign * c.projection * 0.25, lo + (hi - lo) * 0.82);
       pen.text(tag, 1.9, `${c.id} t=${d.t / 10}${d.ok ? "" : " !"}`, `${c.id} ت=${d.t / 10}${d.ok ? "" : " !"}`, "TEXT", { bold: true, ltr: true });
+      // how far it stands out, for the carpenter
+      const [p0, p1] = [q(beamAt, lo + (hi - lo) * 0.94), q(beamAt + sign * c.projection, lo + (hi - lo) * 0.94)];
+      pen.line(p0, p1, "DIM");
+      pen.text({ x: (p0.x + p1.x) / 2 - (alongX ? 0 : 0.6), y: (p0.y + p1.y) / 2 + (alongX ? 0.6 : 0) }, 1.8, (c.projection / 1000).toFixed(2), undefined, "DIM", { ltr: true, ...(alongX ? {} : { rot: 90 }) });
       if (d.backed === false) pen.text(q(beamAt + sign * c.projection * 0.8, lo + (hi - lo) * 0.5), 1.9, d.twisted ? "NO SLAB BEHIND: BEAM DESIGNED FOR TORSION — CLOSED STIRRUPS" : "NO SLAB BEHIND: BEAM IN TORSION — NOT DESIGNED", d.twisted ? "لا بلاطة خلف الكمرة: الكمرة مصمَّمة على اللَّيّ — كانات مغلقة" : "لا بلاطة خلف الكمرة: الكمرة تحت لَيّ — غير مصمَّم", "SLAB-TOP", { bold: true, rot: alongX ? 90 : 0 });
     }
   }
@@ -3212,17 +3216,19 @@ function transferSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wa
     w("PRELIMINARY: sized for bending and shear by statics and for no less than the 3-D analysis finds. Its deflection under the column, its supports and its behaviour in an earthquake are to be checked by the engineer before it is built.", "تصميم مبدئي: القطاع محسوب للعزم والقص بالاستاتيكا وبما لا يقل عن نتائج التحليل ثلاثي الأبعاد. يراجع المهندس الترخيم تحت العمود ومناطق الارتكاز والسلوك في الزلازل قبل التنفيذ."),
     w(`Top and bottom bars run the whole length with no lap in the span, anchored ${lap}Φ into the columns. The bars of the column that starts on the beam go down to its bottom bars and are bent there. The beam stays propped until the floors above it are built and have hardened.`, `يمتد الحديد العلوي والسفلي بطول الكمرة كله دون وصلات في البحر، ويُثبَّت داخل الأعمدة بطول ${lap}Φ. تنزل أشاير العمود المزروع حتى الحديد السفلي للكمرة وتُثنى عنده. تبقى الكمرة على الشدة حتى تُصب الأدوار التي فوقها وتتصلد.`),
   ], 2.4, { boldFirst: true });
-  const secW = 80, elevW = W - secW - 8, rowH = (y - 4 - AREA.y0) / 2, orient = (id: string | null, along: "X" | "Y") => {
-    // a column's width along the beam, mm
+  const levels = columnLevels(layout, design, inputs), base = inputs.basement ? 1 : 0;
+  const secW = 80, elevW = W - secW - 8, rowH = (y - 4 - AREA.y0) / 2, orient = (id: string | null, along: "X" | "Y", storey: number) => {
+    // a column's width along the beam, mm, in the storey it is drawn in (the lowest storey's was drawn for every one: P-266)
     const c = layout.columns.find((q) => q.id === id), cd = design.columns.find((q) => q.id === id);
     if (!c || !cd) return 300;
-    const r = columnRect(c, cd.b, cd.t, columnOrientation(c, walls));
+    const l = sectionInStorey(levels, cd.type, storey) ?? cd;
+    const r = columnRect(c, l.b, l.t, columnOrientation(c, walls));
     return along === "X" ? r.maxX - r.minX : r.maxY - r.minY;
   };
   beams.forEach((t, i) => {
     const top = y - 4 - i * rowH, first = t.supports[0] !== null, last = t.supports[1] !== null;
     if (i > 0) pen.line({ x: AREA.x0, y: top + 2 }, { x: AREA.x1, y: top + 2 }, "TABLE");
-    const sup = [orient(t.supports[0], t.axis), orient(t.supports[1], t.axis)], col = orient(t.column, t.axis);
+    const at = Math.max(1, t.below - base), sup = [orient(t.supports[0], t.axis, at), orient(t.supports[1], t.axis, at)], col = orient(t.column, t.axis, at + 1);
     // the free end of a cantilever is the planted column's outer face; behind its column the beam is drawn cut
     const back = t.cantilever ? transferAnchor(t, t.top.dia, lap, "top") + 200 : 0;
     const lo = first ? (t.cantilever ? -back : -sup[0] / 2) : -col / 2, hi = last ? t.span + (t.cantilever ? back : sup[1] / 2) : t.span + col / 2;
@@ -3296,7 +3302,9 @@ function transferSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wa
 function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], no: string, beams: NonNullable<DesignResult["slopedBeams"]>, part: number, total: number, floor?: { en: string; ar: string }): DrawingSheet {
   const pen = new Pen();
   const pages = total > 1 ? ` (${part}/${total})` : "";
-  const title = { en: `BEAMS UNDER SLOPED WALLS${floor ? ` — ${floor.en.toUpperCase()}` : ""}${pages}`, ar: `كمرات الحوائط المائلة${floor ? ` — ${floor.ar}` : ""}${pages}` };
+  // (the beams round a stair's well and at an entrance are listed here too)
+  const off = (design.slopedBeams ?? []).some((b) => b.supports.some((s) => s.kind === "beam"));
+  const title = { en: `${off ? "BEAMS OFF THE AXES" : "BEAMS UNDER SLOPED WALLS"}${floor ? ` — ${floor.en.toUpperCase()}` : ""}${pages}`, ar: `${off ? "كمرات خارج المحاور" : "كمرات الحوائط المائلة"}${floor ? ` — ${floor.ar}` : ""}${pages}` };
   // left: the schedule; right: the key plan
   const panelW = (AREA.x1 - AREA.x0) * 0.5;
   const planArea = { ...AREA, x0: AREA.x0 + panelW + 8 };
@@ -3333,9 +3341,9 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     }
     return { en: en.join(", "), ar: ar.join("، ") };
   };
-  y -= pen.table(x, y, [panelW * 0.08, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.42],
-    [w("BEAM", "الكمرة"), w("LENGTH m", "الطول م"), w("SIZE cm", "القطاع سم"), w("BOTTOM", "سفلي"), w("TOP", "علوي"), w("STIRRUPS", "كانات"), w("RESTS ON", "الارتكاز")],
-    beams.map((b) => [b.id, b.spans > 1 ? `${(b.length / 1000).toFixed(2)} / ${b.spans}` : (b.length / 1000).toFixed(2), `${b.b0 / 10}×${b.h / 10}`, b.bottom.label, b.top.label, b.stirrups, rest(b)]),
+  y -= pen.table(x, y, [panelW * 0.08, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.08, panelW * 0.1, panelW * 0.34],
+    [w("BEAM", "الكمرة"), w("LENGTH m", "الطول م"), w("SIZE cm", "القطاع سم"), w("BOTTOM", "سفلي"), w("TOP", "علوي"), w("SIDE", "جانبي"), w("STIRRUPS", "كانات"), w("RESTS ON", "الارتكاز")],
+    beams.map((b) => [b.id, b.spans > 1 ? `${(b.length / 1000).toFixed(2)} / ${b.spans}` : (b.length / 1000).toFixed(2), `${b.b0 / 10}×${b.h / 10}`, b.bottom.label, b.top.label, sideBarsOf(b.h)?.label ?? "—", b.stirrups, rest(b)]),
     w("SCHEDULE OF BEAMS UNDER SLOPED WALLS", "جدول كمرات الحوائط المائلة"));
   const notes = [
     w("Each beam carries the wall on it and its own weight; top and bottom bars run its whole length. Length / number of spans.", "كل كمرة تحمل الحائط الذي فوقها ووزنها الذاتي، والتسليح العلوي والسفلي بطولها كله. الطول / عدد البحور."),

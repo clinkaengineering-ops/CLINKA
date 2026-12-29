@@ -166,6 +166,8 @@ function barScheduleImpl(
     const full = (dia: number) => L + anchor(dia) * (1 + Math.floor(L / 12)) + (2 * HOOK * dia) / 1000;
     add({ element: "beam", mark: sb.id, bar: "bottom", dia: sb.bottom.dia, shape: "hooked", perMember: sb.bottom.count, members: 1, length: full(sb.bottom.dia) });
     add({ element: "beam", mark: sb.id, bar: "top", dia: sb.top.dia, shape: "hooked", perMember: sb.top.count, members: 1, length: full(sb.top.dia) });
+    const side = sideBarsOf(sb.h);
+    if (side) add({ element: "beam", mark: sb.id, bar: "side", dia: side.dia, shape: "straight", perMember: side.count, members: 1, length: L + anchor(side.dia) * (1 + Math.floor(L / 12)) });
     const st = stirrupOf(sb.stirrups);
     add({ element: "beam", mark: sb.id, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil(st.perM * L) + 1, members: 1, length: (2 * (sb.b0 + sb.h) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * st.dia) / 1000 });
   }
@@ -380,6 +382,8 @@ function barScheduleImpl(
     const beam = (g: NonNullable<typeof S.pool>["beams"][number]) => {
       const L = g.span / 1000, sq = stirrupOf(g.stirrups);
       for (const [bar, b] of [["bottom", g.bottom], ["top", g.top]] as const) add({ element: "beam", mark: g.mark, bar, dia: b.dia, shape: "hooked", perMember: b.count, members: 1, length: L + bent(b.dia) });
+      const side = sideBarsOf(g.h);
+      if (side) add({ element: "beam", mark: g.mark, bar: "side", dia: side.dia, shape: "straight", perMember: side.count, members: 1, length: L + (lap * side.dia) / 1000 });
       add({ element: "beam", mark: g.mark, bar: "stirrup", dia: sq.dia, shape: "stirrup", perMember: Math.ceil(sq.perM * L) + 1, members: 1, length: (2 * (g.b + g.h) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * sq.dia) / 1000, dims: `${g.b - 2 * BEAM_COVER}×${g.h - 2 * BEAM_COVER}` });
     };
     if (S.ramp) {

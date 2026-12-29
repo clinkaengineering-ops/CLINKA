@@ -26,6 +26,10 @@ export interface ColumnTypeLevels {
   levels: ColumnLevel[];
 }
 
+/** a column type's section in one storey (1 = the lowest); null when the schedule has none there */
+export const sectionInStorey = (levels: ColumnTypeLevels[], type: string, storey: number): Pick<ColumnLevel, "b" | "t"> | null =>
+  levels.find((q) => q.type === type)?.levels.find((q) => q.fromFloor <= storey && storey <= q.toFloor) ?? null;
+
 const up = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
 
 export function columnLevels(layout: Layout, design: DesignResult, inputs: DesignInputs) : ColumnTypeLevels[] {

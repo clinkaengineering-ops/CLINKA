@@ -66,6 +66,8 @@ export interface CantileverDesign {
   bottom: BarSet; // distribution / bottom mesh
   /** length the top bars run back into the floor slab from the beam, mm */
   anchorBack: number;
+  /** where along its beam that length is free behind it (a stair or a shaft stops the bars elsewhere), mm on the plan */
+  anchorAt?: number;
   ok: boolean;
   /**
    * false: no floor slab behind the beam for the balcony's top bars to run back into (a stair, an opening, the
@@ -308,6 +310,36 @@ export function designCantilever(c: Cantilever, floorT: number, inputs: DesignIn
   };
 }
 
+/**
+ * How far the floor goes on behind a balcony before a stair, a shaft or a beam drawn there stops its top bars: the
+ * longest free way along its beam, and where that is. The bars were taken to the panel's far side, through the stair's
+ * well inside it (P-264).
+ */
+export function freeBehind(c: Cantilever, layout: Pick<Layout, "stairs" | "openings" | "freeBeams">, span: number): { depth: number; at: number } | null {
+  if (c.line) return null;
+  const alongX = c.side.endsWith("X"), sign = c.side.startsWith("+") ? 1 : -1;
+  const beamAt = alongX ? (sign > 0 ? c.min.x : c.max.x) : sign > 0 ? c.min.y : c.max.y, lo = alongX ? c.min.y : c.min.x, hi = alongX ? c.max.y : c.max.x;
+  // (a pipes' duct is trimmed by bars: the balcony's go round it)
+  const wells = [...(layout.stairs ?? []).map((s) => ({ min: s.min, max: s.max })), ...(layout.openings ?? []).filter((o) => o.w > 700 && o.h > 700).map((o) => ({ min: { x: o.at.x - o.w / 2, y: o.at.y - o.h / 2 }, max: { x: o.at.x + o.w / 2, y: o.at.y + o.h / 2 } }))];
+  const across = (layout.freeBeams ?? []).filter((b) => Math.abs(alongX ? b.a.x - b.b.x : b.a.y - b.b.y) < 50);
+  let best: { depth: number; at: number } | null = null;
+  for (const f of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9]) {
+    const at = lo + (hi - lo) * f, stops = [span];
+    for (const w of wells) {
+      if (at < (alongX ? w.min.y : w.min.x) || at > (alongX ? w.max.y : w.max.x)) continue;
+      const near = sign > 0 ? beamAt - (alongX ? w.max.x : w.max.y) : (alongX ? w.min.x : w.min.y) - beamAt;
+      if (near > 0) stops.push(near);
+    }
+    for (const b of across) {
+      const [p, q] = alongX ? [b.a.y, b.b.y] : [b.a.x, b.b.x], way = sign * (beamAt - (alongX ? b.a.x : b.a.y));
+      if (at > Math.min(p, q) && at < Math.max(p, q) && way > 600) stops.push(way);
+    }
+    const depth = Math.min(...stops);
+    if (!best || depth > best.depth + 1) best = { depth, at };
+  }
+  return best;
+}
+
 /** the panels a balcony's top bars run back into, the side it stands on and the length of it on each, the widest first */
 export function panelsBehind<P extends { min: Pt; max: Pt }>(c: Cantilever, panels: P[]): { p: P; side: Side; lo: number; hi: number }[] {
   if (c.line) return []; // (behind a sloped façade: designBalconies)
@@ -362,7 +394,8 @@ export function designBalconies(layout: Layout, slabs: SlabDesign[], floorT: num
     }
     for (const { p } of panelsBehind(c, layout.slabs)) {
       const s = by.get(p.id);
-      const span = across === "X" ? p.max.x - p.min.x : p.max.y - p.min.y;
+      const whole = across === "X" ? p.max.x - p.min.x : p.max.y - p.min.y, free = freeBehind(c, layout, whole), span = Math.max(1000, free?.depth ?? whole);
+      if (free && span < whole) d.anchorAt = free.at;
       if (s && !s.rib && d.backed) {
         // The balcony's moment goes on into the slab behind and falls to nothing at the next beam, while the slab's own
         // weight turns it back: m (1 − x/S) = g x (S − x) / 2, so the top is in tension up to x = 2 m / (g S). The bars
