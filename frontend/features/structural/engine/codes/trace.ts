@@ -280,6 +280,37 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     }
   }
 
+  // Slabs: every different panel of a floor, by its own bars — the widest of each kind stands for the others like it.
+  // (Only the panels that are not rectangles had a record: a rectangular panel and a ribbed one were in the sheets and
+  // in no calculation record — P-290.) A panel's bars are checked against its moments by the validation's own statics;
+  // here it is said what the panel is and what it was given, and a panel the design could not carry fails.
+  for (const f of floors) {
+    const kinds = new Map<string, { s: (typeof f.slabs)[number]; n: number }>();
+    for (const s of f.slabs.filter((x) => !x.plate)) {
+      const key = [s.kind ?? "solid", s.type, s.thickness, s.bottomShort.label, s.bottomLong.label, s.top.label, s.rib ? `${s.rib.dir}|${s.rib.bars}|${s.rib.top ?? ""}|${s.rib.cross ?? 0}` : "", s.strips ? Object.values(s.strips).map((b) => b.label).join("|") : "", s.ok].join("/");
+      const k = kinds.get(key);
+      if (!k) kinds.set(key, { s, n: 1 });
+      else { k.n++; if (s.la > k.s.la) k.s = s; }
+    }
+    for (const { s, n } of kinds.values()) {
+      const ribbed = s.kind === "ribbed" && s.rib, flat = s.kind === "flat" && s.strips;
+      out.push({
+        rule: method("slabPanel"),
+        subject: {
+          en: `${ribbed ? "ribbed slab" : flat ? "flat slab" : "slab"} ${s.id}${n > 1 ? ` and ${n - 1} like it` : ""} — ${f.title.en}`,
+          ar: `${ribbed ? "بلاطة الأعصاب" : flat ? "البلاطة اللاكمرية" : "البلاطة"} ${s.id}${n > 1 ? ` و${n - 1} مثلها` : ""} — ${f.title.ar}`,
+        },
+        inputs: { "short span mm": s.la, "long span mm": s.lb, way: s.type, t: s.thickness, wu: r2(s.wu), ...(ribbed ? { "ribs along": s.rib!.dir, "rib spacing mm": s.rib!.spacing, "rib width mm": s.rib!.width, "block mm": s.rib!.blockH } : {}) },
+        output: ribbed
+          ? { "rib bars": s.rib!.bars, "top over the beams": s.rib!.top ?? "—", "cross ribs": s.rib!.cross ?? 0, "solid from the beam mm": s.rib!.solidStrip ?? 300, "topping mesh": s.top.label }
+          : flat
+            ? { "column strip top": s.strips!.csTop.label, "column strip bottom": s.strips!.csBot.label, "middle strip top": s.strips!.msTop.label, "middle strip bottom": s.strips!.msBot.label }
+            : { "bottom, short way": s.bottomShort.label, "bottom, long way": s.bottomLong.label, top: s.top.label },
+        ...(s.ok ? {} : { check: { demand: 1, capacity: 0, unit: s.notes.join(", ") || "not carried", ok: false } }),
+      });
+    }
+  }
+
   // Transfer beams under planted columns: a preliminary size by statics
   for (const tb of design.transfers ?? []) {
     const d = tb.h - BEAM_COVER - 22, qu = tb.ok ? (tb.vu * 1000) / (tb.b0 * d) : 0;

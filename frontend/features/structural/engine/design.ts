@@ -895,7 +895,17 @@ export function designStructure(layout: Layout, inputs: DesignInputs, building: 
   // (…and a flat floor's strips, thickness and columns' loads, from the floor as one plate)
   // (…and the beams a balcony twists, with the columns at their ends)
   // (…and the columns that stand inside the façade's outer face, off the beams' axis)
-  return settleFaces(layout, inputs, (faced) => settleTwist(layout, faced, (twisted) => settleFlat(layout, twisted, (flat) => punchEveryFloor(layout, settleRibs(layout, flat, (given) => designWhole(layout, given, building)), flat))), (quick) => designWhole(layout, quick, building));
+  return settleFaces(layout, inputs, (faced) => settleTwist(layout, faced, (twisted) => settleFlat(layout, twisted, (flat) => withPunchingSaid(layout, punchEveryFloor(layout, settleRibs(layout, flat, (given) => designWhole(layout, given, building)), flat), flat))), (quick) => designWhole(layout, quick, building));
+}
+
+/**
+ * The validation and the calculation records of a flat building again, once its punching is the final one: they were
+ * made before every floor was checked with the columns that really stand under it, and named ratios that were no
+ * longer the design's (P-288).
+ */
+function withPunchingSaid(layout: Layout, d: DesignResult, inputs: DesignInputs): DesignResult {
+  if (inputs.system !== "flat" || !d.punching) return d;
+  return { ...d, validation: validateDesign(layout, d, inputs), records: traceDesign(d, inputs) };
 }
 
 function designWhole(layout: Layout, inputs: DesignInputs, building: BuildingFloors): DesignResult {

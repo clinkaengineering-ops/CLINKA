@@ -40,6 +40,7 @@ export const METHOD_RULES = {
   analysis3d: of("analysis3d", "platform"),
   equilibrium: of("equilibrium", "platform"),
   plateAnalysis: of("plateAnalysis", "platform"),
+  slabPanel: of("slabPanel", "platform"),
   transferBeam: of("transferBeam", "platform"),
   columnGravityMoment: of("columnGravityMoment", "egyptian", "moments of the frame analysis (or approximate coefficients) + additional moment of a slender column, Egyptian formula ; Mx/Mux + My/Muy ≤ 1"),
   deflection: of("deflection", "egyptian", "Ie = Icr + (Ig − Icr)(Mcr/Ma)³ ; total = δ(D+L) + 2·δ(D+0.25L) ≤ L/250 ; live δ ≤ L/360"),

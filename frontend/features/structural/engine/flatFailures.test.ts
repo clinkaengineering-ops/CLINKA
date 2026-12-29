@@ -90,6 +90,19 @@ describe("P-288: punching that fails is a failed check and a calculation record"
     expect(recs.length).toBeGreaterThanOrEqual(failing.length);
   });
 
+  it("the item and the records name the design's own final ratios, floor by floor", () => {
+    // (they were made before the last check of every floor, and named ratios the design no longer had)
+    const heavy = flat(5000, { liveLoad: 12 }), h = designStructure(heavy.layout, heavy.i);
+    const sets = [h.punching ?? [], ...(h.otherFloors ?? []).map((f) => f.punching ?? []), h.roof?.punching ?? [], h.basement?.punching ?? []];
+    const all = sets.flat(), highest = Math.max(...all.map((p) => p.ratio));
+    expect(all.length).toBeGreaterThan(8);
+    expect(h.validation!.items.find((q) => q.id === "punching")!.detail).toContain(`highest stress / strength ${highest}`);
+    const recs = h.records!.filter((r) => /punching of the flat slab/.test(r.subject.en));
+    // every record's ratio is a ratio of the design, and the worst of every floor is among them
+    for (const r of recs) expect(all.some((p) => p.ratio === r.check!.demand && r.subject.en.includes(`column ${p.id},`)), r.subject.en).toBe(true);
+    for (const rows of sets.filter((s) => s.length)) expect(recs.some((r) => r.check!.demand === Math.max(...rows.map((p) => p.ratio)))).toBe(true);
+  });
+
   it("a flat slab whose columns all stand: the item is there and passes; a building with no flat slab has none", () => {
     const ok = flat(5000), good = designStructure(ok.layout, ok.i);
     expect([...(good.punching ?? [])].every((p) => p.ok)).toBe(true);

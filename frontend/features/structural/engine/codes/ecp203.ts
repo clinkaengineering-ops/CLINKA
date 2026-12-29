@@ -89,6 +89,16 @@ export const ECP203_RULES = {
     },
     "Eq. 4-66, 4-67; Tables 4-7, 4-8, 4-9; §4-2-5-4-1 (pp. 4-50 to 4-58)",
   ),
+  slabPanel: rule(
+    "slabs.panel",
+    "Slab panel: what it is and the bars it was given",
+    "باكية البلاطة: بياناتها وتسليحها",
+    "bars by bending in the rectangular stress block, per metre: a solid panel both ways by the share of the load each way takes; a rib as a T-section with its top bars over the beams; a flat slab's column and middle strips from the equivalent frames",
+    {
+      en: "A record of what each panel is and was given, so that no panel is on a sheet and in no calculation. The moments are checked by the validation's own statics (slabs, ribs); a panel the design could not carry fails here.",
+      ar: "سجلّ بما هي كل باكية وما أُعطيته من تسليح، حتى لا توجد باكية على لوحة وليست في أي حساب. والعزوم يراجعها الفحص المستقل باستاتيكا خاصة به (البلاطات والأعصاب)؛ والباكية التي لم يستطع التصميم حملها تُسجَّل هنا غير مستوفاة.",
+    },
+  ),
   plateAnalysis: rule(
     "analysis.plate",
     "Slab that is not a rectangle: plate analysis by finite elements, Wood–Armer design moments",
