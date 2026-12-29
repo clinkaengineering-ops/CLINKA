@@ -3,7 +3,7 @@
 import { Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { withSite, withoutSite } from "../engine/siteInputs";
-import type { SiteDesign, SiteInputs } from "../engine/siteWorks";
+import { rampOfLength, type SiteDesign, type SiteInputs } from "../engine/siteWorks";
 import type { DesignInputs, Layout } from "../engine/types";
 
 /**
@@ -53,6 +53,16 @@ export function SiteCard({ found, layout, inputs, design, roofRooms, levels, set
               {num(t("st.site.depth"), pool.depth, (v) => change({ pool: { ...pool, depth: v } }))}
             </div>
           )}
+          {site.ramp && (() => {
+            const r = site.ramp, len = r.high === "N" || r.high === "S" ? r.max.y - r.min.y : r.max.x - r.min.x;
+            return (
+              <div className="mt-3 flex flex-wrap items-end gap-3" data-testid="ramp-edit">
+                {num(t("st.site.rampLen"), len, (v) => change({ ramp: rampOfLength(r, v) }))}
+                {num(t("st.site.rampDrop"), r.drop, (v) => change({ ramp: { ...r, drop: Math.max(100, v) } }))}
+                <p className="text-sm text-slate-500">{t("st.site.rampSlope", { s: ((100 * r.drop) / len).toFixed(1) })}</p>
+              </div>
+            );
+          })()}
           {design && <p className="mt-3 text-sm text-slate-500">{t("st.site.done", { n: design.walls.length + (design.ramp ? 1 : 0) + design.bridges.length + (design.pool ? 1 : 0) })}</p>}
           <button type="button" className="mt-3 rounded-lg border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-600" onClick={() => setInputs(withoutSite)}>{t("st.site.off")}</button>
         </>

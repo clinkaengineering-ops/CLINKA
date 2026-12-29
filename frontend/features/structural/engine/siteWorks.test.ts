@@ -13,7 +13,7 @@ import { realFloors, storeyName } from "./floorSet";
 import { proposeLayout } from "./layout";
 import { withSite, withoutSite } from "./siteInputs";
 import { readPool, readSite, withoutPlotWall } from "./siteRead";
-import { designSite, rampFlat, rampInner, siteConcrete, type SiteInputs } from "./siteWorks";
+import { designSite, rampFlat, rampInner, rampOfLength, siteConcrete, type SiteInputs } from "./siteWorks";
 import { yardCover } from "./yardCover";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignInputs, ParsedDrawing, Pt, Segment } from "./types";
@@ -239,6 +239,20 @@ describe("in the building's design", () => {
     // their middles lie on that one slope (but the lowest, which rest on the raft)
     const along = (q: (typeof strips)[number]) => (V ? q.cy : q.cx), free = strips.filter((q) => q.cz > q.sz / 2 + 1e-6).sort((a, b) => along(a) - along(b));
     for (let i = 1; i < free.length; i++) expect(Math.abs(free[i].cz - free[i - 1].cz) / Math.abs(along(free[i]) - along(free[i - 1]))).toBeCloseTo(slope, 6);
+  });
+  it("P-280: a ramp made longer keeps its head at the gate and is less steep, in the design and in 3D", () => {
+    const s0 = site(), r = s0.ramp!, V = r.high === "N" || r.high === "S", len = V ? r.max.y - r.min.y : r.max.x - r.min.x, longer = rampOfLength(r, len + 2000);
+    const head = (q: typeof r) => (r.high === "N" ? q.max.y : r.high === "S" ? q.min.y : r.high === "E" ? q.max.x : q.min.x);
+    expect(head(longer)).toBe(head(r));
+    expect(V ? longer.max.y - longer.min.y : longer.max.x - longer.min.x).toBe(len + 2000);
+    expect(V ? [longer.min.x, longer.max.x] : [longer.min.y, longer.max.y]).toEqual(V ? [r.min.x, r.max.x] : [r.min.y, r.max.y]);
+    const inputs: DesignInputs = { ...INPUTS, foundation: "raft", storeyHeights: [3300, 3200, 3200], site: { ...s0, ramp: longer } }, layout = layoutOf(), design = designStructure(layout, inputs);
+    expect(design.site!.ramp!.slope).toBeCloseTo(r.drop / (len + 2000), 9);
+    const strips = concreteSolids(buildModel(layout, design, inputs), [], null, layout.openings, undefined, floorDetail(layout, design, inputs), layout).filter((q) => /^ramp \d/.test(q.label) && q.rise);
+    for (const q of strips) expect(Math.abs(Math.tan(q.rise!.angle))).toBeCloseTo(r.drop / (len + 2000), 9);
+    // never a ramp of no length
+    const short = rampOfLength(r, 300);
+    expect(V ? short.max.y - short.min.y : short.max.x - short.min.x).toBe(2000);
   });
   it("P-270: the covering of the yard beside the ground floor is named; a room of the floor is not", () => {
     const s = site(), slab = (id: string, x0: number, y0: number, x1: number, y1: number) => ({ id, min: { x: x0, y: y0 }, max: { x: x1, y: y1 } });

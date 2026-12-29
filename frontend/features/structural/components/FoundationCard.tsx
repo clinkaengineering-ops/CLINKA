@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
@@ -40,6 +41,23 @@ export function FoundationCard({
   const m = (v: number) => (v / 1000).toFixed(2);
 
   const types = <T extends { type: string }>(list: T[]) => [...new Map(list.map((f) => [f.type, f])).values()].sort((a, b) => a.type.localeCompare(b.type, "en", { numeric: true }));
+  // the engineer's own sizes (inputs.foundationMin): used where they are more than the design needs
+  const own = inputs.foundationMin, [pick, setPick] = useState("");
+  const setOwn = (f: (o: NonNullable<DesignInputs["foundationMin"]>) => NonNullable<DesignInputs["foundationMin"]>) =>
+    setInputs((s) => { const o = f(s.foundationMin ?? {}), any = !!o.raft || Object.keys(o.footings ?? {}).length > 0; return { ...s, foundationMin: any ? o : undefined }; });
+  const field = (label: string, value: number | undefined, unit: number, set: (v: number | undefined) => void) => (
+    <label key={label} className="text-xs text-slate-500">
+      {label}
+      <input type="number" min={0} step={unit === 10 ? 5 : 0.05} dir="ltr" key={value ?? "none"} defaultValue={value ? Number((value / unit).toFixed(3)) : ""}
+        className="mt-1 block w-24 rounded border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-600"
+        // the building is designed again: once, when the number is finished
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+        onBlur={(e) => { const v = Math.round(Number(e.target.value) * unit); if ((v || 0) !== (value ?? 0)) set(e.target.value !== "" && Number.isFinite(v) && v > 0 ? v : undefined); }} />
+    </label>
+  );
+  const footOwn = (id: string, part: { L?: number; B?: number; h?: number }) =>
+    setOwn((o) => { const all = { ...(o.footings ?? {}) }, now = { ...all[id], ...part }; if (now.L || now.B || now.h) all[id] = now; else delete all[id]; return { ...o, footings: all }; });
+  const ids = [...new Set(set.footings.flatMap((f) => (f.parts?.length ? [] : [f.id])))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   const th = "px-2 py-2 text-start text-xs font-semibold text-slate-500";
   const td = "px-2 py-2";
 
@@ -183,6 +201,38 @@ export function FoundationCard({
           <p className="mt-2 text-xs text-slate-500" dir="auto">
             {t("st.fnd.pile", { b: lab(set.piles.pileBars), s: lab(set.piles.pileSpiral) })}
           </p>
+        </div>
+      )}
+      {!set.piles && (
+        <div className="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-800" data-testid="foundation-own">
+          <p className="text-sm font-semibold">{t("st.fnd.own.title")}</p>
+          <p className="mt-1 text-xs text-slate-500">{t("st.fnd.own.hint")}</p>
+          {set.raft ? (
+            <div className="mt-2">{field(t("st.fnd.own.raft"), own?.raft, 10, (v) => setOwn((o) => ({ ...o, raft: v })))}</div>
+          ) : (
+            <>
+              {Object.entries(own?.footings ?? {}).map(([id, v]) => (
+                <div key={id} className="mt-2 flex flex-wrap items-end gap-3">
+                  <b className="w-12 text-sm">{id}</b>
+                  {field(t("st.fnd.own.L"), v.L, 1000, (x) => footOwn(id, { L: x }))}
+                  {field(t("st.fnd.own.B"), v.B, 1000, (x) => footOwn(id, { B: x }))}
+                  {field(t("st.fnd.own.h"), v.h, 1000, (x) => footOwn(id, { h: x }))}
+                  <button type="button" className="rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-600" onClick={() => footOwn(id, { L: undefined, B: undefined, h: undefined })}>{t("st.fnd.own.remove")}</button>
+                </div>
+              ))}
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="text-xs text-slate-500">
+                  {t("st.fnd.own.col")}
+                  <select value={pick} onChange={(e) => setPick(e.target.value)} className="mt-1 block rounded border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-600">
+                    <option value="">—</option>
+                    {ids.filter((id) => !own?.footings?.[id]).map((id) => <option key={id} value={id}>{id}</option>)}
+                  </select>
+                </label>
+                <button type="button" disabled={!pick} className="rounded border border-slate-300 px-2.5 py-1 text-sm disabled:opacity-50 dark:border-slate-600"
+                  onClick={() => { const f = set.footings.find((q) => q.id === pick); if (f) footOwn(pick, { L: f.L, B: f.B, h: f.h }); setPick(""); }}>{t("st.fnd.own.add")}</button>
+              </div>
+            </>
+          )}
         </div>
       )}
       <p className="mt-3 text-xs text-slate-500">{t("st.fnd.note")}</p>

@@ -283,9 +283,13 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     u = grow(projection);
     h = depthFor(sumPu / u.area);
   }
+  // The engineer's own thickness, where it is more than the raft needs (never less: P-280). What it adds to the raft's
+  // own weight is more than the 10 % allowed for it, and is put on the soil.
+  const needed = h, asked = inputs.foundationMin?.raft ?? 0;
+  if (asked > h) h = Math.min(3000, up(asked, 50));
   const A = u.area;
   const qu = sumPu / A;
-  const qAverage = (1.1 * sumPu) / WORKING_DIVISOR / A; // + 10 % for the raft itself
+  const qAverage = (1.1 * sumPu) / WORKING_DIVISOR / A + ((h - needed) / 1000) * 25; // + 10 % for the raft itself
   // The loads' resultant against the raft's centroid: a heavier side presses
   // the soil harder at its edge, q = P/A · (1 + 6ex/Lx + 6ey/Ly) — the usual
   // rigid-raft check (the raft's own rectangle for Lx, Ly).
@@ -466,6 +470,9 @@ export function designFootings(
       }
       if (L > L0 || B > B0) enlarged++;
     }
+    // the engineer's own sizes for this footing, where they are more than it needs (never less: P-280)
+    const mine = inputs.foundationMin?.footings?.[cd.id];
+    if (mine) { L = Math.max(L, up(mine.L ?? 0, 50)); B = Math.max(B, up(mine.B ?? 0, 50)); }
     const pE = act ? quakeAxial(pu, act) : 0;
     let qu = pu / ((L / 1000) * (B / 1000)); // kN/m²
 
@@ -509,6 +516,7 @@ export function designFootings(
       }
       if (!held) { L = L0; B = B0; resize(false); }
     }
+    if (mine?.h && mine.h > h) h = Math.min(2000, up(mine.h, 50));
     const d = h - 70;
     // bending at the column faces, per metre
     const cL = (L - cd.t) / 2 / 1000, cB = (B - cd.b) / 2 / 1000;

@@ -144,6 +144,12 @@ export interface DesignInputs {
    * the allowable one), or the engineer's choice
    */
   foundation?: "auto" | "isolated" | "raft" | "piles";
+  /**
+   * The engineer's own sizes for the foundations, mm: the raft's thickness, and a footing's length, width and thickness
+   * by the column it carries. Used where they are MORE than the design needs, never less; the bars and every check are
+   * worked out again for them (P-280: a foundation could not be changed at all).
+   */
+  foundationMin?: { raft?: number; footings?: Record<string, { L?: number; B?: number; h?: number }> };
   /** the pile from the soil report: diameter (mm) and safe working load (kN) — never assumed */
   pile?: import("./piles").PileInputs;
   /** Egyptian seismic zone (ECP 201): 1, 2, 3, 4, 5A, 5B */

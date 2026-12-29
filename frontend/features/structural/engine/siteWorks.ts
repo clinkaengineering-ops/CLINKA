@@ -139,6 +139,15 @@ export function strip(span: number, dead: number, live: number, inputs: DesignIn
 /** the plot's sides, end to end */
 export const outerRing = (site: Pick<SiteInputs, "outer">): { a: Pt; b: Pt }[] => site.outer.map((a, i) => ({ a, b: site.outer[(i + 1) % site.outer.length] }));
 
+/**
+ * The ramp made as long as the engineer says, mm: its head stays at the gate and its foot moves (P-280: its slope came
+ * from the drawing alone, and a ramp too steep could not be made longer). Never shorter than 2 m.
+ */
+export function rampOfLength(r: RampInput, length: number): RampInput {
+  const l = Math.max(2000, Math.round(length));
+  return r.high === "N" ? { ...r, min: { ...r.min, y: r.max.y - l } } : r.high === "S" ? { ...r, max: { ...r.max, y: r.min.y + l } } : r.high === "E" ? { ...r, min: { ...r.min, x: r.max.x - l } } : { ...r, max: { ...r.max, x: r.min.x + l } };
+}
+
 /** The flat between the ramp's head and the plot's wall, at the street's level, as wide as the ramp; null where the ramp reaches the wall (P-271). */
 export function rampFlat(site: Pick<SiteInputs, "outer" | "inner" | "ramp">): { min: Pt; max: Pt; run: number } | null {
   const r = site.ramp;
