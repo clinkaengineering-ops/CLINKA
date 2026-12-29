@@ -138,5 +138,12 @@
     "what": "narrower back",
     "reason": "Two checks were added (the storeys, and the columns, against the file's own sheets: P-222, P-223); this building has no file, so they are listed as not made. No number of this building changes.",
     "approvedBy": "CLINKA, 2026-12-28 (agreed to the repair plan, whose first two steps say a check not made as not made and compare the storeys with the file; then told that two reference buildings gain the names of two checks and nothing else)"
+  },
+  {
+    "date": "2026-12-29",
+    "kind": "baseline-changed",
+    "what": "regular 9 floors",
+    "reason": "A beam is kept shallow enough for a door under it: the 250x800 beams become 300x700. Largest beam moment 299.58 to 282.55 kN.m, beam steel +0.2 %, column steel +0.8 %. No other reference building changes.",
+    "approvedBy": "CLINKA, 2026-12-29 (told that the beams become 300x700 instead of 250x800 and the steel rises by less than 1 %, and agreed)"
   }
 ]
