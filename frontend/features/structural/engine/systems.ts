@@ -6,6 +6,7 @@
 //    offices build it (see the Al-Mir tower drawings).
 //  - flat slab: no interior beams, edge beams on the outline, column and
 //    middle strips, punching shear at every column with drop panels if needed.
+import { besideEntrance } from "./entrances";
 import { carriedWall } from "./beamWall";
 import type { Beam, BarSet, BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
 import { analyzeGravityFrames } from "./frameAnalysis";
@@ -279,7 +280,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
 
   let slabs = slabsNow();
   // beams: dropped on the façades, hidden (slab depth) inside
-  const hidden = (bm: Beam) => !isPerimeterBeam(layout, bm);
+  const hidden = (bm: Beam) => !isPerimeterBeam(layout, bm) && !besideEntrance(layout, bm);
   const framedOn = () => {
   // Each panel loads its beams with its own weight and walls; the columns take the floor's average, which keeps the
   // total. (1.4 D is looked at on the beam's and the column's whole load.)
@@ -613,7 +614,7 @@ export function designMixed(layout: Layout, inputs: DesignInputs, floors: FloorO
   for (const s of layout.slabs) for (let i = s.xi; i < s.xi2; i++) for (let j = s.yi; j < s.yi2; j++) if (layout.inside[i]?.[j]) panelAt.set(`${i},${j}`, s);
   const deep = (p: SlabPanel | undefined) => !!p && sysOf(p) !== "solid";
   const hidden = (bm: Beam) => {
-    if (bm.grid || isPerimeterBeam(layout, bm)) return false;
+    if (bm.grid || isPerimeterBeam(layout, bm) || besideEntrance(layout, bm)) return false;
     for (let k = bm.from; k < bm.to; k++) {
       const sides = bm.axis === "X" ? [panelAt.get(`${k},${bm.line - 1}`), panelAt.get(`${k},${bm.line}`)] : [panelAt.get(`${bm.line - 1},${k}`), panelAt.get(`${bm.line},${k}`)];
       if (!sides.every(deep)) return false;

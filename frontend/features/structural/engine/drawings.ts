@@ -1239,6 +1239,13 @@ function slabSheet(
     const up = { x: -Math.sin((ang * Math.PI) / 180) * 1.6, y: Math.cos((ang * Math.PI) / 180) * 1.6 };
     pen.label({ x: mid.x + up.x, y: mid.y + up.y }, 2.2, `${sb.id} (${sb.b0 / 10}×${sb.h / 10})`, "BEAM", { rot: Math.round(ang), bold: true });
   }
+  // ---- the entrances' steps: no slab there
+  for (const w of layout.entranceWells ?? []) {
+    const q = w.map((p) => m.P(p));
+    q.forEach((p, k) => pen.line(p, q[(k + 1) % q.length], "SLAB-BOT", true));
+    pen.line(q[0], q[2], "SLAB-BOT", true); pen.line(q[1], q[3], "SLAB-BOT", true);
+    pen.text({ x: (q[0].x + q[2].x) / 2, y: (q[0].y + q[2].y) / 2 + 1.8 }, 2.2, "ENTRANCE STEPS: NO SLAB", "درجات المدخل: لا بلاطة", "TEXT", { bold: true });
+  }
   // ---- free edges: a side of a slab with no beam and no wall under it (made by the engineer's cut, or the side of
   // a slab he drew that is on no axis). Marked on the edge itself, with the edge steel to place along it.
   let freeEdges = 0;
@@ -3304,7 +3311,7 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   const pages = total > 1 ? ` (${part}/${total})` : "";
   // (the beams round a stair's well and at an entrance are listed here too)
   const off = (design.slopedBeams ?? []).some((b) => b.supports.some((s) => s.kind === "beam"));
-  const title = { en: `${off ? "BEAMS OFF THE AXES" : "BEAMS UNDER SLOPED WALLS"}${floor ? ` — ${floor.en.toUpperCase()}` : ""}${pages}`, ar: `${off ? "كمرات خارج المحاور" : "كمرات الحوائط المائلة"}${floor ? ` — ${floor.ar}` : ""}${pages}` };
+  const title = { en: `BEAMS UNDER SLOPED WALLS${off ? " AND OFF THE AXES" : ""}${floor ? ` — ${floor.en.toUpperCase()}` : ""}${pages}`, ar: `كمرات الحوائط المائلة${off ? " وخارج المحاور" : ""}${floor ? ` — ${floor.ar}` : ""}${pages}` };
   // left: the schedule; right: the key plan
   const panelW = (AREA.x1 - AREA.x0) * 0.5;
   const planArea = { ...AREA, x0: AREA.x0 + panelW + 8 };

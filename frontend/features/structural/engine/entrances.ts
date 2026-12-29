@@ -14,6 +14,13 @@ export const ENTRANCE_KEY = "entrance:";
 /** what of the bay the entrance may leave beside it, mm: the columns themselves and a wall's thickness */
 const BESIDE = 700;
 
+/** Does a beam run along the side of an entrance's well? Its slab is there on one side only: it cannot be a band hidden in it. */
+export function besideEntrance(layout: Pick<Layout, "entranceWells">, bm: { a: Pt; b: Pt }): boolean {
+  const L = Math.hypot(bm.b.x - bm.a.x, bm.b.y - bm.a.y) || 1, u = { x: (bm.b.x - bm.a.x) / L, y: (bm.b.y - bm.a.y) / L };
+  const off = (p: Pt) => Math.abs((p.x - bm.a.x) * u.y - (p.y - bm.a.y) * u.x), along = (p: Pt) => (p.x - bm.a.x) * u.x + (p.y - bm.a.y) * u.y;
+  return (layout.entranceWells ?? []).some((w) => w.some((p, k) => { const q = w[(k + 1) % w.length]; return off(p) < 300 && off(q) < 300 && Math.min(L, Math.max(along(p), along(q))) - Math.max(0, Math.min(along(p), along(q))) > 300; }));
+}
+
 /** The lowest slab with its entrances open: cut, trimmed and without the beam that closed them. */
 export function openEntrances(layout: Layout, site: SiteInputs | undefined): Layout {
   if (!site?.bridges?.length) return layout;
@@ -41,6 +48,7 @@ export function openEntrances(layout: Layout, site: SiteInputs | undefined): Lay
   return {
     ...rest, ...(layout.slabCuts ? { slabCuts: layout.slabCuts } : {}), ...(layout.slabCutsOff ? { slabCutsOff: layout.slabCutsOff } : {}),
     beams: cut.beams.filter((m) => !gone.has(m.id)),
+    entranceWells: cuts.map((c) => c.poly),
     warnings: [...cut.warnings.filter((w) => layout.warnings.includes(w) || !w.startsWith("slab-cut:")), ...said, `entrance-open:${cuts.length}`],
   };
 }

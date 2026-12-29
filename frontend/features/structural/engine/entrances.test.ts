@@ -1,7 +1,7 @@
 // The entrances of a building in a sunken yard, its boundary wall past the slab that props it, and its pool's stirrups.
 import { describe, expect, it } from "vitest";
 import { designStructure } from "./design";
-import { openEntrances } from "./entrances";
+import { besideEntrance, openEntrances } from "./entrances";
 import { proposeLayout } from "./layout";
 import { designSite, wallRuns, type SiteInputs } from "./siteWorks";
 import { parseStirrups, shearCapacity, shearDepth } from "./stirrups";
@@ -31,6 +31,13 @@ describe("an entrance's steps", () => {
     const d = designStructure(o, INPUTS), head = d.slopedBeams!.find((b) => b.id)!;
     expect(head.ok).toBe(true);
     expect(d.slabs.every((q) => q.ok)).toBe(true);
+  });
+  it("P-268: a beam beside an entrance's well is not a band hidden in the slab", () => {
+    const o = openEntrances(house(), site({ bridges: door(200, 4800) }));
+    // the beam along the well's side has slab on one side only there: it is not hidden in it
+    const along = (y: string) => o.beams.filter((b) => b.axis === y && besideEntrance(o, b)).map((b) => Math.round(b.a.x));
+    expect(along("Y").sort()).toEqual([0, 5000]);
+    expect(designStructure(o, { ...INPUTS, system: "hidden" }).beams.filter((b) => b.hidden).some((b) => besideEntrance(o, o.beams.find((q) => q.id === b.id)!))).toBe(false);
   });
   it("an entrance narrower than its bay leaves the slab and its beam, and says so", () => {
     const l = house(), o = openEntrances(l, site({ bridges: door(1000, 3000) }));

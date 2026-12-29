@@ -351,6 +351,8 @@ export interface Layout {
   forcedCells?: [number, number][];
   /** the parts of those cells the drawn outlines do not cover, that were taken out again: no slab there */
   freeSlabVoids?: import("./types").Pt[][];
+  /** the entrances' steps cut out of this slab (entrances.ts), their outlines */
+  entranceWells?: import("./types").Pt[][];
   /** beams under sloped walls the engineer took out, by slopedKey (freeElements.ts): not designed, the wall stays on the slab */
   skipSloped?: string[];
   /** the pieces the engineer cut out of the slabs (slabCuts.ts): no slab there, and none is expected by the checks */
