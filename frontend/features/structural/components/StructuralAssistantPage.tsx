@@ -1507,7 +1507,7 @@ export function StructuralAssistantPage() {
       // the columns storey by storey, then every floor's own beams and slabs, in one file
     const csv = [{ name: `${baseName}-schedules.csv`, text: layout ? withRev(buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang)) : "" }];
       if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design))) });
-      if (qualityCtx) csv.push({ name: `${baseName}-quality-report.csv`, text: withRev(qualityCsv(runQuality(qualityCtx), (k) => tOut(k), outLang)) });
+      if (qualityCtx) csv.push({ name: `${baseName}-quality-report.csv`, text: withRev(qualityCsv(runQuality(qualityCtx), (k) => tOut(k), outLang, drawingSet?.sheets.length ?? 0)) });
       const blob = await buildPackage({
         set: drawingSet,
         lang: outLang,

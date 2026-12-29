@@ -20,6 +20,15 @@ test("P-280: a raft made thicker by the engineer is designed again, and the desi
   const settled = () => expect(page.locator('[role="status"].fixed')).toHaveCount(0, { timeout: 40_000 });
   await settled();
 
+  // the project's thirteen steps on the quality tab: sheets made, a review asked for, construction never approved
+  await page.getByRole("tab", { name: "الجودة" }).click();
+  const steps = page.getByTestId("milestones");
+  await expect(steps.locator("li")).toHaveCount(13, { timeout: 40_000 });
+  await expect(steps.locator('[data-step="drawings-made"]')).toHaveAttribute("data-status", "pass");
+  await expect(steps.locator('[data-step="review-required"]')).toHaveAttribute("data-status", "required");
+  await expect(steps.locator('[data-step="construction"]')).toHaveAttribute("data-status", "not-given");
+  await expect(steps.locator('[data-step="construction"]')).toContainText("لا يمنحه البرنامج");
+
   await page.getByRole("tab", { name: "الأساسات والعناصر الخاصة" }).click();
   await page.getByRole("group", { name: "نوع الأساسات" }).getByRole("button", { name: "لبشة" }).click();
   const own = page.getByTestId("foundation-own"), revision = page.getByTestId("design-revision"), thickness = page.locator("dt", { hasText: "السُمك" }).locator("xpath=following-sibling::dd[1]");

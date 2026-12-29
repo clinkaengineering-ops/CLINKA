@@ -8,6 +8,7 @@ import type { LayoutEdits } from "../engine/edits";
 import { safeCorrections } from "../engine/quality/corrections";
 import { QUALITY_VERSION, metrics, recurring, type Defect } from "../engine/quality/defects";
 import type { QualityContext } from "../engine/quality/independent";
+import { milestones, type MilestoneStatus } from "../engine/quality/milestones";
 import { heldBy, runQuality, type QualityRun } from "../engine/quality/run";
 import type { CheckVerdict, GateId, GateStatus } from "../engine/quality/types";
 import { changedStages, stageHashes, type Version } from "../engine/quality/versions";
@@ -99,6 +100,22 @@ export function QualityPanel({ ctx, sample, projectOf, name, edits, inputs, onHe
               </button>
             </li>
           ))}
+        </ol>
+        {/* where the project stands, step by step: made is one line, verified another, and construction is never approved here */}
+        <h4 className="mt-5 text-sm font-semibold">{t("st.q.ms.title")}</h4>
+        <p className="text-xs text-slate-500">{t("st.q.ms.note")}</p>
+        <ol data-testid="milestones" className={cn("mt-2 grid gap-1.5 text-sm sm:grid-cols-2", old && "opacity-50")}>
+          {milestones(report, { sheets: ctx.set?.sheets.length ?? 0 }).map((m, k) => {
+            const s: MilestoneStatus = old && m.kind !== "approval" && m.kind !== "review" ? "not-validated" : m.status;
+            return (
+              <li key={m.id} data-step={m.id} data-status={s} className="flex items-baseline justify-between gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">
+                <span>{k + 1}. {t(`st.q.ms.${m.id}`)}</span>
+                <span className={cn("shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold", TONE[s === "required" ? "review" : s === "not-given" ? "not-validated" : s])}>
+                  {s === "required" || s === "not-given" ? t(`st.q.ms.s.${s}`) : m.kind === "made" ? t(s === "pass" ? "st.q.ms.s.done" : "st.q.ms.s.not-done") : t(`st.q.s.${s}`)}{m.kind === "review" && m.open > 0 ? ` (${m.open})` : ""}
+                </span>
+              </li>
+            );
+          })}
         </ol>
         {shownGate && (
           <div className="mt-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
