@@ -1,16 +1,19 @@
 // ECP 203 — Egyptian Code for Design and Construction of Concrete Structures.
 // Ultimate limit state values used by the engine. Every value appears here
 // only, as a rule with its status. Clause numbers are filled in only after
-// checking the official printed edition (none yet: all "draft").
+// checking the official printed edition: ECP 203-2025, the sixth update (ministerial decree 894 of 2025). The rules
+// with a clause below were read on its pages on 2026-12-29 (a scanned copy, read by the platform's assistant: the
+// page is written with each, for the engineer to read it again); every other rule is still "draft".
 import type { CodeRef, RuleInfo } from "./types";
 
-const REF: CodeRef = { code: "ECP 203", edition: "unconfirmed", clause: null };
-const rule = (id: string, en: string, ar: string, equation: string, note?: RuleInfo["note"]): RuleInfo => ({
+const REF: CodeRef = { code: "ECP 203", edition: "2025", clause: null };
+/** `clause`: where the rule was read on the code's own pages — it is then "verified-text" */
+const rule = (id: string, en: string, ar: string, equation: string, note?: RuleInfo["note"], clause?: string): RuleInfo => ({
   id: `ECP203.${id}`,
-  ref: REF,
+  ref: clause ? { ...REF, clause } : REF,
   title: { en, ar },
   equation,
-  status: "draft",
+  status: clause ? "verified-text" : "draft",
   note,
 });
 
@@ -38,9 +41,10 @@ export const ECP203_RULES = {
     "مقاومة الخرسانة للقص: دون تسليح قص / نصيبها مع الكانات",
     "qcu = 0.16 √(fcu/γc) (no shear steel) ; 0.12 √(fcu/γc) (concrete share, stirrups take qu − 0.12 √(fcu/γc))",
     {
-      en: "Cross-checked (secondary source citing ECP 203-2020 Eq. 4-29 / 4-30): 0.16 uncracked, 0.12 cracked. The platform used 0.24 for ribs and walls before — 0.24 is not a concrete shear strength in that edition; corrected.",
-      ar: "مطابق لمصدر ثانوي يستشهد بـ ECP 203-2020 معادلة 4-29 و4-30: 0.16 دون تشقق و0.12 مع الكانات. كانت المنصة تستخدم 0.24 في الأعصاب والحوائط، وصُحّح ذلك.",
+      en: "As the code writes them: 0.16 before cracking (Eq. 4-29), 0.12 after it (Eq. 4-30), the stirrups taking qu − qcu(cracked) (Eq. 4-33). Fig. 4-9 draws the shear falling from the support to mid-span, the stirrups with it: the critical section is d/2 from the support's face (the platform designs at the support's axis, on the safe side).",
+      ar: "كما يكتبها الكود: 0.16 قبل التشرخ (معادلة 4-29) و0.12 بعده (معادلة 4-30)، وتأخذ الكانات qu − qcu بعد التشرخ (معادلة 4-33). ويرسم شكل 4-9 القص متناقصاً من الركيزة إلى منتصف البحر والكانات معه؛ والقطاع الحرج على بعد d/2 من وجه الركيزة (والمنصة تصمم عند محور الركيزة، في الجانب الآمن).",
     },
+    "Eq. 4-29, 4-30, 4-33; Fig. 4-9 (pp. 4-19 to 4-21)",
   ),
   shearQmax: rule(
     "shear.qmax",
@@ -68,11 +72,23 @@ export const ECP203_RULES = {
     "Punching shear strength",
     "مقاومة القص الثاقب",
     "qcup = λs · min(0.316(0.5 + a/b), 0.8(αd/b0 + 0.2), 0.316) · √(fcu/γc) ≤ 1.70, λs = (1000/d)^0.25 ≤ 1 (ECP 203-2025 Eq. 4-46)",
+    {
+      en: "As the code writes it, α = 4 inside, 3 at an edge, 2 at a corner. The 2025 edition also lets stirrups carry punching in slabs 250 mm thick or more (Eq. 4-47): the platform does not design them — a thicker slab or a drop panel is its only answer.",
+      ar: "كما يكتبها الكود، وα = 4 للعمود الداخلي و3 للطرفي و2 للركن. ويسمح إصدار 2025 بكانات تقاوم القص الثاقب في البلاطات بسمك 250 مم فأكثر (معادلة 4-47)، والمنصة لا تصممها: حلّها الوحيد زيادة السمك أو بلاطة سقوط.",
+    },
+    "Eq. 4-46-a, 4-46-b, 4-46-c (p. 4-28)",
   ),
-  lap: rule("bars.lap", "Lap and anchorage length of bars in tension", "طول الوصلة والتماسك لأسياخ الشد", "L = (fy/γs) / (4 · 0.3 √(fcu/γc)) · Φ, rounded up to 5 Φ", {
-    en: "A simplified bond stress for deformed bars; the code's coefficients for bar position, cover and bundles are not applied. To be checked on the printed code.",
-    ar: "إجهاد تماسك مبسّط للأسياخ ذات النتوءات؛ ومعاملات الكود لموضع السيخ والغطاء والحزم غير مطبقة. يُراجَع على الكود المطبوع.",
-  }),
+  lap: rule(
+    "bars.lap",
+    "Lap and anchorage length of bars in tension",
+    "طول الوصلة والتماسك لأسياخ الشد",
+    "Ld = α β η (fy/γs) / (4 fbu) · Φ, fbu = 0.30 √(fcu/γc) ; β = 0.75 deformed bars in tension, η = 1.3 top bars over more than 300 mm of concrete ; lap = Ld (staggered, steel ≥ twice what is needed, no more than half the bars lapped at a section), else 1.3 Ld ; the platform: L = max((fy/γs) / (4 fbu), 1.3 Ld) · Φ, rounded up to 5 Φ",
+    {
+      en: "The platform's length is the code's with α = β = η = 1: a third longer than the development length of a deformed bar (β = 0.75), so it covers the 1.3 of a lap that does not meet the three conditions (1.3 × 0.75 = 0.975) and the 1.3 of a top bar's development — but not both at once: a top bar over more than 300 mm of concrete, lapped where it is in tension without those conditions, needs 1.27 of it, and the general notes say so. Never less than 40 Φ or 300 mm (the platform's is never under 40 Φ for the grades it offers). Table 4-9 may be used instead of the equation: 55 Φ for fcu 25 and steel 350 to 420.",
+      ar: "طول المنصة هو طول الكود بمعاملات α = β = η = 1: أطول بالثلث من طول تماسك السيخ ذي النتوءات (β = 0.75)، فيغطي معامل 1.3 للوصلة التي لا تحقق الشروط الثلاثة (1.3 × 0.75 = 0.975) ومعامل 1.3 لتماسك السيخ العلوي، ولا يغطيهما معاً: السيخ العلوي الذي تحته أكثر من 300 مم خرسانة إذا وُصل في منطقة شد دون تلك الشروط يلزمه 1.27 منه، وهذا مكتوب في الملاحظات العامة. ولا يقل عن 40 قطراً أو 300 مم. ويجوز استخدام جدول 4-9 بدل المعادلة: 55 قطراً لخرسانة 25 وحديد 350 إلى 420.",
+    },
+    "Eq. 4-66, 4-67; Tables 4-7, 4-8, 4-9; §4-2-5-4-1 (pp. 4-50 to 4-58)",
+  ),
   plateAnalysis: rule(
     "analysis.plate",
     "Slab that is not a rectangle: plate analysis by finite elements, Wood–Armer design moments",
@@ -149,7 +165,17 @@ export const ECP203_RULES = {
       ar: "المصادر المنشورة عن ECP 203 تذكر: الترخيم الكلي على المدى الطويل ≤ البحر/250، والحي ≤ البحر/360 (والحدّان مستخدمان). معامل الزحف α في الكود لم يُعثر عليه في مصادر عامة، والمنصة تستخدم ×2 على الميت + ربع الحي إلى أن يُراجَع على الكود المطبوع.",
     },
   ),
-  spanDepth: rule("serviceability.spanDepth", "Span / depth of beams without a deflection calculation", "نسبة البحر إلى العمق للكمرات دون حساب الترخيم", "L/h ≤ 16 (simple), 18.5 (one end continuous), 21 (both)"),
+  spanDepth: rule(
+    "serviceability.spanDepth",
+    "Clear span / total depth with no deflection calculation",
+    "نسبة البحر الخالص إلى العمق الكلي دون حساب الترخيم",
+    "Ln/t ≤ simple / one end continuous / both / cantilever: dropped beams 12 / 14 / 16 / 5 ; ribbed slabs and hidden beams 20 / 23 / 24 / 8 ; solid one-way slabs 25 / 28 / 31 / 10 — steel 420; other steels up to 500: ÷ (0.40 + fy/700) ; spans to 6 m, cantilevers under 2 m",
+    {
+      en: "The platform had 16 / 18.5 / 21 here: the American code's values, a third more lenient than these (P-286). Nothing was designed from them: a beam's depth starts at span/10 to span/14 and every beam's deflection is calculated (≤ L/250, Eq. 4-74); they only counted the beams the report names as past the ratio. Not applied: the factor δ of a T-section (Fig. 4-32, 0.8 to 1.0).",
+      ar: "كانت المنصة تضع هنا 16 / 18.5 / 21، وهي قيم الكود الأمريكي وأكثر تساهلاً من هذه بالثلث (P-286). ولم يُصمَّم منها شيء: عمق الكمرة يبدأ من البحر/10 إلى البحر/14 وترخيم كل كمرة محسوب (≤ البحر/250، معادلة 4-74)؛ كانت تعدّ فقط الكمرات التي يذكر التقرير أنها تجاوزت النسبة. وغير مطبق: معامل δ للقطاعات على شكل T (شكل 4-32، من 0.8 إلى 1.0).",
+    },
+    "Table 4-10, Eq. 4-81 (p. 4-65)",
+  ),
   stair: rule(
     "stairs.waistSlab",
     "Stair waist slab (flight + landing, simply supported)",
@@ -319,8 +345,33 @@ export const slenderMoment = (pu: number, lambda: number, side: number, limit = 
 export const GRAVITY_MOMENT = { exterior: 1 / 16, exteriorFlat: 0.3 / 8, interior: 0.07 } as const;
 /** Deflection under service loads: limit span/250, creep ×2 on the sustained load (D + 0.25 L), fctr = 0.6 √fcu. */
 export const DEFLECTION = { limit: 250, liveLimit: 360, creep: 2.0, sustainedLive: 0.25, ruptureFactor: 0.6 } as const;
-/** Span / total depth above which a beam's deflection must be checked: simple, one end continuous, both. */
+/**
+ * ACI 318 Table 9.3.1.1, beams and one-way joists: span / depth for fy = 420, × (0.4 + fy/700) for other steel. Used for
+ * the ACI family only (a ribbed slab's depth, the count of beams past the ratio). It stood for the Egyptian code too,
+ * which has its own, stricter table (P-286): SPAN_DEPTH_TABLE.
+ */
 export const SPAN_DEPTH = { simple: 16, oneEnd: 18.5, bothEnds: 21 } as const;
+/**
+ * ECP 203-2025 Table 4-10 (p. 4-65): clear span / total depth with no deflection calculation, for steel 420 —
+ * [simple, one end continuous, both ends continuous, cantilever]. Spans to 6 m, cantilevers under 2 m.
+ */
+export const SPAN_DEPTH_TABLE = { beam: [12, 14, 16, 5], ribbed: [20, 23, 24, 8], slab: [25, 28, 31, 10] } as const;
+/** …for any steel up to 500 N/mm²: the table's value ÷ (0.40 + fy/700) (Eq. 4-81). `ends`: 0 simple, 1, 2 continuous ends, 3 a cantilever. */
+export const spanDepthLimit = (kind: keyof typeof SPAN_DEPTH_TABLE, ends: 0 | 1 | 2 | 3, fy: number) => SPAN_DEPTH_TABLE[kind][ends] / (0.4 + fy / 700);
+/**
+ * Bond, ECP 203-2025 §4-2-5 (pp. 4-50 to 4-58): the factors of the development length Ld = α β η (fy/γs) / (4 fbu) Φ with
+ * fbu = 0.30 √(fcu/γc), and of a lap: Ld where the laps are staggered, the steel is twice what is needed and no more than
+ * half the bars are lapped at a section — 1.3 Ld otherwise.
+ */
+export const BOND = { fbu: 0.3, straight: 1, hooked: 0.75, deformedTension: 0.75, deformedCompression: 0.45, plainTension: 1, top: 1.3, lap: 1.3, leastDeformed: 40, leastPlain: 35 } as const;
+/** development length of a straight deformed bar in tension by the code's own factors, in diameters (not rounded) */
+export const developmentDiameters = (fcu: number, fy: number, top = false) =>
+  Math.max(BOND.leastDeformed, ((BOND.deformedTension * (top ? BOND.top : 1) * fy) / GAMMA_S) / (4 * BOND.fbu * Math.sqrt(fcu / GAMMA_C)));
+/**
+ * The lap of a top bar with more than 300 mm of concrete under it, where it is lapped in tension without the three
+ * conditions: 1.3 (lap) × 1.3 (top) × 0.75 (deformed) of the platform's length — rounded up to 5 Φ.
+ */
+export const topLapDiameters = (fcu: number, fy: number) => Math.ceil((BOND.lap * developmentDiameters(fcu, fy, true)) / 5) * 5;
 /** Stairs: waist slab span/depth, minimum thickness (mm), comfortable riser range (mm), least live load (kN/m²). */
 export const STAIR = { spanDepth: 25, minThickness: 140, riserMin: 140, riserMax: 190, liveMin: 3 } as const;
 /** Cantilever slabs: span/depth, minimum thickness (mm), projection range found (mm), least live load (kN/m²), parapet (m), top bars back into the slab (× projection). */

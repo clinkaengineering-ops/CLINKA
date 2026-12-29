@@ -16,7 +16,7 @@ export type CodeFamily = "ECP" | "ACI" | "EC";
 export const familyOf = (profile?: ProfileId): CodeFamily => (profile === "SA" || profile === "US" ? "ACI" : profile === "UK" ? "EC" : "ECP");
 
 // ---- values that do not depend on the code family (platform data, practice) ----
-export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, SPAN_DEPTH, DEFLECTION, GRAVITY_MOMENT, minEccentricity } = ECP;
+export const { BASEMENT, UPLIFT, CANTILEVER, STAIR, TIE_BEAM, ROOF, ROOF_ROOM, SPAN_DEPTH, SPAN_DEPTH_TABLE, spanDepthLimit, BOND, developmentDiameters, topLapDiameters, DEFLECTION, GRAVITY_MOMENT, minEccentricity } = ECP;
 
 // ---- rules the Saudi and American codes have of their own; the Egyptian and British projects take the Egyptian one ----
 /** effective height ÷ height of a column held at both ends (ACI 318 6.6.4.4.3: k = 1) */
@@ -122,7 +122,10 @@ export let beamFloorSteel: (fc: number, fy: number, b: number, h: number) => num
  */
 export let BEAM_TOP_SHARE = 0.1;
 /** development / lap length in bar diameters */
-export let lapDiameters: (fc: number, fy: number) => number = (fc, fy) => Math.ceil(((fy / 1.15) / (4 * 0.3 * Math.sqrt(fc / 1.5))) / 5) * 5;
+// (ECP 203-2025 Eq. 4-66 with α = β = η = 1 — and never under 1.3 of the code's development length, whose least is 40 Φ:
+// with a strong concrete that least governs, and the equation alone gave 50 Φ where the lap is 52: P-287)
+export let lapDiameters: (fc: number, fy: number) => number = (fc, fy) =>
+  Math.ceil(Math.max((fy / 1.15) / (4 * 0.3 * Math.sqrt(fc / 1.5)), ECP.BOND.lap * ECP.developmentDiameters(fc, fy)) / 5) * 5;
 
 const ECP_SET = {
   family: "ECP" as CodeFamily, GAMMA_C, GAMMA_S, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, WIND_FACTOR, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT,

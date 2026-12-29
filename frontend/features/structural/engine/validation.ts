@@ -14,7 +14,7 @@ import { buildingHeight } from "./storeys";
 import type { DesignInputs, DesignResult, Layout } from "./types";
 import { shearCapacity } from "./stirrups";
 import { middleStirrups } from "./stirrupZones";
-import { BEAM_COVER, COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, columnAxial, deflectionLimits, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
+import { BEAM_COVER, COLUMN_MIN_STEEL, CONCRETE_UNIT, DEAD_FACTOR, ROOF, SPAN_DEPTH, spanDepthLimit, columnAxial, deflectionLimits, family, fyd, shearQmax, stressBlock, withCode } from "./codes/active";
 import { roofRoomLoads } from "./roofRoom";
 import { specialElements } from "./special/link";
 import { realFloors } from "./floorSet";
@@ -194,7 +194,9 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   for (const f of floorsAll) {
    const cont = new Map(f.layout.beams.map((b) => [b.id, Number(b.contStart) + Number(b.contEnd)]));
    for (const b of f.design.beams) {
-    const limit = [SPAN_DEPTH.simple, SPAN_DEPTH.oneEnd, SPAN_DEPTH.bothEnds][cont.get(b.id) ?? 0];
+    // the Egyptian code's own table, by the beam's kind and its steel (ECP 203-2025 Table 4-10; it was the American table: P-286)
+    const ends = (cont.get(b.id) ?? 0) as 0 | 1 | 2;
+    const limit = family === "ECP" ? spanDepthLimit(b.hidden ? "ribbed" : "beam", ends, inputs.fy) : [SPAN_DEPTH.simple, SPAN_DEPTH.oneEnd, SPAN_DEPTH.bothEnds][ends];
     if (b.length / b.h > limit) slenderBeams++;
     if (b.deflection && !b.deflection.ok) deflFail++;
    }

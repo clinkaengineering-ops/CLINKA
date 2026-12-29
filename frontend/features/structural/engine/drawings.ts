@@ -17,7 +17,7 @@ import { designFootings, designRaft, onGround, PC_PROJECTION, PC_THICKNESS, type
 import { beamSchedule } from "./schedules";
 import { verificationSummary } from "./codes";
 import { checkDesignInputs } from "./codes/basis";
-import { BEAM_COVER, TIE_BEAM, TIE_DIA, stairLiveMin, codeNames, family, tieSpacingRule, lapDiameters as codeLap, withCode } from "./codes/active";
+import { BEAM_COVER, TIE_BEAM, TIE_DIA, stairLiveMin, codeNames, family, tieSpacingRule, lapDiameters as codeLap, topLapDiameters, withCode } from "./codes/active";
 import { designTieBeams, type TieBeamDesign } from "./tieBeams";
 import { pointInPolygon } from "./polygon";
 import { boxOpening } from "./planFit";
@@ -3056,6 +3056,11 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     ...materialNotes(inputs, grade),
     { en: `Clear cover: slabs 20 mm, beams ${BEAM_COVER} mm, columns ${BEAM_COVER} mm, footings ${FOOTING_COVER} mm.`, ar: `الغطاء الخرساني: البلاطات 20 مم، الكمرات ${BEAM_COVER} مم، الأعمدة ${BEAM_COVER} مم، القواعد ${FOOTING_COVER} مم.` },
     { en: `Development and lap lengths not less than ${lap}Φ; laps staggered.`, ar: `أطوال التماسك والوصلات لا تقل عن ${lap} مرة قطر السيخ، وتكون الوصلات بالتبادل.` },
+    // the Egyptian code's conditions of a lap, and the one lap its length above does not cover (ECP 203-2025 §4-2-5-4-1: P-287)
+    ...(family === "ECP" ? [{
+      en: `Laps: no more than half the bars lapped at one section, their centres at least 1.3 lap lengths apart, and away from the largest moments. A top bar with more than 30 cm of concrete under it, lapped where it is in tension: ${topLapDiameters(inputs.fcu, inputs.fy)}Φ.`,
+      ar: `الوصلات: لا يوصل في القطاع الواحد أكثر من نصف الأسياخ، ولا تقل المسافة بين محاور الوصلات عن 1.3 طول الوصلة، وتُبعد عن مناطق العزوم القصوى. والسيخ العلوي الذي تحته أكثر من 30 سم خرسانة إذا وُصل في منطقة شد: ${topLapDiameters(inputs.fcu, inputs.fy)} مرة القطر.`,
+    }] : []),
     design.system === "auto" || design.slabs.some((s) => s.kind === "ribbed")
       ? { en: "Slab thickness: as written in each panel's diamond on the slab sheets.", ar: "سمك كل بلاطة كما هو مكتوب في المعيّن الخاص بها على لوحات البلاطات." }
       : { en: `Solid slab thickness ${design.slabThickness / 10} cm unless noted otherwise.`, ar: `سمك جميع البلاطات المصمتة ${design.slabThickness / 10} سم ما لم يُذكر خلاف ذلك.` },
