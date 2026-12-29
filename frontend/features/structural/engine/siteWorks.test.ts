@@ -2,6 +2,8 @@
 // entrances, and designing them. The drawing here is made up; the hand sums beside each figure are the check.
 import { describe, expect, it } from "vitest";
 import { buildDrawingSet } from "./drawings";
+import { drawingSetDxf } from "./sheetRender";
+import { parseDxf } from "./dxfParser";
 import { barSchedule } from "./bbs";
 import { columnLevels } from "./levels";
 import { designStructure } from "./design";
@@ -202,6 +204,44 @@ describe("in the building's design", () => {
     // and nothing of it in a building without them
     const plain = designStructure(layout, INPUTS);
     expect(concreteSolids(buildModel(layout, plain, INPUTS), [], null, layout.openings, undefined, floorDetail(layout, plain, INPUTS), layout).some((q) => q.kind === "site")).toBe(false);
+  });
+  it("P-282: the pool's sheet draws its columns where they go on above the roof slab, with their own bars and ties", () => {
+    const s: SiteInputs = { ...site(), pool: { min: { x: 600, y: 600 }, max: { x: 4400, y: 4600 }, depth: 1200 } };
+    const inputs: DesignInputs = { ...INPUTS, foundation: "raft", storeyHeights: [3300, 3200, 3200], site: s }, layout = layoutOf(), design = designStructure(layout, inputs);
+    const set = buildDrawingSet(layout, design, detectWalls(plan(false)), inputs, { project: "T" } as never), sheet = set.sheets.find((q) => q.title.en === "ROOF SWIMMING POOL")!;
+    const texts = sheet.items.flatMap((i) => (i.k === "text" ? [i.en] : [])), pool = design.site!.pool!, held = Object.keys(pool.perColumn);
+    expect(held.length).toBeGreaterThan(1);
+    expect(texts).toContain("COLUMNS UNDER THE POOL, ABOVE THE ROOF SLAB");
+    // every column that holds it, with the bars and ties the schedule gives it under the roof — none of them new
+    for (const id of held) {
+      const type = design.columns.find((c) => c.id === id)!.type, top = [...set.levels.find((q) => q.type === type)!.levels].sort((x, y) => y.toFloor - x.toFloor)[0];
+      expect(texts, id).toContain(id);
+      expect(texts, id).toContain(top.bars.label);
+      expect(texts, id).toContain(top.ties);
+    }
+    // they rise by the depth of the pool's deepest beam: to the underside of its base
+    expect(texts).toContain(String(Math.max(...pool.beams.map((b) => b.h))));
+    expect(texts.some((x) => /ABOVE THE ROOF SLAB {2}1:20$/.test(x))).toBe(true);
+  });
+  it("P-283: the details of the site works are their true size in the CAD file, and the file is read back", () => {
+    const s: SiteInputs = { ...site(), pool: { min: { x: 600, y: 600 }, max: { x: 4400, y: 4600 }, depth: 1200 } };
+    const inputs: DesignInputs = { ...INPUTS, foundation: "raft", storeyHeights: [3300, 3200, 3200], site: s }, layout = layoutOf(), design = designStructure(layout, inputs);
+    const set = buildDrawingSet(layout, design, detectWalls(plan(false)), inputs, { project: "T", date: "2026-12-30" }), sheet = set.sheets.find((q) => q.title.en === "ROOF SWIMMING POOL")!, pool = design.site!.pool!;
+    const dxf = drawingSetDxf([sheet], { lang: "en" });
+    const flat = [...dxf.matchAll(/\nLINE\n8\n(\w+)\n10\n(-?[\d.]+)\n20\n(-?[\d.]+)\n30\n0\n11\n(-?[\d.]+)\n21\n(-?[\d.]+)/g)].filter((m) => Math.abs(+m[3] - +m[5]) < 0.2).map((m) => ({ layer: m[1], l: Math.abs(+m[4] - +m[2]) }));
+    const has = (layer: string, want: number) => flat.some((q) => q.layer === layer && Math.abs(q.l - want) <= 1);
+    // the section through the pool (drawn 1:25 on a 1:50 sheet): its base from wall to wall
+    expect(has("COLUMN", pool.lx + 2 * pool.wall.t)).toBe(true);
+    // a beam's section (1:20): its own width
+    for (const b of pool.beams) expect(has("COLUMN", b.b), b.mark).toBe(true);
+    // the column above the roof slab (1:20): the long side of the widest of them
+    const widest = Math.max(...Object.keys(pool.perColumn).map((id) => { const type = design.columns.find((c) => c.id === id)!.type, top = [...set.levels.find((q) => q.type === type)!.levels].sort((x, y) => y.toFloor - x.toFloor)[0]; return Math.max(top.b, top.t); }));
+    expect(has("COLUMN", widest)).toBe(true);
+    // the whole set as a file is read back: its lines and its texts are there
+    const whole = drawingSetDxf(set.sheets, { lang: "en" }), back = parseDxf(whole);
+    expect(back.segments.length).toBeGreaterThan(1000);
+    expect(back.texts.some((q) => q.text.includes("ROOF SWIMMING POOL"))).toBe(true);
+    expect(back.bounds.max.x - back.bounds.min.x).toBeGreaterThan(set.sheets.length * 800 * 50 * 0.5);
   });
   it("P-253: the pool drawn on the roof is read, by the rectangle round its name", () => {
     const d = plan(false), named = (text: string) => ({ ...d, segments: [...d.segments, ...ring(500, 500, 4700, 4900), ...ring(700, 700, 4500, 4700), seg(2600, -5000, 2600, 20000, "AXIS"), seg(3000, 200, 3000, 5200)], texts: [{ at: { x: 2500, y: 2500 }, text, height: 200 }] }) as unknown as ParsedDrawing;

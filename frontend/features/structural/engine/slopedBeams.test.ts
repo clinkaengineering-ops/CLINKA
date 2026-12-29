@@ -119,6 +119,13 @@ describe("beams under sloped walls on the deliverables", () => {
     const side = sideBarsOf(b.h), dots = sheet.items.filter((i) => i.k === "circle" && i.layer === "STEEL").length;
     expect(dots).toBe(b.bottom.count + b.top.count + (side ? 2 * Math.max(1, Math.round(side.count / 2)) : 0));
   });
+  it("P-283: that section carries its own scale, so the CAD file has it at its true size", () => {
+    const sheet = buildDrawingSet(layout, design, walls, vin, meta).sheets.find((s) => s.title.en.startsWith("BEAMS UNDER SLOPED WALLS"))!, b = sloped[0];
+    const box = sheet.items.find((i) => i.k === "rect" && i.layer === "BEAM" && (i as { ds?: number }).ds === 20) as { w: number; h: number } | undefined;
+    expect(box).toBeTruthy();
+    expect(box!.w * 20).toBeCloseTo(b.b0, 6);
+    expect(box!.h * 20).toBeCloseTo(b.h, 6);
+  });
 
   it("are in the bar schedule, once per floor that has them, and add to the steel", () => {
     const a = barSchedule(layout, base, vin, []), b = barSchedule(layout, design, vin, []);

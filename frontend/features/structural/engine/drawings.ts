@@ -3381,6 +3381,8 @@ function offAxisSections(pen: Pen, x: number, top: number, w: number, beams: Non
     if (y - deep - 18 < AREA.y0) { left = list.length - r * a; break; }
     row.forEach((q, i) => {
       const b = q[0], bw = b.b0 * k, h = b.h * k, x0 = x + i * each + (each - bw) / 2, y0 = y - h, c = BEAM_COVER * k + 0.4, side = sideBarsOf(b.h);
+      // (at its own scale in the CAD file too: true size, P-283)
+      pen.begin(20, { x: x0, y: y0 });
       pen.rect(x0, y0, bw, h, "BEAM");
       pen.rect(x0 + c, y0 + c, bw - 2 * c, h - 2 * c, "STEEL");
       for (const [s, at] of [[b.bottom, y0 + c + 0.9], [b.top, y0 + h - c - 0.9]] as const) for (let n = 0; n < s.count; n++) pen.circle({ x: x0 + c + 0.9 + ((bw - 2 * c - 1.8) * n) / Math.max(1, s.count - 1), y: at }, Math.max(0.45, (s.dia * k) / 2), "STEEL", true);
@@ -3391,6 +3393,7 @@ function offAxisSections(pen: Pen, x: number, top: number, w: number, beams: Non
       pen.label({ x: mid, y: y0 - 3.6 }, 2.3, b.bottom.label, "STEEL");
       pen.label({ x: mid, y: y0 - 7 }, 2.3, b.stirrups, "STEEL");
       pen.label({ x: mid, y: y0 - 11.4 }, 2.7, `${q.map((v) => v.id).join(", ")}  ${b.b0}×${b.h}`, "TEXT", { bold: true });
+      pen.end();
     });
     y -= deep + 26;
   }
@@ -3550,7 +3553,14 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, layout, climbing, inputs, next(), p, sPages, groundRise(layout, inputs)));
   }
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
-  if (design.site && inputs.site) sheets.push(...siteSheets(meta, layout, inputs.site, design.site, raft?.h ?? 600, inputs, sheets.length + 1));
+  if (design.site && inputs.site) {
+    // the columns that hold the pool, as the schedule has them in the storey under the roof
+    const stubs = Object.keys(design.site.pool?.perColumn ?? {}).flatMap((id) => {
+      const type = design.columns.find((c) => c.id === id)?.type, rows = levels.find((q) => q.type === type)?.levels ?? [], top = [...rows].sort((a, b) => b.toFloor - a.toFloor)[0];
+      return top ? [{ id, b: top.b, t: top.t, bars: top.bars.label, ties: top.ties }] : [];
+    });
+    sheets.push(...siteSheets(meta, layout, inputs.site, design.site, raft?.h ?? 600, inputs, sheets.length + 1, stubs));
+  }
   // a section through the structure, and the quantities of the whole building
   const section = sectionSheet(meta, layout, design, walls, inputs, levels, footings, raft, ties, next());
   if (section) sheets.push(section);

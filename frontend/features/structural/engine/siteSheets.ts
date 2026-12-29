@@ -38,11 +38,13 @@ function beamSections(pen: Pen, x: number, y: number, beams: PoolBeam[]) {
   const k = 1 / 20;
   beams.forEach((g, i) => {
     const w = g.b * k, h = g.h * k, x0 = x + i * 42, c = 25 * k + 0.9, y0 = y - h;
+    pen.begin(20, { x: x0, y: y0 });
     box(pen, x0, y0, w, h);
     pen.rect(x0 + c - 0.5, y0 + c - 0.5, w - 2 * c + 1, h - 2 * c + 1, "STEEL");
     for (const [b, at] of [[g.bottom, y0 + c + 0.3], [g.top, y0 + h - c - 0.3]] as const) for (let q = 0; q < b.count; q++) pen.circle({ x: x0 + c + 0.4 + ((w - 2 * c - 0.8) * q) / Math.max(1, b.count - 1), y: at }, Math.max(0.45, (b.dia * k) / 2), "STEEL", true);
     pen.label({ x: x0 + w / 2, y: y + 2 }, 2.5, g.top.label, "TEXT"); pen.label({ x: x0 + w / 2, y: y0 - 4 }, 2.5, g.bottom.label, "TEXT"); pen.label({ x: x0 + w / 2, y: y0 - 8 }, 2.5, g.stirrups, "TEXT");
     pen.label({ x: x0 + w / 2, y: y0 - 14 }, 3.2, `${g.mark}  ${g.b}×${g.h}`, "TEXT", { bold: true });
+    pen.end();
   });
   caption(pen, x + (beams.length * 42) / 2 - 12, y + 9, "BEAM SECTIONS  1:20", "قطاعات الكمرات  1:20");
 }
@@ -197,6 +199,7 @@ function rampSheet(meta: SheetMeta, site: SiteInputs, d: SiteDesign, raftH: numb
   caption(pen, x0 + L / 2, yb - 40, "SECTION ALONG THE RAMP  1:50", "قطاع طولي في الرامب  1:50");
   // cross-section at the middle of its height
   const s = 25, q = 1 / s, cx = AREA.x0 + 120, cy = AREA.y0 + 70, w3 = r.walls.t * q, w1 = (d.walls.find((w) => w.kind === "free")?.t ?? site.t) * q, B = r.width * q, h = (r.drop / 2) * q, st = r.t * q, rh = Math.min(raftH, 600) * q;
+  pen.begin(s, { x: cx, y: cy });
   box(pen, cx - w3 - 24, cy - rh, w3 + B + w1 + 24, rh);
   box(pen, cx - w3, cy, w3, h); box(pen, cx + B, cy, w1, r.drop * q);
   box(pen, cx, cy + h - st, B, st);
@@ -211,6 +214,7 @@ function rampSheet(meta: SheetMeta, site: SiteInputs, d: SiteDesign, raftH: numb
   dim(pen, { x: cx, y: cy - rh - 8 }, { x: cx + B, y: cy - rh - 8 }, String(r.width)); dim(pen, { x: cx - w3, y: cy - rh - 8 }, { x: cx, y: cy - rh - 8 }, String(r.walls.t)); dim(pen, { x: cx + B, y: cy - rh - 8 }, { x: cx + B + w1, y: cy - rh - 8 }, String(Math.round(w1 * s)));
   dim(pen, { x: cx + B * 0.12, y: cy + h - st }, { x: cx + B * 0.12, y: cy + h }, String(r.t));
   caption(pen, cx + B / 2, cy - rh - 22, "SECTION ACROSS THE RAMP  1:25", "قطاع عرضي في الرامب  1:25");
+  pen.end();
   const x = AREA.x0 + (AREA.x1 - AREA.x0) * 0.66, w = AREA.x1 - x - 4;
   let y = AREA.y1 - 6;
   y -= pen.table(x, y, [w * 0.6, w * 0.4], [v("ITEM", "البند"), v("VALUE", "القيمة")], rows([
@@ -269,7 +273,34 @@ function bridgeSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteD
   return { no, title: v("ENTRANCE SLABS", "بلاطات المداخل"), scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
-function poolSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDesign, no: string): DrawingSheet {
+/** A column that holds the pool: its section and bars in the storey under the roof (the columns' schedule), to draw where it goes on up to the pool. */
+export interface PoolStub { id: string; b: number; t: number; bars: string; ties: string }
+
+/**
+ * The columns under the pool where they go on above the roof slab, up to the underside of its base: the sheet said they
+ * rise there and drew nothing of it (P-282). Their own bars go on and are hooked into the base; no bar is added.
+ */
+function poolStubs(pen: Pen, x: number, y: number, w: number, stubs: PoolStub[], rise: number, baseT: number) {
+  const z = 1 / 20, s = [...stubs].sort((a, b) => Math.max(b.b, b.t) - Math.max(a.b, a.t))[0], cw = Math.max(s.b, s.t) * z, H = rise * z, bt = baseT * z, st = 200 * z, c = 40 * z;
+  const ex = x + 40, ey = y;
+  pen.begin(20, { x: ex, y: ey });
+  // the roof slab, the column under it, the part above it, the pool's base on it
+  pen.rect(ex - cw / 2 - 22, ey - st, cw + 44, st, "COLUMN"); pen.rect(ex - cw / 2, ey - st - 26, cw, 26, "COLUMN");
+  pen.rect(ex - cw / 2, ey, cw, H, "COLUMN"); pen.rect(ex - cw / 2 - 22, ey + H, cw + 44, bt, "COLUMN");
+  // its bars: on from the column below, a standard hook into the base; its ties at half their spacing all the way up
+  for (const sg of [-1, 1]) { const bx = ex + sg * (cw / 2 - c); pen.line({ x: bx, y: ey - st - 26 }, { x: bx, y: ey + H + bt - c }, "STEEL"); pen.line({ x: bx, y: ey + H + bt - c }, { x: bx - sg * 7, y: ey + H + bt - c }, "STEEL"); }
+  for (let ty = ey + 2.5; ty < ey + H - 1; ty += 5) pen.line({ x: ex - cw / 2 + c, y: ty }, { x: ex + cw / 2 - c, y: ty }, "STEEL");
+  lead(pen, { x: ex + cw / 2 - c, y: ey + H * 0.7 }, { x: ex + cw / 2 + 30, y: ey + H * 0.7 }, `${s.bars}: the column's own bars go on, hooked into the base`, `${arLabel(s.bars)}: أسياخ العمود نفسها تستمر وتُجنَّش داخل القاعدة`);
+  lead(pen, { x: ex + cw / 2 - c, y: ey + H * 0.3 }, { x: ex + cw / 2 + 30, y: ey + H * 0.3 }, `ties ${s.ties}, at half their spacing`, `كانات ${arLabel(s.ties)} بنصف تقسيطها`);
+  pen.text({ x: ex - cw / 2 - 24, y: ey - st / 2 - 1 }, 2.3, "roof slab", "بلاطة السطح", "TEXT", { align: "r" });
+  pen.text({ x: ex - cw / 2 - 24, y: ey + H + bt / 2 - 1 }, 2.3, "pool base", "قاعدة الحمام", "TEXT", { align: "r" });
+  dim(pen, { x: ex - cw / 2 - 8, y: ey }, { x: ex - cw / 2 - 8, y: ey + H }, String(rise));
+  caption(pen, ex + 20, ey - st - 36, `COLUMN ${s.id} ABOVE THE ROOF SLAB  1:20`, `العمود ${s.id} فوق بلاطة السطح  1:20`);
+  pen.end();
+  pen.table(x + 210, y + H + bt, [0.16, 0.2, 0.24, 0.24, 0.16].map((q) => q * (w - 214)), [v("COLUMN", "العمود"), v("SECTION", "القطاع"), v("BARS", "الأسياخ"), v("TIES", "الكانات"), v("RISE mm", "الارتفاع مم")], stubs.map((q) => [q.id, `${q.b / 10}×${q.t / 10}`, q.bars, q.ties, String(rise)]), v("COLUMNS UNDER THE POOL, ABOVE THE ROOF SLAB", "أعمدة الحمام فوق بلاطة السطح"));
+}
+
+function poolSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDesign, no: string, stubs: PoolStub[] = []): DrawingSheet {
   const pen = new Pen(), p = d.pool!, q = site.pool!, sc = 50, k = 1 / sc, tw = p.wall.t;
   frame(pen, meta, no, v("ROOF SWIMMING POOL", "حمام السباحة على السطح"), "1:50, 1:25");
   // plan with its beams and the columns that hold them
@@ -288,6 +319,7 @@ function poolSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDes
   caption(pen, ox + W / 2, oy - 18, "PLAN  1:50", "المسقط  1:50");
   // section
   const s = 25, z = 1 / s, cx = AREA.x0 + 60, cy = AREA.y0 + 60, t = tw * z, B = p.lx * z, bt = p.base.t * z, h = p.wall.h * z, g = p.beams[0], bw = g.b * z, bh = g.h * z, c = 40 * z;
+  pen.begin(s, { x: cx, y: cy });
   box(pen, cx - t, cy - bt, B + 2 * t, bt); box(pen, cx - t, cy, t, h); box(pen, cx + B, cy, t, h);
   for (const x of [cx - t / 2 - bw / 2, cx + B + t / 2 - bw / 2]) box(pen, x, cy - bh, bw, bh - bt);
   pen.line({ x: cx, y: cy + p.depth * z }, { x: cx + B, y: cy + p.depth * z }, "PC", true); pen.text({ x: cx + B / 2, y: cy + p.depth * z + 1.2 }, 2.5, "water", "سطح المياه", "TEXT");
@@ -300,26 +332,28 @@ function poolSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDes
   lead(pen, { x: cx + B * 0.7, y: cy - c }, { x: cx + B * 0.76, y: cy + 9 }, `top ${p.base.top.label}`, `علوي ${arLabel(p.base.top.label)}`);
   dim(pen, { x: cx + B + t + 10, y: cy }, { x: cx + B + t + 10, y: cy + h }, String(p.wall.h)); dim(pen, { x: cx + B + t + 10, y: cy - bt }, { x: cx + B + t + 10, y: cy }, String(p.base.t), 3);
   caption(pen, cx + B / 2, cy - bh - 16, "SECTION  1:25", "قطاع  1:25");
+  pen.end();
   const x = AREA.x0 + (AREA.x1 - AREA.x0) * 0.6, w = AREA.x1 - x - 4;
   beamSections(pen, x + 10, AREA.y0 + 110, p.beams);
+  if (stubs.length) poolStubs(pen, AREA.x0 + 24, AREA.y0 + 200, x - AREA.x0 - 40, stubs, Math.max(...p.beams.map((u) => u.h)), p.base.t);
   let y = AREA.y1 - 6;
   y -= pen.table(x, y, [0.1, 0.12, 0.14, 0.12, 0.13, 0.12, 0.11, 0.16].map((u) => u * w), [v("BEAM", "الكمرة"), v("SPAN", "البحر"), v("b×h", "القطاع"), v("Mu kN.m", "العزم"), v("BOTTOM", "سفلي"), v("TOP", "علوي"), v("SIDE", "جانبي"), v("STIRRUPS", "الكانات")], p.beams.map((u) => [u.mark, `${m2(u.span)} m`, `${u.b}×${u.h}`, String(u.mu), u.bottom.label, u.top.label, sideBarsOf(u.h)?.label ?? "—", u.stirrups]), v("POOL BEAMS", "كمرات الحمام"));
   y -= 4 + pen.table(x, y - 4, [w * 0.5, w * 0.5], [v("COLUMN", "العمود"), v("ULTIMATE LOAD FROM THE POOL", "الحمل الأقصى من الحمام")], Object.entries(p.perColumn).map(([id, n]) => [id, `${n} kN`]), v("LOAD ON THE COLUMNS (IN THEIR DESIGN)", "الحمل على الأعمدة (داخل في تصميمها)"));
   wrapNotes(pen, x, y - 8, w, [
     v(`ASSUMED: the drawing gives no depth. Water ${m2(p.depth)} m, freeboard ${SITE.freeboard} mm. Another depth is another design.`, `مفترض: الرسم لا يذكر العمق. المياه ${m2(p.depth)} م وفوقها ${SITE.freeboard} مم. أي عمق آخر يحتاج تصميمًا جديدًا.`),
     v("The pool stands on its own beams over the roof slab, on the building's columns; the slab under it carries none of it. Its rim is therefore above the architect's deck: to be agreed with the architect, or the depth reduced.", "الحمام محمول على كمراته الخاصة فوق بلاطة السطح وعلى أعمدة المبنى، ولا تحمل البلاطة منه شيئًا. لذلك تعلو حافته عن الأرضية الخشبية في رسم المعماري: يُتفق عليه معه، أو يُقلل العمق."),
-    v("Columns that hold a beam end rise to the underside of the pool's base.", "الأعمدة التي ترتكز عليها كمرات الحمام ترتفع حتى أسفل قاعدته."),
+    v("Columns that hold a beam end rise to the underside of the pool's base, with their own bars and ties (detail on this sheet).", "الأعمدة التي ترتكز عليها كمرات الحمام ترتفع حتى أسفل قاعدته بأسياخها وكاناتها نفسها (التفصيلة في هذه اللوحة)."),
     v("Water-tight concrete, water bars at the joints, a water test before the finishes. Pumps and the water's treatment are by others.", "خرسانة مانعة للمياه، وشرائط منع تسرب عند الفواصل، واختبار مياه قبل التشطيب. المضخات والمعالجة على جهة أخرى."),
   ], 3.3);
   return { no, title: v("ROOF SWIMMING POOL", "حمام السباحة على السطح"), scale: sc, items: pen.items, concrete: pen.concrete };
 }
 
 /** the sheets of the site works, numbered on from `next` */
-export function siteSheets(meta: SheetMeta, layout: Layout, site: SiteInputs, design: SiteDesign, raftH: number, inputs: DesignInputs, first: number): DrawingSheet[] {
+export function siteSheets(meta: SheetMeta, layout: Layout, site: SiteInputs, design: SiteDesign, raftH: number, inputs: DesignInputs, first: number, stubs: PoolStub[] = []): DrawingSheet[] {
   const make: ["walls" | "ramp" | "bridges" | "pool", (d: SiteDesign, no: string) => DrawingSheet][] = [["walls", (d, no) => wallSheet(meta, site, d, raftH, inputs, no)]];
   if (design.ramp) make.push(["ramp", (d, no) => rampSheet(meta, site, d, raftH, no)]);
   if (design.bridges.length) make.push(["bridges", (d, no) => bridgeSheet(meta, site, layout, d, no)]);
-  if (design.pool) make.push(["pool", (d, no) => poolSheet(meta, site, layout, d, no)]);
+  if (design.pool) make.push(["pool", (d, no) => poolSheet(meta, site, layout, d, no, stubs)]);
   const no = (i: number) => `S-${String(first + i).padStart(2, "0")}`, d: SiteDesign = { ...design, sheets: Object.fromEntries(make.map(([key], i) => [key, no(i + 1)])) };
   return [sitePlan(meta, layout, site, d, no(0)), ...make.map(([, f], i) => f(d, no(i + 1)))];
 }
