@@ -284,6 +284,14 @@ function wallLines(walls: Wall[], off: LayoutOptions["offAxisWalls"], edges: Seg
 }
 /** a grid cell with less than this share of its area inside the outline is outside the building */
 const OUTSIDE_SHARE = 0.5;
+/**
+ * The architect's columns that have no column of the design on them or within the snap distance, as places in metres
+ * from the first two axes: "(13.52، 7.24) (3.52، 14.46)"; empty when every one of them has one. A plan whose columns were
+ * moved into its walls left one a metre from the column designed for it and another with none, and said nothing (P-281).
+ */
+export function archColumnsApart(arch: { at: Pt }[], columns: { at: Pt }[], origin: Pt): string {
+  return arch.filter((a) => !columns.some((c) => Math.hypot(c.at.x - a.at.x, c.at.y - a.at.y) <= ARCH_SNAP)).map((a) => `(${((a.at.x - origin.x) / 1000).toFixed(2)}، ${((a.at.y - origin.y) / 1000).toFixed(2)})`).join(" ");
+}
 const ARCH_SNAP = 450; // mm: an architect's column this close to an intersection sits on it
 const MARK_MAX = 700; // mm: a free mark in front of a façade is shorter
 const MARK_WALL = 3000; // mm: a window's tick lies in the wall's line, this near the wall

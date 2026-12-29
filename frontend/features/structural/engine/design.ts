@@ -1099,7 +1099,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     const open = other.floors.flatMap((f, k) => (f.slopedBeams ?? []).filter((b) => b.supports.some((s) => s.kind === "new")).map((b) => `F${k + 1}-${b.id}`));
     const past = other.floors.flatMap((f) => (f.count > 0 ? f.layout.cantilevers ?? [] : []).filter((c) => c.projects)), far = Math.max(0, ...past.map((c) => c.projection));
     const bare = other.floors.flatMap((f, k) => (f.count > 0 && f.layout.warnings.some((w) => w.startsWith("terrace-bare:")) ? [f.title || `F${k + 1}`] : []));
-    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, ...(past.length ? [`floor-stands-out:${(far / 1000).toFixed(2)}`] : []), ...(other.floors.some((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))) ? [`open-corner-above:${other.floors.filter((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))).length}`] : []), ...(bare.length ? [`terrace-bare:${bare.join("، ")}`] : []), ...other.floors.flatMap((f) => (f.count > 0 ? f.layout.warnings.filter((w) => w.startsWith("yard-cover:") || w.startsWith("panel-level:")) : [])), `other-floors:${other.floors.filter((f) => f.count > 0).length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
+    r = { ...r, otherFloors: other.floors, warnings: [...r.warnings, ...(past.length ? [`floor-stands-out:${(far / 1000).toFixed(2)}`] : []), ...(other.floors.some((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))) ? [`open-corner-above:${other.floors.filter((f) => f.count > 0 && f.layout.warnings.some((w) => w.startsWith("open-corner:"))).length}`] : []), ...(bare.length ? [`terrace-bare:${bare.join("، ")}`] : []), ...new Set(other.floors.flatMap((f) => (f.count > 0 ? f.layout.warnings.filter((w) => w.startsWith("yard-cover:") || w.startsWith("panel-level:") || w.startsWith("edge-lines-outside:") || w === "ramp-not-designed").map((w) => (w.startsWith("edge-lines-outside:") && f.title ? `edge-lines-outside:${f.title} — ${w.slice(19)}` : w)) : []))), ...archApartOf(layout, other.floors), `other-floors:${other.floors.filter((f) => f.count > 0).length}`, ...(bad.length ? [`sloped-beam-failed:${bad.join(",")}`] : []), ...(open.length ? [`sloped-beam-support:${open.join(",")}`] : [])] };
   }
   // a different floor was given (a mezzanine's plan) but the number of floors leaves it no slab: it is NOT designed — said,
   // so that it is not taken as part of the design (a mosque: ground plan + mezzanine plan, floors = 1)
@@ -1621,4 +1621,11 @@ export function floorQuantities(
     steel += (c.bars.area / 1e6) * H * 1.1 + ((2 * (c.b + c.t)) / 1000) * (area(8) / 1e6) * 6 * H;
   }
   return { concrete: Math.round(concrete * 10) / 10, steel: Math.round(steel * STEEL_DENSITY * 100) / 100 };
+}
+
+/** The architect's columns no floor's design has a column on, each place once: those the design plan already names are not said again. */
+function archApartOf(layout: Layout, floors: { count: number; layout: { warnings: string[] } }[]): string[] {
+  const key = "arch-columns-apart:", places = (ws: string[]) => ws.filter((w) => w.startsWith(key)).flatMap((w) => w.slice(key.length).match(/\([^)]*\)/g) ?? []);
+  const said = new Set(places(layout.warnings)), more = [...new Set(floors.flatMap((f) => (f.count > 0 ? places(f.layout.warnings) : [])))].filter((q) => !said.has(q));
+  return more.length ? [key + more.join(" ")] : [];
 }
