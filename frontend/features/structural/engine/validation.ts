@@ -282,6 +282,20 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       `${ribs} panels, failing ${ribFail}`,
     );
 
+  // 4b'. Flat slabs: punching at every column of every floor, as the design found it. (A column that failed was a
+  // warning only: the slabs' item above looks at bending, and no item held the result — P-288.)
+  {
+    const rows = floorsAll.flatMap((f) => (f.design.punching ?? []).map((p) => ({ f: f.key, p }))), bad = rows.filter((r) => !r.p.ok);
+    if (rows.length)
+      add(
+        "punching",
+        "Flat slabs: punching shear at every column",
+        "البلاطات اللاكمرية: القص الثاقب عند كل عمود",
+        bad.length ? "fail" : "pass",
+        `${rows.length} columns on ${new Set(rows.map((r) => r.f)).size} floor plans, failing ${bad.length}${bad.length ? `: ${bad.slice(0, 8).map((r) => `${r.p.id} ${r.f} ${r.p.ratio}`).join(", ")}${bad.length > 8 ? ` +${bad.length - 8}` : ""}` : ""}, highest stress / strength ${Math.max(...rows.map((r) => r.p.ratio))}`,
+      );
+  }
+
   // 4c. The hollow floor's own weight, worked out apart: the floor as if all solid, less its blocks where the sheet
   // draws them (between the real beams), against what its slabs and beams were designed for. The load balance above
   // cannot see a wrong weight: it adds up the design's own.

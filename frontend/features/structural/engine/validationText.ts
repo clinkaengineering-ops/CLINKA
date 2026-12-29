@@ -110,6 +110,8 @@ const WORDS: [RegExp, string][] = [
   [/analysed beams/g, "كمرة محلَّلة"],
   [/storey forces/g, "قوى الأدوار"],
   [/on (\d+) floor plans? \(([^)]*)\)/g, "في $1 من مساقط الأدوار ($2)"],
+  [/on (\d+) floor plans?/g, "في $1 من مساقط الأدوار"],
+  [/highest stress \/ strength/g, "أعلى نسبة إجهاد إلى مقاومة"],
   [/at the limit/g, "عند الحد"],
   [/\(expected/g, "(المتوقع"],
   [/\(usual/g, "(المعتاد"],

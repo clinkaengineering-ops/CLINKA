@@ -208,6 +208,28 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
     });
   }
 
+  // Flat slabs: punching at the columns, floor by floor (punching.ts) — every column that fails, and the worst of those
+  // that stand. (A failing column was a warning and a row of a sheet's table only: no record, and no check, said it: P-288.)
+  {
+    const sets: { title: { en: string; ar: string }; rows: NonNullable<DesignResult["punching"]> }[] = [
+      { title: { en: "design floor", ar: "الدور المتكرر" }, rows: design.punching ?? [] },
+      ...(design.otherFloors ?? []).map((f, k) => ({ title: { en: f.title || `floor plan ${k + 1}`, ar: f.title || `مسقط ${k + 1}` }, rows: f.punching ?? [] })),
+      { title: { en: "roof", ar: "السطح" }, rows: design.roof?.punching ?? [] },
+      { title: { en: "slab over the basement", ar: "سقف البدروم" }, rows: design.basement?.punching ?? [] },
+    ];
+    for (const { title, rows } of sets) {
+      const worst = [...rows].sort((a, b) => b.ratio - a.ratio)[0];
+      for (const p of rows.filter((q) => !q.ok || q === worst))
+        out.push({
+          rule: pick(ECP203_RULES.punching, "punching"),
+          subject: { en: `column ${p.id}, punching of the flat slab (${p.kind}) — ${title.en}`, ar: `العمود ${p.id}، القص الثاقب للبلاطة اللاكمرية — ${title.ar}` },
+          inputs: { "V kN": p.v, "share of its area's load": p.share, "drop panel": p.drop ? "yes" : "no", ...(p.lost ? { "perimeter lost to openings": p.lost } : {}) },
+          output: { "stress / strength": p.ratio },
+          check: { demand: p.ratio, capacity: 1, unit: "", ok: p.ok },
+        });
+    }
+  }
+
   // Beams a balcony twists: the strut under shear and torsion together
   for (const f of floors) for (const b of f.beams) {
     if (!b.twist) continue;

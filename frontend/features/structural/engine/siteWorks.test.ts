@@ -126,6 +126,21 @@ describe("in the building's design", () => {
     for (const want of ["RW1", "EB1", "DB1"]) expect(marks.has(want)).toBe(true);
     expect(siteConcrete(design.site)[0]).toBeGreaterThan((68 * 2.5 * 0.25) * 0.8);
   });
+
+  it("P-289: the boundary wall's long bars are bars of 12 m at most, lapped — never one bar the wall's length", () => {
+    const inputs: DesignInputs = { ...INPUTS, foundation: "raft", site: site() }, layout = layoutOf(), design = designStructure(layout, inputs);
+    const set = buildDrawingSet(layout, design, detectWalls(plan(false)), inputs, { project: "T" } as never);
+    const rows = barSchedule(layout, design, inputs, columnLevels(layout, design, inputs), { footings: set.footings, ties: [], raft: set.raft }).rows;
+    expect(rows.filter((r) => r.length > 12 + 1e-6).map((r) => `${r.mark} ${r.bar} ${r.length}`)).toEqual([]);
+    // a wall longer than 12 m: its horizontal bars in more pieces than there are bars up the wall, and all of its length there
+    const w = design.site!.walls.find((q) => q.length > 12)!, h = rows.find((r) => r.element === "wall" && r.mark === w.mark && r.bar === "bottom-x")!;
+    const upTheWall = 2 * (Math.ceil((w.horizontal.count * w.Hw) / 1000) + 1), pieces = h.perMember / upTheWall;
+    expect(pieces).toBeGreaterThan(1);
+    expect(Number.isInteger(pieces)).toBe(true);
+    // the pieces laid end to end, less their laps, are the wall's length (the schedule's length is to the centimetre)
+    const lap = (65 * w.horizontal.dia) / 1000;
+    expect(pieces * h.length - (pieces - 1) * lap).toBeCloseTo(w.length, 0);
+  });
   it("changes nothing of a project that does not ask for it", () => {
     const layout = layoutOf(), a = designStructure(layout, INPUTS);
     expect(a.site).toBeUndefined();

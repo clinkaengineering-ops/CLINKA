@@ -367,22 +367,24 @@ function barScheduleImpl(
     const before = rows.length;
     add({ element: "wall", mark: "W", bar: "vertical", dia: w.outside.dia, shape: "hooked", perMember: Math.ceil(w.outside.count * P), members: 1, length: H + (lap * w.outside.dia) / 1000 + (2 * HOOK * w.outside.dia) / 1000 });
     add({ element: "wall", mark: "W", bar: "vertical", dia: w.inside.dia, shape: "hooked", perMember: Math.ceil(w.inside.count * P), members: 1, length: H + (lap * w.inside.dia) / 1000 + (2 * HOOK * w.inside.dia) / 1000 });
-    // horizontal bars on both faces, a lap every 12 m bar
-    add({ element: "wall", mark: "W", bar: "bottom-x", dia: w.horizontal.dia, shape: "straight", perMember: 2 * Math.ceil(w.horizontal.count * H), members: 1, length: P * (1 + (lap * w.horizontal.dia) / 1000 / 12) });
+    // horizontal bars on both faces: bars of 12 m at most, lapped (they were one bar the wall's whole length: P-289)
+    const hz = supplied(P, (lap * w.horizontal.dia) / 1000);
+    add({ element: "wall", mark: "W", bar: "bottom-x", dia: w.horizontal.dia, shape: "straight", perMember: 2 * Math.ceil(w.horizontal.count * H) * hz.pieces, members: 1, length: hz.each });
     for (const r of rows.slice(before)) r.times = 1;
   }
   // the site works, once
   if (foundation && design.site) {
-    const S = design.site, before = rows.length, bent = (dia: number) => (lap * dia + 2 * HOOK * dia) / 1000, long = (L: number, dia: number) => L * (1 + (lap * dia) / 1000 / 12);
+    // (a run longer than 12 m is several bars lapped — it was written as one bar of the run's whole length: P-289)
+    const S = design.site, before = rows.length, bent = (dia: number) => (lap * dia + 2 * HOOK * dia) / 1000, long = (L: number, dia: number) => supplied(L, (lap * dia) / 1000);
     const mat = (element: "wall" | "slab", mark: string, bar: "vertical" | "bottom" | "top", b: { count: number; dia: number }, spread: number, length: number) => add({ element, mark, bar, dia: b.dia, shape: "hooked", perMember: Math.ceil(b.count * spread) + 1, members: 1, length });
     for (const w of S.walls) {
       mat("wall", w.mark, "vertical", w.earth, w.length, w.Hw / 1000 + bent(w.earth.dia)); mat("wall", w.mark, "vertical", w.inner, w.length, w.Hw / 1000 + bent(w.inner.dia));
-      add({ element: "wall", mark: w.mark, bar: "bottom-x", dia: w.horizontal.dia, shape: "straight", perMember: 2 * (Math.ceil((w.horizontal.count * w.Hw) / 1000) + 1), members: 1, length: long(w.length, w.horizontal.dia) });
+      { const r = long(w.length, w.horizontal.dia); add({ element: "wall", mark: w.mark, bar: "bottom-x", dia: w.horizontal.dia, shape: "straight", perMember: 2 * (Math.ceil((w.horizontal.count * w.Hw) / 1000) + 1) * r.pieces, members: 1, length: r.each }); }
     }
     const slab = (mark: string, s: { span: number; main: BarSet; top: BarSet; spread: BarSet }, wide: number) => {
       const L = s.span / 1000 + 0.25;
       mat("slab", mark, "bottom", s.main, wide, L); mat("slab", mark, "top", s.top, wide, L);
-      add({ element: "slab", mark, bar: "bottom-x", dia: s.spread.dia, shape: "straight", perMember: 2 * (Math.ceil(s.spread.count * L) + 1), members: 1, length: long(wide, s.spread.dia) });
+      { const r = long(wide, s.spread.dia); add({ element: "slab", mark, bar: "bottom-x", dia: s.spread.dia, shape: "straight", perMember: 2 * (Math.ceil(s.spread.count * L) + 1) * r.pieces, members: 1, length: r.each }); }
     };
     const beam = (g: NonNullable<typeof S.pool>["beams"][number]) => {
       const L = g.span / 1000, sq = stirrupOf(g.stirrups);
@@ -395,14 +397,14 @@ function barScheduleImpl(
       const on = Math.hypot(S.ramp.length, S.ramp.drop) / 1000, H = S.ramp.drop / 2000;
       slab("RS1", S.ramp, on);
       add({ element: "wall", mark: "RW3", bar: "vertical", dia: S.ramp.walls.bars.dia, shape: "hooked", perMember: 2 * (Math.ceil((S.ramp.walls.bars.count * S.ramp.length) / 1000) + 1), members: 1, length: H + bent(S.ramp.walls.bars.dia) });
-      add({ element: "wall", mark: "RW3", bar: "bottom-x", dia: S.ramp.walls.bars.dia, shape: "straight", perMember: 2 * (Math.ceil(S.ramp.walls.bars.count * H) + 1), members: 1, length: long(S.ramp.length / 1000, S.ramp.walls.bars.dia) });
+      { const r = long(S.ramp.length / 1000, S.ramp.walls.bars.dia); add({ element: "wall", mark: "RW3", bar: "bottom-x", dia: S.ramp.walls.bars.dia, shape: "straight", perMember: 2 * (Math.ceil(S.ramp.walls.bars.count * H) + 1) * r.pieces, members: 1, length: r.each }); }
     }
     for (const b of S.bridges) { slab(b.mark, b, b.width / 1000); slab(`${b.mark}-ST`, { ...b, span: b.steps * 300 + 300 }, b.width / 1000); if (b.beam) beam(b.beam); }
     if (S.pool) {
       const round = (2 * (S.pool.lx + S.pool.ly)) / 1000 + 0.8, H = (S.pool.wall.h + S.pool.base.t) / 1000;
       slab("PS1", S.pool.base, S.pool.ly / 1000 + 0.4);
       add({ element: "wall", mark: "PW1", bar: "vertical", dia: S.pool.wall.bars.dia, shape: "hooked", perMember: 2 * (Math.ceil(S.pool.wall.bars.count * round) + 1), members: 1, length: H + bent(S.pool.wall.bars.dia) });
-      add({ element: "wall", mark: "PW1", bar: "bottom-x", dia: S.pool.wall.horizontal.dia, shape: "straight", perMember: 2 * (Math.ceil((S.pool.wall.horizontal.count * S.pool.wall.h) / 1000) + 1), members: 1, length: long(round, S.pool.wall.horizontal.dia) });
+      { const r = long(round, S.pool.wall.horizontal.dia); add({ element: "wall", mark: "PW1", bar: "bottom-x", dia: S.pool.wall.horizontal.dia, shape: "straight", perMember: 2 * (Math.ceil((S.pool.wall.horizontal.count * S.pool.wall.h) / 1000) + 1) * r.pieces, members: 1, length: r.each }); }
       S.pool.beams.forEach(beam);
     }
     for (const r of rows.slice(before)) r.times = 1;

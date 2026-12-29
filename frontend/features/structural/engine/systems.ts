@@ -339,6 +339,8 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
 
 // ---------------------------------------------------------------- flat slab
 
+/** the thickest flat slab the platform goes to for a strip's moment, mm: past it the panel fails and says why */
+export const FLAT_MAX_THICKNESS = 400;
 /** `dropDead`: the drop panels' own weight spread over the floor, kN/m² (found by the first pass) */
 export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: FloorOptions = {}, dropDead = 0): DesignResult {
   const warnings: string[] = [];
@@ -427,9 +429,14 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
     return {
       id: p.id, la: s.la, lb: s.lb, ...(p.area !== undefined ? { area: p.area } : {}), type: "two-way", thickness: t, wu,
       bottomShort: strips.csBot, bottomLong: strips.msBot, top: strips.csTop,
-      ok: [cs.top, cs.bot, ms.top, ms.bot].every(fits), notes: [], kind: "flat", strips, ...(partitions > 0 ? { walls: partitions } : {}),
+      // (a strip whose moment the depth cannot take says so: its bars above are then no design — P-288)
+      ok: [cs.top, cs.bot, ms.top, ms.bot].every(fits), notes: [cs.top, cs.bot, ms.top, ms.bot].every(fits) ? [] : ["flat-moment"], kind: "flat", strips, ...(partitions > 0 ? { walls: partitions } : {}),
     };
   });
+  // A strip's moment too large for the depth: a thicker slab, as a beam that fails is made deeper. (The span rule
+  // alone, L/32, gave 16 cm on 5 m bays: every panel failed with no reason said, its steel a stand-in — P-288.)
+  if (slabs.some((s) => !s.ok) && t < FLAT_MAX_THICKNESS)
+    return designFlatSlab(layout, { ...inputs, flatNeeds: { strips: {}, shares: {}, ...inputs.flatNeeds, t: t + 10 } }, floors, dropDead);
 
   const beams = beams0;
   standardizeColumns(columns);
