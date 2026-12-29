@@ -901,10 +901,17 @@ export function StructuralAssistantPage() {
     });
     return inputs.site ? underRoomsAbove(layout, byLevel(out), inputs) : out;
   }, [through, layout, loaded, floors, checkedFloors, designFloor, floorCounts, hallSlab, inputs]);
+  /** the last storey is the rooms on the roof: their ceiling is the highest slab (roofRooms.ts) */
+  const roomsRoof = useMemo(() => {
+    const top = inputs.site?.rooms ? floors.find((f) => f.kind === "roof") : undefined;
+    if (!top || !raw || !loaded || !layout) return undefined;
+    const make = (e?: Edits) => roofOverRooms(layout, loaded.walls, cropToSheet(raw.drawing, raw.sheets[top.sheet]), inputs, e), lay = make();
+    return lay ? { lay, make } : undefined;
+  }, [floors, raw, loaded, layout, inputs]);
   /** the floors as built: each with the engineer's edits of that floor (floorEdits.ts) */
   const editedFloors = useMemo(
-    () => (layout && loaded && auto ? applyFloorEdits(inputs.floors, layout, otherFloors, deferredEdits, (e) => layoutWithEdits(loaded, auto, deferredEdits, inputs, baseOpts, e)) : null),
-    [layout, loaded, auto, otherFloors, deferredEdits, inputs, baseOpts],
+    () => (layout && loaded && auto ? applyFloorEdits(inputs.floors, layout, otherFloors, deferredEdits, (e) => layoutWithEdits(loaded, auto, deferredEdits, inputs, baseOpts, e), roomsRoof) : null),
+    [layout, loaded, auto, otherFloors, deferredEdits, inputs, baseOpts, roomsRoof],
   );
   /** the works around a building whose lowest storey, the design floor, stands in an open yard (siteRead.ts) */
   const siteFound = useMemo(() => {
@@ -919,19 +926,14 @@ export function StructuralAssistantPage() {
     if (!siteFound || !raw || !levelHint || !top || "roofRooms" in levelHint) return levelHint;
     return storeysUnderRoof(levelHint, levelMarks(cropToSheet(raw.drawing, raw.sheets[top.sheet])));
   }, [siteFound, raw, levelHint, floors]);
-  /** the last storey is the rooms on the roof: their ceiling is the highest slab (roofRooms.ts) */
-  const roomsRoof = useMemo(() => {
-    const top = inputs.site?.rooms ? floors.find((f) => f.kind === "roof") : undefined;
-    return top && raw && loaded && layout ? roofOverRooms(layout, loaded.walls, cropToSheet(raw.drawing, raw.sheets[top.sheet]), inputs) : null;
-  }, [floors, raw, loaded, layout, inputs]);
   /** while edits wait: the floor open in the editor with them (its geometry only) */
   const previewFloor = useMemo(() => {
     const from = previewLayout ?? layout;
     if (!pending || !editFloor || !loaded || !auto || !from) return null;
-    const f = applyFloorEdits(inputs.floors, from, otherFloors, edits, (e) => layoutWithEdits(loaded, auto, edits, inputs, baseOpts, e));
+    const f = applyFloorEdits(inputs.floors, from, otherFloors, edits, (e) => layoutWithEdits(loaded, auto, edits, inputs, baseOpts, e), roomsRoof);
     const k = Number(editFloor);
     return k === inputs.floors ? f.roof?.layout ?? roofLayoutOf(from) : f.others.find((o, i) => floorSequence(inputs.floors, f.others)[k - 1] === i)?.layout ?? from;
-  }, [pending, editFloor, loaded, auto, previewLayout, layout, otherFloors, edits, inputs, baseOpts]);
+  }, [pending, editFloor, loaded, auto, previewLayout, layout, otherFloors, edits, inputs, baseOpts, roomsRoof]);
   const floorShare = useMemo(() => shareFloorSlabs(inputs.floors, otherFloors.map((o) => o.count)), [inputs.floors, otherFloors]);
   const design = useMemo(() => {
     if (!layout || !layout.slabs.length) return null;
@@ -944,12 +946,12 @@ export function StructuralAssistantPage() {
         return { id, share: Math.min(1, Math.max(1 / Math.max(1, inputs.floors), 1 - (top + 1) / total)) };
       });
       // (the beams under sloped walls are designed by the engine itself, from the layout's own sloped walls: design.ts)
-      return timedDesign(layout, inputs, { otherFloors: editedFloors?.others ?? [], ...(editedFloors?.roof ? { roof: editedFloors.roof } : roomsRoof ? { roof: roomsRoof } : {}), planted });
+      return timedDesign(layout, inputs, { otherFloors: editedFloors?.others ?? [], ...(editedFloors?.roof ? { roof: editedFloors.roof } : {}), planted });
     } catch (e) {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;
     }
-  }, [layout, inputs, editedFloors, roomsRoof, through]);
+  }, [layout, inputs, editedFloors, through]);
   const edited = isEdited(edits);
   // how long this design took decides whether the next edit is designed at once
   useEffect(() => {

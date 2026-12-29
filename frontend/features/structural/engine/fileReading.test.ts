@@ -40,6 +40,14 @@ describe("the storeys, against the file's own sheets (P-223)", () => {
     expect(withoutRoofRooms(six, FIVE.slice(0, 6)).storeys).toBe(6);
     expect(withoutRoofRooms(six, [plan("ground", 1, 0), plan("typical", 2), plan("roof", 3)]).storeys).toBe(6);
   });
+  it("P-248: with the site's works the storey in the yard is counted too, and the file's own storeys raise no doubt", () => {
+    const six = levels([0.9, 4.1, 7.3, 10.5, 13.7, 16.8, 19.5]), entered = { floors: 7, floorHeight: 3200, storeyHeights: [3350, 3200, 3200, 3200, 3200, 3100, 2700], site: {} };
+    expect(storeyDoubt(entered, six, FIVE)).toBeNull();
+    // one of another height, one too many, or no site: said as before
+    expect(storeyDoubt({ ...entered, storeyHeights: [3350, 3200, 3200, 3600, 3200, 3100, 2700] }, six, FIVE)).not.toBeNull();
+    expect(storeyDoubt({ ...entered, floors: 8, storeyHeights: [...entered.storeyHeights, 3000] }, six, FIVE)).not.toBeNull();
+    expect(storeyDoubt({ ...entered, site: undefined }, six, FIVE)).not.toBeNull();
+  });
   it("a number or a height other than the file's is said, more or fewer", () => {
     const six = levels([0.9, 4.1, 7.3, 10.5, 13.7, 16.9, 19.5]);
     expect(storeyDoubt({ floors: 6, floorHeight: 3000 }, six, FIVE)).toEqual({ from: "levels", storeys: 5, height: 3.2 });

@@ -15,6 +15,7 @@ import { BEAM_COVER, TIE_DIA, WORKING_DIVISOR, barCentre, columnFyd, blockDepthR
 import { designFloorIsBuilt, realFloors } from "../floorSet";
 import { load, onGround } from "../footings";
 import { planFit } from "../planFit";
+import { CLEAR_UNDER_BEAM, storeyHeights } from "../storeys";
 import { openingTrimmers } from "../slabDetailing";
 import type { Solid } from "../solids";
 import type { DesignInputs, DesignResult, Layout, ParsedDrawing, Pt, Wall } from "../types";
@@ -416,6 +417,23 @@ export const RULES: Rule[] = [
         if (q > 1.02 * qa) bad.add(f.type);
       }
       return { verdict: bad.size ? "fail" : "pass", detail: `${c.set.footings.length} footings, the worst at ${pct(worst)} or more of the allowable${bad.size ? `; over: ${list([...bad])}` : ""}`, elements: [...bad] };
+    },
+  },
+  {
+    id: "ds-headroom", gate: "design", title: { en: "A door's height is left under every beam", ar: "تحت كل كمرة ارتفاع يكفي باباً" },
+    run: (c) => {
+      const H = storeyHeights(c.inputs), under = (k: number) => (k === 0 ? c.inputs.basement?.height : H[k - 1]) ?? c.inputs.floorHeight;
+      const low: { id: string; name: string; clear: number }[] = [];
+      let least = Infinity;
+      for (const f of realFloors(c.layout, c.design, c.inputs)) {
+        const h = Math.min(...f.slabs.map(under));
+        for (const b of f.design.beams) {
+          least = Math.min(least, h - b.h);
+          if (h - b.h < CLEAR_UNDER_BEAM) low.push({ id: b.id, name: `${b.id} ${b.b}×${b.h} (${f.slabs.join(", ")})`, clear: h - b.h });
+        }
+      }
+      if (!Number.isFinite(least)) return notRun("no beams");
+      return { verdict: low.length ? "review" : "pass", detail: `least ${r1(least / 1000)} m from slab to beam, ${CLEAR_UNDER_BEAM / 1000} m asked${low.length ? `; under it: ${list(low.map((x) => x.name))}` : ""}`, elements: [...new Set(low.map((x) => x.id))] };
     },
   },
   {

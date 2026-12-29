@@ -162,7 +162,7 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
 
   // ---- 3. coverage, point by point: floor under no slab (a gap), slab over no floor (outside the building)
   const floor = layout.floorLines?.length ? outsideMap(layout.floorLines as Segment[]) : null;
-  if (!floor) notChecked.push("coverage: the floor inside the walls is not known for this layout (no outline to pour round, or the walls are open)");
+  if (!floor) notChecked.push("coverage: the outer walls do not close round the plan");
   if (floor && slabs.length) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const b of boxes) { x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); }
@@ -333,7 +333,7 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
     );
   }
 
-  if (!floor) notChecked.push("columns within the floor: the floor inside the walls is not known for this layout");
+  if (!floor) notChecked.push("columns within the floor: the outer walls do not close round the plan");
 
   // ---- 7. columns up the building: the other floors' columns over this floor's, by their coordinates
   if (ctx.floors?.length) {
@@ -342,7 +342,7 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
     for (const f of ctx.floors) {
       const theirs = f.layout.columns;
       const noneUnder = theirs.filter((c) => !cols.some((o) => dist(o.at, c.at) <= 150));
-      const stops = cols.filter((o) => !theirs.some((c) => dist(o.at, c.at) <= 150));
+      const stops = cols.filter((o) => !o.roofPost && !theirs.some((c) => dist(o.at, c.at) <= 150));
       if (noneUnder.length) { planted.push(`${f.title}: ${noneUnder.length} of ${theirs.length}`); at.push(...noneUnder.slice(0, 2).map((c) => c.at)); }
       if (stops.length) { ended.push(`${f.title}: ${stops.length} of ${cols.length}`); at.push(...stops.slice(0, 2).map((c) => c.at)); }
       if (theirs.length >= 4 && noneUnder.length > 0.5 * theirs.length) misaligned = true;

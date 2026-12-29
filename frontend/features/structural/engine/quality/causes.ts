@@ -63,6 +63,7 @@ export const CHECK_CAUSES: Record<string, Cause> = {
   "ds-column-moment": c("columnPM", "B", STRENGTH, ["more steel or a larger section", "زيادة الحديد أو تكبير القطاع"]),
   "ds-foundation-all": c("footings", "B", LOAD, ["a fault of the platform: report it", "خطأ في المنصة: يُبلَّغ عنه"]),
   "ds-soil": c("footings", "B", STRENGTH, ["larger foundations, a raft or piles", "أساسات أكبر، أو لبشة، أو خوازيق"]),
+  "ds-headroom": c("design", "B", ["a door or a passage under it may not fit", "قد لا يتسع المكان تحتها لباب أو ممر"], ["a wider and shallower beam, a column under it, or the beam raised above the slab where the architect allows", "كمرة أعرض وأقل عمقاً، أو عمود تحتها، أو كمرة مقلوبة فوق البلاطة إن سمح المعماري"]),
   "ds-punching": c("footings", "B", STRENGTH, ["a deeper footing", "زيادة سُمك القاعدة"]),
   "ds-column-axial": c("footings", "B", LOAD, ["a fault of the platform: report it", "خطأ في المنصة: يُبلَّغ عنه"]),
   "rf-schedule": c("bbs", "B", PAPER, ["a fault of the platform: report it", "خطأ في المنصة: يُبلَّغ عنه"]),

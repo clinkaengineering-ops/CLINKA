@@ -3,7 +3,7 @@
 // reviews — not a final design.
 import { designTransferBeams } from "./transferBeams";
 import { standingPockets } from "./pocketCorner";
-import { buildingHeight, storeyHeights, storeyHeightsGiven, tallestStorey } from "./storeys";
+import { beamDepthLimit, buildingHeight, storeyHeights, storeyHeightsGiven, tallestStorey } from "./storeys";
 import { isPlatePanel, plateEdgeLoad, platePanel } from "./slabPlate";
 import { checkGeometry } from "./geometryCheck";
 import { pointInPolygon } from "./polygon";
@@ -246,6 +246,8 @@ export interface FloorOptions {
   roofLoad?: Map<string, number>;
   /** height of the walls standing on the beams, mm (the roof: the parapet) */
   wallHeight?: number;
+  /** the storey under this floor, mm: how deep its beams may go (storeys.ts beamDepthLimit) */
+  storeyUnder?: number;
   /** one more floor below (the ground floor slab over a basement): its load on each column, kN */
   extraLoad?: Map<string, number>;
   /** the basement storey's height, mm (more column below) */
@@ -276,6 +278,8 @@ export interface BeamOptions {
   forces?: Map<string, BeamForces>;
   /** height of the walls on the beams, mm (the roof parapet) — else the storey height */
   wallHeight?: number;
+  /** the storey under the floor, mm: a beam is made wider before it goes too deep for it */
+  storeyUnder?: number;
 }
 
 /** Weight of the brick walls inside a panel (not on its beams) spread over it, kN/m² (service). */
@@ -376,7 +380,12 @@ export function designBeams(layout: Layout, t: number, inputs: DesignInputs, opt
       for (let hh = h0; hh <= 1500; hh += 50) for (const bw of [300, 400, 500]) g.push({ b: bw, h: hh });
       sizes.push(...g.sort((p, q) => p.b * p.h - q.b * q.h));
     } else {
-      for (let hh = h0; hh <= 1200; hh += 50) sizes.push({ b: b0, h: hh });
+      // a depth that leaves no door's height under it: wider beams first, up to 60 cm, the shallowest that carries
+      const most = opts.storeyUnder && h0 <= 1200 ? beamDepthLimit(opts.storeyUnder) : Infinity;
+      for (let hh = Math.min(h0, most); hh <= 1200; hh += 50) {
+        if (hh >= most) for (let bw = b0; bw <= 600; bw += 50) sizes.push({ b: bw, h: hh });
+        else sizes.push({ b: b0, h: hh });
+      }
       // a long beam that no depth to 1.2 m makes strong enough at this width is made wider, as an engineer would (over a hall)
       if (bm.length > 7000) for (const bw of [400, 500]) for (let hh = Math.max(h0, 900); hh <= 1200; hh += 50) sizes.push({ b: bw, h: hh });
     }
@@ -693,7 +702,7 @@ function worseOf(a: GravityAnalysis, b: GravityAnalysis): GravityAnalysis {
 }
 
 export function designByFrames(layout: Layout, t: number, inputs: DesignInputs, beamOpts: BeamOptions = {}, wuSlab?: number, floors: FloorOptions = {}) {
-  beamOpts = { ...beamOpts, wallHeight: floors.wallHeight };
+  beamOpts = { ...beamOpts, wallHeight: floors.wallHeight, storeyUnder: floors.storeyUnder ?? inputs.floorHeight };
   let beams = designBeams(layout, t, inputs, beamOpts);
   let columns = designColumns(layout, beams, t, inputs, wuSlab, undefined, floors);
   let analysis: GravityAnalysis | null = null;
@@ -947,7 +956,8 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
   const floors: OtherFloorDesign[] = [];
   const tops: (OtherFloorLayout["top"])[] = [];
   const add = (o: OtherFloorLayout, count: number) => {
-    const g = designGravity(o.layout, { ...inputs, floors: 1, twistNeeds: inputs.twistNeeds?.floors?.[floors.length] });
+    const under = (o.levels ?? []).map((l) => storeyHeights({ ...inputs, floors: n })[l - 1]).filter((h) => h > 0);
+    const g = designGravity(o.layout, { ...inputs, floors: 1, twistNeeds: inputs.twistNeeds?.floors?.[floors.length] }, { storeyUnder: under.length ? Math.min(...under) : inputs.floorHeight });
     const columnLoads: Record<string, number> = {};
     for (const c of g.columns) {
       const id = o.ids[c.id];
@@ -1004,7 +1014,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const n = Math.max(1, inputs.floors);
   const roofIn = roofInputsOf(inputs);
   const roofLay = roofLayoutOf(layout);
-  const parapet = { wallHeight: ROOF.parapetHeight * 1000 };
+  const parapet = { wallHeight: ROOF.parapetHeight * 1000, storeyUnder: storeyHeights(inputs)[n - 1] };
   // floors that differ from the design floor: their own loads replace the design floor's on `count` slabs
   const other = designOtherFloors(layout, inputs, n, building);
   // The roof is built on the floor under it. Over a set-back floor it has that floor's plan, and the columns that
@@ -1019,7 +1029,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // walls) is one more floor on the columns, and the basement one more storey.
   const bm = inputs.basement;
   const groundLive = bm ? Math.max(bm.groundLive, BASEMENT.groundLiveMin) : 0;
-  const groundSlab = bm && layout.slabs.length ? designGravity(layout, { ...inputs, liveLoad: groundLive, floors: 1 }) : null;
+  const groundSlab = bm && layout.slabs.length ? designGravity(layout, { ...inputs, liveLoad: groundLive, floors: 1 }, { storeyUnder: bm.height }) : null;
   const basementLoad = groundSlab ? new Map(groundSlab.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
   // The stair room and water tanks on the roof: straight down the core columns, every storey.
   const room = roofRoomLoads(layout, inputs);

@@ -110,6 +110,28 @@ describe("a sloped edge wall as it is really drawn", () => {
     expect(cells[0]).toMatchObject({ xi: 1, yi: 1, inside: true, cut: 12.5 });
   });
 
+  it("P-247: a sloped wall with floor on every side of what it would cut away is not an edge", () => {
+    // three bays by three; only one side of the line across the middle bay reads as closed
+    const pos = [0, 5000, 10000, 15000].map((p, k) => ({ id: `${k}`, pos: p })), three = [0, 1, 2];
+    const lay = { grid: { x: pos, y: pos }, inside: three.map(() => three.map(() => true)), columns: [], beams: [], slabs: [], warnings: [] } as unknown as Layout;
+    const wall = { a: P(10000, 5000), b: P(5000, 10000), thickness: 120 }, lines = ring([wall.a, P(10000, 10000), wall.b]);
+    expect(findEdgeCells(lay, [wall], lines)).toEqual([]);
+    // the same line at the building's own corner is one: there is no floor beyond it
+    const corner = { ...lay, inside: three.map((i) => three.map((j) => i > 0 && j > 0)) } as unknown as Layout;
+    expect(findEdgeCells(corner, [wall], lines).filter((c) => c.inside).map((c) => [c.xi, c.yi])).toEqual([[1, 1]]);
+  });
+  it("P-244: a sloped front is the edge in every bay it runs through, and a wall behind it is not", () => {
+    const pos = [0, 5000, 10000, 15000].map((p, k) => ({ id: `${k}`, pos: p })), three = [0, 1, 2];
+    const lay = { grid: { x: pos, y: pos }, inside: three.map(() => three.map(() => true)), columns: [], beams: [], slabs: [], warnings: [] } as unknown as Layout;
+    const cut = (walls: { a: Pt; b: Pt; thickness: number }[], lines: Segment[]) => findEdgeCells(lay, walls, lines).filter((c) => c.inside).map((c) => `${c.xi},${c.yi}`).sort();
+    // the front across the upper left corner; the lines tell the building's side of it in one bay only
+    const front = { a: P(0, 6500), b: P(5000, 11500), thickness: 250 }, told = ring([P(0, 6500), P(0, 5000), P(5000, 5000), P(5000, 10000), P(3500, 10000)]);
+    expect(cut([front], told)).toEqual(["0,1", "0,2"]);
+    // a wall along it, 5 m behind, whose far side reads as open
+    const behind = { a: P(6000, 10000), b: P(10000, 14000), thickness: 120 }, open = ring([behind.a, P(10000, 10000), behind.b]);
+    expect(cut([behind], open)).toEqual(["1,2"]);
+    expect(cut([front, behind], [...told, ...open])).toEqual(["0,1", "0,2"]);
+  });
   it("a sloped partition inside the building is still not an edge when the walls are given", () => {
     const square = ring([P(0, 0), P(10000, 0), P(10000, 10000), P(0, 10000)]);
     const walls = [[P(0, 0), P(10000, 0)], [P(10000, 0), P(10000, 10000)], [P(0, 10000), P(10000, 10000)], [P(0, 0), P(0, 10000)]].map(([a, b]) => ({ a, b, thickness: 250, orientation: a.y === b.y ? ("H" as const) : ("V" as const) }));

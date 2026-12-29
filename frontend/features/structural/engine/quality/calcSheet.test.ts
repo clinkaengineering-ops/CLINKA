@@ -11,7 +11,7 @@ import type { Stair } from "../stairs";
 import { proposeWithSystems } from "../systemChoice";
 import { TEST_INPUTS } from "../testInputs";
 import type { DesignInputs, DesignResult } from "../types";
-import { findings } from "./defects";
+import { findings, updateDefects } from "./defects";
 import { heldBy, runQuality } from "./run";
 
 const inputs = { ...TEST_INPUTS, floors: 3 } as DesignInputs, ld = readPlan("v.dxf", "", parseDxf(sampleVillaDxf()));
@@ -41,6 +41,17 @@ describe("the calculation sheet and the quality report say the same", () => {
     const g = withStair(8), design = { ...g.design, records: [...g.design.records!, rec({})] } as DesignResult, q = runQuality({ ...g, design });
     expect(q.report.gates.find((x) => x.id === "design")!.status).toBe("blocked");
     expect(heldBy(q.report).some((t) => /calculation sheet/.test(t.en))).toBe(true);
+  });
+
+  it("P-249: a rule met again on the sheet is resolved in the register, and a sheet that was not made resolves nothing", () => {
+    const g = withStair(8), run = (records: CalcRecord[]) => runQuality({ ...g, design: { ...g.design, records } as DesignResult }), all = g.design.records!;
+    const weak = updateDefects([], run([...all, rec({})]), "p", 1), of = (d: typeof weak) => d.find((x) => x.source === "calc-ECP203.columns.axial")!;
+    expect(of(weak)).toMatchObject({ status: "open", severity: "critical" });
+    expect(of(updateDefects(weak, run([]), "p", 2)).status).toBe("open");
+    expect(of(updateDefects(weak, run([...all, rec({})]), "p", 2)).status).toBe("open");
+    const mended = updateDefects(weak, run(all), "p", 2);
+    expect(of(mended).status).toBe("resolved");
+    expect(of(updateDefects(mended, run([...all, rec({})]), "p", 3)).status).toBe("reappeared");
   });
 
   it("a design with no calculation records is not one that passed", () => {

@@ -310,8 +310,11 @@ export function storeysUnderRoof(l: StoreyLevels, roofMarks: number[]): StoreyLe
 
 /** What the file's own sheets say of the storeys, where it is not what was entered. Never applied: the engineer is asked. */
 export interface StoreyDoubt { from: "levels" | "plans"; storeys: number; /** metres, from the levels */ height?: number }
-export function storeyDoubt(entered: { floors: number; floorHeight: number }, levels: StoreyLevels | null, floors: FloorPlan[]): StoreyDoubt | null {
+export function storeyDoubt(entered: { floors: number; floorHeight: number; storeyHeights?: number[]; site?: unknown }, levels: StoreyLevels | null, floors: FloorPlan[]): StoreyDoubt | null {
   if (levels) {
+    // with the site's works the lowest storey (in its yard) is one of them, and each has its own height (siteInputs.ts)
+    const own = entered.site ? entered.storeyHeights ?? [] : [];
+    if (own.length === levels.heights.length + 1 && levels.heights.every((h, i) => Math.abs(h * 1000 - own[i + 1]) <= 50)) return null;
     const l = withoutRoofRooms(levels, floors);
     return l.storeys !== entered.floors || Math.abs(l.height * 1000 - entered.floorHeight) > 50 ? { from: "levels", storeys: l.storeys, height: l.height } : null;
   }
@@ -469,7 +472,8 @@ export function columnsAgainstPlans(layout: Layout, floors: FloorColumnCheck[]):
     const c = f.check, drawn = c?.drawn;
     // (only where the plan draws the building's columns: many plans leave them out altogether)
     if (!c || !drawn || c.method !== "columns" || drawn.length < 4 || c.matched < 0.6 * Math.min(drawn.length, layout.columns.length)) return [];
-    const at = new Map(layout.columns.map((k) => [k.id, k.at])), here = c.columns.filter((k) => k.status !== "outside" && at.has(k.id)).map((k) => ({ id: k.id, at: at.get(k.id)! }));
+    // (a post under the rooms on the roof stands on none of these floors)
+    const at = new Map(layout.columns.filter((k) => !k.roofPost).map((k) => [k.id, k.at])), here = c.columns.filter((k) => k.status !== "outside" && at.has(k.id)).map((k) => ({ id: k.id, at: at.get(k.id)! }));
     const near = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) <= SAME;
     const undrawn = here.filter((k) => !drawn.some((p) => near(p, k.at))).map((k) => k.id), missing = drawn.filter((p) => !here.some((k) => near(p, k.at)));
     return undrawn.length || missing.length ? [{ title: f.title, missing, undrawn }] : [];

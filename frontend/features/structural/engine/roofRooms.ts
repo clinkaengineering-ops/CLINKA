@@ -5,6 +5,7 @@ import { layoutOfFloor, type OtherFloorLayout } from "./floorDesign";
 import type { GroundCheck } from "./groundCheck";
 import type { DesignInputs, Layout, ParsedDrawing, Pt, Wall } from "./types";
 import { findShafts } from "./archColumns";
+import type { LayoutEdits } from "./edits";
 import { columnsThroughFloors } from "./buildingFloors";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
@@ -74,11 +75,11 @@ export function roomCells(design: Layout, drawing: ParsedDrawing, names: { at: P
 }
 
 /** the roof's plan laid over the building, and the ceiling of its rooms; null when the plan cannot be laid or shows no rooms */
-export function roofOverRooms(design: Layout, designWalls: Wall[], roof: ParsedDrawing, inputs: DesignInputs): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> | null {
+export function roofOverRooms(design: Layout, designWalls: Wall[], roof: ParsedDrawing, inputs: DesignInputs, edits?: LayoutEdits): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> | null {
   const check = columnsThroughFloors(design, designWalls, [{ title: "", drawing: roof, same: false }], inputs.site).floors[0]?.check;
   if (!check) return null;
   const kc = fileUsesKeyCodedArabic(check.drawing.texts);
-  return roofRoomsLayout(design, check, inputs, check.drawing.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) })));
+  return roofRoomsLayout(design, check, inputs, check.drawing.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) })), edits);
 }
 
 /**
@@ -103,9 +104,9 @@ export function withRoofPosts(design: Layout, designWalls: Wall[], roof: ParsedD
 }
 
 /** the ceiling of the rooms on the roof, as the building's highest slab */
-export function roofRoomsLayout(design: Layout, check: GroundCheck, inputs: DesignInputs, names: { at: Pt; text: string }[]): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> | null {
+export function roofRoomsLayout(design: Layout, check: GroundCheck, inputs: DesignInputs, names: { at: Pt; text: string }[], edits?: LayoutEdits): Pick<OtherFloorLayout, "layout" | "ids" | "ended"> | null {
   const only = roomCells(design, check.drawing, names);
   if (!only) return null;
-  const { layout, ids, ended } = layoutOfFloor(design, check, inputs, { only });
+  const { layout, ids, ended } = layoutOfFloor(design, check, inputs, { only, edits });
   return layout.slabs.length ? { layout, ids, ended } : null;
 }

@@ -159,6 +159,16 @@ describe("the engineer's edits, floor by floor", () => {
     expect(run(setColumnTop(NO_EDITS, c.at, undefined)).on).toEqual(before.on);
   });
 
+  it("P-246: an edit on all the floors leaves the ceiling of the rooms on the roof as it is; one made on that slab changes it", () => {
+    const rooms = { lay: { layout: { ...plain.layout, slabs: plain.layout.slabs.slice(0, 1) }, ids: {}, ended: [] }, make: (e: LayoutEdits) => ({ layout: plain.layout, ids: { own: Object.keys(e.beams ?? {}).join() }, ended: [] }) };
+    const run = (edits: LayoutEdits) => applyFloorEdits(3, plain.layout, [], edits, () => plain.layout, rooms).roof;
+    const off = { columns: {}, beams: { "X:0,0": false } };
+    expect(run(NO_EDITS)).toBe(rooms.lay);
+    expect(run({ ...NO_EDITS, floors: { "*": off } })).toBe(rooms.lay);
+    expect(run({ ...NO_EDITS, floors: { "1": off } })).toBe(rooms.lay);
+    expect(run({ ...NO_EDITS, floors: { "3": off } })?.ids).toEqual({ own: "X:0,0" });
+  });
+
   it("an opening and a cut on the roof are on the roof only", () => {
     const s = [...plain.layout.slabs].sort((a, b) => (b.max.x - b.min.x) * (b.max.y - b.min.y) - (a.max.x - a.min.x) * (a.max.y - a.min.y))[0];
     const at = { x: Math.round((s.min.x + s.max.x) / 2), y: Math.round((s.min.y + s.max.y) / 2) };

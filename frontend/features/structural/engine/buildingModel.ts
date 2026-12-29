@@ -17,7 +17,7 @@ import { noSlabBeside, beamOwn, webDepth } from "./beamSelf";
 import * as EC8 from "./codes/en1998";
 import { ECP201 } from "./codes/ecp201";
 import { checkStability } from "./stability";
-import { storeyHeights } from "./storeys";
+import { beamDepthLimit, storeyHeights } from "./storeys";
 import { platePanel } from "./slabPlate";
 import type { Beam, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
 import { MAX_WELL } from "./openings";
@@ -928,10 +928,11 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     /**
      * The section an engineer would move to when the 3-D moments do not fit:
      * a hidden beam gets wider up to 2 m (the design's own limit), then becomes a dropped
-     * beam; a dropped beam gets deeper to 1.0 m, then wider to 0.6 m, then
-     * deeper to 1.2 m.
+     * beam; a dropped beam gets deeper as far as its storey allows (a door under it, and never past 1.0 m), then
+     * wider to 0.6 m, then deeper to 1.2 m. (It went to 1.0 m whatever the storey: 2.20 m were left under the slab-to-slab
+     * 3.20 of a real house, before its finishes — P-245.)
      */
-    const resize = (b: DesignResult["beams"][number], fits: (w: number, h: number) => boolean) => {
+    const resize = (b: DesignResult["beams"][number], fits: (w: number, h: number) => boolean, most: number) => {
       let bw = b.b, bh = b.h, hidden = !!b.hidden;
       if (fits(bw, bh)) return { bw, bh, hidden };
       if (hidden) {
@@ -942,7 +943,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
         bh = Math.max(500, bh);
       }
       while (!fits(bw, bh)) {
-        if (bh < 1000) bh += 50;
+        if (bh < most) bh += 50;
         else if (bw < 600) bw += 50;
         else if (bh < 1200) bh += 50;
         else break;
@@ -958,7 +959,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       // every beam of a type to the worst of them — one short stiff beam between two close columns, which draws
       // the earthquake's moment, made 88 beams of a mosque 25×90 where 25×60 carried all but a few (measured
       // against the office's own design of that mosque: 16 beam ends of 186 over 300 kN·m, the median 124).
-      const raiseBeams = (beams: DesignResult["beams"], tagOk: (id: string) => boolean, prefix = "") => {
+      const raiseBeams = (beams: DesignResult["beams"], tagOk: (id: string) => boolean, storeyUnder: number, prefix = "") => {
         const need = new Map<string, { pos: number; neg: number; v: number }>(); // per beam
         const known = new Set(beams.map((b) => b.id));
         for (const [list, key] of [[cmp.beamsPos, "pos"], [cmp.beamsNeg, "neg"], [cmp.beamsShear, "v"]] as const)
@@ -974,7 +975,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
         const out = beams.map((b) => {
           const nd = need.get(b.id);
           if (!nd) return { ...b };
-          const { bw, bh, hidden } = resize(b, fitsFor(nd));
+          const { bw, bh, hidden } = resize(b, fitsFor(nd), Math.min(1000, beamDepthLimit(storeyUnder)));
           const d = bh - toSteel;
           let { bottom, top } = b;
           const notes = [...b.notes];
@@ -1034,11 +1035,12 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
       // under the roof is a different one — a mosque: gallery, then roof — has a roof design and no typical storey:
       // its roof beams were left as designed, 24 comparisons short of the 3-D analysis, one at 23 %.)
       const ownRoof = !!cur.roof;
-      const beams = raiseBeams(cur.beams, (id) => !isOther(id) && (hasTyp || ownRoof ? !id.endsWith(" " + roofTag) : true));
-      const roof = cur.roof ? { ...cur.roof, beams: raiseBeams(cur.roof.beams, (id) => id.endsWith(" " + roofTag)) } : cur.roof;
+      const lowest = (is: (s: ModelStorey) => boolean) => { const h = model.storeys.filter(is).map((s) => s.height * 1000); return h.length ? Math.round(Math.min(...h)) : inputs.floorHeight; };
+      const beams = raiseBeams(cur.beams, (id) => !isOther(id) && (hasTyp || ownRoof ? !id.endsWith(" " + roofTag) : true), lowest((s) => (hasTyp ? s.kind === "typical" : s.kind === "roof")));
+      const roof = cur.roof ? { ...cur.roof, beams: raiseBeams(cur.roof.beams, (id) => id.endsWith(" " + roofTag), lowest((s) => s.kind === "roof")) } : cur.roof;
       // each different floor's beams from its own storeys of the 3-D model
-      const otherFloors = cur.otherFloors?.map((f, k) => ({ ...f, beams: raiseBeams(f.beams, (id) => id.endsWith(` O${k + 1}`), `F${k + 1}-`) }));
-      const basement = cur.basement ? { ...cur.basement, beams: raiseBeams(cur.basement.beams, (id) => id.endsWith(" GF"), "BS-") } : cur.basement;
+      const otherFloors = cur.otherFloors?.map((f, k) => ({ ...f, beams: raiseBeams(f.beams, (id) => id.endsWith(` O${k + 1}`), lowest((s) => s.kind === "other" && s.floor === k), `F${k + 1}-`) }));
+      const basement = cur.basement ? { ...cur.basement, beams: raiseBeams(cur.basement.beams, (id) => id.endsWith(" GF"), lowest((s) => s.kind === "ground"), "BS-") } : cur.basement;
       // columns: the axial load of the 3-D analysis at the foot, by type
       const colNeed = new Map<string, number>();
       const typeOfCol = new Map(cur.columns.map((k) => [k.id, k.type]));

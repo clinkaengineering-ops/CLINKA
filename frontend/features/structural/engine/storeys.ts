@@ -43,5 +43,13 @@ export function slabLevels(inputs: Parameters<typeof storeyHeights>[0]): number[
 /** The building's height above the foundation's top, mm. */
 export const buildingHeight = (inputs: Parameters<typeof storeyHeights>[0]) => storeyHeights(inputs).reduce((s, h) => s + h, 0);
 
+/** the height kept clear under a beam: a door of 2.20 m and 10 cm of floor finishes, mm (a rule of this platform, not a code clause) */
+export const CLEAR_UNDER_BEAM = 2300;
+/**
+ * The deepest a beam goes, mm, before it is made wider instead: what leaves CLEAR_UNDER_BEAM in the storey under it
+ * (never under 500, the shallowest a dropped beam is built). Past it a beam is deepened only when no width carries it.
+ */
+export const beamDepthLimit = (storey: number): number => Math.max(500, Math.floor((storey - CLEAR_UNDER_BEAM) / 50) * 50);
+
 /** The tallest storey, mm: the one that governs a column's slenderness and a storey's sway. */
 export const tallestStorey = (inputs: Parameters<typeof storeyHeights>[0]) => Math.max(...storeyHeights(inputs));

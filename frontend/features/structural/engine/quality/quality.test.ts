@@ -64,6 +64,7 @@ const BROKEN: Record<string, QualityContext> = {
   "ds-column-moment": { ...sound, design: { ...design, columns: design.columns.map((c) => ({ ...c, bars: { ...c.bars, area: c.bars.area / 20 }, gravity: c.gravity && { ...c.gravity, dX: c.gravity.dX + 400 } })) } },
   "ds-foundation-all": inSet({ footings: set.footings.slice(1) }),
   "ds-soil": { ...sound, inputs: { ...inputs, soilBearing: inputs.soilBearing / 3 } },
+  "ds-headroom": { ...sound, design: { ...design, beams: design.beams.map((b) => ({ ...b, h: 1000 })) } },
   "ds-punching": inSet({ footings: set.footings.map((f) => ({ ...f, h: 160 })) }),
   "ds-column-axial": inSet({ footings: set.footings.map((f) => ({ ...f, pWork: f.pWork / 2 })) }),
   "an-column-sway": { ...sound, design: { ...design, lateral: { ...design.lateral!, columnCases: Object.fromEntries(Object.entries(design.lateral!.columnCases!).map(([id, fs]) => [id, fs.map((q) => q.map((x) => ({ ...x, strong: 900 })))])) } } },

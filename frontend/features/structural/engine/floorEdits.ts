@@ -143,9 +143,9 @@ export function asOtherFloor(layout: Layout, design: Layout): Pick<OtherFloorLay
  * The floors of the building with their edits. `makeDesign(e)`: the design floor's plan laid out with its own edits and
  * `e` on top.
  */
-export function applyFloorEdits(n: number, design: Layout, sources: FloorSource[], edits: LayoutEdits, makeDesign: (e: LayoutEdits) => Layout | null): EditedFloors {
+export function applyFloorEdits(n: number, design: Layout, sources: FloorSource[], edits: LayoutEdits, makeDesign: (e: LayoutEdits) => Layout | null, /** the highest slab, when it is the ceiling of the rooms on the roof (roofRooms.ts): only the edits of that slab itself change it */ rooms?: { lay: NonNullable<EditedFloors["roof"]>; make: (e: LayoutEdits) => EditedFloors["roof"] | null }): EditedFloors {
   const plain = sources.map(({ title, count, below, lay }) => ({ title, count, below, ...lay }));
-  if (n < 2 || !hasFloorEdits(edits)) return { others: plain, lost: 0 };
+  if (n < 2 || !hasFloorEdits(edits)) return { others: plain, ...(rooms ? { roof: rooms.lay } : {}), lost: 0 };
   const grid = gridOfLayout(design);
   let lost = 0;
   const of = (key: string): LayoutEdits | undefined => {
@@ -194,7 +194,9 @@ export function applyFloorEdits(n: number, design: Layout, sources: FloorSource[
   // the roof, with its own edits
   const re = editsOn(n, onOther);
   let roof: EditedFloors["roof"];
-  if (onOther !== null) { const l = re ? sources[onOther].make(re) : sources[onOther].lay; roof = l.top ?? { layout: l.layout, ids: l.ids, ended: l.ended }; }
+  // (an edit made on all the floors once put a whole floor's slab in the place of the rooms' ceiling: P-246)
+  if (rooms) { const e = own.get(n); roof = (e ? rooms.make(e) : null) ?? rooms.lay; }
+  else if (onOther !== null) { const l = re ? sources[onOther].make(re) : sources[onOther].lay; roof = l.top ?? { layout: l.layout, ids: l.ids, ended: l.ended }; }
   else if (re) { const l = makeDesign(re); if (l && l.slabs.length) roof = asOtherFloor(l, design); }
   return { others, ...(roof ? { roof } : {}), lost };
 }

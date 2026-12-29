@@ -83,7 +83,8 @@ export function findings(run: QualityRun): Finding[] {
 export function updateDefects(old: Defect[], run: QualityRun, project: string, now: number): Defect[] {
   const found = new Map(findings(run).map((f) => [f.key, f]));
   const made = new Set(run.report.checks.filter((c) => c.verdict !== "not-run").map((c) => c.id));
-  const looked = (d: Defect) => (d.method === "issues" ? made.has("issues") : made.has(d.source));
+  // a rule of the calculation sheet is a check of its own only while it is not met: whoever read the sheet looked at it (P-249)
+  const looked = (d: Defect) => (d.method === "issues" ? made.has("issues") : d.method === "calc" ? made.has("calc") : made.has(d.source));
   const out = old.map((d): Defect => {
     const f = found.get(d.key);
     found.delete(d.key);

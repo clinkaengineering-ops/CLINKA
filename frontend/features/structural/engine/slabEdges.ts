@@ -121,7 +121,7 @@ function splitCells(layout: Layout, h: NonNullable<ReturnType<typeof onHostGrid>
 }
 function hostEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Segment[], walls?: Wall[]): EdgeCell[] {
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
-  const out: EdgeCell[] = [];
+  const out: EdgeCell[] = [], unsure: { i: number; j: number; wall: { a: Pt; b: Pt }; ux: number; uy: number; A: Pt[]; B: Pt[] }[] = [];
   if (!offAxis.length || !edges.length || xs.length < 2 || ys.length < 2) return out;
   const inside = (i: number, j: number) => !!layout.inside[i]?.[j];
   // the walls as the cells see them: every piece, and every line of pieces joined over its windows
@@ -168,7 +168,7 @@ function hostEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Segment[],
         const a = bare.some((k) => holds(A, k)), b = bare.some((k) => holds(B, k));
         if (a !== b && !enclosedByWalls(centroid(a ? A : B), wallLines)) { encA = !a; encB = !b; }
       }
-      if (encA === encB) continue; // an inner partition, or an outline the rays cannot read
+      if (encA === encB) { if (isIn) unsure.push({ i, j, wall: best, ux, uy, A, B }); continue; } // an inner partition, or an outline the rays cannot read
       const real = encA ? A : B, cut = encA ? B : A;
       const line = { a: best.a, nx: encA ? -uy : uy, ny: encA ? ux : -ux };
       const area = polyArea(real) / 1e6, cutArea = polyArea(cut) / 1e6;
@@ -189,7 +189,73 @@ function hostEdgeCells(layout: Layout, offAxis: OffAxisWall[], edges: Segment[],
       }
     }
   }
+  return reachingOutside(layout, outermost(alongTheWall(out, unsure)));
+}
+
+/** two edges on one line, the building on the same side of both */
+const sameLine = (p: EdgeCell["line"], q: EdgeCell["line"]) => p.nx * q.nx + p.ny * q.ny > 0.999 && Math.abs((q.a.x - p.a.x) * p.nx + (q.a.y - p.a.y) * p.ny) <= 50;
+/**
+ * A wall that is the building's edge in one bay is its edge in the next bay it runs through too, where the lines of the
+ * plan did not tell which side is the building's: a front was cut in one bay and left square in the one beside it (P-244).
+ */
+function alongTheWall(cells: EdgeCell[], unsure: { i: number; j: number; wall: { a: Pt; b: Pt }; ux: number; uy: number; A: Pt[]; B: Pt[] }[]): EdgeCell[] {
+  const out = [...cells];
+  let left = unsure;
+  for (let more = true; more; ) {
+    more = false;
+    left = left.filter((u) => {
+      for (const side of [1, -1]) {
+        const line = { a: u.wall.a, nx: -u.uy * side, ny: u.ux * side };
+        if (!out.some((c) => c.inside && Math.abs(c.xi - u.i) + Math.abs(c.yi - u.j) === 1 && sameLine(c.line, line))) continue;
+        const poly = side === 1 ? u.A : u.B, cutPoly = side === 1 ? u.B : u.A, area = polyArea(poly) / 1e6, cut = polyArea(cutPoly) / 1e6;
+        if (cut >= MIN_AREA) { out.push({ xi: u.i, yi: u.j, inside: true, poly, area: Math.round(area * 100) / 100, cutPoly, cut: Math.round(cut * 100) / 100, line }); more = true; }
+        return false;
+      }
+      return true;
+    });
+  }
   return out;
+}
+/**
+ * Of two sloped walls side by side the outer one is the building's edge: what stands between them is a room or a passage
+ * behind the front, not the outside. The inner one took a third of a slab away and left a beam past the front (P-244).
+ */
+function outermost(cells: EdgeCell[]): EdgeCell[] {
+  const cuts = cells.filter((c) => c.inside);
+  return cells.filter((c) => !c.inside || !cuts.some((o) => {
+    if (o === c || o.line.nx * c.line.nx + o.line.ny * c.line.ny < 0.98) return false;
+    // how far this wall stands behind the other, in the same bay or the one beside it
+    const back = (c.line.a.x - o.line.a.x) * o.line.nx + (c.line.a.y - o.line.a.y) * o.line.ny;
+    return back > 500 && Math.abs(c.xi - o.xi) <= 1 && Math.abs(c.yi - o.yi) <= 1;
+  }));
+}
+
+/**
+ * What an edge cuts away lies outside the building, so it touches the outside: a cell with no floor, or what is cut away
+ * from the next one. A sloped partition whose far side read as open took a piece out of the middle of a slab, with floor
+ * on every side of it (P-247).
+ */
+function reachingOutside(layout: Layout, cells: EdgeCell[]): EdgeCell[] {
+  const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos), STEP = 50;
+  const at = (v: number[], p: number) => v.findIndex((q, k) => k + 1 < v.length && p >= q && p < v[k + 1]);
+  const open = (p: Pt) => (layout.openings ?? []).some((o) => Math.abs(p.x - o.at.x) <= o.w / 2 && Math.abs(p.y - o.at.y) <= o.h / 2);
+  let left = cells;
+  for (let more = true; more; ) {
+    const of = new Map(left.filter((c) => c.inside).map((c) => [`${c.xi},${c.yi}`, c]));
+    const outside = (p: Pt) => { const i = at(xs, p.x), j = at(ys, p.y); if (i < 0 || j < 0 || !layout.inside[i]?.[j] || open(p)) return true; const c = of.get(`${i},${j}`); return !!c && pointInPolygon(p, c.cutPoly); };
+    const next = left.filter((c) => {
+      if (!c.inside) return true;
+      const x0 = xs[c.xi], x1 = xs[c.xi + 1], y0 = ys[c.yi], y1 = ys[c.yi + 1];
+      return c.cutPoly.some((a, k) => {
+        const b = c.cutPoly[(k + 1) % c.cutPoly.length], on = (u: number, v: number, w: number) => Math.abs(u - w) < 1 && Math.abs(v - w) < 1;
+        const d = on(a.x, b.x, x0) ? { x: -STEP, y: 0 } : on(a.x, b.x, x1) ? { x: STEP, y: 0 } : on(a.y, b.y, y0) ? { x: 0, y: -STEP } : on(a.y, b.y, y1) ? { x: 0, y: STEP } : null;
+        return !!d && [0.1, 0.3, 0.5, 0.7, 0.9].some((t) => outside({ x: a.x + (b.x - a.x) * t + d.x, y: a.y + (b.y - a.y) * t + d.y }));
+      }) || open(centroid(c.cutPoly));
+    });
+    more = next.length < left.length;
+    left = next;
+  }
+  return left;
 }
 
 /**
