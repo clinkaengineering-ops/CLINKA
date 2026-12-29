@@ -227,6 +227,19 @@ describe("in the building's design", () => {
     expect(inner.length).toBeGreaterThan(4);
     for (const q of inner) expect(q.cx + q.sx / 2 <= short.ramp!.min.x / 1000 + 0.001 || q.cx + q.sy / 2 <= short.ramp!.min.x / 1000 + 0.001).toBe(true);
   });
+  it("P-277: the ramp is one slope from the raft to the street, not a flight of level strips", () => {
+    const s0 = site(), inputs: DesignInputs = { ...INPUTS, foundation: "raft", storeyHeights: [3300, 3200, 3200], site: s0 }, layout = layoutOf(), design = designStructure(layout, inputs);
+    const strips = concreteSolids(buildModel(layout, design, inputs), [], null, layout.openings, undefined, floorDetail(layout, design, inputs), layout).filter((q) => /^ramp \d/.test(q.label) && q.rise);
+    const r = s0.ramp!, V = r.high === "N" || r.high === "S", len = V ? r.max.y - r.min.y : r.max.x - r.min.x, slope = r.drop / len;
+    expect(strips.length).toBeGreaterThan(10);
+    for (const q of strips) {
+      expect(q.rise!.axis).toBe(V ? "y" : "x");
+      expect(Math.abs(Math.tan(q.rise!.angle))).toBeCloseTo(slope, 9);
+    }
+    // their middles lie on that one slope (but the lowest, which rest on the raft)
+    const along = (q: (typeof strips)[number]) => (V ? q.cy : q.cx), free = strips.filter((q) => q.cz > q.sz / 2 + 1e-6).sort((a, b) => along(a) - along(b));
+    for (let i = 1; i < free.length; i++) expect(Math.abs(free[i].cz - free[i - 1].cz) / Math.abs(along(free[i]) - along(free[i - 1]))).toBeCloseTo(slope, 6);
+  });
   it("P-270: the covering of the yard beside the ground floor is named; a room of the floor is not", () => {
     const s = site(), slab = (id: string, x0: number, y0: number, x1: number, y1: number) => ({ id, min: { x: x0, y: y0 }, max: { x: x1, y: y1 } });
     const layout = { slabs: [slab("S1", 0, -2900, 5000, 0), slab("S2", 5000, -2900, 10000, 0), slab("S3", 0, 0, 5000, 6000)] } as never, walls = detectWalls(plan(false));

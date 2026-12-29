@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { floorEnd, sameLanes, stairWell } from "./stairEnds";
-import { landingBeamSolid, stairSolids } from "./solids";
+import { landingBeamSolid, stairSolids, stairWaists } from "./solids";
 import { stairSupports } from "./stairSupports";
 import type { Flight, Stair } from "./stairs";
 import type { Layout } from "./types";
@@ -47,5 +47,26 @@ describe("the two ends of a dog-leg stair", () => {
     expect(q.sy).toBeCloseTo(2.5, 3);
     // which end the stair starts from is not known: nothing is shown in a guessed place
     expect(landingBeamSolid(stair(0, 1400), { b: 250, h: 400 }, 0, 3.2, 0, null)).toEqual([]);
+  });
+  it("P-277: under every flight a waist climbs with the steps, its top through their inner corners", () => {
+    const s = stair(0, 1400), steps = stairSolids(s, 160, 0, 3.2, 0, "lo").filter((q) => q.sx < 1), waists = stairWaists(s, 160, 0, 3.2, 0, "lo");
+    expect(waists).toHaveLength(2);
+    // the two flights climb opposite ways, at the slope of 9 risers of 0.16 m over 2.4 m
+    expect(waists.map((q) => q.rise!.axis)).toEqual(["x", "x"]);
+    expect(waists[0].rise!.angle).toBeCloseTo(-waists[1].rise!.angle, 9);
+    expect(Math.abs(Math.tan(waists[0].rise!.angle))).toBeCloseTo((9 * 0.16) / 2.4, 9);
+    for (const q of waists) {
+      const a = q.rise!.angle, w = q.sz, mine = steps.filter((p) => Math.abs(p.cy - q.cy) < 1e-9);
+      expect(mine.length).toBe(9);
+      // the height of its top plane over a point of the plan
+      const top = (x: number) => q.cz + ((x - q.cx + (w / 2) * Math.sin(a)) / Math.cos(a)) * Math.sin(a) + (w / 2) * Math.cos(a);
+      for (const p of mine) {
+        const rise = p.sz - w, low = p.cx - (Math.sign(a) * p.sx) / 2;
+        expect(top(low)).toBeCloseTo(p.cz + p.sz / 2 - rise, 6);
+      }
+    }
+    // a stair whose flights turn is left as it was
+    const turn = { ...s, flights: [s.flights[0], { ...s.flights[1], dir: "Y" as const }] };
+    expect(stairWaists(turn, 160, 0, 3.2, 0, "lo")).toEqual([]);
   });
 });

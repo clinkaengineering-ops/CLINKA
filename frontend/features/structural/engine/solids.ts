@@ -8,6 +8,7 @@ import { floorEnd, sameLanes, stairWell } from "./stairEnds";
 import type { Cantilever } from "./cantilevers";
 import { pointInPolygon } from "./polygon";
 import { SITE, rampFlat, rampInner, wallRuns } from "./siteWorks";
+import type { TieBeamDesign } from "./tieBeams";
 import { areaOf } from "./siteRead";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 import type { DropPanel } from "./punching";
@@ -32,6 +33,11 @@ export interface Solid {
    */
   poly?: { x: number; y: number }[];
   holes?: { x: number; y: number }[][];
+  /**
+   * A box that climbs: along its own x or y, by this angle (radians; negative: it goes down that way). Its sizes on plan
+   * stay as they are, and its thickness is across the slope: a ramp, the waist of a stair (P-277: they were shown in steps).
+   */
+  rise?: { axis: "x" | "y"; angle: number };
 }
 
 /** the pieces of slab outside the grid at a sloped wall (slabEdges.ts), on the plan a storey has: the design floor's, or a different floor's own */
@@ -127,7 +133,7 @@ function siteSolids(layout: Layout, design: DesignResult, inputs: DesignInputs, 
     const r = site.ramp, V = r.high === "N" || r.high === "S", N = 24, len = V ? r.max.y - r.min.y : r.max.x - r.min.x, up = r.high === "N" || r.high === "E";
     for (let k = 0; k < N; k++) {
       const f = (k + 0.5) / N, at = (up ? 0 : len) + (up ? 1 : -1) * f * len, top = street - m(r.drop) * (1 - f), t = m(d.ramp.t);
-      out.push({ kind: "site", cx: V ? m(r.min.x + r.max.x) / 2 : m(r.min.x + at), cy: V ? m(r.min.y + at) : m(r.min.y + r.max.y) / 2, cz: Math.max(top - t / 2, t / 2), sx: V ? m(r.max.x - r.min.x) : m(len / N), sy: V ? m(len / N) : m(r.max.y - r.min.y), sz: t, rot: 0, storey: 0, label: `ramp ${d.ramp.t} mm` });
+      out.push({ kind: "site", cx: V ? m(r.min.x + r.max.x) / 2 : m(r.min.x + at), cy: V ? m(r.min.y + at) : m(r.min.y + r.max.y) / 2, cz: Math.max(top - t / 2, t / 2), sx: V ? m(r.max.x - r.min.x) : m(len / N), sy: V ? m(len / N) : m(r.max.y - r.min.y), sz: t, rot: 0, storey: 0, label: `ramp ${d.ramp.t} mm`, rise: { axis: V ? "y" : "x", angle: (up ? 1 : -1) * Math.atan2(r.drop, len) } });
     }
   }
   if (site.ramp && d.ramp) {
@@ -247,6 +253,30 @@ export function stairSolids(s: Stair, waist: number, z0: number, z1: number, sto
   return out;
 }
 
+/**
+ * The waist under every straight flight, as it is cast: a slab climbing with the steps, its top through their inner
+ * corners and its soffit one plane (P-277: the steps alone left the soffit a saw's edge). None for a turning stair.
+ */
+export function stairWaists(s: Stair, waist: number, z0: number, z1: number, storey: number, end: "lo" | "hi" | null = null): Solid[] {
+  const fl = s.flights.filter((f) => f.angle === undefined && f.treads >= 2);
+  if (!fl.length || z1 <= z0 || fl.some((f) => f.dir !== fl[0].dir)) return [];
+  const each = flightRisers({ ...s, flights: fl }), rise = (z1 - z0) / each.reduce((n, v) => n + v, 0), w = waist / 1000, X = fl[0].dir === "X";
+  const lo = (f: (typeof fl)[number]) => (X ? f.min.x : f.min.y), hi = (f: (typeof fl)[number]) => (X ? f.max.x : f.max.y);
+  const boxLo = X ? s.min.x : s.min.y, boxHi = X ? s.max.x : s.max.y, before = Math.min(...fl.map(lo)) - boxLo, after = boxHi - Math.max(...fl.map(hi));
+  let up = end ? end === "lo" : after >= before, z = z0;
+  const out: Solid[] = [];
+  fl.forEach((f, i) => {
+    const a = lo(f) / 1000, len = (hi(f) - lo(f)) / 1000, n = each[i] - 1, angle = Math.atan2(n * rise, len), way = up ? 1 : -1;
+    const c = (X ? f.min.y + f.max.y : f.min.x + f.max.x) / 2000, wide = (X ? f.max.y - f.min.y : f.max.x - f.min.x) / 1000;
+    // (its middle is half its thickness below the corners' line, square to the slope)
+    const mid = a + len / 2 + way * (w / 2) * Math.sin(angle), cz = z + (n * rise) / 2 - (w / 2) * Math.cos(angle);
+    out.push({ kind: "stair", cx: X ? mid : c, cy: X ? c : mid, cz, sx: X ? len : wide, sy: X ? wide : len, sz: w, rot: 0, storey, label: `waist ${s.id} ${waist} mm`, rise: { axis: X ? "x" : "y", angle: way * angle } });
+    z += (n + 1) * rise;
+    if (i < fl.length - 1 && fl[i + 1].dir === f.dir) up = !up;
+  });
+  return out;
+}
+
 /** The beam under the far side of a stair's landing, where its sheet puts it (stairSupports.ts): two flights side by side, and the end they start from known. */
 export function landingBeamSolid(s: Stair, beam: { b: number; h: number } | undefined, z0: number, z1: number, storey: number, end: "lo" | "hi" | null = null): Solid[] {
   const fl = s.flights.filter((f) => f.angle === undefined && f.treads >= 2);
@@ -275,7 +305,7 @@ export function entranceSolids(s: Steps, layout: Layout, z0: number, riser = ENT
  * `model`: the 3-D analysis model. Beams hang below the slab's top surface;
  * a flat slab's strips are not beams and are left out (the slab shows them).
  */
-export function concreteSolids(model: BuildingModel, footings: FootingDesign[] = [], raft: RaftDesign | null = null, openings: FloorOpening[] = [], pieces?: (floor: number | undefined) => { panel: string; poly: Pt[] }[], detail?: FloorDetail, plan?: Layout): Solid[] {
+export function concreteSolids(model: BuildingModel, footings: FootingDesign[] = [], raft: RaftDesign | null = null, openings: FloorOpening[] = [], pieces?: (floor: number | undefined) => { panel: string; poly: Pt[] }[], detail?: FloorDetail, plan?: Layout, ties: TieBeamDesign[] = []): Solid[] {
   const out: Solid[] = [];
   const N = model.nodes;
   for (const m of model.members) {
@@ -359,7 +389,7 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
   // the entrance's steps stand on the ground: under the first floor of the building, and nowhere else; that floor's
   // stair starts where they end
   const gf = model.storeys.findIndex((st) => st.kind !== "ground"), rise = (detail?.rise?.rise ?? 0) / 1000;
-  if (detail) model.storeys.forEach((st, storey) => { for (const { stair, t, end, beam } of detail.stairs(st)) { const z0 = st.z - st.height + (storey === gf ? rise : 0); out.push(...stairSolids(stair, t, z0, st.z, storey, end), ...landingBeamSolid(stair, beam, z0, st.z, storey, end)); } });
+  if (detail) model.storeys.forEach((st, storey) => { for (const { stair, t, end, beam } of detail.stairs(st)) { const z0 = st.z - st.height + (storey === gf ? rise : 0); out.push(...stairSolids(stair, t, z0, st.z, storey, end), ...stairWaists(stair, t, z0, st.z, storey, end), ...landingBeamSolid(stair, beam, z0, st.z, storey, end)); } });
   if (detail) model.storeys.forEach((st, storey) => {
     for (const { c, t } of detail.balconies(st))
       out.push({ kind: "balcony", cx: (c.min.x + c.max.x) / 2000, cy: (c.min.y + c.max.y) / 2000, cz: st.z - t / 2000, sx: (c.max.x - c.min.x) / 1000, sy: (c.max.y - c.min.y) / 1000, sz: t / 1000, rot: 0, storey, label: `${c.id} ${t} mm`, ...(c.poly ? { poly: c.poly.map((q) => ({ x: q.x / 1000, y: q.y / 1000 })) } : {}) });
@@ -389,7 +419,16 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
       });
     }
   }
+  out.push(...tieSolids(ties));
   return out;
+}
+
+/** The tie beams between the footings, standing on them (as the section sheet draws them): from the footings' top up by their depth. */
+function tieSolids(ties: TieBeamDesign[]): Solid[] {
+  return ties.map((t) => {
+    const X = t.axis === "X", mid = (t.from + t.to) / 2000, at = t.line / 1000, len = Math.abs(t.to - t.from) / 1000;
+    return { kind: "footing" as const, cx: X ? mid : at, cy: X ? at : mid, cz: t.h / 2000, sx: X ? len : t.b / 1000, sy: X ? t.b / 1000 : len, sz: t.h / 1000, rot: 0, storey: -1, label: `${t.type} ${t.b / 10}×${t.h / 10}` };
+  });
 }
 
 /** the raft's own outline, its edges end to end; null when it is its box, or is no single ring */
