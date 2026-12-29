@@ -214,22 +214,6 @@ jobs:
     name: Backend Integration Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      postgres:
-        # Same official image, pulled from AWS's public mirror of Docker
-        # official images: Docker Hub pulls were failing on the runners.
-        image: public.ecr.aws/docker/library/postgres:16-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: clinka_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     defaults:
       run:
         working-directory: backend
@@ -252,6 +236,31 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # The database is started here and not under "services:": a pull that fails there ends the job before its first
+      # step, with no other place to pull from. The same official image, from three registries, each tried again.
+      - name: Start the test Postgres
+        working-directory: .
+        run: |
+          image=""
+          for round in 1 2 3; do
+            for from in public.ecr.aws/docker/library/postgres:16-alpine mirror.gcr.io/library/postgres:16-alpine docker.io/library/postgres:16-alpine; do
+              if timeout 120 docker pull --quiet "$from"; then image="$from"; break 2; fi
+              echo "could not pull $from (round $round)"
+            done
+            sleep $((round * 15))
+          done
+          if [ -z "$image" ]; then echo "::error::the Postgres image could not be pulled from any registry"; exit 1; fi
+          docker run -d --name test-postgres -p 5432:5432 \
+            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=clinka_test "$image"
+          # over TCP: while the image sets the database up it only listens on its own socket
+          for i in $(seq 1 60); do
+            if docker exec test-postgres pg_isready -h 127.0.0.1 -U postgres -d clinka_test; then exit 0; fi
+            sleep 1
+          done
+          docker logs test-postgres
+          echo "::error::the test Postgres did not start"
+          exit 1
 
       - name: Setup Node.js 22 with npm cache
         uses: actions/setup-node@v4
