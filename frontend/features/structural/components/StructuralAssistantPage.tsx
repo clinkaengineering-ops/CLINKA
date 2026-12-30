@@ -71,6 +71,7 @@ import { storeyFromStairs } from "../engine/stairStorey";
 import { storeyHeights } from "../engine/storeys";
 import { StairStoreyNote } from "./StairStoreyNote";
 import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
+import { LiftCoreCard, type SayLiftCore } from "./LiftCoreCard";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsAgainstPlans, columnsThroughFloors, levelMarks, listFloors, repeatedFloor, storeyDoubt, storeyLevels, storeysUnderRoof, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
@@ -100,7 +101,7 @@ import { settledColumns } from "../engine/planFit";
 import type { LayoutOptions } from "../engine/layout";
 import { lessFence } from "../engine/fence";
 import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, type FloorSource } from "../engine/floorEdits";
-import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
+import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setLiftCore, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
 import { finishLayout, layoutWithEdits, optionsWithPockets, readPlan, withoutCores, type Loaded } from "../engine/planLayout";
 
 type Stage = "upload" | "scan" | "sheet" | "inputs" | "result";
@@ -1186,6 +1187,8 @@ export function StructuralAssistantPage() {
   const updateCut = (uid: string, poly: Pt[]) => edit((e, c) => patchElement(e, c, "cuts", uid, { poly }));
   const updateFreeBeam = (uid: string, patch: Partial<FreeBeam>) => edit((e, c) => patchElement(e, c, "beams", uid, patch));
   const updateFreeColumn = (uid: string, patch: Partial<FreeColumn>) => edit((e) => patchColumn(e, uid, patch));
+  /** are the walls round this lift concrete (liftCore.ts) */
+  const sayLiftCore: SayLiftCore = (at, said) => edit((e) => setLiftCore(e, at, said));
   /** everything deleted together is ONE edit (one step of undo) */
   const deleteOps = (ops: DeleteOp[]) => edit((e, c) => deleteElements(e, c, ops));
   const toggleBeam = (key: string, present: boolean) => edit((e, c) => toggleGridBeam(e, c, key, present));
@@ -1703,6 +1706,8 @@ export function StructuralAssistantPage() {
           onUpdateCut={updateCut}
           onDrawSlab={drawSlab}
           onUpdateSlab={updateSlab}
+          liftCores={edits.free?.cores}
+          onLiftCore={sayLiftCore}
           onDelete={deleteOps}
           onClose={() => { if (pending) applyEdits(); setEditorOpen(false); openEditorFloor(""); setTool("select"); }}
         />
@@ -2527,6 +2532,7 @@ export function StructuralAssistantPage() {
                 onApprove={setApproved}
                 onGo={(why) => { if (why === "notices") showNotices(); else if (why === "ends") openEditor({ panel: "issues" }); else openTab(listFails ? "review" : "quality", "st-results"); }}
               />
+              {layout && loaded && <div className="px-3 pb-3 empty:hidden"><LiftCoreCard layout={layout} walls={loaded.walls} floors={inputs.floors} answers={edits.free?.cores} onSay={sayLiftCore} /></div>}
               {notices.length > 0 && <div id="st-notices" className="scroll-mt-24 px-3 pb-3"><NoticeList notices={notices} onGo={showInEditor} /></div>}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-brand-teal/5 px-4 py-2.5 dark:border-slate-800">

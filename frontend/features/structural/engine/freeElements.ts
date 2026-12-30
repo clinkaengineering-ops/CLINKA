@@ -71,11 +71,13 @@ export interface FreeElements {
   cuts?: import("./slabCuts").SlabCut[];
   /** slabs drawn where the platform read none (freeSlabs.ts) */
   slabs?: import("./freeSlabs").FreeSlab[];
+  /** what the engineer said of the walls round the lifts (liftCore.ts): the building's, on every floor */
+  cores?: import("./liftCore").LiftCore[];
   /** on one floor only: drawn elements of the building that this floor does not have, by uid (floorEdits.ts) */
   hidden?: string[];
 }
 
-export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length || f?.openings?.length || f?.removedOpenings?.length || f?.removedSloped?.length || f?.cuts?.length || f?.slabs?.length);
+export const hasFree = (f: FreeElements | undefined): boolean => !!(f?.columns?.length || f?.beams?.length || f?.openings?.length || f?.removedOpenings?.length || f?.removedSloped?.length || f?.cuts?.length || f?.slabs?.length || f?.cores?.some((c) => c.concrete));
 
 /** the key of a beam under a sloped wall: the two ends of the WALL's run, to the centimetre (it does not change with edits elsewhere; the beam's own ends do, slopedEnds.ts) */
 export const slopedKey = (beam: { a: Pt; b: Pt; wall?: { a: Pt; b: Pt } }): string => {

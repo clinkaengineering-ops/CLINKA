@@ -327,6 +327,8 @@ export interface Layout {
   openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well"; /** a lift read from its car alone (liftCar.ts) */ lift?: boolean; /** a small duct for pipes */ duct?: boolean; /** drawn by the engineer (freeElements.ts) */ uid?: string }[];
   /** the bent concrete walls of the lifts and stairs, as drawn (coreShapes.ts); absent on a plan read before they were */
   cores?: import("./coreShapes").CoreShape[];
+  /** the cores are the engineer's word alone, on a plan whose bent walls were not read: its other floors are not read for them either */
+  coresUnread?: boolean;
   /** the columns were moved off the straight axes into the walls (planFit.ts) */
   settled?: import("./planFit").Settled;
   /** stairs found on the architect's plan */

@@ -22,6 +22,7 @@ import { applySlabEdges } from "./slabEdges";
 import { applySystemChoices, proposeWithSystems } from "./systemChoice";
 import type { LayoutEdits } from "./edits";
 import { applyFreeOpenings } from "./freeElements";
+import { asShafts } from "./liftCore";
 import { applySlabCuts } from "./slabCuts";
 import { isPerimeterBeam, markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
@@ -443,13 +444,13 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
   // what goes up through the slab is read on the plan that stands on it
   const on = more.standing?.drawing ?? d;
   // read the way the design floor was: its bent concrete walls are walls here too
-  const shafts = design.cores ? readCores(on, [...findStairs(on), ...findRoundStairs(on)]).openings : findShafts(on);
+  const shafts = design.cores && !design.coresUnread ? readCores(on, [...findStairs(on), ...findRoundStairs(on)]).openings : findShafts(on);
   const climbs = more.only ? [] : climbingStairs(findStairs(on), Math.min(...storeyHeights(inputs))).stairs, from = more.below && climbs.length ? [...findStairs(more.below), ...findSteps(more.below), ...findUnreadStairs(more.below, [])] : null;
   const ownStairs = from ? climbs.filter((s) => from.some((q) => q.min.x < s.max.x && q.max.x > s.min.x && q.min.y < s.max.y && q.max.y > s.min.y)) : climbs;
   const yards = more.only ? [] : openCorners(base, check.walls, d.segments, [...shafts, ...ownStairs.map(boxOpening)], yardNames(on));
   const corners = more.closeYards ? yards.filter((o) => !wholeBelow(design, o)) : yards;
   // (over the rooms on a roof nothing goes on up: the stair and the lift end under this slab)
-  const openings = more.only ? [] : applyFreeOpenings([...shafts, ...roundStairOpenings(findRoundStairs(on)), ...corners, ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free);
+  const openings = more.only ? [] : asShafts(applyFreeOpenings([...shafts, ...roundStairOpenings(findRoundStairs(on)), ...corners, ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free), design.cores);
   // its balconies, and where it stands out past the building's last axis: a slab carried beyond the façade beam
   const pockets = pocket && !more.only ? pocketBalconies(design, base, inputs.floorHeight) : [];
   const balconies = more.only ? [] : [...pockets, ...findCantilevers(d, base).filter((c) => !pockets.some((p) => p.beamId === c.beamId && p.side === c.side))];

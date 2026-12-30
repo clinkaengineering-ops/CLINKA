@@ -37,7 +37,7 @@ export interface LayoutEdits {
 export const NO_EDITS: LayoutEdits = { columns: {} };
 
 export function isEdited(e: LayoutEdits): boolean {
-  return !!(e.gridX || e.gridY || Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length || Object.keys(e.systems ?? {}).length || e.free?.columns?.length || e.free?.beams?.length || e.free?.openings?.length || e.free?.removedOpenings?.length || e.free?.removedSloped?.length || e.free?.cuts?.length || e.free?.slabs?.length || Object.values(e.floors ?? {}).some(isEdited) || Object.keys(e.columnTops ?? {}).length);
+  return !!(e.gridX || e.gridY || Object.keys(e.columns).length || Object.keys(e.beams ?? {}).length || Object.keys(e.systems ?? {}).length || e.free?.columns?.length || e.free?.beams?.length || e.free?.openings?.length || e.free?.removedOpenings?.length || e.free?.removedSloped?.length || e.free?.cuts?.length || e.free?.slabs?.length || e.free?.cores?.some((c) => c.concrete) || Object.values(e.floors ?? {}).some(isEdited) || Object.keys(e.columnTops ?? {}).length);
 }
 
 /** An edit made: the first one takes the way the columns are placed now, the later ones keep the first one's. */

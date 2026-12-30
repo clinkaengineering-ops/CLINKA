@@ -11,6 +11,7 @@ import { ALL_OTHER, freeOn, gridOfLayout, onGrid, placeKey, SAME_AXIS, TO_ROOF }
 import { openingKey, type FreeBeam, type FreeColumn, type FreeElements, type FreeOpening } from "./freeElements";
 import { bakedOn } from "./planLayout";
 import type { FreeSlab } from "./freeSlabs";
+import { answerFor, type LiftCore } from "./liftCore";
 import type { SlabCut } from "./slabCuts";
 import type { Layout, PanelSystem, Pt } from "./types";
 
@@ -72,6 +73,10 @@ export function patchElement<K extends Kind>(e: LayoutEdits, c: EditContext, kin
     return old ? { ...f, [kind]: [...list, { ...old, ...patch }] } : f;
   }));
 }
+
+/** The engineer's word on the walls round one lift (liftCore.ts): the building's, whatever floor is open; undefined takes it back. */
+export const setLiftCore = (e: LayoutEdits, at: Pt, said: Omit<LiftCore, "at"> | undefined): LayoutEdits =>
+  withFree(e, (f) => { const old = answerFor({ at }, f.cores), rest = (f.cores ?? []).filter((c) => c !== old); return { ...f, cores: said ? [...rest, { at, ...said }] : rest }; });
 
 /** The highest slab the column at this place carries is `top` (TO_ROOF: up to the roof; undefined: as the floors' plans have it). */
 export function setColumnTop(e: LayoutEdits, at: Pt, top: number | undefined): LayoutEdits {

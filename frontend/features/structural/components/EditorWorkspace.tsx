@@ -22,6 +22,8 @@ import { ModelViewer3D } from "./ModelViewer3D";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { IssuesPanel } from "./IssuesPanel";
 import { ChecksList, NoticeList, placeOf, type Notice } from "./ReviewNotices";
+import { LiftCoreForm, type SayLiftCore } from "./LiftCoreCard";
+import { answerFor, isLift, type LiftCore } from "../engine/liftCore";
 import { validationDetail } from "../engine/validationText";
 import type { Issue } from "../engine/issues";
 
@@ -122,6 +124,9 @@ interface Props {
   onUpdateCut: (uid: string, poly: Pt[]) => void;
   onDrawSlab: (poly: Pt[]) => void;
   onUpdateSlab: (uid: string, poly: Pt[]) => void;
+  /** what he said of the walls round the lifts (liftCore.ts): the building's, whatever floor is open */
+  liftCores: LiftCore[] | undefined;
+  onLiftCore: SayLiftCore;
   /** everything in the list is taken out in one edit */
   onDelete: (ops: DeleteOp[]) => void;
   onClose: () => void;
@@ -900,7 +905,7 @@ export function EditorWorkspace(input: Props) {
         <aside className={cn("hidden w-[230px] shrink-0 overflow-y-auto border-s border-slate-200 bg-white p-3 text-sm xl:w-[290px] dark:border-slate-800 dark:bg-slate-900", panel === "issues" || panel === "notices" ? "xl:block" : "md:block")} aria-label={t("st.ed.props")}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("st.ed.props")}</p>
           {waiting && <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.props")}</p>}
-          {!waiting && <Properties picked={live} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} onColumnAt={view === "2d" ? (at) => p.onDrawColumn(at, { w: 300, h: 300 }) : undefined} />}
+          {!waiting && <Properties picked={live} layout={p.layout} design={p.design} slopedBeams={p.slopedBeams} free={p.free} onUpdateFreeBeam={p.onUpdateFreeBeam} onUpdateFreeColumn={p.onUpdateFreeColumn} lift={input.floor ? undefined : { walls: p.walls, said: p.liftCores, onSay: p.onLiftCore }} onColumnAt={view === "2d" ? (at) => p.onDrawColumn(at, { w: 300, h: 300 }) : undefined} />}
           {!waiting && live?.kind === "column" && input.floors.length > 1 && (() => {
             const c = p.layout.columns.find((x) => x.id === live.id);
             if (!c) return null;
@@ -1065,11 +1070,13 @@ function Row({ k, v, ltr }: { k: string; v: React.ReactNode; ltr?: boolean }) {
 }
 
 /** What the selected element is, read from the one model: nothing here is typed in or kept apart from it. */
-function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBeam, onUpdateFreeColumn, onColumnAt }: {
+function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBeam, onUpdateFreeColumn, onColumnAt, lift }: {
   picked: Picked | null; layout: Layout; design: DesignResult; slopedBeams: SlopedBeamDesign[]; free: FreeElements;
   onUpdateFreeBeam: (uid: string, patch: Partial<FreeBeam>) => void; onUpdateFreeColumn: (uid: string, patch: Partial<FreeColumn>) => void;
   /** puts a column at a point (a beam's free end) */
   onColumnAt?: (at: Pt) => void;
+  /** on the building's own plan: the word on the walls round a lift */
+  lift?: { walls: Wall[]; said: LiftCore[] | undefined; onSay: SayLiftCore };
 }) {
   const { t } = useI18n();
   if (picked?.kind === "fslab") {
@@ -1115,6 +1122,12 @@ function Properties({ picked, layout, design, slopedBeams, free, onUpdateFreeBea
         <Row k={t("st.ed.p.box")} v={`${m(o.w)} × ${m(o.h)} m`} ltr />
         <Row k={t("st.ed.p.area")} v={`${((o.w * o.h) / 1e6).toFixed(2)} m²`} ltr />
         <Row k={t("st.ed.p.source")} v={t(o.uid ? (free.openings?.find((x) => x.uid === o.uid)?.src ? "st.ed.src.boundary" : "st.ed.src.free") : o.kind === "shaft" ? "st.ed.src.shaft" : "st.ed.src.read")} />
+        {lift && isLift(o, layout) && (
+          <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-700">
+            <p className="text-xs font-semibold">{t(answerFor(o, lift.said)?.concrete ? "st.lift.is" : "st.lift.ask")}</p>
+            <LiftCoreForm key={openingKey(o) + JSON.stringify(answerFor(o, lift.said) ?? null)} opening={o} walls={lift.walls} said={answerFor(o, lift.said)} onSay={lift.onSay} />
+          </div>
+        )}
         <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t("st.ed.open.note")}</p>
       </div>
     );

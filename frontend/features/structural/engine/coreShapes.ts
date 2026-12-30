@@ -20,6 +20,8 @@ export interface CoreShape {
   legs: CoreLeg[];
   /** the clear boxes it closes on three sides or four: the lift's shafts, or the stair's room; none for an L */
   voids: { at: Pt; w: number; h: number }[];
+  /** not drawn: the engineer said the walls round this lift are concrete (liftCore.ts) */
+  asked?: boolean;
 }
 
 /** a concrete wall is this thick (mm) */

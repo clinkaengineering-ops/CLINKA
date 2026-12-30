@@ -62,6 +62,7 @@ export function mergeFree(a: FreeElements | undefined, b: FreeElements | undefin
     openings: byUid(a.openings, b.openings, gone),
     cuts: byUid(a.cuts, b.cuts, gone),
     slabs: byUid(a.slabs, b.slabs, gone),
+    ...(a.cores ? { cores: a.cores } : {}),
     removedOpenings: [...new Set([...(a.removedOpenings ?? []), ...(b.removedOpenings ?? [])])],
     removedSloped: [...new Set([...(a.removedSloped ?? []), ...(b.removedSloped ?? [])])],
   };
