@@ -13,6 +13,7 @@ import { raftMoments, subgradeModulus, type RaftColumn } from "./raftSprings";
 import { CASTABLE, coreAction, coreFootings, clearInside } from "./coreFooting";
 import { coreLoads } from "./coreSupport";
 import { plotRects } from "./siteWorks";
+import { bendingPressure, planSection, weightIsWhole } from "./standingWeight";
 
 export interface FootingDesign {
   id: string; // column id it carries
@@ -100,6 +101,8 @@ export interface RaftDesign {
   qWork: number;
   /** the average pressure (total load ÷ area), kN/m² */
   qAverage: number;
+  /** the building with what stands beside it on the raft, unfactored, kN (absent: no 3-D analysis, the columns' loads were summed) */
+  weight?: number;
   /** the edge pressure with the building's overturning by the earthquake or the wind, kN/m² (absent: no lateral design) */
   qQuake?: number;
   /** the loads' resultant from the raft's centroid, mm, and what it adds to the edge pressure (1 = centred) */
@@ -316,36 +319,31 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   if (asked > h) h = Math.min(3000, up(asked, 50));
   const A = u.area;
   const qu = sumPu / A;
-  const qAverage = (1.1 * sumPu) / WORKING_DIVISOR / A + ((h - needed) / 1000) * 25; // + 10 % for the raft itself
-  // The loads' resultant against the raft's centroid: a heavier side presses
-  // the soil harder at its edge, q = P/A · (1 + 6ex/Lx + 6ey/Ly) — the usual
-  // rigid-raft check (the raft's own rectangle for Lx, Ly).
-  const cellArea = cells.reduce((s, r) => s + (r.x1 - r.x0) * (r.y1 - r.y0), 0);
-  const centroid = {
-    x: cells.reduce((s, r) => s + ((r.x1 - r.x0) * (r.y1 - r.y0) * (r.x0 + r.x1)) / 2, 0) / Math.max(1, cellArea),
-    y: cells.reduce((s, r) => s + ((r.x1 - r.x0) * (r.y1 - r.y0) * (r.y0 + r.y1)) / 2, 0) / Math.max(1, cellArea),
-  };
-  const at = new Map(cols.map((c) => [c.id, c.at]));
+  // What presses the soil, unfactored: the building as it stands, where the 3-D analysis has it (standingWeight.ts), and
+  // the columns' loads, each at its largest, only where there is none.
+  const at = new Map(cols.map((c) => [c.id, c.at])), whole3d = weightIsWhole(wholeDesign.weight, design.columns.reduce((s, c) => s + load(c), 0)) ? wholeDesign.weight : undefined;
   let px = 0, py = 0, pSum = 0;
-  for (const c of design.columns) {
-    const k = at.get(c.id);
-    if (!k) continue;
-    px += load(c) * k.x; py += load(c) * k.y; pSum += load(c);
-  }
-  for (const k of cores) { px += k.self * k.at.x; py += k.self * k.at.y; pSum += k.self; }
+  const press = (p: number, x: number, y: number) => { px += p * x; py += p * y; pSum += p; };
+  if (whole3d) press(whole3d.dead + whole3d.live, whole3d.x, whole3d.y);
+  else for (const c of design.columns) { const k = at.get(c.id); if (k) press(load(c) / WORKING_DIVISOR, k.x, k.y); }
+  if (!whole3d?.walls) for (const k of cores) press(k.self / (whole3d ? DEAD_FACTOR : WORKING_DIVISOR), k.at.x, k.at.y);
   // the boundary wall's weight, along the boundary
   if (inputs.site && wholeDesign.site) {
-    const ring = inputs.site.outer.map((a, i, all) => { const b = all[(i + 1) % all.length]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, l: Math.hypot(b.x - a.x, b.y - a.y) }; }), l = ring.reduce((s, q) => s + q.l, 0), w = DEAD_FACTOR * wholeDesign.site.wallWeight;
-    for (const q of ring) { px += (w * q.l * q.x) / l; py += (w * q.l * q.y) / l; }
-    pSum += w;
+    const ring = inputs.site.outer.map((a, i, all) => { const b = all[(i + 1) % all.length]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, l: Math.hypot(b.x - a.x, b.y - a.y) }; }), l = ring.reduce((s, q) => s + q.l, 0), w = whole3d ? wholeDesign.site.wallWeight : (DEAD_FACTOR * wholeDesign.site.wallWeight) / WORKING_DIVISOR;
+    for (const q of ring) press((w * q.l) / l, q.x, q.y);
   }
-  const ex = pSum > 0 && cellArea > 0 ? px / pSum - centroid.x : 0, ey = pSum > 0 && cellArea > 0 ? py / pSum - centroid.y : 0;
-  const factor = 1 + (6 * Math.abs(ex)) / Math.max(1, u.box.x1 - u.box.x0) + (6 * Math.abs(ey)) / Math.max(1, u.box.y1 - u.box.y0);
-  const qWork = qAverage * factor;
-  // Its bending: a plate on soil springs, by strips (raftSprings.ts).
   const rects = [...cells, ...colRects].map((r) => ({ x0: r.x0 - projection, y0: r.y0 - projection, x1: r.x1 + projection, y1: r.y1 + projection }));
   // the raft fills the wells its outline encloses (rectUnion): so does the plate
   const plate = filled(rects, u.box);
+  const qAverage = (1.1 * pSum) / A + ((h - needed) / 1000) * 25; // + 10 % for the raft itself
+  // The loads' resultant against the raft's centroid: a heavier side presses the soil harder at its edge — the usual
+  // rigid-raft check, q = P/A + M·y/I at the raft's own corners and with its own shape's inertia. (On a rectangle that is
+  // P/A · (1 + 6ex/Lx + 6ey/Ly); a raft with a corner cut, or an L, is not its rectangle.)
+  const shape = planSection(plate), corners = u.edges.flatMap((s) => [s.a, s.b]);
+  const ex = pSum > 0 ? px / pSum - shape.x : 0, ey = pSum > 0 ? py / pSum - shape.y : 0;
+  const tilt = (c: { x: number; y: number }) => bendingPressure(shape, (qAverage * A * ex) / 1000, (qAverage * A * ey) / 1000, c);
+  const qWork = qAverage + Math.max(0, ...corners.map(tilt)), factor = qAverage > 0 ? qWork / qAverage : 1;
+  // Its bending: a plate on soil springs, by strips (raftSprings.ts).
   const sized = new Map(design.columns.map((c) => [c.id, c]));
   const onRaft: RaftColumn[] = cols.flatMap((c) => {
     const s = sized.get(c.id);
@@ -440,16 +438,16 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   }
   // (a raft under a whole plot is open to the yard's rain: bars are added until the crack is within its limit)
   if (plot && crack && crack.w > CRACK_LIMIT && more < 2) return designRaft(whole, wholeDesign, inputs, orient, more * 1.1);
-  // the whole building overturned by the earthquake or the wind: 6M ÷ (A·side) more at the edge, working level
+  // the whole building overturned by the earthquake or the wind, either way: more at the edge, working level
   let qQuake: number | undefined;
   if (design.lateral) {
     const Lt = design.lateral, so = Math.max(1, Lt.secondOrder?.x ?? 1, Lt.secondOrder?.y ?? 1);
     const over = (f: (s: (typeof Lt.storeys)[number]) => number, k: number) => Lt.storeys.reduce((q, s) => q + f(s) * (s.z + h / 1000), 0) * k;
     const mx = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wx, 1)), my = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wy, 1));
-    qQuake = qWork + Math.max((6 * mx) / (A * ((u.box.x1 - u.box.x0) / 1000)), (6 * my) / (A * ((u.box.y1 - u.box.y0) / 1000)));
+    qQuake = qAverage + Math.max(0, ...corners.map((c) => tilt(c) + Math.max(Math.abs(bendingPressure(shape, mx, 0, c)), Math.abs(bendingPressure(shape, 0, my, c)))));
   }
   const punching: RaftPunch[] = design.columns.map((c) => { const k = punchOf(c, qu, d), q = Math.max(0, k.q); return { id: c.id, type: c.type, b: c.b, t: c.t, p: Math.round(load(c)), q, qc: k.qc, ratio: q / k.qc, edge: k.edge, ...("quake" in k ? { quake: k.quake } : {}) }; }).sort((a, b) => b.ratio - a.ratio);
-  const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: topMesh, extra, ...(crack ? { crack } : {}), ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, punching, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
+  const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: topMesh, extra, ...(crack ? { crack } : {}), ...(springs ? { springs } : {}), qWork, qAverage, ...(whole3d ? { weight: Math.round(pSum) } : {}), eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, punching, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
   RAFT_MODELS.set(made, { rects: plate, cols: onRaft, E, ks: subgradeModulus(Math.max(50, inputs.soilBearing)) });
   return made;
 }

@@ -14,6 +14,7 @@ import type { BarSchedule } from "../bbs";
 import { BEAM_COVER, TIE_DIA, WORKING_DIVISOR, barCentre, columnFyd, blockDepthRatio, columnStressBlock, family, punchingQcupFooting, withCode } from "../codes/active";
 import { designFloorIsBuilt, realFloors } from "../floorSet";
 import { load, onGround } from "../footings";
+import { ultimateWeight } from "../standingWeight";
 import { planFit } from "../planFit";
 import { CLEAR_UNDER_BEAM, storeyHeights } from "../storeys";
 import { openingTrimmers } from "../slabDetailing";
@@ -482,7 +483,10 @@ export const RULES: Rule[] = [
     id: "ds-column-axial", gate: "design", title: { en: "Column loads add up to what the foundations are given", ar: "مجموع أحمال الأعمدة يساوي ما أُعطي للأساسات" },
     run: (c) => {
       if (!c.set || c.set.piles) return notRun("no footings or raft");
-      const total = onGround(c.layout, c.design).design.columns.reduce((s, k) => s + load(k), 0);
+      const sum = onGround(c.layout, c.design).design.columns.reduce((s, k) => s + load(k), 0), stands = c.set.raft?.weight ? c.design.weight : undefined;
+      // (the building at one time, where the raft's pressure is of that; the columns, each at its largest, bring no less)
+      const total = stands ? ultimateWeight(stands) : sum;
+      if (stands && !stands.walls && !(c.set.raft!.core ?? 0) && sum < 0.98 * total) return { verdict: "fail", detail: `the columns bring ${Math.round(sum)} kN of the building's ${Math.round(total)} kN (ultimate)` };
       // (a raft's pressure has its own weight in it, a tenth of the columns' load: taken off, the columns are compared with the columns)
       const given = c.set.raft ? (c.set.raft.qAverage * c.set.raft.area) / 1.1 - (c.set.raft.core ?? 0) / WORKING_DIVISOR : c.set.footings.reduce((s, f) => s + f.pWork - (f.core ?? 0) / WORKING_DIVISOR, 0), k = total / (given || 1);
       return { verdict: k >= 1.2 && k <= 1.65 ? "pass" : "fail", detail: `ultimate ${Math.round(total)} kN / working ${Math.round(given)} kN = ${Math.round(k * 100) / 100} (1.2–1.65)` };

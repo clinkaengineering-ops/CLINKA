@@ -32,6 +32,7 @@ import { BASEMENT, BEAM_COVER, CONCRETE_UNIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, WI
 import { shearDepth, beamStirrups, mostStirrups } from "./stirrups";
 import { ARM_STIFF, wallFramePlan } from "./wallFrame";
 import { ACCIDENTAL_ECCENTRICITY, CRACKED } from "./codes/assumptions";
+import { standingWeight } from "./standingWeight";
 
 export type Pattern = "DEAD" | "SDL" | "LIVE" | "EQX" | "EQY" | "WX" | "WY" | "TQX" | "TQY";
 export const PATTERNS: Pattern[] = ["DEAD", "SDL", "LIVE", "EQX", "EQY", "WX", "WY", "TQX", "TQY"];
@@ -1197,7 +1198,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
         inBeam.set(tb.column, { pos: Math.ceil(f.pos), neg: Math.ceil(f.neg), v: Math.ceil(f.v) });
       }
     }
-    cur = { ...cur, columns: cur.columns.map((k) => ({ ...k, ...(held.has(k.id) ? { transferM: held.get(k.id)! } : {}), axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0), ...(quakeN.has(k.id) ? { quakeN: quakeN.get(k.id)! } : {}) })) };
+    cur = { ...cur, weight: standingWeight(model, layout, cur), columns: cur.columns.map((k) => ({ ...k, ...(held.has(k.id) ? { transferM: held.get(k.id)! } : {}), axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0), ...(quakeN.has(k.id) ? { quakeN: quakeN.get(k.id)! } : {}) })) };
     return {
       results: finalRes,
       design: cur,

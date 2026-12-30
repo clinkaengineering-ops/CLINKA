@@ -642,6 +642,8 @@ export interface DesignResult {
     /** high water table only: floating check and the floor slab under the water */
     uplift?: import("./basement").UpliftCheck;
   };
+  /** what the whole building weighs on its foundations at one time, and where (standingWeight.ts); absent: no 3-D analysis */
+  weight?: import("./standingWeight").StandingWeight;
   /** stair room and tanks on the roof, and the core columns carrying them */
   roofRoom?: import("./roofRoom").RoofRoomLoads;
   /** the boundary wall, the ramp, the entrances' slabs, the roof's pool (siteWorks.ts) */

@@ -87,7 +87,9 @@ describe("the foundation under the walls", () => {
     }
   });
   it("a raft carries the walls' weight beside the columns' loads", () => {
-    const before = designRaft(plain, design, inputs), after = designRaft(held, design, inputs);
+    // (by the columns' loads; with the 3-D analysis the walls are in the building's weight already: P-309)
+    const loads = { ...design, weight: undefined }, before = designRaft(plain, loads, inputs), after = designRaft(held, loads, inputs);
+    expect(design.weight!.walls || designRaft(held, design, inputs).qAverage > designRaft(plain, design, inputs).qAverage).toBe(true);
     expect(after.core).toBeGreaterThan(0);
     expect(before.core).toBeUndefined();
     expect(after.qAverage).toBeGreaterThan(before.qAverage);
