@@ -4026,5 +4026,7 @@
   "st.bc.yard.on": "Design it as a storey in its yard, with the wall and the site works",
   "st.bc.yard.isOn": "The building's lowest storey is designed open to a yard {d} m below the street, with the boundary wall and the site works. Each slab from its own plan, by the levels.",
   "st.bc.ground.own": "The slab over the basement carries the ground floor: it is designed from the ground floor's own plan on the building's columns, whatever plan the columns start from.",
-  "st.warn.ground-plan-unlaid": "The ground floor's plan could not be laid over the plan the columns start from, so the slab over the basement was designed from the columns' plan, not the ground floor's. Check its stair wells and the walls on it, or start the columns from the ground floor's plan"
+  "st.warn.ground-plan-unlaid": "The ground floor's plan could not be laid over the plan the columns start from, so the slab over the basement was designed from the columns' plan, not the ground floor's. Check its stair wells and the walls on it, or start the columns from the ground floor's plan",
+  "st.warn.column-clear-of-window": "Columns {id} have a window beside them in the same wall: their section was grown away from the window's jamb so as not to enter it, and they were designed for the moment of standing off the axis. Check their place with the architect",
+  "st.warn.column-in-window": "Columns {id} reach into a window drawn beside them (by the centimetres in brackets) and the wall has no room to move them clear. Make the column wider instead of longer, move it, or agree a smaller window with the architect"
 }

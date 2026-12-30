@@ -9,7 +9,7 @@ import { columnLevels, type ColumnTypeLevels } from "./levels";
 import type { Column, DesignInputs, DesignResult, Layout, Wall } from "./types";
 
 /** the outer face of the façade a column stands in, and the side the outside is on */
-export interface OuterFace { at: number; out: 1 | -1 }
+export interface OuterFace { at: number; out: 1 | -1; /** the jamb of a window in the column's own wall, not the façade's face: the column grows away from it (P-318) */ window?: true }
 export interface ColumnFaces { x?: OuterFace; y?: OuterFace }
 
 /** half the thickness taken for the façade where no wall is drawn at the column, mm */
@@ -31,8 +31,50 @@ export function columnFaces(layout: Pick<Layout, "inside">, c: Column, walls: Wa
   return x || y ? { ...(x ? { x } : {}), ...(y ? { y } : {}) } : undefined;
 }
 
-export const withFaces = <L extends Layout>(layout: L, walls: Wall[], inputs: DesignInputs): L =>
-  !inputs.site ? layout : { ...layout, columns: layout.columns.map((c) => { const face = columnFaces(layout, c, walls); return face ? { ...c, face } : c; }) };
+/** a jamb this near the column's axis, along its wall, is one a longer section would reach, mm */
+const JAMB_REACH = 1500;
+/** a place drawn as a window (windowShapes.ts) */
+export interface WindowBox { min: { x: number; y: number }; max: { x: number; y: number } }
+
+/**
+ * The jambs of the windows beside a column, in the wall it stands in: the nearest on each axis. The design makes a
+ * column longer than the architect drew it, half each way from its axis — into the window beside it, with no word
+ * (P-318). Held at the jamb, the section grows the other way, and pays for it as a façade's column does. A column
+ * drawn inside such a mark is left alone: the mark is not believed against the column.
+ */
+export function windowStops(c: Column, windows: WindowBox[]): ColumnFaces | undefined {
+  if (c.arch?.round || c.arch?.angle || c.onSloped || c.roofPost || c.freeUid) return undefined;
+  const one = (x: boolean): OuterFace | undefined => {
+    const u = x ? "x" : "y", v = x ? "y" : "x";
+    let best: OuterFace | undefined, gap = JAMB_REACH;
+    for (const w of windows) {
+      // a window of a wall that runs this way, the column in that wall's line
+      if (w.max[u] - w.min[u] < w.max[v] - w.min[v] || c.at[v] < w.min[v] - 150 || c.at[v] > w.max[v] + 150) continue;
+      const before = w.min[u] - c.at[u], after = c.at[u] - w.max[u], g = before > 0 ? before : after > 0 ? after : -1;
+      if (g < 0 || g >= gap) continue;
+      gap = g;
+      best = { at: before > 0 ? w.min[u] : w.max[u], out: before > 0 ? 1 : -1, window: true };
+    }
+    return best;
+  };
+  const x = one(true), y = one(false);
+  return x || y ? { ...(x ? { x } : {}), ...(y ? { y } : {}) } : undefined;
+}
+
+/**
+ * The limits each column's section is held at: the façade's outer face where the works round the building are designed,
+ * and the jambs of the windows beside it in any building. On an axis that has both, the façade's.
+ */
+export function withFaces<L extends Layout>(layout: L, walls: Wall[], inputs: DesignInputs, windows: WindowBox[] = []): L {
+  if (!inputs.site && !windows.length) return layout;
+  return {
+    ...layout, ...(windows.length ? { windows } : {}),
+    columns: layout.columns.map((c) => {
+      const face = inputs.site ? columnFaces(layout, c, walls) : undefined, stop = windows.length ? windowStops(c, windows) : undefined;
+      return face || stop ? { ...c, face: { ...stop, ...face } } : c;
+    }),
+  };
+}
 
 /** how far the centre of a section (half sizes hx, hy) stands from the column's axes, mm */
 export function faceShift(c: Pick<Column, "at" | "face">, hx: number, hy: number): { x: number; y: number } {
@@ -83,7 +125,10 @@ export function settleFaces(layout: Layout, inputs: DesignInputs, design: (input
     const short = Object.entries(need).filter(([id, m]) => KEYS.some((k) => m[k] > (given[id]?.[k] ?? 0) + 1)).map(([id]) => id);
     if (!short.length || round === ROUNDS) {
       const moved = Object.entries(need).filter(([, m]) => KEYS.some((k) => m[k] > 0)).map(([id]) => id);
-      return { ...r, ...(moved.length ? { faceMoments: need } : {}), warnings: [...r.warnings, ...(moved.length ? [`column-inside-face:${moved.join("، ")}`] : []), ...(short.length ? [`column-face-review:${short.join("، ")}`] : [])] };
+      // which limit moved it: the façade's face, or a window's jamb (each said by its own name)
+      const by = (id: string, window: boolean) => { const f = layout.columns.find((c) => c.id === id)?.face, m = need[id]; return ((m.mX > 0 || m.mXTop > 0) && !!f?.x?.window === window && !!f?.x) || ((m.mY > 0 || m.mYTop > 0) && !!f?.y?.window === window && !!f?.y); };
+      const facade = moved.filter((id) => by(id, false)), jamb = moved.filter((id) => by(id, true));
+      return { ...r, ...(moved.length ? { faceMoments: need } : {}), warnings: [...r.warnings, ...(facade.length ? [`column-inside-face:${facade.join("، ")}`] : []), ...(jamb.length ? [`column-clear-of-window:${jamb.join("، ")}`] : []), ...(short.length ? [`column-face-review:${short.join("، ")}`] : [])] };
     }
     given = more(given, need);
     r = design({ ...inputs, faceNeeds: given });

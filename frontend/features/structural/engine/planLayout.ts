@@ -12,6 +12,8 @@ import type { CoreShape } from "./coreShapes";
 import { removeVoidPanels } from "./openings";
 import { findAxes, type FoundAxes } from "./axes";
 import { namedWindows } from "./symbols";
+import { windowMarks } from "./windowShapes";
+import type { WindowBox } from "./columnFace";
 import { boxOpening, openCorners, yardNames } from "./planFit";
 import { climbingStairs, findStairs, findSteps, findUnreadStairs, groundRise, splitOutsideStairs, stairsWithin, type Stair, type Steps, type UnreadStair } from "./stairs";
 import { findDomes, findMinarets, findRoundStairs, roundStairOpenings, type RoundStair } from "./specialElements";
@@ -120,6 +122,14 @@ function roomNames(drawing: ParsedDrawing) {
   return drawing.texts.map((x) => ({ at: x.at, text: decodeArabic(x.text, kc) }));
 }
 
+const WINDOWS = new WeakMap<ParsedDrawing, WindowBox[]>();
+/** the places of the plan drawn as windows, read once for a drawing (windowShapes.ts) */
+function windowsOf(ld: Loaded): WindowBox[] {
+  let w = WINDOWS.get(ld.drawing);
+  if (!w) WINDOWS.set(ld.drawing, (w = windowMarks(ld.drawing, ld.walls, ld.doors).map(({ min, max }) => ({ min, max }))));
+  return w;
+}
+
 /** Shafts become slab openings; bathrooms and kitchens get solid lowered slabs. */
 export function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?: FreeElements, keepBeams?: Record<string, boolean>): Layout {
   // steps outside the building's floor (an entrance) stand on the ground: not a stair between floors
@@ -139,7 +149,7 @@ export function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?:
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: lift.openings, roundStairs: round, minarets, ...(lift.cores ? { cores: lift.cores } : {}), ...(lift.coresUnread ? { coresUnread: true } : {}), ...(domes.length ? { domes } : {}), stairs: stairsWithin(st.inside, l), steps, unreadStairs: ld.unreadStairs, cantilevers: withStands(l, findCantilevers(ld.drawing, l), free?.stands) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
-  return { ...withStairTrimmers(withFaces(standAlong(applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), ld.walls), ld.walls, inputs), inputs.system), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
+  return { ...withStairTrimmers(withFaces(standAlong(applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), ld.walls), ld.walls, inputs, windowsOf(ld)), inputs.system), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
 
 

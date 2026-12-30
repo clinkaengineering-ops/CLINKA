@@ -1,6 +1,7 @@
 // Preliminary reinforced-concrete design following the Egyptian code
 // (ECP 203, limit states). Produces sizes and reinforcement an engineer then
 // reviews — not a final design.
+import { withWindowsSaid } from "./columnWindows";
 import { carriedWall } from "./beamWall";
 import { designTransferBeams } from "./transferBeams";
 import { standingPockets } from "./pocketCorner";
@@ -901,7 +902,8 @@ export function designStructure(layout: Layout, given0: DesignInputs, building: 
   // (…and a flat floor's strips, thickness and columns' loads, from the floor as one plate)
   // (…and the beams a balcony twists, with the columns at their ends)
   // (…and the columns that stand inside the façade's outer face, off the beams' axis)
-  return settleFaces(layout, inputs, (faced) => settleTwist(layout, faced, (twisted) => settleFlat(layout, twisted, (flat) => withPunchingSaid(layout, punchEveryFloor(layout, settleRibs(layout, flat, (given) => designWhole(layout, given, building)), flat), flat))), (quick) => designWhole(layout, quick, building));
+  // (…and those the windows beside them hold at their jambs; what still stands in a window is said: P-318)
+  return withWindowsSaid(layout, settleFaces(layout, inputs, (faced) => settleTwist(layout, faced, (twisted) => settleFlat(layout, twisted, (flat) => withPunchingSaid(layout, punchEveryFloor(layout, settleRibs(layout, flat, (given) => designWhole(layout, given, building)), flat), flat))), (quick) => designWhole(layout, quick, building)));
 }
 
 /**

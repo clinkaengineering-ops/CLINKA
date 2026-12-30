@@ -243,7 +243,7 @@ export interface Column {
   inRoom: boolean;
   /** the way its long side runs on the sheets (orientation.ts), for the 3-D model to stand it the same way; a drawn size says it itself */
   along?: "X" | "Y";
-  /** the façade's outer face it must not pass (columnFace.ts): set where the works round the building are designed */
+  /** the limits its section must not pass (columnFace.ts): the façade's outer face where the works round the building are designed, a window's jamb in any building */
   face?: import("./columnFace").ColumnFaces;
   /** set by the engineer */
   manual?: boolean;
@@ -335,6 +335,8 @@ export interface SlabPanel {
 
 export interface Layout {
   grid: { x: GridLine[]; y: GridLine[] };
+  /** the places of the plan drawn as windows (windowShapes.ts): the columns are held clear of them, and checked against them (columnFace.ts, columnWindows.ts) */
+  windows?: import("./columnFace").WindowBox[];
   /** inside[xi][yi]: is grid cell (xi, yi) part of the building */
   inside: boolean[][];
   columns: Column[];
