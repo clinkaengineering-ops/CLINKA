@@ -22,6 +22,7 @@ import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { BEAM_COVER, withCode } from "./codes/active";
 import { parseStirrups } from "./stirrups";
 import { stirrupPieces } from "./punchingStirrups";
+import { headBarCut } from "./ribPunching";
 import { stirrupCount } from "./stirrupZones";
 import { builtTransfers, transferAnchor } from "./transferBeams";
 import { columnsStanding, roofPlan } from "./floorSet";
@@ -291,6 +292,13 @@ function barScheduleImpl(
     const X = (p.panel.max.x - p.panel.min.x) / 1000, Y = (p.panel.max.y - p.panel.min.y) / 1000, m = p.panel.mesh, ends = (2 * p.panel.extra) / 1000 + (lap * m.dia) / 1000;
     add({ element: "slab", mark: `DP-${p.id}`, bar: "bottom-x", dia: m.dia, shape: "bent", perMember: Math.ceil(m.count * Y) + 1, members: 1, length: X + ends });
     add({ element: "slab", mark: `DP-${p.id}`, bar: "bottom-y", dia: m.dia, shape: "bent", perMember: Math.ceil(m.count * X) + 1, members: 1, length: Y + ends });
+  }
+  // ---- the top bars over the columns that stand inside a hollow-block panel, both ways
+  for (const p of design.punching ?? []) for (const way of ["x", "y"] as const) {
+    const b = p.ribs?.top?.[way];
+    if (!b) continue;
+    const cut = headBarCut(b, way, design.slabThickness);
+    add({ element: "slab", mark: `TH-${p.id}`, bar: `top-${way}`, dia: b.bars.dia, shape: b.bent ? "bent" : "straight", perMember: cut.count, members: 1, length: cut.length / 1000 });
   }
   // ---- the stirrups that carry punching at a flat slab's columns, and the bars at their corners
   for (const p of design.punching ?? []) if (p.stirrups)

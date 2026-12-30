@@ -24,7 +24,7 @@ import { flexureSteel } from "./design";
 import { blocksFrom, LEAST_BLOCKS, ribDir, ribEnds, RIB_SPACING, RIB_W, SOLID_FROM_AXIS, solidFrom, TOPPING, type Side } from "./hourdi";
 import { pointInPolygon, polygonArea } from "./polygon";
 import { gridLines } from "./raftSprings";
-import { headIsIn, punchInRibs, type PostLoad } from "./ribPunching";
+import { headIsIn, punchInRibs, withHead, type PostLoad } from "./ribPunching";
 import { isPlatePanel } from "./slabPlate";
 import type { PunchingCheck } from "./punching";
 import type { BeamDesign, ColumnDesign, DesignInputs, DesignResult, Layout, Pt, RibNeed, SlabDesign, SlabPanel } from "./types";
@@ -42,6 +42,8 @@ export interface RibLine {
   v: number[];
   /** half the width of the beam at its start and at its end, mm */
   half: [number, number];
+  /** how many ribs it stands for between each two neighbouring points of `m` (its moments are one rib's) */
+  n?: number[];
   /** how far it is from the panel's two sides that run its way (the lower or left one first), mm */
   off?: [number, number];
   /** it lies in the solid concrete beside a beam that runs its way: there is no rib there, the beam and its solid zone take it */
@@ -349,12 +351,13 @@ export function solveRibs(g: RibGrid, sloped = false): RibFloor | NoRibs {
     if (!(b.ribs > 0) || b.panel < 0) { run = null; return; }
     const line = b.alongX ? xs : ys;
     if (!run || run.next !== b.s || run.l !== b.l || run.alongX !== b.alongX || run.panel !== b.panel) {
-      run = { next: b.s, l: b.l, alongX: b.alongX, panel: b.panel, line: { panel: panels[b.panel].panel.id, dir: b.alongX ? "X" : "Y", at: (b.alongX ? ys : xs)[b.l], m: [{ x: line[b.s], v: a / b.ribs }], v: [], half: [half(b.alongX, b.s, b.l), 0], off: offOf(b.panel, b.alongX, b.l), ...(inSolid(b.panel, b.alongX, b.l) ? { solid: true } : {}) } };
+      run = { next: b.s, l: b.l, alongX: b.alongX, panel: b.panel, line: { panel: panels[b.panel].panel.id, dir: b.alongX ? "X" : "Y", at: (b.alongX ? ys : xs)[b.l], m: [{ x: line[b.s], v: a / b.ribs }], v: [], n: [], half: [half(b.alongX, b.s, b.l), 0], off: offOf(b.panel, b.alongX, b.l), ...(inSolid(b.panel, b.alongX, b.l) ? { solid: true } : {}) } };
       out.lines.push(run.line);
     }
     if (lone.has(`${b.alongX}|${b.s}|${b.l}`) || lone.has(`${b.alongX}|${b.s + 1}|${b.l}`)) run.line.point = true;
     run.line.m.push({ x: line[b.s + 1], v: e / b.ribs });
     run.line.v.push(v / b.ribs);
+    run.line.n!.push(b.ribs);
     run.line.half[1] = half(b.alongX, b.s + 1, b.l);
     run.next = b.s + 1;
   });
@@ -569,7 +572,7 @@ export function settleRibs(layout: Layout, inputs: DesignInputs, design: (inputs
           if (!inside.has(c.id)) continue;
           const load = floor.posts.find((q) => Math.hypot(q.at.x - c.at.x, q.at.y - c.at.y) < NEAR);
           const under = model.members.find((m) => m.kind === "column" && [m.i, m.j].some((n) => Math.abs(model.nodes[n].z - z) < 0.01 && Math.hypot(model.nodes[n].x * 1000 - c.at.x, model.nodes[n].y * 1000 - c.at.y) < NEAR) && Math.min(model.nodes[m.i].z, model.nodes[m.j].z) < z - 0.01);
-          const got = load && under && punchInRibs({ layout: lay, panels: panels.flatMap((q) => (q.slab ? [{ panel: q.panel, slab: q.slab }] : [])), beams: frame ?? [] }, { id: c.id, at: c.at, w: under.b, h: under.h, load }, inputs);
+          const got = load && under && punchInRibs({ layout: lay, panels: panels.flatMap((q) => (q.slab ? [{ panel: q.panel, slab: q.slab }] : [])), beams: frame ?? [], lines: floor.lines, arranged: floor.arranged }, { id: c.id, at: c.at, w: under.b, h: under.h, load }, inputs);
           if (!got) continue;
           const made = headIsIn(got.head, got.panels, slabs);
           if (!made) {
@@ -580,7 +583,7 @@ export function settleRibs(layout: Layout, inputs: DesignInputs, design: (inputs
             }
           }
           // (a solid part the design was not given is no check: only where it could not be asked for again)
-          rows.push({ kind, ...(other !== undefined ? { floor: other } : {}), row: made ? { ...got.row, ribs: { ...got.row.ribs!, head: made } } : { ...got.row, ok: false } });
+          rows.push({ kind, ...(other !== undefined ? { floor: other } : {}), row: made ? withHead(got.row, made) : { ...got.row, ok: false } });
         }
         const bad = new Set(ribChecks(floor, slabs, inputs).filter((c) => Math.max(c.bottom, c.top, c.web) > 1.005).map((c) => c.panel));
         for (const [id, n] of ribNeeds(floor, slabs, inputs)) {

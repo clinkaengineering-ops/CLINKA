@@ -59,7 +59,7 @@ export function RibResults({ floor, checks, slabs, ultimate, punching = [] }: { 
           <summary className="cursor-pointer px-3 py-2 font-semibold">{t("st.ribs.punching")} ({inside.length})</summary>
           <table className="w-full text-center tabular-nums">
             <thead className="bg-slate-100 dark:bg-slate-800">
-              <tr>{["pCol", "pLoad", "pSolid", "pAt", "pEdge", "pStirrups"].map((k) => <th key={k} className="px-2 py-1">{t(`st.ribs.${k}`)}</th>)}</tr>
+              <tr>{["pCol", "pLoad", "pSolid", "pAt", "pEdge", "pTop", "pStirrups"].map((k) => <th key={k} className="px-2 py-1">{t(`st.ribs.${k}`)}</th>)}</tr>
             </thead>
             <tbody dir="ltr">
               {inside.map((p) => (
@@ -69,6 +69,7 @@ export function RibResults({ floor, checks, slabs, ultimate, punching = [] }: { 
                   <td>{((p.ribs!.head.x1 - p.ribs!.head.x0) / 1000).toFixed(2)} × {((p.ribs!.head.y1 - p.ribs!.head.y0) / 1000).toFixed(2)}</td>
                   <td>{use(p.ribs!.column)}</td>
                   <td>{use(p.ribs!.edge)}{!p.ok && <b className="ms-1">{t("st.ribs.over")}</b>}</td>
+                  <td>{p.ribs!.top ? `${p.ribs!.top.x.bars.label} · ${p.ribs!.top.y.bars.label}` : "—"}</td>
                   <td>{p.stirrups ? `Φ${p.stirrups.dia}@${p.stirrups.s}` : "—"}</td>
                 </tr>
               ))}

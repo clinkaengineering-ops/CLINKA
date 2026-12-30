@@ -242,6 +242,18 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
           output: { "stress / strength": p.ratio, ...(p.ribs ? { "at the column": p.ribs.column, "ribs at the solid part's edge": p.ribs.edge } : {}) },
           check: { demand: p.ratio, capacity: 1, unit: "", ok: p.ok },
         });
+      // the top bars over a column inside a hollow-block panel
+      for (const p of rows) for (const way of ["x", "y"] as const) {
+        const b = p.ribs?.top?.[way];
+        if (!b) continue;
+        out.push({
+          rule: pick(ECP203_RULES.stressBlock, "flexure"),
+          subject: { en: `column ${p.id} inside the hollow-block slab ${p.ribs!.panel}, top steel along ${way.toUpperCase()} — ${title.en}`, ar: `العمود ${p.id} داخل بلاطة الهوردي ${p.ribs!.panel}، الحديد العلوي في اتجاه ${way === "x" ? "س" : "ص"} — ${title.ar}` },
+          inputs: { "M− kN·m per m": b.m, fcu: inputs.fcu, fy: inputs.fy, "width mm": way === "x" ? b.y1 - b.y0 : b.x1 - b.x0 },
+          output: { "top bars": b.bars.label, "length mm": way === "x" ? b.x1 - b.x0 : b.y1 - b.y0 },
+          check: { demand: b.use, capacity: 1, unit: "steel asked / given", ok: b.use <= 1 },
+        });
+      }
       // the stirrups that carry it, where neither the slab nor a drop does alone
       for (const p of rows) {
         const s = p.stirrups;

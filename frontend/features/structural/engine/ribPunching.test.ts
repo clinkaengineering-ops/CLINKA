@@ -4,8 +4,11 @@ import { withCode } from "./codes/active";
 import { designStructure } from "./design";
 import { buildDrawingSet } from "./drawings";
 import { headsInBlocks, RIB_SPACING, RIB_W, solidShare, type RibHead } from "./hourdi";
-import { ribGridOf, settleRibs, solveRibs } from "./grillage";
-import { punchInRibs, type InsideColumn, type InsideFloor } from "./ribPunching";
+import { barSchedule } from "./bbs";
+import { columnLevels } from "./levels";
+import { flexureSteel } from "./design";
+import { ribGridOf, settleRibs, solveRibs, type RibLine } from "./grillage";
+import { headBarCut, punchInRibs, type InsideColumn, type InsideFloor } from "./ribPunching";
 import { ribSolids } from "./solids";
 import { TEST_INPUTS } from "./testInputs";
 import type { BeamDesign, Layout, SlabDesign, SlabPanel } from "./types";
@@ -127,5 +130,60 @@ describe("P-307: punching round a column inside a hollow-block panel", () => {
     const lay = floor(), r = designStructure(lay, inputs), bad = settleRibs(lay, { ...inputs, liveLoad: 30 }, () => r);
     expect(bad.warnings.some((w) => w.startsWith("rib-punching-failed:") && w.includes("C11 (P00)"))).toBe(true);
     expect(bad.punching!.find((p) => p.id === "C11")!.ok).toBe(false);
+  }, 60000);
+});
+
+describe("P-308: the top steel over a column inside a hollow-block panel", () => {
+  /** ribs every 50 cm both ways over 8 m, hogging `m` kN·m each over the column, straight down to nothing 1.5 m from it (then sagging) */
+  const cone = (m: (off: number) => number): RibLine[] => (["X", "Y"] as const).flatMap((dir) => Array.from({ length: 15 }, (_, k): RibLine => {
+    const at = 500 * (k + 1), x = Array.from({ length: 17 }, (_, j) => 500 * j);
+    return { panel: "S1", dir, at, half: [0, 0], n: x.slice(1).map(() => 1), v: x.slice(1).map(() => 0), m: x.map((q) => ({ x: q, v: -m(Math.abs(at - 4000)) * (1 - Math.abs(q - 4000) / 1500) })) };
+  }));
+  const own = { ...slab, top: { count: 5, dia: 10, label: "", area: 393 } } as SlabDesign;
+  const over = (m: (off: number) => number, c = column(400)) => check({ ...bare(), panels: [{ panel, slab: own }], lines: cone(m) }, c).row;
+
+  it("carries the moment at the column's faces, an anchorage past them and past the end of the hogging", () => {
+    const row = over(() => 20), top = row.ribs!.top!, face = 20 * (1 - 200 / 1500) * 2; // kN·m a metre: two ribs
+    for (const b of [top.x, top.y]) {
+      expect(b.m).toBeCloseTo(face, 1);
+      expect(b.bars.area).toBeGreaterThanOrEqual(withCode("EG", () => flexureSteel(face, 1000, d - 10, 30, inputs.fy))!);
+      expect(b.use).toBeLessThanOrEqual(1);
+      expect(b.bent).toBe(0);
+    }
+    // to where the hogging ends (1.5 m) and the depth more, both sides
+    expect(top.x.x1 - 4000).toBeGreaterThanOrEqual(1500 + d);
+    expect(4000 - top.x.x0).toBeGreaterThanOrEqual(1500 + d);
+    // over the whole solid part at least
+    expect(top.x.y0).toBeLessThanOrEqual(row.ribs!.head.y0);
+    expect(top.x.y1).toBeGreaterThanOrEqual(row.ribs!.head.y1);
+    const cut = headBarCut(top.x, "x", 300);
+    expect(cut.length).toBe(top.x.x1 - top.x.x0);
+    expect(cut.count).toBeGreaterThanOrEqual((top.x.bars.count * (top.x.y1 - top.x.y0)) / 1000);
+  });
+
+  it("a peak at the column is not spread over the whole solid part, and ribs beside it that hog are covered too", () => {
+    const wide = over((off) => (off < 100 ? 60 : 2)).ribs!.top!.x, near = 0.2 + 1.5 * 0.3; // m, half the strip by the column
+    expect(near * 1000).toBeLessThan(700);
+    expect(wide.m).toBeCloseTo(((60 + 2 * 2) * (1 - 200 / 1500)) / 1.5, 0); // three ribs, 1.5 m
+    // hogging that goes far to the sides: the bars go with it, further than for the peak alone
+    const far = over(() => 25).ribs!.top!.x;
+    expect(far.y1 - far.y0).toBeGreaterThan(wide.y1 - wide.y0 + 900);
+  });
+
+  it("more than the ribs' webs can take where the solid part ends makes it go further; more than the slab can, fails", () => {
+    expect(over(() => 60).ribs!.past).toBeGreaterThan(over(() => 10).ribs!.past);
+    const row = over(() => 400);
+    expect(row.ok).toBe(false);
+    expect(row.ratio).toBeGreaterThan(1);
+  });
+
+  it("a whole building: the bars are in the design, on the sheet, in the bar schedule and in the calculations", () => {
+    const lay = floor(), r = designStructure(lay, inputs), top = r.punching!.find((p) => p.id === "C11")!.ribs!.top!;
+    for (const b of [top.x, top.y]) { expect(b.m).toBeGreaterThan(5); expect(b.use).toBeLessThanOrEqual(1); }
+    const rows = barSchedule(lay, r, inputs, columnLevels(lay, r, inputs)).rows.filter((q) => q.mark.includes("TH-C11"));
+    expect(new Set(rows.map((q) => q.bar))).toEqual(new Set(["top-x", "top-y"]));
+    expect(r.records!.filter((q) => /C11 .*top steel along/.test(q.subject.en) && q.check?.ok).length).toBeGreaterThanOrEqual(2);
+    const sheet = JSON.stringify(buildDrawingSet(lay, r, [], inputs, { project: "t", date: "-" }).sheets.filter((s) => /SLAB/.test(s.title.en)));
+    expect(sheet).toContain(`TOP ${top.x.bars.label} L=`);
   }, 60000);
 });

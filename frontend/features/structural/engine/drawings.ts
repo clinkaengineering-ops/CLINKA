@@ -1179,6 +1179,15 @@ function slabSheet(
     for (const [u, v] of [[{ x: a.x, y: a.y }, { x: b.x, y: a.y }], [{ x: b.x, y: a.y }, { x: b.x, y: b.y }], [{ x: b.x, y: b.y }, { x: a.x, y: b.y }], [{ x: a.x, y: b.y }, { x: a.x, y: a.y }]]) pen.line(u, v, "BEAM", true);
     const size = `${((q.x1 - q.x0) / 1000).toFixed(2)}×${((q.y1 - q.y0) / 1000).toFixed(2)}`;
     pen.text({ x: (a.x + b.x) / 2, y: b.y + 1 }, 1.6, `SOLID ROUND ${p.id} ${size}`, `مصمت حول ${p.id.replace(/^C(?=\d)/, "ع")} ${size}`, "BEAM");
+    // one bar each way of the top steel over the column, as long as it is, with its number and its length
+    for (const way of ["x", "y"] as const) {
+      const s = p.ribs.top?.[way];
+      if (!s) continue;
+      const X = way === "x", off = X ? s.y0 + (s.y1 - s.y0) * 0.2 : s.x0 + (s.x1 - s.x0) * 0.2, u = m.P(X ? { x: s.x0, y: off } : { x: off, y: s.y0 }), v = m.P(X ? { x: s.x1, y: off } : { x: off, y: s.y1 }), L = ((X ? s.x1 - s.x0 : s.y1 - s.y0) / 1000).toFixed(2);
+      pen.line(u, v, "SLAB-TOP");
+      for (const e of [u, v]) pen.line(e, X ? { x: e.x, y: e.y - 1.2 } : { x: e.x + 1.2, y: e.y }, "SLAB-TOP");
+      pen.text(X ? { x: (u.x + v.x) / 2, y: u.y + 0.7 } : { x: u.x - 0.7, y: (u.y + v.y) / 2 }, 1.7, `TOP ${s.bars.label} L=${L}`, `علوي ${arLabel(s.bars.label)} ل=${L}`, "SLAB-TOP", X ? {} : { rot: 90 });
+    }
   }
   // the stirrups that carry punching at a column: every row of every cage, and what they are
   for (const p of design.punching ?? []) {
@@ -2941,10 +2950,10 @@ function insideColumns(pen: Pen, design: DesignResult, x: number, top: number, w
   const m = (mm: number) => (mm / 1000).toFixed(2);
   const h = pen.table(
     x, top - 4,
-    [w * 0.22, w * 0.18, w * 0.26, w * 0.16, w * 0.18],
-    [{ en: "COLUMN", ar: "العمود" }, { en: "LOAD kN", ar: "الحمل كن" }, { en: "SOLID PART m", ar: "الجزء المصمت م" }, { en: "RATIO", ar: "نسبة الإجهاد" }, { en: "CHECK", ar: "التحقق" }],
-    rows.map((p) => { const q = p.ribs!.head; return [`${p.id} (${p.ribs!.panel})`, `${p.v}`, `${m(q.x1 - q.x0)}×${m(q.y1 - q.y0)}`, p.ratio.toFixed(2), p.ok ? { en: "OK", ar: "آمن" } : { en: "NOT SAFE", ar: "غير آمن" }]; }),
-    { en: `PUNCHING ROUND COLUMNS INSIDE HOLLOW-BLOCK PANELS (${codeNames().concrete})`, ar: "القص الثاقب حول الأعمدة الواقفة داخل بواكي الهوردي" },
+    [w * 0.16, w * 0.12, w * 0.19, w * 0.27, w * 0.12, w * 0.14],
+    [{ en: "COLUMN", ar: "العمود" }, { en: "LOAD kN", ar: "الحمل كن" }, { en: "SOLID PART m", ar: "الجزء المصمت م" }, { en: "TOP STEEL X / Y", ar: "الحديد العلوي س / ص" }, { en: "RATIO", ar: "نسبة الإجهاد" }, { en: "CHECK", ar: "التحقق" }],
+    rows.map((p) => { const q = p.ribs!.head, s = p.ribs!.top, both = s ? `${s.x.bars.label} / ${s.y.bars.label}` : "—"; return [`${p.id} (${p.ribs!.panel})`, `${p.v}`, `${m(q.x1 - q.x0)}×${m(q.y1 - q.y0)}`, { en: both, ar: arLabel(both) }, p.ratio.toFixed(2), p.ok ? { en: "OK", ar: "آمن" } : { en: "NOT SAFE", ar: "غير آمن" }]; }),
+    { en: `PUNCHING ROUND COLUMNS INSIDE HOLLOW-BLOCK PANELS, AND TOP STEEL OVER THEM (${codeNames().concrete})`, ar: "القص الثاقب حول الأعمدة الواقفة داخل بواكي الهوردي، والحديد العلوي فوقها" },
   );
   return stirrupDetail(pen, all, x, top - 4 - h - 4, w);
 }

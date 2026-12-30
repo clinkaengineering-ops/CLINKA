@@ -12,12 +12,19 @@
 //       the moment the column takes from the floor (Eq. 6-23).
 // 3. Where the head ends, the ribs that cross its edge carry what is left: the head grows until they do.
 // 4. Where concrete is not enough, the flat slabs' stirrups (punchingStirrups.ts), inside the head.
+// 5. The slab hogs over the column, and the ribs' own top bars are over the beams only: top bars both ways (P-308), for the
+//    analysis' moments at the column's faces — over the head's whole width, or over the column and 1.5 t each side of it,
+//    whichever asks for more a metre. They go past the point where the hogging ends by the slab's depth, and an anchorage
+//    length past the face at least. Beyond the head they are in the ribs, whose webs take the compression: the head grows
+//    until they do.
 // Vertical loads only, as for the flat slabs. The openings near the column cut the section as they do there.
-import { punchingQcup, ribShearQcu } from "./codes/active";
+import { lapDiameters, punchingQcup, ribShearQcu, slabMinSteel } from "./codes/active";
 import { OPENING_REACH } from "./codes/assumptions";
+import { flexureSteel, slabBars } from "./design";
+import type { RibLine } from "./grillage";
 import { blocksFrom, RIB_SPACING, RIB_W, type RibHead } from "./hourdi";
 import { pointInPolygon } from "./polygon";
-import { facing, holesOf, MOMENT, type PunchingCheck } from "./punching";
+import { facing, holesOf, MOMENT, type HeadBars, type PunchingCheck } from "./punching";
 import { punchingStirrups } from "./punchingStirrups";
 import { bendingShear } from "./raftPunching";
 import type { BeamDesign, DesignInputs, Layout, Pt, SlabDesign, SlabPanel } from "./types";
@@ -36,6 +43,9 @@ export interface InsideFloor {
   layout: Layout;
   panels: { panel: SlabPanel; slab: SlabDesign }[];
   beams: BeamDesign[];
+  /** the floor's ribs as its analysis has them, under the whole load and with the live load on some bays (grillage.ts) */
+  lines?: RibLine[];
+  arranged?: RibLine[];
 }
 
 /** what the slab's depth loses to cover and bars, mm (as the flat slabs') */
@@ -113,8 +123,58 @@ export function punchInRibs(f: InsideFloor, c: InsideColumn, inputs: DesignInput
     const v = Math.max(0, c.load.slab - (whole > 0 ? ((wu * 4 * x * y) / 1e6) * (sum(on) / sum(round)) * (sum(slab) / whole) : 0)) * beta;
     return v <= 0 ? 0 : take > 0 ? v / take : Infinity;
   };
-  let e = Math.max(t, Math.ceil((d / 2 + 100) / STEP) * STEP), ribs = edge(e);
-  while (ribs > 1 && e < HEAD_MOST) { e += STEP; ribs = edge(e); }
+  // 5. the top bars, for a head that goes `e` past the faces
+  const lines = envelopes([...(f.lines ?? []), ...(f.arranged ?? [])].filter((l) => l.n && f.panels.some((q) => q.panel.id === l.panel && q.slab.rib)));
+  const dt = d - 10; // (the two layers' mean depth)
+  const topBars = (dir: "X" | "Y", e: number): HeadBars => {
+    const [al, ac] = dir === "X" ? (["x", "y"] as const) : (["y", "x"] as const), C = c.at[al], A = c.at[ac], face = half[al], side = half[ac] + e;
+    const mine = lines.filter((l) => l.dir === dir), hog = (l: Line, x: number) => Math.max(0, -at(l, x).m);
+    /** kN·m a metre of what crosses the line `x` within `w` of the column's axis */
+    const over = (x: number, w: number) => {
+      let m = 0, wide = 0;
+      for (const l of mine) if (Math.abs(l.at - A) <= w && x >= l.x[0] && x <= l.x[l.x.length - 1]) { const n = at(l, x).n; m += hog(l, x) * n; wide += (n * RIB_SPACING) / 1000; }
+      return wide > 0 ? m / wide : 0;
+    };
+    const m = Math.max(...[C - face, C + face].flatMap((x) => [over(x, side), over(x, Math.min(side, half[ac] + 1.5 * t))]));
+    const need = flexureSteel(m, 1000, dt, inputs.fcu, inputs.fy), mesh = home.slab.top.area * (RIB_SPACING / 1000);
+    const rib = (h: number) => flexureSteel(h, RIB_W, dt, inputs.fcu, inputs.fy) ?? Infinity; // one rib's own, its web in compression
+    // the ribs where the head ends, and those beside the head: the topping's mesh is enough for them, or the bars go on over them
+    let inRib = 0, lo = A - side, hi = A + side; // mm² the most loaded rib needs
+    for (const l of mine) if (l.at >= lo && l.at <= hi) for (const x of [C - face - e, C + face + e]) if (x > l.x[0] && x < l.x[l.x.length - 1]) inRib = Math.max(inRib, rib(hog(l, x)));
+    const beside = (l: Line) => Math.max(0, ...[C - face - e, C, C + face + e, ...l.x.filter((x) => Math.abs(x - C) < face + e)].filter((x) => x > l.x[0] && x < l.x[l.x.length - 1]).map((x) => hog(l, x)));
+    for (const way of [-1, 1]) for (const l of mine.filter((q) => (way < 0 ? q.at < lo : q.at > hi) && Math.abs(q.at - A) < side + 1000).sort((p, q) => way * (p.at - q.at))) {
+      const h = rib(beside(l));
+      if (h <= mesh) break;
+      inRib = Math.max(inRib, h);
+      if (way < 0) lo = Math.min(lo, l.at - RIB_SPACING / 2); else hi = Math.max(hi, l.at + RIB_SPACING / 2);
+    }
+    // bars enough for the solid part and for each rib alike; no more than 10Φ16 a metre, and none make up for a web too thin
+    const most = 10 * ((Math.PI * 16 * 16) / 4), perM = (inRib * 1000) / RIB_SPACING, asked = Math.max(need ?? Infinity, perM);
+    const bars = slabBars(Math.min(most, Math.max(Number.isFinite(asked) ? asked : 0, slabMinSteel(inputs.fy, 1000, d, t, inputs.fcu)))), use = asked / bars.area;
+    // how far: along each rib of the field, to where its hogging ends
+    const anchor = lapDiameters(inputs.fcu, inputs.fy) * bars.dia;
+    const reach = (way: 1 | -1) => {
+      let zero = 0;
+      for (const l of mine) {
+        if (l.at < lo || l.at > hi) continue;
+        const pts = l.x.filter((x) => way * (x - C) > 0).sort((p, q) => way * (p - q));
+        if (!pts.length || way * (l.x[way > 0 ? 0 : l.x.length - 1] - C) > face + e) continue;
+        const end = pts.find((x) => at(l, x).m >= 0) ?? pts[pts.length - 1];
+        zero = Math.max(zero, way * (end - C));
+      }
+      const want = Math.ceil(Math.max(zero + d, face + anchor, face + e) / 50) * 50;
+      // (the slab can end before that)
+      let on = 0;
+      while (on < want) { const p = dir === "X" ? { x: way * (on + 50), y: 0 } : { x: 0, y: way * (on + 50) }; if (!f.panels.some((q) => inPanel(q.panel, abs(p))) && !beamAt(p)) break; on += 50; }
+      return { to: Math.min(on, want), bent: on < want };
+    };
+    const a = reach(-1), b = reach(1), box = { lo: Math.round(lo), hi: Math.round(hi), from: Math.round(C - a.to), to: Math.round(C + b.to) };
+    return { bars, m: Math.round(m * 10) / 10, use: Math.round(Math.min(9.99, use) * 100) / 100, bent: Number(a.bent) + Number(b.bent), ...(dir === "X" ? { x0: box.from, x1: box.to, y0: box.lo, y1: box.hi } : { x0: box.lo, x1: box.hi, y0: box.from, y1: box.to }) };
+  };
+  const top = (e: number) => (lines.length ? { x: topBars("X", e), y: topBars("Y", e) } : undefined), hogs = (q: ReturnType<typeof top>) => Math.max(0, q?.x.use ?? 0, q?.y.use ?? 0);
+
+  let e = Math.max(t, Math.ceil((d / 2 + 100) / STEP) * STEP), ribs = edge(e), steel = top(e);
+  while ((ribs > 1 || hogs(steel) > 1) && e < HEAD_MOST) { e += STEP; ribs = edge(e); steel = top(e); }
 
   // 4. stirrups
   const sides = (["left", "right", "down", "up"] as const).map((s) => [s, free.some((q) => q.side === s)] as const);
@@ -138,18 +198,51 @@ export function punchInRibs(f: InsideFloor, c: InsideColumn, inputs: DesignInput
       ratio = Math.max(set.q / set.qu, set.q / set.qMax, set.outside);
       // the cages, and the section outside them, are in solid concrete
       const out = Math.max(...set.arms.map((m) => m.reach - m.face)) + d / 2 + 50;
-      if (out > e) { e = Math.ceil(out / STEP) * STEP; ribs = edge(e); }
+      if (out > e) { e = Math.ceil(out / STEP) * STEP; ribs = edge(e); steel = top(e); }
     }
   }
   const head: RibHead = { id: c.id, x0: Math.round(c.at.x - half.x - e), x1: Math.round(c.at.x + half.x + e), y0: Math.round(c.at.y - half.y - e), y1: Math.round(c.at.y + half.y + e) };
-  const r2 = (v: number) => Math.round(Math.min(9.99, v) * 100) / 100, worst = Math.max(ratio, ribs), panels = f.panels.filter((q) => q.slab.rib && q.panel.min.x < head.x1 && q.panel.max.x > head.x0 && q.panel.min.y < head.y1 && q.panel.max.y > head.y0).map((q) => q.panel.id);
+  const r2 = (v: number) => Math.round(Math.min(9.99, v) * 100) / 100, worst = Math.max(ratio, ribs, hogs(steel)), panels = f.panels.filter((q) => q.slab.rib && q.panel.min.x < head.x1 && q.panel.max.x > head.x0 && q.panel.min.y < head.y1 && q.panel.max.y > head.y0).map((q) => q.panel.id);
   return {
     head, panels,
     row: {
       id: c.id, kind, v: Math.round(Math.max(c.load.slab, c.load.r)), share: 1, ratio: r2(worst), drop: false, ...(stirrups ? { stirrups } : {}), ok: worst <= 1,
-      ribs: { panel: home.panel.id, head, past: e, column: r2(ratio), edge: r2(ribs), slab: Math.round(c.load.slab), reaction: Math.round(c.load.r), size: [Math.round(c.w), Math.round(c.h)] },
+      ribs: { panel: home.panel.id, head, past: e, column: r2(ratio), edge: r2(ribs), slab: Math.round(c.load.slab), reaction: Math.round(c.load.r), size: [Math.round(c.w), Math.round(c.h)], ...(steel ? { top: steel } : {}) },
     },
   };
+}
+
+/** one rib line with the most hogging (the least moment) each of its points has under any arrangement of the load */
+interface Line { dir: "X" | "Y"; at: number; x: number[]; m: number[]; n: number[] }
+function envelopes(all: RibLine[]): Line[] {
+  const by = new Map<string, Line>();
+  for (const l of all) {
+    const key = `${l.panel}|${l.dir}|${l.at}|${l.m[0].x}`, was = by.get(key);
+    if (was) was.m = was.m.map((v, k) => Math.min(v, l.m[k].v)); else by.set(key, { dir: l.dir, at: l.at, x: l.m.map((p) => p.x), m: l.m.map((p) => p.v), n: l.n! });
+  }
+  return [...by.values()];
+}
+/** a line's moment at a place, and how many ribs it stands for there */
+function at(l: Line, x: number): { m: number; n: number } {
+  let k = 1;
+  while (k < l.x.length - 1 && l.x[k] < x) k++;
+  const u = (x - l.x[k - 1]) / (l.x[k] - l.x[k - 1] || 1);
+  return { m: l.m[k - 1] + (l.m[k] - l.m[k - 1]) * Math.min(1, Math.max(0, u)), n: l.n[k - 1] };
+}
+
+/** the check with the head the design really has: the top bars lie over all of it */
+export function withHead(row: PunchingCheck, head: RibHead): PunchingCheck {
+  const { top, ...rest } = row.ribs!;
+  return { ...row, ribs: { ...rest, head, ...(top ? { top: {
+    x: { ...top.x, y0: Math.min(top.x.y0, head.y0), y1: Math.max(top.x.y1, head.y1) },
+    y: { ...top.y, x0: Math.min(top.y.x0, head.x0), x1: Math.max(top.y.x1, head.x1) },
+  } } : {}) } };
+}
+
+/** what is cut for the top bars one way: how many, and how long (mm) — the ends at the slab's edge bent down */
+export function headBarCut(b: HeadBars, way: "x" | "y", t: number): { count: number; length: number } {
+  const long = way === "x" ? b.x1 - b.x0 : b.y1 - b.y0, wide = way === "x" ? b.y1 - b.y0 : b.x1 - b.x0;
+  return { count: Math.ceil((b.bars.count * wide) / 1000) + 1, length: long + b.bent * (t - 60) };
 }
 
 /** the head as the design has it, where every hollow-block panel it reaches has it (the smallest of them, the panels' own can differ) */

@@ -38,6 +38,19 @@ export interface DropPanel {
   /** its bottom mesh, both ways, per metre */
   mesh: BarSet;
 }
+/** the top bars over a column inside a hollow-block panel, one way: the box they lie in on the plan (mm), and the slab's hogging moment they carry (kN·m per metre) */
+export interface HeadBars {
+  bars: BarSet;
+  m: number;
+  /** steel asked for over steel given, at the column and in the ribs where the solid part ends */
+  use: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  /** how many of its two ends stop at the slab's edge: bent down there */
+  bent: number;
+}
 export interface PunchingCheck {
   id: string;
   kind: Kind;
@@ -53,7 +66,7 @@ export interface PunchingCheck {
   /** the stirrups that carry it, where neither the slab nor a drop does alone */
   stirrups?: PunchingStirrups;
   /** a column inside a hollow-block panel (ribPunching.ts): the solid part round it, how far it goes past the column's faces, and the two ratios — at the column, and of the ribs where the solid part ends */
-  ribs?: { panel: string; head: RibHead; past: number; column: number; edge: number; slab: number; reaction: number; size: [number, number] };
+  ribs?: { panel: string; head: RibHead; past: number; column: number; edge: number; slab: number; reaction: number; size: [number, number]; top?: { x: HeadBars; y: HeadBars } };
   /** part of the perimeter lost to openings, 0–1 */
   lost?: number;
   ok: boolean;
