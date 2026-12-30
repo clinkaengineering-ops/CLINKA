@@ -38,6 +38,11 @@ export interface FloorPlan {
   sameAs: number;
   /** share of walls it has in common with that floor, 0–1 */
   likeness: number;
+  /**
+   * index (in the list) of the named plan whose storey this untitled one is: the same level is written on both (the
+   * ground floor drawn again on the site's layout). One storey, one slab: it is no storey of its own (P-314).
+   */
+  repeats?: number;
 }
 
 /** not a floor plan at all: elevations, sections, site, details, tables, other trades, structural sheets */
@@ -293,7 +298,8 @@ export function storeyLevels(d: ParsedDrawing, sheets: Sheet[], indices: number[
 }
 
 /** the plans name every storey one by one: no "typical" one, and none whose storey is not known */
-const namedOneByOne = (floors: Pick<FloorPlan, "kind" | "sameAs">[]) => floors.some((f) => f.kind === "ground") && !floors.some((f, i) => f.kind === "typical" || (f.kind === "unknown" && f.sameAs === i));
+// (a plan that is a named storey drawn again is no storey whose place is unknown: P-314)
+const namedOneByOne = (floors: Pick<FloorPlan, "kind" | "sameAs" | "repeats">[]) => floors.some((f) => f.kind === "ground") && !floors.some((f, i) => f.kind === "typical" || (f.kind === "unknown" && f.sameAs === i && f.repeats === undefined));
 
 /**
  * The levels of the sections without the ceiling of the rooms on the roof (the stair's, a laundry): one level more than
@@ -417,7 +423,26 @@ export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: numbe
     }
     out.push({ sheet: c.i, title: c.title, kind: f.kind, level: f.level, walls: c.walls.length, doors: c.doors, sameAs, likeness: Math.round(likeness * 100) / 100 });
   });
+  // a plan with no title that carries the level of a named one is that storey drawn again
+  const own = out.map((f) => ownLevel(d, sheets[f.sheet]));
+  out.forEach((f, k) => {
+    if (f.kind !== "unknown" || f.sameAs !== k || !own[k] || own[k]!.tie) return;
+    const of = out.findIndex((g, j) => j !== k && g.level !== null && g.kind !== "roof" && own[j] && !own[j]!.tie && Math.abs(own[j]!.level - own[k]!.level) <= 0.05);
+    if (of >= 0) f.repeats = of;
+  });
   return out;
+}
+
+/**
+ * The level a plan's own rooms are at, m: the mark written on it most often (`tie`: another is written as often; the
+ * highest of them is given). Null: no level is written on it.
+ */
+export function ownLevel(d: ParsedDrawing, s: Pick<Sheet, "min" | "max"> | undefined): { level: number; times: number; tie: boolean } | null {
+  if (!s) return null;
+  const count = new Map<number, number>();
+  for (const v of levelMarks(cropToSheet(d, s))) count.set(v, (count.get(v) ?? 0) + 1);
+  const by = [...count].sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+  return by.length ? { level: by[0][0], times: by[0][1], tie: by[1]?.[1] === by[0][1] } : null;
 }
 
 /**

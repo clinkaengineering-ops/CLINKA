@@ -247,8 +247,9 @@ export interface FloorMore {
  */
 export function storeysOfSite<T extends { count: number; title: string; sheet: number; check: GroundCheck; voids: Opening[]; under: { drawing: ParsedDrawing; walls: Wall[] }; lay: ReturnType<typeof layoutOnFloor>; make(e?: LayoutEdits, more?: FloorMore): ReturnType<typeof layoutOnFloor> }>(
   design: Layout, list: T[], inputs: DesignInputs, low: ParsedDrawing, roof?: { check: GroundCheck; sheet: number; title: string; rooms: boolean[][] | null } | null,
+  /** the engineer said the titles are right, and the levels written on the plans are not */ byTitles = false,
 ): T[] {
-  const each = eachStoreyOnce(byLevel(list)), last = each[each.length - 1], total = each.reduce((s, f) => s + f.count, 0);
+  const each = eachStoreyOnce(byTitles ? list : byLevel(list)), last = each[each.length - 1], total = each.reduce((s, f) => s + f.count, 0);
   const out = underRoomsAbove(design, each, inputs, low);
   if (!last || !roof?.rooms || !inputs.site?.rooms || total >= inputs.floors - 1) return out;
   const cells = out[out.length - 1].lay.layout.inside, X = design.grid.x.map((g) => g.pos), Y = design.grid.y.map((g) => g.pos), REACH = 400;

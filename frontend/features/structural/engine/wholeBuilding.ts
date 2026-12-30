@@ -4,7 +4,7 @@ import type { ParsedDrawing, DesignInputs, DesignResult, Layout, Wall } from "./
 import { columnsThroughFloors, repeatedFloor, type FloorPlan } from "./buildingFloors";
 import { cropToSheet, type Sheet } from "./sheets";
 import { applyAnswers, type Answers } from "./readingReview";
-import { layoutOnFloor, storeysOfSite, type FloorMore } from "./floorDesign";
+import { byLevel, layoutOnFloor, storeysOfSite, type FloorMore } from "./floorDesign";
 import { applyFloorEdits, type EditedFloors, type FloorSource } from "./floorEdits";
 import { openHall } from "./openHalls";
 import { outlineEdges } from "./walls";
@@ -33,6 +33,11 @@ export interface BuildingPlans {
   floorCounts: Record<number, number>;
   /** the mezzanine halls the engineer said have a slab, by sheet */
   hallSlab: Record<number, boolean>;
+  /**
+   * Titles and written levels go against each other: which the engineer said is right. Not said (a project saved before
+   * the question was asked): as it was — the levels for a building in its yard, the titles otherwise.
+   */
+  order?: "levels" | "titles";
 }
 
 /** the floors laid over the design floor (the roof plan is not a floor to check) */
@@ -82,12 +87,13 @@ export function otherPlans(p: BuildingPlans, through: Through | null, layout: La
   const standsOnGround = (f: { kind: string }) => f.kind === "basement" || (f.kind === "ground" && !inputs.site);
   // the columns start from the ground floor's plan: the floors above repeat the upper floor's, not the ground's
   const repeats = repeatedFloor(floors, designFloor), size = (i: number) => floorCounts[floors[i].sheet] ?? floors.filter((o) => o.sameAs === i).length;
-  const rest = repeats === null ? 0 : inputs.floors - 1 - checkedFloors.reduce((a, f) => { const i = floors.indexOf(f); return a + (i !== repeats && f.sameAs === i && i !== designFloor && !standsOnGround(f) ? size(i) : 0); }, 0);
+  const rest = repeats === null ? 0 : inputs.floors - 1 - checkedFloors.reduce((a, f) => { const i = floors.indexOf(f); return a + (i !== repeats && f.sameAs === i && i !== designFloor && !standsOnGround(f) && f.repeats === undefined ? size(i) : 0); }, 0);
   let above = false; // a different floor above the design floor was met: the next ones stand on it, not on the design floor
   checkedFloors.forEach((f, k) => {
     const index = floors.indexOf(f);
     const check = through.floors[k]?.check;
-    if (f.sameAs !== index || f.sameAs === kind || standsOnGround(f) || !check) return;
+    // (a named storey drawn again on another sheet is that storey: no slab of its own, P-314)
+    if (f.sameAs !== index || f.sameAs === kind || standsOnGround(f) || !check || f.repeats !== undefined) return;
     const members = floors.filter((o) => o.sameAs === index).length;
     // the floors are listed bottom to top: before the design floor means below it
     const count = floorCounts[f.sheet] ?? (index === repeats ? Math.max(members, rest) : members), below = index < designFloor;
@@ -103,9 +109,10 @@ export function otherPlans(p: BuildingPlans, through: Through | null, layout: La
     if ((lay.terrace || lay.closedYard) && count > 1) out.push({ ...one, count: 1, lay, make }, { ...one, count: count - 1, lay: makeWith(undefined)(), make: makeWith(undefined) });
     else out.push({ ...one, count, lay, make });
   });
-  if (!inputs.site) return out;
+  // the storeys in the order of the levels written on their own plans, where the engineer said the levels are right (P-314)
+  if (!inputs.site) return p.order === "levels" ? byLevel(out) : out;
   const top = floors.find((f) => f.kind === "roof"), roof = inputs.site.rooms && top && raw ? roofPlan(layout, loaded.walls, cropToSheet(raw.drawing, raw.sheets[top.sheet]), inputs) : null;
-  return storeysOfSite(layout, out, inputs, loaded.drawing, roof && top ? { ...roof, sheet: top.sheet, title: top.title } : null);
+  return storeysOfSite(layout, out, inputs, loaded.drawing, roof && top ? { ...roof, sheet: top.sheet, title: top.title } : null, p.order === "titles");
 }
 
 /** the last storey is the rooms on the roof: their ceiling is the highest slab (roofRooms.ts) */
