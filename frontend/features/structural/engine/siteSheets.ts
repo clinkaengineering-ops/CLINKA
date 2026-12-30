@@ -9,7 +9,7 @@ import { barMarks, withMarks } from "./barMarks";
 
 /** the numbers, in the bar schedule, of the rows of the site's elements with these marks (walls, slabs, beams) */
 const siteMarks = (marks: string[]) => barMarks((r) => (r.element === "wall" || r.element === "slab" || r.element === "beam") && marks.includes(r.mark));
-import { SITE, rampFlat, rampInner, wallRuns, type SiteDesign, type PoolBeam, type SiteInputs, type WallDesign } from "./siteWorks";
+import { SITE, poolSite, rampFlat, rampInner, wallRuns, type SiteDesign, type PoolBeam, type PoolInput, type SiteInputs, type WallDesign } from "./siteWorks";
 import type { DesignInputs, Layout, Pt } from "./types";
 
 const v = (en: string, ar: string) => ({ en, ar });
@@ -354,6 +354,11 @@ function poolSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDes
     v("Water-tight concrete, water bars at the joints, a water test before the finishes. Pumps and the water's treatment are by others.", "خرسانة مانعة للمياه، وشرائط منع تسرب عند الفواصل، واختبار مياه قبل التشطيب. المضخات والمعالجة على جهة أخرى."),
   ], 3.3);
   return { no, title: v("ROOF SWIMMING POOL", "حمام السباحة على السطح"), scale: sc, items: pen.items, concrete: pen.concrete };
+}
+
+/** the pool's own sheet, for a building with no other works round it (P-315) */
+export function poolAloneSheet(meta: SheetMeta, layout: Layout, pool: PoolInput, design: SiteDesign, no: string, stubs: PoolStub[] = []): DrawingSheet {
+  return poolSheet(meta, poolSite(pool), layout, { ...design, sheets: { pool: no } }, no, stubs);
 }
 
 /** the sheets of the site works, numbered on from `next` */

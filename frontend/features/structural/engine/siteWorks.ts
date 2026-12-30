@@ -16,7 +16,11 @@ import { areaOf, insideOf, toSide } from "./siteRead";
 export interface RampInput { min: Pt; max: Pt; /** the side its high end is on */ high: "N" | "S" | "E" | "W"; /** from its high end to its low one, mm */ drop: number }
 /** a slab from the boundary wall (its edge there: a–b) to the building, `span` mm across the yard */
 export interface SiteBridge { a: Pt; b: Pt; span: number }
-export interface PoolInput { min: Pt; max: Pt; /** the water's depth, mm: never read from a plan */ depth: number }
+export interface PoolInput { min: Pt; max: Pt; /** the water's depth, mm: never read from a plan */ depth: number; /** the engineer gave the depth: it is no longer the platform's own figure */ depthSaid?: boolean }
+/** the pool on the roof, with the site's works or without them */
+export const poolOf = (i: { site?: SiteInputs; pool?: PoolInput }): PoolInput | undefined => i.site?.pool ?? i.pool;
+/** a pool alone as the site it is drawn and built with: no wall, no yard */
+export const poolSite = (pool: PoolInput): SiteInputs => ({ outer: [], inner: [], t: 0, yard: 0, pool });
 export interface SiteInputs {
   /** the project before the site works were asked for: given back when they are turned off (siteInputs.ts) */
   was?: Partial<import("./types").DesignInputs>;
@@ -306,7 +310,12 @@ export function wallRuns(outer: Pt[], columns: Pt[]): WallRun[] {
 
 export function designSite(layout: Layout, inputs: DesignInputs): SiteDesign | null {
   const site = inputs.site;
-  if (!site || site.outer.length < 4) return null;
+  if (!site || site.outer.length < 4) {
+    // a pool on the roof of a building with no works round it: its beams stand on the building's columns all the same (P-315)
+    if (site || !inputs.pool) return null;
+    const pool = designPool(inputs.pool, layout, inputs);
+    return { walls: [], bridges: [], pool, raftEdge: 0, wallWeight: 0, plot: 0, notes: [...(inputs.pool.depthSaid ? [] : [`site-pool-depth:${pool.depth}`]), ...(pool.ok ? [] : ["site-pool-review"])] };
+  }
   const columns = layout.columns.map((c) => c.at), sums = { free: 0, propped: 0 };
   for (const r of wallRuns(site.outer, layout.columns.filter((c) => !c.roofPost).map((c) => c.at))) sums[r.kind] += Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y) / 1000;
   const walls: WallDesign[] = [];
@@ -317,7 +326,7 @@ export function designSite(layout: Layout, inputs: DesignInputs): SiteDesign | n
   const fence = ((site.fence ?? SITE.fence) / 1000) * SITE.fenceWeight;
   const notes = [
     ...(ramp?.steep ? [`site-ramp-steep:${(ramp.slope * 100).toFixed(1)}`] : []),
-    ...(pool ? [`site-pool-depth:${pool.depth}`] : []), ...(pool && !pool.ok ? ["site-pool-review"] : []),
+    ...(pool && !site.pool?.depthSaid ? [`site-pool-depth:${pool.depth}`] : []), ...(pool && !pool.ok ? ["site-pool-review"] : []),
     ...(walls.some((w) => !w.ok) ? ["site-wall-review"] : []), ...(bridges.some((b) => !b.beam?.ok) ? ["site-entrance-beam"] : []), ...(columns.some((c) => !insideOf(c, site.outer)) ? ["site-column-outside"] : []),
   ];
   return {

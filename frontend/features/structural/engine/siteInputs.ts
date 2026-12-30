@@ -19,11 +19,13 @@ export function withSite(s: DesignInputs, site: SiteInputs, roofRooms: boolean, 
   const by = drawn ? first : (s.basement?.height ?? 0) - site.yard, ground = by >= 100 && by <= 1500 ? by : GROUND;
   const heights = drawn ? drawn.heights.map(mm) : Array.from({ length: s.floors }, (_, i) => s.storeyHeights?.[i] ?? s.floorHeight);
   const storeys = [...(s.basement ? [site.yard + ground] : []), ...heights, ...(roofRooms ? [drawn?.roofRooms !== undefined ? mm(drawn.roofRooms - drawn.levels[drawn.levels.length - 1]) : ROOF_ROOM] : [])];
-  return { ...s, floors: storeys.length, storeyHeights: storeys, basement: undefined, foundation: "raft", site: { ...site, ground, ...(roofRooms ? { rooms: true } : {}), was: { floors: was.floors, storeyHeights: was.storeyHeights, basement: was.basement, foundation: was.foundation } } };
+  // (a pool the building already had is the site's from here on: one pool, in one place)
+  return { ...s, floors: storeys.length, storeyHeights: storeys, basement: undefined, foundation: "raft", pool: undefined, site: { ...site, ...(site.pool ?? s.pool ? { pool: site.pool ?? s.pool } : {}), ground, ...(roofRooms ? { rooms: true } : {}), was: { floors: was.floors, storeyHeights: was.storeyHeights, basement: was.basement, foundation: was.foundation } } };
 }
 
 export function withoutSite(s: DesignInputs): DesignInputs {
   if (!s.site) return s;
   const { site, ...rest } = s;
-  return { ...rest, ...(site.was ?? {}) };
+  // the pool is on the roof with the site's works or without them (P-315)
+  return { ...rest, ...(site.was ?? {}), ...(site.pool ? { pool: site.pool } : {}) };
 }

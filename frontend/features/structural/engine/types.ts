@@ -128,6 +128,12 @@ export interface DesignInputs {
   special?: import("./special/link").SpecialInputs;
   /** the structure outside the building: its lowest storey stands open in a yard sunk behind the plot's boundary wall (siteWorks.ts) */
   site?: import("./siteWorks").SiteInputs;
+  /**
+   * A swimming pool on the roof of a building with no works round it. (With them it is `site.pool`: siteInputs.ts moves
+   * it there and back.) It was designed with the site's works only, so a pool drawn on a roof was left out of every
+   * other building (P-315).
+   */
+  pool?: import("./siteWorks").PoolInput;
   /** a basement under the building */
   basement?: import("./basement").BasementInputs;
   /** slab system: solid slab on dropped beams, hollow-block ribbed (هوردي) with hidden beams, flat slab */

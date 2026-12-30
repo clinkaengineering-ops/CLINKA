@@ -7,7 +7,7 @@ import { flightRisers, groundRise, type Stair, type Steps } from "./stairs";
 import { floorEnd, sameLanes, stairWell } from "./stairEnds";
 import type { Cantilever } from "./cantilevers";
 import { pointInPolygon } from "./polygon";
-import { SITE, rampFlat, rampInner, wallRuns } from "./siteWorks";
+import { SITE, poolSite, rampFlat, rampInner, wallRuns } from "./siteWorks";
 import type { TieBeamDesign } from "./tieBeams";
 import { areaOf } from "./siteRead";
 import type { DesignInputs, DesignResult, Layout, Pt, SlabPanel } from "./types";
@@ -117,13 +117,13 @@ export function floorDetail(layout: Layout, design: DesignResult, inputs: Design
     },
     entrance: (layout.steps ?? []).filter((s) => s.entrance && s.angle === undefined),
     rise: groundRise(layout, inputs),
-    ...(inputs.site && design.site ? { site: (storeys: ModelStorey[]) => siteSolids(layout, design, inputs, storeys) } : {}),
+    ...((inputs.site || inputs.pool) && design.site ? { site: (storeys: ModelStorey[]) => siteSolids(layout, design, inputs, storeys) } : {}),
   };
 }
 
 /** The works outside the building, on the raft it stands on (z = 0 is the raft's top, the street `yard` above the yard). */
 function siteSolids(layout: Layout, design: DesignResult, inputs: DesignInputs, storeys: ModelStorey[]): Solid[] {
-  const site = inputs.site!, d = design.site!, out: Solid[] = [], street = storeys[0].z - (site.ground ?? 900) / 1000, m = (v: number) => v / 1000;
+  const site = inputs.site ?? poolSite(inputs.pool!), d = design.site!, out: Solid[] = [], street = storeys[0].z - (site.ground ?? 900) / 1000, m = (v: number) => v / 1000;
   const bar = (a: Pt, b: Pt, t: number, z0: number, z1: number, label: string, storey = 0) => { const L = Math.hypot(b.x - a.x, b.y - a.y); if (L > 1 && z1 > z0) out.push({ kind: "site", cx: m(a.x + b.x) / 2, cy: m(a.y + b.y) / 2, cz: (z0 + z1) / 2, sx: m(L), sy: m(t), sz: z1 - z0, rot: Math.atan2(b.y - a.y, b.x - a.x), storey, label }); };
   const columns = layout.columns.map((c) => c.at), wall = (k: "free" | "propped") => d.walls.find((w) => w.kind === k);
   wallRuns(site.outer, layout.columns.filter((c) => !c.roofPost).map((c) => c.at)).forEach(({ a, b, kind }) => {

@@ -4,7 +4,7 @@
 // (+ beam schedule), general notes. Everything is built in paper millimetres
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
 import { beamName, columnName } from "./elementNames";
-import { siteSheets } from "./siteSheets";
+import { poolAloneSheet, siteSheets } from "./siteSheets";
 import { LEAST_BLOCKS, SOLID_FROM_AXIS, blocksFrom, solidFrom, type Side } from "./hourdi";
 import { checkStatus, type CheckStatus, noteChecks } from "./checkStatus";
 import { designChecks } from "./quality/designChecks";
@@ -1839,7 +1839,7 @@ function sectionSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   const levelsOf = new Map(levels.map((t) => [t.type, t.levels]));
   // the plain concrete and the foundations
   if (raft) {
-    pen.rect(X(x0w) - (raft.projection + (design.site ? 0 : PC_PROJECTION)) * k, Z(-raft.h - PC_THICKNESS), (x1w - x0w + 2 * raft.projection + 2 * (design.site ? 0 : PC_PROJECTION)) * k, PC_THICKNESS * k, "PC");
+    pen.rect(X(x0w) - (raft.projection + (design.site?.walls.length ? 0 : PC_PROJECTION)) * k, Z(-raft.h - PC_THICKNESS), (x1w - x0w + 2 * raft.projection + 2 * (design.site?.walls.length ? 0 : PC_PROJECTION)) * k, PC_THICKNESS * k, "PC");
     pen.rect(X(x0w) - raft.projection * k, Z(-raft.h), (x1w - x0w + 2 * raft.projection) * k, raft.h * k, "FOOTING");
     pen.text({ x: X((x0w + x1w) / 2), y: Z(-raft.h / 2) - 1 }, 2.6, `RAFT t=${raft.h / 10}`, `لبشة ت=${raft.h / 10}`, "FOOTING", { bold: true, ltr: true });
   } else
@@ -3757,13 +3757,14 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
     for (let p = 0; p < sPages; p++) sheets.push(stairSheet(meta, layout, climbing, inputs, next(), p, sPages, groundRise(layout, inputs)));
   }
   if (design.basement) sheets.push(basementWallSheet(meta, design, next()));
-  if (design.site && inputs.site) {
+  if (design.site && (inputs.site || inputs.pool)) {
     // the columns that hold the pool, as the schedule has them in the storey under the roof
     const stubs = Object.keys(design.site.pool?.perColumn ?? {}).flatMap((id) => {
       const type = design.columns.find((c) => c.id === id)?.type, rows = levels.find((q) => q.type === type)?.levels ?? [], top = [...rows].sort((a, b) => b.toFloor - a.toFloor)[0];
       return top ? [{ id, b: top.b, t: top.t, bars: top.bars.label, ties: top.ties }] : [];
     });
-    sheets.push(...siteSheets(meta, layout, inputs.site, design.site, raft?.h ?? 600, inputs, sheets.length + 1, stubs));
+    if (inputs.site) sheets.push(...siteSheets(meta, layout, inputs.site, design.site, raft?.h ?? 600, inputs, sheets.length + 1, stubs));
+    else sheets.push(poolAloneSheet(meta, layout, inputs.pool!, design.site, next(), stubs));
   }
   // a section through the structure, and the quantities of the whole building
   const section = sectionSheet(meta, layout, design, walls, inputs, levels, footings, raft, ties, next());
