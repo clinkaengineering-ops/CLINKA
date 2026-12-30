@@ -627,6 +627,17 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     const node = c && nodeAt.get(`${roofIdx}|${key(c.at.x, c.at.y)}`);
     if (node !== undefined) addNodal("SDL", node, [0, 0, -v / DEAD_FACTOR]);
   }
+  // and the roof's pool, on the columns its own beams stand on (ultimate → dead): at the terrace, which is a storey down
+  // where the last slab is the ceiling of rooms on the roof (P-310)
+  const terrace = Math.max(0, roofIdx - (inputs.site?.rooms ? 1 : 0));
+  for (const [id, v] of Object.entries(design.site?.pool?.perColumn ?? {})) {
+    const c = layout.columns.find((k) => k.id === id);
+    let node: number | undefined;
+    // (a column that stops lower takes it at its own top)
+    for (let s = terrace; c && node === undefined && s >= 0; s--) node = nodeAt.get(`${s}|${key(c.at.x, c.at.y)}`);
+    if (node !== undefined) addNodal("SDL", node, [0, 0, -v / DEAD_FACTOR]);
+    else notes.push(`pool-not-modelled:${id}`);
+  }
   if (design.stairs?.length) notes.push("stairs-not-modelled");
 
   // --- lateral storey forces at each floor's centre (the lateral analysis' own forces)

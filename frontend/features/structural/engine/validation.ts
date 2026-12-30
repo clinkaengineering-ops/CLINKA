@@ -92,7 +92,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
   const onRoof = roofRoomLoads(layout, inputs);
   // and a dome over the hall on the columns round it (computed again here, independently)
   const domeLoad = inputs.special?.dome ? specialElements(layout, inputs)?.result.dome?.design.total ?? 0 : 0;
-  const roomLoad = (onRoof ? onRoof.room + onRoof.tanks : 0) + (specialElements(layout, inputs)?.result.dome?.columns.length ? domeLoad : 0);
+  const roomLoad = (onRoof ? onRoof.room + onRoof.tanks : 0) + (specialElements(layout, inputs)?.result.dome?.columns.length ? domeLoad : 0) + Object.values(design.site?.pool?.perColumn ?? {}).reduce((s, v) => s + v, 0);
   // floors that differ from the design floor: each replaces the design floor on `count` slabs.
   // Recomputed here from its own slabs, beams and the walls on them (not the designer's sum).
   const otherChange = (design.otherFloors ?? []).reduce((s, f) => {

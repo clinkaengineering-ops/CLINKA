@@ -36,11 +36,11 @@ export function standingWeight(model: BuildingModel, layout: Layout, design: Des
     });
     model.loads[p].nodal.forEach((v, n) => { if (v[2]) add(p, -v[2], model.nodes[n].x, model.nodes[n].y); });
   }
-  // the roof's pool stands on its columns, and is not in the model: what it weighs full, shared as its beams share it
+  // the roof's pool is in the model by its beams' ultimate reactions: here by what it weighs full, shared the same way
   const pool = design.site?.pool, given = Object.entries(pool?.perColumn ?? {}), sum = given.reduce((s, [, v]) => s + v, 0);
   if (pool && sum > 0) for (const [id, v] of given) {
     const c = layout.columns.find((k) => k.id === id);
-    if (c) add("SDL", (pool.mass * v) / sum, c.at.x / 1000, c.at.y / 1000);
+    if (c) add("SDL", (pool.mass * v) / sum - (model.notes.includes(`pool-not-modelled:${id}`) ? 0 : v / DEAD_FACTOR), c.at.x / 1000, c.at.y / 1000);
   }
   const all = dead + live || 1;
   return { dead, live, x: (x / all) * 1000, y: (y / all) * 1000, walls: model.members.some((m) => m.kind === "wall") };

@@ -81,8 +81,13 @@ describe("P-309: what a building weighs", () => {
 
   it("a pool on the roof is in it, by what it weighs, on the columns that hold it", () => {
     const id = lay.columns[0].id, at = lay.columns[0].at, held = { ...r, site: { pool: { mass: 700, perColumn: { [id]: 1200 } } } } as unknown as DesignResult;
-    const p = withCode("EG", () => standingWeight(buildModel(lay, r, inputs), lay, held)), q = withCode("EG", () => standingWeight(buildModel(lay, r, inputs), lay, r));
+    const p = withCode("EG", () => standingWeight(buildModel(lay, held, inputs), lay, held)), q = withCode("EG", () => standingWeight(buildModel(lay, r, inputs), lay, r));
     expect(p.dead - q.dead).toBeCloseTo(700, 6);
+    // P-310: the model itself has it, at the top of that column
+    const sdl = (d: DesignResult) => withCode("EG", () => { const m = buildModel(lay, d, inputs); return [...m.loads.SDL.nodal].map(([n, v]) => ({ p: -v[2], z: m.nodes[n].z, x: m.nodes[n].x, y: m.nodes[n].y })).filter((v) => v.p); });
+    const top = Math.max(...withCode("EG", () => buildModel(lay, r, inputs)).nodes.map((n) => n.z)), was = sdl(r), now = sdl(held), extra = now.reduce((s, v) => s + v.p, 0) - was.reduce((s, v) => s + v.p, 0);
+    expect(extra).toBeCloseTo(1200 / 1.4, 6);
+    expect(now.some((v) => v.z === top && Math.abs(v.x - at.x / 1000) < 0.01 && Math.abs(v.y - at.y / 1000) < 0.01 && v.p >= 1200 / 1.4 - 1e-6)).toBe(true);
     expect(p.x).toBeCloseTo(((q.dead + q.live) * q.x + 700 * at.x) / (q.dead + q.live + 700), 3);
   });
 });
