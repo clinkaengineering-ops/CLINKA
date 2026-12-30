@@ -264,5 +264,40 @@
     "what": "sloped corner",
     "reason": "The earthquake's force is taken from the building's whole weight: the columns and beams as they grew, the balconies, the beams under sloped walls and the lifts' concrete walls were left out (P-312). Base shear 576 to 579 kN, weight 6674 to 6718 kN; beam moments up to +0.7 %.",
     "approvedBy": "CLINKA, 2026-12-30 (shown a table of the four buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular 3 floors",
+    "reason": "The drift between storeys is the 3-D analysis' own, not the simple method's, and the columns are made stiffer until it is within 0.005 (P-313). Drift was 0.0071; columns 250x550 and 250x600 become 300x500 and 400x550, column steel -36 %, base shear 550 to 557 kN.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the five buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular 9 floors",
+    "reason": "The drift between storeys is the 3-D analysis' own, not the simple method's, and the columns are made stiffer until it is within 0.005 (P-313). Drift was 0.0076; columns 250x800 to 350x1250 become 350x750 to 550x1250, column steel -38 %, base shear 1194 to 1276 kN.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the five buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular hourdi",
+    "reason": "The drift between storeys is the 3-D analysis' own, not the simple method's, and the columns are made stiffer until it is within 0.005 (P-313). Drift was 0.0053; columns 350x500 to 400x550 become 400x500 and 450x550, column steel -9 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the five buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "L-shaped",
+    "reason": "The drift between storeys is the 3-D analysis' own, not the simple method's, and the columns are made stiffer until it is within 0.005 (P-313). Drift was 0.0058; 250x550 columns become 300x550, column steel -26 %, base shear 455 to 463 kN.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the five buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "sloped corner",
+    "reason": "The drift between storeys is the 3-D analysis' own, not the simple method's, and the columns are made stiffer until it is within 0.005 (P-313). Drift was 0.0072; 250x500 columns become 350x500, column steel -32 %, base shear 579 to 594 kN.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the five buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
   }
 ]
