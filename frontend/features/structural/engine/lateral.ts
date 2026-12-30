@@ -391,7 +391,8 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
 
   // Frames: columns between floors restrained by the beams (shear-type storeys).
   const E = concreteE(inputs.fcu) * 1000; // kN/m²
-  const beta = FRAME_RESTRAINT[inputs.system ?? "solid"];
+  // (what really frames the columns: an "auto" building of solid slabs alone is a solid one, P-311)
+  const beta = FRAME_RESTRAINT[inputs.flexible === undefined ? inputs.system ?? "solid" : inputs.flexible ? "auto" : "solid"];
   // Column stiffness in each direction. The architect's columns tell us which
   // way the long side runs; for the others we take the average of the two.
   const archOf = new Map(layout.columns.map((c) => [c.id, c.arch]));

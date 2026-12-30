@@ -160,7 +160,19 @@ export function gravityMoments(layout: Layout, beams: BeamDesign[], t: number, i
  */
 export const slenderness = (height: number, side: number, flexible = false) => (effectiveHeight(flexible) * height) / side;
 /** Floors framed by flexible beams: the columns' effective height is the full height. */
-export const flexibleFraming = (inputs: DesignInputs) => inputs.system === "flat" || inputs.system === "hourdi" || inputs.system === "hidden" || inputs.system === "auto";
+export const flexibleFraming = (inputs: DesignInputs) => inputs.flexible ?? flexibleByName(inputs.system);
+const flexibleByName = (s: DesignInputs["system"]) => s === "flat" || s === "hourdi" || s === "hidden" || s === "auto";
+
+/**
+ * What frames the columns is read from the slabs, not from the system's name: an "auto" building whose slabs all came
+ * out solid stands on dropped beams, and a "solid" one with a hourdi slab the engineer chose has beams hidden in it.
+ * One such slab on any floor and the whole building is taken as framed by flexible beams. Undefined where the name says it.
+ */
+export function framingOf(system: DesignInputs["system"], floors: Layout[]): boolean | undefined {
+  if (system === "flat" || system === "hourdi" || system === "hidden") return undefined;
+  const hidden = floors.some((l) => l.slabs.some((p) => p.system === "hourdi" || p.system === "hidden"));
+  return hidden === flexibleByName(system) ? undefined : hidden;
+}
 
 /**
  * Steel (mm², total, bars on all four faces) for a column of sides dx (along X)

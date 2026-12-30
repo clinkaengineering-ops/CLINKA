@@ -92,6 +92,8 @@ export interface Wall {
 }
 
 export interface DesignInputs {
+  /** worked out by the design, never asked: whether beams hidden in the slab frame the columns, where the system's name does not say it (gravityMoments.ts) */
+  flexible?: boolean;
   /** worked out by the design, never asked: the directions in which no walls hold the building (bracing.ts) */
   sway?: import("./bracing").Sway;
   buildingType: "villa" | "residential" | "office" | "hospital" | "factory" | "assembly";
@@ -583,6 +585,8 @@ export interface OtherFloorDesign {
 }
 
 export interface DesignResult {
+  /** whether beams hidden in the slab frame the columns, where the system's name says otherwise (gravityMoments.ts) */
+  flexible?: boolean;
   /** the directions in which no walls hold the building, and what that adds to its columns (bracing.ts) */
   sway?: import("./bracing").Sway;
   /** the moments of the columns whose centre stands off the beams' axis, inside the façade's face (columnFace.ts), kN·m */

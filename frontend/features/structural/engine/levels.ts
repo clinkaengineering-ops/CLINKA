@@ -78,7 +78,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
 
   // every storey's own height decides the slenderness there (as in the design); a column that passes a floor unheld is
   // as slender as its whole unbraced height, on every storey of it
-  const tallIn = (c: { unbraced?: number }, from: number, to: number) => atStorey({ ...inputs, sway: design.sway, floorHeight: Math.max(c.unbraced ?? 0, ...heights.slice(from - 1, to)) }, to === 1 ? "low" : "typical");
+  const tallIn = (c: { unbraced?: number }, from: number, to: number) => atStorey({ ...inputs, sway: design.sway, flexible: design.flexible, floorHeight: Math.max(c.unbraced ?? 0, ...heights.slice(from - 1, to)) }, to === 1 ? "low" : "typical");
   const starts: number[] = [];
   for (let start = 1; start <= n; start += g) starts.push(start);
   // The top storey on its own: its columns carry one floor and the whole roof

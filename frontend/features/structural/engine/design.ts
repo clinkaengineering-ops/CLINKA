@@ -34,7 +34,7 @@ import { noSlabBeside, beamOwn } from "./beamSelf";
 import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid, slopedWallsOnSlab, type SlopedBeamDesign } from "./slopedBeams";
 import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
-import { PREFERRED_MAX_STEEL, flexibleFraming, gravityColumnSteel, gravityMoments, slenderness } from "./gravityMoments";
+import { PREFERRED_MAX_STEEL, flexibleFraming, framingOf, gravityColumnSteel, gravityMoments, slenderness } from "./gravityMoments";
 import { analyzeGravityFrames, type BeamForces, type ColumnFrameMoments, type GravityAnalysis } from "./frameAnalysis";
 import { FrameError } from "./frame2d";
 import { afterWallsLimit, beamDeflection } from "./deflection";
@@ -890,7 +890,10 @@ export function failedUnderTransfers(columns: ColumnDesign[], inputs: DesignInpu
 }
 
 /** Gravity design of the chosen system, then earthquake + wind (ECP 201) and core walls. */
-export function designStructure(layout: Layout, inputs: DesignInputs, building: BuildingFloors = {}) : DesignResult {
+export function designStructure(layout: Layout, given0: DesignInputs, building: BuildingFloors = {}) : DesignResult {
+  // the beams that frame the columns, as the floors really have them (never what a caller left there from another design)
+  const flexible = framingOf(given0.system, [layout, ...(building.otherFloors ?? []).map((o) => o.layout), ...(building.roof ? [building.roof.layout] : [])]);
+  const inputs = given0.flexible === flexible ? given0 : { ...given0, flexible };
   // (a flat slab's punching is checked last, on every floor, with the columns the building ended with)
   // (…and a hollow-block floor's ribs, with the beams and columns the building ended with: designed again where they take more)
   // (…and a flat floor's strips, thickness and columns' loads, from the floor as one plate)
@@ -1074,10 +1077,11 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const gravity = (sway?: Sway) => (n > 1 ? designGravity(layout, { ...inputs, sway }, { roofLoad, ...below, ...(unbraced?.size ? { unbraced } : {}) }) : designGravity(roofLay, { ...roofIn, sway }, { ...parapet, ...below }));
   let r = gravity();
   // Held by walls or not (bracing.ts): the columns sized once say how far a storey moves, and are sized again with it.
+  if (inputs.flexible !== undefined) r = { ...r, flexible: inputs.flexible };
   if (family === "ECP" && r.columns.length) {
     const deep = r.beams.filter((b) => b.h > 0).map((b) => b.h), service = r.columns.reduce((s, c) => s + (c.axial ?? c.pu / 1.1), 0) / 1.45;
     const sway = swayOf(layout, r.columns, deep.length && !flexibleFraming(inputs) ? Math.min(...deep) : r.slabThickness, tallestStorey(inputs), inputs, { height: buildingHeight(inputs) + (bm?.height ?? 0), storeys: n + (bm ? 1 : 0), service });
-    if (sway) r = { ...gravity(sway), sway };
+    if (sway) r = { ...gravity(sway), sway, ...(inputs.flexible !== undefined ? { flexible: inputs.flexible } : {}) };
   }
   if (bm && groundSlab) {
     const wall = designRetainingWall(bm, inputs, outlineLength(layout));

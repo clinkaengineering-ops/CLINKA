@@ -1436,11 +1436,13 @@ function slabSheet(
   const sys = design.system ?? "solid";
   const t10 = design.slabThickness / 10;
   const rib = design.slabs.find((s) => s.rib)?.rib;
+  // ("auto" that came out solid everywhere is no mixed floor)
+  const oneKind = !rib && !layout.halls && !layout.slabs.some((p) => p.system === "hourdi" || p.system === "hidden");
   const sysNote =
     sys === "auto"
       ? {
-          en: `MIXED: solid ${(design.thinSlabThickness ?? design.slabThickness) / 10} cm on dropped beams${rib ? `, hourdi ${t10} cm` : ""}${layout.halls ? ", beam grid over the hall" : ""}`,
-          ar: `مختلط: مصمت ${(design.thinSlabThickness ?? design.slabThickness) / 10} سم بكمرات ساقطة${rib ? `، وهوردي ${t10} سم بكمرات مدفونة` : ""}${layout.halls ? "، وكمرات متقاطعة في الصالة" : ""}`,
+          en: `${oneKind ? "" : "MIXED: "}${oneKind ? "SOLID" : "solid"} ${(design.thinSlabThickness ?? design.slabThickness) / 10} cm on dropped beams${rib ? `, hourdi ${t10} cm` : ""}${layout.halls ? ", beam grid over the hall" : ""}`,
+          ar: `${oneKind ? "" : "مختلط: "}مصمت ${(design.thinSlabThickness ?? design.slabThickness) / 10} سم بكمرات ساقطة${rib ? `، وهوردي ${t10} سم بكمرات مدفونة` : ""}${layout.halls ? "، وكمرات متقاطعة في الصالة" : ""}`,
         }
       : sys === "hidden"
         ? { en: `SOLID SLAB t = ${t10} cm WITH HIDDEN BEAMS`, ar: `بلاطات مصمتة سمك ${t10} سم بكمرات مدفونة` }

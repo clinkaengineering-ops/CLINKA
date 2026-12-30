@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n";
-import { COMPARED, bestSystem, costOf, type Amounts, type Prices, type SystemResult } from "../engine/systemCompare";
+import { COMPARED, bestSystem, contenders, costOf, type Amounts, type Prices, type SystemResult } from "../engine/systemCompare";
 import type { SlabSystem } from "../engine/types";
 
 const PRICES = "clinka.st.prices";
@@ -120,6 +120,11 @@ export function SystemCompareCard({ current, onTry, onChoose, ownSlabs }: Props)
           <p className="mt-3 font-semibold" data-testid="cmp-verdict">
             {verdict.best ? t(`st.cmp.best.${verdict.by}`, { name: t(`st.sys.${verdict.best}`) }) : t(`st.cmp.noBest.${verdict.why}`)}
           </p>
+          {!verdict.best && verdict.why === "prices" && (
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300" data-testid="cmp-between">
+              {t("st.cmp.between", { names: contenders(results).map((r) => t(`st.sys.${r.system}`)).join(lang === "ar" ? "، " : ", ") })}
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap items-end gap-3 text-xs">
             {items.map((k) => (
               <label key={k}>

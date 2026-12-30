@@ -37,11 +37,11 @@ export function measure(system: SlabSystem, w: WholeDesign, p: BuildingPlans, in
     read: { drawing: p.loaded.drawing, walls: p.loaded.walls, doors: p.loaded.doors, archColumns: p.loaded.archColumns, traced: false },
     openAsks: 0, openNotices: 0, doubt: null, stale: false, approved: false,
   });
-  return {
-    system, made: true,
-    rc: q.rc, steel: w.bbs.totalKg / 1000, formwork: q.formwork, blocks: q.blocks,
-    fails: run.report.checks.filter(structural).map((c) => ({ id: c.id, title: c.title, detail: c.detail, elements: c.elements })),
-  };
+  const fails: SystemResult["fails"] = run.report.checks.filter(structural).map((c) => ({ id: c.id, title: c.title, detail: c.detail, elements: c.elements }));
+  // the design's own check lets the soil's pressure pass by 2 %: not enough to propose a system over another that is within it
+  const soil = w.set.raft?.qWork ?? 0, over = run.report.checks.find((c) => c.id === "ds-soil");
+  if (over && !w.set.piles && soil > inputs.soilBearing && !fails.some((f) => f.id === over.id)) fails.push({ id: over.id, title: over.title, detail: over.detail, elements: over.elements });
+  return { system, made: true, rc: q.rc, steel: w.bbs.totalKg / 1000, formwork: q.formwork, blocks: q.blocks, fails };
 }
 
 /** The building designed with one system. The engineer's choices for single slabs are left out: each system is taken whole. */
@@ -76,13 +76,27 @@ export type Verdict =
   /** "none": no system's checks all hold; "prices": it depends on prices that were not given */
   | { best: null; why: "none" | "prices" };
 
+/** needs no more of anything than `o` */
+const noMore = (r: Amounts, o: Amounts) => KEYS.every((k) => r[k] <= o[k] + 1e-9);
+
+/**
+ * The systems some prices could make the cheapest: their checks hold, and no other sound one needs no more of
+ * anything. Of two that need the same, the one named by its system stays, not "auto".
+ */
+export function contenders(results: SystemResult[]): SystemResult[] {
+  const sound = results.filter((r) => r.made && !r.fails.length).sort((a, b) => Number(a.system === "auto") - Number(b.system === "auto"));
+  return sound.filter((r, i) => !sound.some((o, j) => o !== r && noMore(o, r) && (!noMore(r, o) || j < i)));
+}
+
 /** The system to propose. One whose checks do not all hold is never proposed, however little it needs. */
 export function bestSystem(results: SystemResult[], prices: Prices = {}): Verdict {
   const sound = results.filter((r) => r.made && !r.fails.length);
   if (!sound.length) return { best: null, why: "none" };
   if (sound.length === 1 && results.length > 1) return { best: sound[0].system, by: "only" };
-  const costs = sound.map((r) => costOf(r, prices));
-  if (costs.every((c): c is number => c !== null)) return { best: sound[costs.indexOf(Math.min(...costs))].system, by: "cost" };
-  const least = sound.find((r) => sound.every((o) => KEYS.every((k) => r[k] <= o[k] + 1e-9)));
-  return least ? { best: least.system, by: "all" } : { best: null, why: "prices" };
+  // (one that needs more of everything than another is never the cheapest: its price is not asked)
+  const left = contenders(results);
+  if (left.length === 1) return { best: left[0].system, by: "all" };
+  const costs = left.map((r) => costOf(r, prices));
+  if (costs.every((c): c is number => c !== null)) return { best: left[costs.indexOf(Math.min(...costs))].system, by: "cost" };
+  return { best: null, why: "prices" };
 }
