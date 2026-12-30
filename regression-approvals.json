@@ -187,5 +187,54 @@
     "what": "narrower back",
     "reason": "Columns by the pages of ECP 203-2025: a building no concrete walls hold is not braced (6-4-2 to 6-4-5, P-298), larger material factors at a small eccentricity (Eq. 3-16) and the least steel of a slender column (Eq. 6-49, P-299). Column steel +5 %, steel of a floor 3.96 to 4.14 t.",
     "approvedBy": "CLINKA, 2026-12-30 (shown a table of the six buildings' steel before and after, with the engineer's advice to accept it as the old was less safe than the code, and answered: do what is best in engineering)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "villa EG",
+    "reason": "The earthquake is taken with 85 % of R = 5, as ECP 203-2025 6-8-2-1 (p. 6-81) asks where the details of limited ductility are not drawn (P-300): its forces grow by about 18 %. Base shear 530 to 624 kN, column steel +23 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the seven buildings before and after, and Unit 1, with the engineer's advice to accept it, and answered: fine, carry on)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular 3 floors",
+    "reason": "The earthquake is taken with 85 % of R = 5, as ECP 203-2025 6-8-2-1 (p. 6-81) asks where the details of limited ductility are not drawn (P-300): its forces grow by about 18 %. Base shear 466 to 548 kN, column steel +7 %, beam steel +2 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the seven buildings before and after, and Unit 1, with the engineer's advice to accept it, and answered: fine, carry on)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular 9 floors",
+    "reason": "The earthquake is taken with 85 % of R = 5, as ECP 203-2025 6-8-2-1 (p. 6-81) asks where the details of limited ductility are not drawn (P-300): its forces grow by about 18 %. Base shear 999 to 1175 kN, column and beam steel +11 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the seven buildings before and after, and Unit 1, with the engineer's advice to accept it, and answered: fine, carry on)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular hourdi",
+    "reason": "The earthquake is taken with 85 % of R = 5, as ECP 203-2025 6-8-2-1 (p. 6-81) asks where the details of limited ductility are not drawn (P-300): its forces grow by about 18 %. Base shear 486 to 571 kN, beam steel +4 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the seven buildings before and after, and Unit 1, with the engineer's advice to accept it, and answered: fine, carry on)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "L-shaped",
+    "reason": "The earthquake is taken with 85 % of R = 5, as ECP 203-2025 6-8-2-1 (p. 6-81) asks where the details of limited ductility are not drawn (P-300): its forces grow by about 18 %. Base shear 387 to 455 kN; 250x500 columns become 250x550, column steel -18 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the seven buildings before and after, and Unit 1, with the engineer's advice to accept it, and answered: fine, carry on)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "sloped corner",
+    "reason": "The earthquake is taken with 85 % of R = 5, as ECP 203-2025 6-8-2-1 (p. 6-81) asks where the details of limited ductility are not drawn (P-300): its forces grow by about 18 %. Base shear 489 to 576 kN, column steel +17 %, beam steel +9 %; the footing of column C5 (27 kN) is said to fail in the earthquake.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the seven buildings before and after, and Unit 1, with the engineer's advice to accept it, and answered: fine, carry on)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "narrower back",
+    "reason": "The earthquake is taken with 85 % of R = 5, as ECP 203-2025 6-8-2-1 (p. 6-81) asks where the details of limited ductility are not drawn (P-300): its forces grow by about 18 %. Base shear 425 to 500 kN, beam steel +13 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the seven buildings before and after, and Unit 1, with the engineer's advice to accept it, and answered: fine, carry on)"
   }
 ]
