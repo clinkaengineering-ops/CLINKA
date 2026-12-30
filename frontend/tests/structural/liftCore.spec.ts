@@ -6,6 +6,14 @@ import { liftVillaDxf } from "../../features/structural/engine/testLiftPlan";
 const NAME = "e2e-lift.dxf";
 const button = (page: Page, name: string | RegExp) => page.locator("main").getByRole("button", { name }).first();
 const uncovered = (page: Page) => expect(page.locator('[role="status"].fixed')).toHaveCount(0, { timeout: 30_000 });
+/** the change is designed: by the page itself, or — where a design is slow the page leaves it to the engineer — by the bar's button */
+const designed = async (page: Page) => {
+  const status = page.locator('[role="status"].fixed'), apply = button(page, "طبّق التعديلات وأعد التصميم");
+  await expect.poll(async () => {
+    if (await apply.isVisible()) await apply.click({ timeout: 2000 }).catch(() => {});
+    return status.count();
+  }, { timeout: 60_000 }).toBe(0);
+};
 
 test.use({ actionTimeout: 20_000 });
 
@@ -36,7 +44,8 @@ test("the walls round a lift: asked, answered, taken back, and kept", async ({ p
   await yes.click();
   await expect(ask).toHaveCount(0, { timeout: 30_000 });
   await expect(walls).toHaveCount(3, { timeout: 30_000 });
-  await uncovered(page);
+  await designed(page);
+  await expect(walls).toHaveCount(3);
   await page.getByTestId("core-walls").first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/lift-walls.png" });
 
