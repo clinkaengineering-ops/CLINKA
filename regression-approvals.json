@@ -299,5 +299,12 @@
     "what": "sloped corner",
     "reason": "The drift between storeys is the 3-D analysis' own, not the simple method's, and the columns are made stiffer until it is within 0.005 (P-313). Drift was 0.0072; 250x500 columns become 350x500, column steel -32 %, base shear 579 to 594 kN.",
     "approvedBy": "CLINKA, 2026-12-30 (shown a table of the five buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "test-removed",
+    "what": "B: the slab over a basement is not made from another floor's plan than the ground floor's",
+    "reason": "The test held the gate that stopped the design when a basement was said and the columns started from another floor's plan, sending the engineer to start them from the ground floor's plan (P-316). P-317 designs the slab over the basement from the ground floor's own plan whatever plan the columns start from, so the gate asks nothing there; the test was rewritten to expect no question. That the slab is never made from another floor's plan is held by basementRoof.test.ts (five tests), and a ground plan that cannot be laid over the building is said with the design.",
+    "approvedBy": "CLINKA, 2026-12-30 (told that the old test was taken away with the change, what it checked and what holds the protection now, and asked in plain words: agreed, record it and merge)"
   }
 ]
