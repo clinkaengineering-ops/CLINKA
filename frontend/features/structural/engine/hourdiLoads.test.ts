@@ -54,7 +54,8 @@ describe("the hourdi floor's own weight", () => {
   });
 
   it("P-186: the hollow blocks are in the building's weight for the earthquake", () => {
-    const lay = grid([5000, 5000, 5000], [5000, 5000, 5000]), r = designStructure(lay, inputs), n = inputs.floors, A = 225;
+    // (the columns as the floor counts them: grown for the drift they would weigh more, P-313)
+    const lay = grid([5000, 5000, 5000], [5000, 5000, 5000]), r = designStructure(lay, { ...inputs, columnsFromModel: false }), n = inputs.floors, A = 225;
     // what the weight holds beside the blocks: the floor's concrete, its finishes, and the code's share of the live load
     const rest = r.quantities.concrete * 25 + A * inputs.floorCover + ECP201.liveMass[inputs.buildingType] * inputs.liveLoad * A;
     // the blocks as drawn: 5 m less at least 30 cm at each side, 0.8 × 0.8 of the plan, the slab's depth less 5 cm

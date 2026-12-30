@@ -160,7 +160,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
       // the smallest section this group could have: its axial load, the practice
       // minimum (or the architect's column), no more than 3 % steel, and never
       // shallower than the width (the drift widening can make b > 400)
-      let t = start === 1 ? baseT : Math.max(b, Math.min(baseT, Math.max(PRACTICE_MIN_COLUMN_LENGTH, archT, needT)));
+      let t = start === 1 || base.some((c) => c.full) ? baseT : Math.max(b, Math.min(baseT, Math.max(PRACTICE_MIN_COLUMN_LENGTH, archT, needT)));
       while (t < baseT && steelFor(t) > PREFERRED_MAX_STEEL * b * t) t = Math.min(baseT, t + 50);
       return { start, end, steelFor, t };
     });

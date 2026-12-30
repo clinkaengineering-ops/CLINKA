@@ -2076,6 +2076,7 @@
   "st.report.title": "Structural calculation report (draft)",
   "st.report.hint": "Design basis, assumptions, loads and {n} calculation steps, each with its code rule and verification status — print to PDF.",
   "st.report.open": "Open report / save PDF",
+  "st.warn.columns-stiffened-drift": "Columns enlarged, or kept at one section up the building ({id}), to keep the storeys' drift in the 3-D analysis within the code — check this suits the architecture; where the columns have become much larger, shear walls may cost less",
   "st.warn.columns-enlarged-drift": "Columns were enlarged by {id} cm to keep the lateral drift within the code — check this suits the architecture",
   "st.val.title": "Independent validation",
   "st.val.counts": "({pass} pass, {review} to review, {fail} fail)",

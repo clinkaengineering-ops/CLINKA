@@ -64,7 +64,8 @@ describe("the pipes' ducts", () => {
 
 describe("what stands on the roof", () => {
   it("P-257: tanks, the stair's room and a pool move with the building in an earthquake", () => {
-    const l = house([H(0, 0, 10000)]), run = (more: object) => designStructure(l, { ...inputs, ...more }).lateral!;
+    const l = house([H(0, 0, 10000)]), own = { ...inputs, columnsFromModel: false }, run = (more: object) => designStructure(l, { ...own, ...more }).lateral!;
+    // (columns that do not grow for the drift, P-313: what differs is what stands on the roof)
     const bare = run({ roofRoom: undefined }), tanks = run({ roofRoom: { stairRoom: false, tanks: 10 } });
     const top = (r: typeof bare) => r.storeys[r.storeys.length - 1].w;
     // ten cubic metres of water, and the tanks themselves
@@ -72,7 +73,7 @@ describe("what stands on the roof", () => {
     // the floors under it gain nothing but what heavier columns weigh (P-298): none of the tanks' own 100 kN
     expect(Math.abs(tanks.storeys[0].w - bare.storeys[0].w)).toBeLessThan(10);
     const outer = [{ x: -3000, y: -3000 }, { x: 13000, y: -3000 }, { x: 13000, y: 13000 }, { x: -3000, y: 13000 }];
-    const pool = designStructure(l, { ...inputs, site: { outer, pool: { min: { x: 1000, y: 1000 }, max: { x: 4000, y: 4000 }, depth: 1200 } } } as typeof inputs);
+    const pool = designStructure(l, { ...own, site: { outer, pool: { min: { x: 1000, y: 1000 }, max: { x: 4000, y: 4000 }, depth: 1200 } } } as typeof inputs);
     // 3 × 3 × 1.2 m of water alone is 108 kN
     expect(pool.site!.pool!.mass).toBeGreaterThan(108);
     expect(top(pool.lateral!) - top(bare)).toBeGreaterThan(108);

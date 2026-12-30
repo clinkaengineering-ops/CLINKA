@@ -49,7 +49,9 @@ describe("the building's weight in the earthquake", () => {
   it("the lift's concrete walls are in it", () => {
     expect(lift.lateral!.walls.length).toBe(4);
     const t = 0.25, one = 4 * 2.5 * t * 3 * 25;
-    expect(storeys(lift)[1] - storeys(base)[1]).toBeGreaterThan(0.6 * one);
+    // (the same columns and beams: with the walls the building needs smaller ones)
+    const opts = { zone: 3 as const, soil: "C" as const, windSpeed: 33 }, w = (l: Layout) => designLateral(l, base, inputs, opts).storeys[1].w;
+    expect(w(withLift) - w(plain)).toBeGreaterThan(0.6 * one);
   });
 
   it("columns that grew after the floor was counted weigh what they are", () => {

@@ -30,6 +30,8 @@ function grid(dx: number[], dy: number[]): Layout {
 }
 const inputs: DesignInputs = { ...TEST_INPUTS, system: "flat", floors: 4, liveLoad: 3 };
 const three = (l: number) => grid([l, l, l], [l, l, l]);
+/** columns small enough for drops: where the earthquake is stronger the drift asks for larger ones (P-313) */
+const mild: DesignInputs = { ...inputs, floors: 3, seismicZone: 1 };
 
 describe("flat slab punching", () => {
   it("P-191: the first column inside an edge is given more than its area's load, as a shell analysis finds", () => {
@@ -63,8 +65,8 @@ describe("flat slab punching", () => {
   });
 
   it("P-194: the table shows the highest ratios first and says how many columns there are", () => {
-    const lay = three(6000), r = designStructure(lay, inputs);
-    const text = buildDrawingSet(lay, r, [], inputs, { project: "t", date: "-" }).sheets.flatMap((s) => s.items).flatMap((i) => (i.k === "text" ? [i.en] : []));
+    const lay = three(6000), r = designStructure(lay, mild);
+    const text = buildDrawingSet(lay, r, [], mild, { project: "t", date: "-" }).sheets.flatMap((s) => s.items).flatMap((i) => (i.k === "text" ? [i.en] : []));
     expect(text.some((t) => /^12 of 16 columns shown/.test(t))).toBe(true);
     expect(text.some((t) => /^DROP \d/.test(t))).toBe(true);
   });
@@ -79,7 +81,7 @@ describe("flat slab punching", () => {
   });
 
   it("the drop's section keeps its bars inside the concrete", () => {
-    const lay = three(6000), r = designStructure(lay, inputs), set = buildDrawingSet(lay, r, [], inputs, { project: "t", date: "-" });
+    const lay = three(6000), r = designStructure(lay, mild), set = buildDrawingSet(lay, r, [], mild, { project: "t", date: "-" });
     const sheet = set.sheets.find((s) => s.items.some((i) => i.k === "text" && /SECTION IN A DROP/.test(i.en)))!;
     expect(sheet.concrete!.length).toBeGreaterThan(0);
     expect(barsOutsideConcrete(sheet)).toEqual([]);
@@ -112,7 +114,8 @@ describe("flat slab punching", () => {
   });
 
   it("P-197: an upper floor is checked with the smaller columns that stand under it", () => {
-    const tall = { ...inputs, floors: 8, floorsPerGroup: 2 }, lay = grid([6000, 6000], [6000, 6000]), r = designStructure(lay, tall);
+    // (sized for their loads alone: for the drift they would keep one section all the way up, P-313)
+    const tall = { ...inputs, floors: 8, floorsPerGroup: 2, columnsFromModel: false }, lay = grid([6000, 6000], [6000, 6000]), r = designStructure(lay, tall);
     const low = r.columns.find((c) => c.id === "C11")!, top = columnLevels(lay, r, tall).find((l) => l.type === low.type)!.levels;
     const at7 = top.find((l) => l.fromFloor <= 7 && l.toFloor >= 7)!;
     expect(at7.t).toBeLessThan(low.t);

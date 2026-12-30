@@ -58,6 +58,7 @@ import { beamsOnWalls } from "./coreSupport";
 import { roofPlan } from "./floorSet";
 import { designWalls } from "./wallDesign";
 import { columnsFromModel, swaySteel } from "./columnSway";
+import { stiffenForDrift, withModelDrift } from "./modelDrift";
 import { columnLevels } from "./levels";
 import { shearDepth, beamStirrups, mostStirrups, parseStirrups, stirrupLabel, stirrupLegs } from "./stirrups";
 import { BASEMENT, BEAM_COVER, TIE_DIA, codeNames, family, governing, gravityUltimate, CONCRETE_UNIT, COLUMN_MIN_STEEL, SHORT_COLUMN_LIMIT, DEAD_FACTOR, LIVE_FACTOR, ROOF, seismicAxial, columnTieSpacing, cMaxRatio, columnAreaFor, columnAxialSteel, beamFloorSteel, BEAM_TOP_SHARE, fyd, shearQmax, stressBlock, blockDepthRatio, beamMinSteel, slabMinSteel, withCode, concreteE } from "./codes/active";
@@ -1331,10 +1332,12 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // The columns from the analysis' own forces (columnSway.ts, P-215): more steel, and where more than 3 % would be asked at any
   // storey a longer section (as scheduleSteel does), with the building analysed again: a larger column draws more.
   const swayGrown = new Set<string>();
+  // …and where the frames alone hold the building, stiffer columns while the analysis finds more drift than the code lets (P-313)
+  const driftGrown = new Set<string>();
   const settleColumns = (c: Checked, so?: { x: number; y: number }): Checked => {
     let at = settleWalls(c, so);
     if (!fromModel) return at;
-    for (let k = 0; ; k++) {
+    for (let k = 0, stiffer = 0, heavier = 0; ; k++) {
       const lat = columnsFromModel(at.results, at.design);
       if (!lat.columnCases) return at;
       const tooMuch = (b: number, t: number, of: ColumnDesign[]) => of.some((q) => (lat.columnCases![q.id] ?? []).some((cs) => cs.length && (swaySteel(b, t, cs, inputs.fcu, inputs.fy) ?? Infinity) > PREFERRED_MAX_STEEL * b * t));
@@ -1351,9 +1354,29 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
         for (const q of size.keys()) swayGrown.add(q);
         if (more) { at = settleWalls({ ...more, check: onTop(at.check, more.check) }, so); continue; }
       }
-      const warn = at.design.warnings.filter((w) => !w.startsWith("column-pm-failed")), cols = withLateralMoments(at.design.columns, lat, warn);
+      // sections that grew weigh more, and the earthquake with them: its force is taken again from the building as it is now
+      const guess = Math.max(0, ...(at.design.lateral?.walls ?? []).filter((w) => !at.results.model.joined?.has(w.id)).map((w) => w.thickness));
+      const again = heavier < 6 ? lateralOf(at.design, so, guess) : null;
+      if (again && at.design.lateral && again.weight > 1.01 * at.design.lateral.weight) {
+        heavier++;
+        const more = check3d(layout, { ...at.design, lateral: again }, inputs, helpers3d);
+        if (more) { at = settleWalls({ ...more, check: onTop(at.check, more.check) }, so); continue; }
+      }
+      const swayed = withModelDrift(lat, at.results);
+      if (!swayed.drift.ok && !at.results.model.walled && stiffer++ < 12) {
+        const was = new Map(pre.columns.map((q) => [q.id, q])), start = new Map<string, { b: number; t: number }>();
+        for (const q of at.design.columns) if (!start.has(q.type)) start.set(q.type, was.get(q.id) ?? q);
+        const to = stiffenForDrift(at.results, at.design.columns, lat, start, MAX_DRIFT_ENLARGE);
+        if (to) {
+          const columns = at.design.columns.map((q) => { const s = to.get(q.type); return s ? { ...q, ...s, bars: columnBars(Math.max(q.bars.area, COLUMN_MIN_STEEL * s.b * s.t), s.b, s.t) } : q; });
+          const more = check3d(layout, { ...at.design, columns }, inputs, helpers3d);
+          if (more) { for (const q of to.keys()) driftGrown.add(q); at = settleWalls({ ...more, check: onTop(at.check, more.check) }, so); continue; }
+        }
+      }
+      const warn = at.design.warnings.filter((w) => !w.startsWith("column-pm-failed") && (at.results.model.walled || (w !== "lateral-drift" && w !== "lateral-inadequate"))), cols = withLateralMoments(at.design.columns, lat, warn);
+      if (!at.results.model.walled) for (const w of [...swayed.reasons, ...swayed.warnings]) if ((w === "drift" || w === "inadequate") && !warn.includes(`lateral-${w}`)) warn.push(`lateral-${w}`);
       if (cols.some((q) => q.notes.includes("pm")) && !warn.includes("lateral-column-moment")) warn.push("lateral-column-moment");
-      return { ...at, design: { ...at.design, columns: cols, lateral: lat, warnings: warn } };
+      return { ...at, design: { ...at.design, columns: cols, lateral: swayed, warnings: warn } };
     }
   };
   let c3 = first3 && settleColumns(first3);
@@ -1424,6 +1447,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     const own = result.warnings.filter((w) => w.startsWith("column-section-grown:")), all = [...new Set([...swayGrown, ...own.flatMap((w) => w.slice(21).split(","))])];
     if (all.length) result = { ...result, warnings: [...result.warnings.filter((w) => !own.includes(w)), `column-section-grown:${all.join(",")}`] };
   }
+  if (driftGrown.size) result = { ...result, warnings: [...result.warnings, `columns-stiffened-drift:${[...driftGrown].join(",")}`] };
   result = withStirrupZones(layout, result, inputs);
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs), geometry };
 }

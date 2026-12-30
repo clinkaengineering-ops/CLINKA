@@ -516,6 +516,8 @@ export interface ColumnDesign {
   /** it carries a transfer beam: the axial load and the moments the beam's end gives it (ultimate gravity, kN and kN·m), in the storeys up to `upTo` */
   transferM?: { n: number; strong: number; weak: number; upTo: number };
   tribArea: number; // m² per floor
+  /** its section does not get smaller going up: the storeys above would sway too much (modelDrift.ts) */
+  full?: boolean;
   bars: BarSet;
   ties: string;
   ok: boolean;
