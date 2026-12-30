@@ -2503,7 +2503,7 @@ export function StructuralAssistantPage() {
                 onApprove={setApproved}
                 onGo={(why) => { if (why === "notices") showNotices(); else if (why === "ends") openEditor({ panel: "issues" }); else openTab(listFails ? "review" : "quality", "st-results"); }}
               />
-              {layout && loaded && <div className="px-3 pb-3 empty:hidden"><LiftCoreCard layout={layout} walls={loaded.walls} floors={inputs.floors} answers={edits.free?.cores} onSay={sayLiftCore} /></div>}
+              {layout && loaded && <div className="px-3 pb-3 empty:hidden"><LiftCoreCard layout={previewLayout ?? layout} walls={loaded.walls} floors={inputs.floors} answers={edits.free?.cores} onSay={sayLiftCore} /></div>}
               {!pending && <div className="px-3 pb-3 empty:hidden"><StandOutCard floors={standFloors} site={inputs.site} onSay={(f, s, slab) => edit((e) => setStand(e, f.slabs, s, slab))} /></div>}
               {layout && plans && !pending && <div className="px-3 pb-3"><SystemCompareCard key={compareKey} current={inputs.system ?? "solid"} onTry={trySlabSystem} onChoose={(system) => setInputs((v) => ({ ...v, system }))} ownSlabs={Object.keys(edits.systems ?? {}).length} /></div>}
               {notices.length > 0 && <div id="st-notices" className="scroll-mt-24 px-3 pb-3"><NoticeList notices={notices} onGo={showInEditor} /></div>}

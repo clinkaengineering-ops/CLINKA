@@ -49,6 +49,9 @@ test("the walls round a lift: asked, answered, taken back, and kept", async ({ p
   await page.getByTestId("core-walls").first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/lift-walls.png" });
 
+  // P-305: where the design is slow the page does not make it after every edit (GitHub's machine, a building as large as
+  // a real one): the question goes by the plan as it stands, not by the design before the undo
+  await page.getByLabel("أعد التصميم بعد كل تعديل").first().uncheck();
   // one step of undo, and the question is there again
   await button(page, /تراجع/).click();
   await expect(ask).toBeVisible({ timeout: 30_000 });
