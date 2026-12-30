@@ -979,9 +979,10 @@ function designOtherFloors(layout: Layout, inputs: DesignInputs, n: number, buil
   const change: Record<string, number> = {};
   const floors: OtherFloorDesign[] = [];
   const tops: (OtherFloorLayout["top"])[] = [];
+  const ribsOf = (k: number) => ({ ribNeeds: inputs.ribNeedsOf?.[`O${k}`] });
   const add = (o: OtherFloorLayout, count: number) => {
     const under = (o.levels ?? []).map((l) => storeyHeights({ ...inputs, floors: n })[l - 1]).filter((h) => h > 0);
-    const g = designGravity(o.layout, { ...inputs, floors: 1, faceNeeds: undefined, twistNeeds: inputs.twistNeeds?.floors?.[floors.length] }, { storeyUnder: under.length ? Math.min(...under) : inputs.floorHeight });
+    const g = designGravity(o.layout, { ...inputs, floors: 1, faceNeeds: undefined, twistNeeds: inputs.twistNeeds?.floors?.[floors.length], ...ribsOf(floors.length) }, { storeyUnder: under.length ? Math.min(...under) : inputs.floorHeight });
     const columnLoads: Record<string, number> = {};
     for (const c of g.columns) {
       const id = o.ids[c.id];
@@ -1046,14 +1047,14 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const topPlan = other ? other.roofOn ?? floorSequence(n, other.floors)[n - 2] ?? null : null;
   const under = topPlan !== null && other && (building.roof || !galleryFloor(other.floors[topPlan].layout)) ? other.floors[topPlan] : null;
   const overLay = under ? roofLayoutOf(under.layout) : roofLay;
-  const roofDesign = n > 1 && layout.slabs.length ? designGravity(overLay, { ...roofIn, floors: 1 }, parapet) : null;
+  const roofDesign = n > 1 && layout.slabs.length ? designGravity(overLay, { ...roofIn, floors: 1, ribNeeds: inputs.ribNeedsOf?.roof }, parapet) : null;
   const roofLoad = roofDesign ? new Map(under ? layout.columns.map((c) => [c.id, 0] as [string, number]) : []) : undefined;
   if (roofDesign && roofLoad) for (const c of roofDesign.columns) { const id = under ? under.ids[c.id] : c.id; if (id) roofLoad.set(id, c.perFloor ?? 0); }
   // A basement: the ground floor slab over it (the ground floor's own use and
   // walls) is one more floor on the columns, and the basement one more storey.
   const bm = inputs.basement;
   const groundLive = bm ? Math.max(bm.groundLive, BASEMENT.groundLiveMin) : 0;
-  const groundSlab = bm && layout.slabs.length ? designGravity(layout, { ...inputs, liveLoad: groundLive, floors: 1 }, { storeyUnder: bm.height }) : null;
+  const groundSlab = bm && layout.slabs.length ? designGravity(layout, { ...inputs, liveLoad: groundLive, floors: 1, ribNeeds: inputs.ribNeedsOf?.ground }, { storeyUnder: bm.height }) : null;
   const basementLoad = groundSlab ? new Map(groundSlab.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
   // The stair room and water tanks on the roof: straight down the core columns, every storey.
   const room = roofRoomLoads(layout, inputs);

@@ -5,7 +5,7 @@
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
 import { beamName, columnName } from "./elementNames";
 import { siteSheets } from "./siteSheets";
-import { LEAST_BLOCKS, SOLID_FROM_AXIS, blocksFrom, type Side } from "./hourdi";
+import { LEAST_BLOCKS, SOLID_FROM_AXIS, blocksFrom, solidFrom, type Side } from "./hourdi";
 import { checkStatus, type CheckStatus, noteChecks } from "./checkStatus";
 import { designChecks } from "./quality/designChecks";
 import type { DesignInputs, DesignResult, Layout, Pt, SlabDesign, Wall } from "./types";
@@ -2457,13 +2457,16 @@ export function beamHalves(layout: Layout, design: DesignResult, p: Layout["slab
  */
 function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout["slabs"][number], s: SlabDesign, openings: NonNullable<Layout["openings"]>, halves: Record<Side, number>) {
   const rib = s.rib!;
-  // solid zone from the beams' axes (mm): 30 cm, or the design's wider one — and never inside a beam's own width
-  const solid = Math.max(SOLID_FROM_AXIS, rib.solidStrip ?? 0);
-  const from = (k: Side) => blocksFrom(Math.max(solid, rib.solidSides?.[k] ?? 0), halves[k]);
-  if (solid > 300) {
-    // say it on the sheet: the blocks stop this far from the beams
-    const c = m.P({ x: (p.min.x + p.max.x) / 2, y: p.min.y + solid / 2 });
-    pen.text(c, 1.9, `SOLID ${solid / 10} cm FROM BEAMS (AXIS)`, `مصمت ${solid / 10} سم من الكمرات (من المحور)`, "SLAB-BOT", { bold: true });
+  // solid zone from the beams' axes (mm): 30 cm, or the design's wider one at that side — and never inside a beam's own width
+  const solid = Math.max(SOLID_FROM_AXIS, rib.solidStrip ?? 0), zone = { left: solidFrom(rib, "left"), right: solidFrom(rib, "right"), bottom: solidFrom(rib, "bottom"), top: solidFrom(rib, "top") };
+  const from = (k: Side) => blocksFrom(zone[k], halves[k]);
+  // said on the sheet in each wide zone, between the beam's face and the blocks (not over a hidden beam that fills it): the blocks stop this far from that beam
+  for (const k of ["bottom", "top", "left", "right"] as const) {
+    if (zone[k] <= SOLID_FROM_AXIS || zone[k] < halves[k] + 200) continue;
+    const mark = (halves[k] + zone[k]) / 2;
+    const mid = { x: (p.min.x + p.max.x) / 2, y: (p.min.y + p.max.y) / 2 }, flat = k === "bottom" || k === "top";
+    const c = m.P({ x: k === "left" ? p.min.x + mark : k === "right" ? p.max.x - mark : mid.x, y: k === "bottom" ? p.min.y + mark : k === "top" ? p.max.y - mark : mid.y });
+    pen.text(c, 1.9, `SOLID ${zone[k] / 10} cm FROM BEAM (AXIS)`, `مصمت ${zone[k] / 10} سم من الكمرات (من المحور)`, "SLAB-BOT", { bold: true, ...(flat ? {} : { rot: 90 }) });
   }
   const x0 = p.min.x + from("left"), x1 = p.max.x - from("right"), y0 = p.min.y + from("bottom"), y1 = p.max.y - from("top");
   if (x1 - x0 < LEAST_BLOCKS || y1 - y0 < LEAST_BLOCKS) {
@@ -2484,7 +2487,9 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
   const awayFromEdges = (q: Pt) => !outline || outline.every((u, k) => {
     const v = outline[(k + 1) % outline.length], dx = v.x - u.x, dy = v.y - u.y, l2 = dx * dx + dy * dy;
     const t = l2 ? Math.max(0, Math.min(1, ((q.x - u.x) * dx + (q.y - u.y) * dy) / l2)) : 0;
-    return Math.hypot(q.x - (u.x + t * dx), q.y - (u.y + t * dy)) >= solid - 1;
+    // (an edge that is one of the panel's own sides asks for that side's zone, a sloped one for the widest)
+    const own = Math.abs(dx) < 1 ? (u.x < (p.min.x + p.max.x) / 2 ? zone.left : zone.right) : Math.abs(dy) < 1 ? (u.y < (p.min.y + p.max.y) / 2 ? zone.bottom : zone.top) : solid;
+    return Math.hypot(q.x - (u.x + t * dx), q.y - (u.y + t * dy)) >= own - 1;
   });
   const rect = (ax: number, ay: number, bx: number, by: number) => {
     if (inOpening(ax, ay, bx, by)) return;

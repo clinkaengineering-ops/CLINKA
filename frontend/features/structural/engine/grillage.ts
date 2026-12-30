@@ -21,11 +21,11 @@ import { beamOwn } from "./beamSelf";
 import { cantileverStrips } from "./cantilevers";
 import { concreteE, DEAD_FACTOR, LIVE_FACTOR, ribShearQcu, withCode } from "./codes/active";
 import { flexureSteel } from "./design";
-import { blocksFrom, LEAST_BLOCKS, ribDir, RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING } from "./hourdi";
+import { blocksFrom, LEAST_BLOCKS, ribDir, ribEnds, RIB_SPACING, RIB_W, SOLID_FROM_AXIS, solidFrom, TOPPING, type Side } from "./hourdi";
 import { pointInPolygon, polygonArea } from "./polygon";
 import { gridLines } from "./raftSprings";
 import { isPlatePanel } from "./slabPlate";
-import type { BeamDesign, ColumnDesign, DesignInputs, DesignResult, Layout, Pt, SlabDesign, SlabPanel } from "./types";
+import type { BeamDesign, ColumnDesign, DesignInputs, DesignResult, Layout, Pt, RibNeed, SlabDesign, SlabPanel } from "./types";
 import type { Strip } from "./frame3d";
 
 /** one rib of a panel: its moments (tension at the bottom positive, kN·m) and shears (kN) along it */
@@ -319,9 +319,10 @@ export function solveRibs(g: RibGrid, sloped = false): RibFloor | NoRibs {
   /** is the line `l` of a panel in the solid zone of the beams along its two sides */
   const inSolid = (k: number, alongX: boolean, l: number) => {
     const p = panels[k].panel, B = alongX ? ys : xs, A = alongX ? xs : ys, mid = near(A, alongX ? (p.min.x + p.max.x) / 2 : (p.min.y + p.max.y) / 2);
-    return [alongX ? p.min.y : p.min.x, alongX ? p.max.y : p.max.x].some((side) => {
+    const rib = panels[k].slab?.rib, names = ribEnds(alongX ? "Y" : "X");
+    return [alongX ? p.min.y : p.min.x, alongX ? p.max.y : p.max.x].some((side, q) => {
       const on = beamOn.get(`${alongX ? "X" : "Y"}${mid}|${near(B, side)}`);
-      return !!on && Math.abs(B[l] - side) <= blocksFrom(panels[k].slab?.rib?.solidStrip ?? 0, on.half) + RIB_W / 2;
+      return !!on && Math.abs(B[l] - side) <= blocksFrom(rib ? solidFrom(rib, names[q]) : 0, on.half) + RIB_W / 2;
     });
   };
   bars.forEach((b, k) => {
@@ -383,34 +384,45 @@ function substitute(K: Float64Array, b: Float64Array, n: number, bw: number): vo
 
 const valueAt = (l: RibLine, x: number) => { let k = 1; while (k < l.m.length - 1 && l.m[k].x < x) k++; const a = l.m[k - 1], b = l.m[k]; return a.v + ((b.v - a.v) * (x - a.x)) / (b.x - a.x || 1); };
 
-/** the forces a rib is designed for: its largest sagging moment, the hogging at the beams' faces, the shear where the blocks start */
-export function ribForces(l: RibLine, solid = SOLID_FROM_AXIS): { pos: number; neg: number; shear: number } {
+/** the forces a rib is designed for: its largest sagging moment, the hogging at the beams' faces, the shear where the blocks start (`solid`: from the axis of the beam at its start and at its end) */
+export function ribForces(l: RibLine, solid: [number, number] = [SOLID_FROM_AXIS, SOLID_FROM_AXIS]): { pos: number; neg: number; shear: number } {
   const a = l.m[0].x, b = l.m[l.m.length - 1].x, mid = (a + b) / 2;
-  const lo = a + blocksFrom(solid, l.half[0]), hi = b - blocksFrom(solid, l.half[1]);
+  const lo = a + blocksFrom(solid[0], l.half[0]), hi = b - blocksFrom(solid[1], l.half[1]);
   // (where less than a row of blocks is left, the floor is solid from side to side)
   const shear = hi - lo < LEAST_BLOCKS ? 0 : l.v.filter((_, k) => l.m[k + 1].x > lo && l.m[k].x < hi).reduce((s, v) => Math.max(s, Math.abs(v)), 0);
   return { pos: Math.max(0, ...l.m.map((p) => p.v)), neg: Math.max(0, -valueAt(l, Math.min(mid, a + l.half[0])), -valueAt(l, Math.max(mid, b - l.half[1]))), shear };
 }
 
-/** how far from the panel's sides the rib's shear is more than its web takes (kN), mm */
-function shearZone(l: RibLine, web: number): number {
+const zonesAt = (rib: NonNullable<SlabDesign["rib"]>, dir: "X" | "Y"): [number, number] => { const [a, b] = ribEnds(dir); return [solidFrom(rib, a), solidFrom(rib, b)]; };
+
+/** how far from the panel's side at its start, and at its end, the rib's shear is more than its web takes (kN), mm */
+function shearZone(l: RibLine, web: number): [number, number] {
   const a = l.m[0].x, b = l.m[l.m.length - 1].x;
-  let zone = 0;
-  l.v.forEach((v, k) => { if (Math.abs(v) <= web) return; const x0 = l.m[k].x, x1 = l.m[k + 1].x; zone = Math.max(zone, x0 + x1 < a + b ? x1 - a : b - x0); });
+  const zone: [number, number] = [0, 0];
+  l.v.forEach((v, k) => { if (Math.abs(v) <= web) return; const x0 = l.m[k].x, x1 = l.m[k + 1].x; if (x0 + x1 < a + b) zone[0] = Math.max(zone[0], x1 - a); else zone[1] = Math.max(zone[1], b - x0); });
   return zone;
 }
 export const ribWeb = (thickness: number, inputs: DesignInputs) => (ribShearQcu(inputs.fcu, thickness - 30) * RIB_W * (thickness - 30)) / 1000;
 
 /** What each panel's ribs must take, from their own analysis: moments (kN·m per rib) and how far out the floor must be solid for the shear (mm). */
-export function ribNeeds(floor: RibFloor, slabs: SlabDesign[], inputs: DesignInputs, use = 1): Map<string, { pos: number; neg: number; strip: number }> {
-  const by = new Map(slabs.map((s) => [s.id, s])), out = new Map<string, { pos: number; neg: number; strip: number }>();
+export function ribNeeds(floor: RibFloor, slabs: SlabDesign[], inputs: DesignInputs, use = 1): Map<string, RibNeed> {
+  const by = new Map(slabs.map((s) => [s.id, s])), out = new Map<string, RibNeed>();
   for (const l of [...floor.lines, ...(floor.arranged ?? [])]) {
     const s = by.get(l.panel);
     if (!s?.rib || l.solid || l.point) continue;
-    const r = ribForces(l, s.rib.solidStrip), n = out.get(l.panel) ?? { pos: 0, neg: 0, strip: 0 }, web = ribWeb(s.thickness, inputs) * use;
-    out.set(l.panel, { pos: Math.max(n.pos, r.pos / use), neg: Math.max(n.neg, r.neg / use), strip: Math.max(n.strip, r.shear > web ? shearZone(l, web) : 0) });
+    const r = ribForces(l, zonesAt(s.rib, l.dir)), n = out.get(l.panel) ?? { pos: 0, neg: 0, strip: 0 }, web = ribWeb(s.thickness, inputs) * use;
+    const [a, b] = ribEnds(l.dir), z = r.shear > web ? shearZone(l, web) : [0, 0], sides: RibNeed["sides"] = { ...n.sides, [a]: Math.max(n.sides?.[a] ?? 0, z[0]), [b]: Math.max(n.sides?.[b] ?? 0, z[1]) };
+    out.set(l.panel, { pos: Math.max(n.pos, r.pos / use), neg: Math.max(n.neg, r.neg / use), strip: Math.max(n.strip, ...z), sides });
   }
   return out;
+}
+
+/** what was asked of a panel and what is asked now, the larger of each; no zone wider than 0.4 of the ribs that end on it, so that blocks are left between the two (P-306: it was a third of the panel's short side, for the long ribs too) */
+export function moreOf(was: RibNeed | undefined, now: RibNeed, p: SlabPanel): RibNeed {
+  // (a need said without its sides is every side's)
+  const at = (n: RibNeed | undefined, k: Side) => (n ? n.sides ? n.sides[k] ?? 0 : n.strip : 0), side = (k: Side) => Math.max(at(was, k), Math.min((k === "left" || k === "right" ? p.max.x - p.min.x : p.max.y - p.min.y) * 0.4, at(now, k)));
+  const sides = { left: side("left"), right: side("right"), bottom: side("bottom"), top: side("top") };
+  return { pos: Math.max(was?.pos ?? 0, now.pos), neg: Math.max(was?.neg ?? 0, now.neg), strip: Math.max(...Object.values(sides)), sides };
 }
 
 export interface RibCheck {
@@ -432,7 +444,7 @@ export function ribChecks(floor: RibFloor, slabs: SlabDesign[], inputs: DesignIn
   for (const l of [...floor.lines, ...(floor.arranged ?? [])]) {
     const s = by.get(l.panel);
     if (!s?.rib || l.solid || l.point) continue;
-    const r = ribForces(l, s.rib.solidStrip), key = `${l.panel}|${l.dir}`, c = out.get(key) ?? { panel: l.panel, dir: l.dir, pos: 0, neg: 0, shear: 0, bottom: 0, top: 0, web: 0 };
+    const r = ribForces(l, zonesAt(s.rib, l.dir)), key = `${l.panel}|${l.dir}`, c = out.get(key) ?? { panel: l.panel, dir: l.dir, pos: 0, neg: 0, shear: 0, bottom: 0, top: 0, web: 0 };
     c.pos = Math.max(c.pos, r.pos); c.neg = Math.max(c.neg, r.neg); c.shear = Math.max(c.shear, r.shear);
     out.set(key, c);
   }
@@ -448,14 +460,32 @@ export function ribChecks(floor: RibFloor, slabs: SlabDesign[], inputs: DesignIn
 }
 
 /**
+ * The columns that stand inside a hollow-block panel, away from its beams, as "column (panel)". The solid zone can reach
+ * them and the ribs then pass, but the solid part round such a column works as a flat slab and its punching is not
+ * checked here: it is said (P-306).
+ */
+export function columnsInRibs(layout: Layout, slabs: SlabDesign[], name: (id: string) => string = (id) => id): string[] {
+  const ribbed = new Set(slabs.flatMap((s) => (s.rib ? [s.id] : [])));
+  return layout.slabs.filter((p) => ribbed.has(p.id)).flatMap((p) => layout.columns.filter(({ at }) =>
+    at.x > p.min.x + 300 && at.x < p.max.x - 300 && at.y > p.min.y + 300 && at.y < p.max.y - 300 && (!p.poly || pointInPolygon(at, p.poly))).map((c) => `${name(c.id)} (${p.id})`));
+}
+
+/**
  * The ribs of every floor of the finished building against its own analysis. The beams and the columns can grow after the
  * ribs were designed, and what the ribs take moves with them: the panels that then ask for more are given back to the
  * design, which is made again (twice at most). What still asks for more is named.
  */
 export function settleRibs(layout: Layout, inputs: DesignInputs, design: (inputs: DesignInputs) => DesignResult): DesignResult {
+  /** the design with the columns inside its hollow-block panels named */
+  const named = (d: DesignResult): DesignResult => {
+    const all = [...columnsInRibs(layout, d.slabs), ...(d.otherFloors ?? []).flatMap((o) => columnsInRibs(o.layout, o.slabs, (id) => o.ids[id] ?? id))];
+    return all.length ? { ...d, warnings: [...d.warnings, `rib-column-inside:${[...new Set(all)].join("، ")}`] } : d;
+  };
   let r = design(inputs);
   if (!r.slabs.some((s) => s.rib) && !r.otherFloors?.some((o) => o.slabs.some((s) => s.rib))) return r;
-  const given = { ...(inputs.ribNeeds ?? {}) };
+  const given = { ...(inputs.ribNeeds ?? {}) }, of: NonNullable<DesignInputs["ribNeedsOf"]> = Object.fromEntries(Object.entries(inputs.ribNeedsOf ?? {}).map(([f, n]) => [f, { ...n }]));
+  /** the needs of the plan a storey's slab is of: the design floor's (a building of one floor: its roof), or that slab's own (P-306: they were all kept by the panels' names, and one floor's went to every other) */
+  const needsOf = (s: { kind: string; floor?: number }) => (s.kind === "typical" || inputs.floors <= 1 ? given : (of[s.kind === "other" ? `O${s.floor}` : s.kind] ??= {}));
   for (let k = 0; ; k++) {
     const over = new Set<string>();
     withCode(inputs.profile, () => {
@@ -464,20 +494,20 @@ export function settleRibs(layout: Layout, inputs: DesignInputs, design: (inputs
       const keys = model.storeys.map((_, t) => key(t));
       for (let top = 0; top < keys.length; top++) {
         if (keys.indexOf(keys[top]) !== top && keys.lastIndexOf(keys[top]) !== top) continue;
-        const panels = model.panels.filter((q) => q.storey === top), slabs = panels.flatMap((q) => (q.slab ? [q.slab] : [])), other = model.storeys[top].floor;
+        const panels = model.panels.filter((q) => q.storey === top), slabs = panels.flatMap((q) => (q.slab ? [q.slab] : [])), other = model.storeys[top].floor, mine = needsOf(model.storeys[top]);
         const floor = ribFloor(model, inputs, top, model.combos[0].factors, (other === undefined ? layout : r.otherFloors?.[other]?.layout ?? layout).openings ?? []);
         if ("why" in floor) continue;
         const bad = new Set(ribChecks(floor, slabs, inputs).filter((c) => Math.max(c.bottom, c.top, c.web) > 1.005).map((c) => c.panel));
         for (const [id, n] of ribNeeds(floor, slabs, inputs)) {
           if (!bad.has(id)) continue;
           over.add(id);
-          const p = panels.find((q) => q.panel.id === id)!.panel, was = given[id], most = Math.min(p.max.x - p.min.x, p.max.y - p.min.y) / 3;
-          given[id] = { pos: Math.max(was?.pos ?? 0, n.pos), neg: Math.max(was?.neg ?? 0, n.neg), strip: Math.max(was?.strip ?? 0, Math.min(most, n.strip)) };
+          const p = panels.find((q) => q.panel.id === id)!.panel;
+          mine[id] = moreOf(mine[id], n, p);
         }
       }
     });
-    if (!over.size) return r;
-    if (k === 2) return { ...r, warnings: [...r.warnings, `rib-analysis:${[...over].join("، ")}`] };
-    r = design({ ...inputs, ribNeeds: given });
+    if (!over.size) return named(r);
+    if (k === 2) return named({ ...r, warnings: [...r.warnings, `rib-analysis:${[...over].join("، ")}`] });
+    r = design({ ...inputs, ribNeeds: given, ribNeedsOf: of });
   }
 }

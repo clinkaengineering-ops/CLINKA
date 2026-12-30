@@ -11,7 +11,7 @@ import { SITE, rampFlat, rampInner, wallRuns } from "./siteWorks";
 import type { TieBeamDesign } from "./tieBeams";
 import { areaOf } from "./siteRead";
 import type { DesignInputs, DesignResult, Layout, Pt, SlabPanel } from "./types";
-import { LEAST_BLOCKS, TOPPING, blocksFrom, type Side } from "./hourdi";
+import { LEAST_BLOCKS, TOPPING, blocksFrom, solidFrom, type Side } from "./hourdi";
 import type { DropPanel } from "./punching";
 import { faceShift } from "./columnFace";
 import type { FootingDesign, RaftDesign } from "./footings";
@@ -444,7 +444,7 @@ export function concreteSolids(model: BuildingModel, footings: FootingDesign[] =
  * `clear`: is this rectangle (mm) wholly in the panel and off its openings?
  */
 export function ribSolids(panel: SlabPanel, rib: NonNullable<DesignResult["slabs"][number]["rib"]>, thickness: number, zTop: number, storey: number, clear: (x0: number, y0: number, x1: number, y1: number) => boolean = () => true): Solid[] {
-  const half = (s: Side) => (panel.cont[s] ? 200 : 125), from = (s: Side) => blocksFrom(Math.max(rib.solidStrip ?? 0, rib.solidSides?.[s] ?? 0), half(s));
+  const half = (s: Side) => (panel.cont[s] ? 200 : 125), from = (s: Side) => blocksFrom(solidFrom(rib, s), half(s));
   const X0 = panel.min.x, X1 = panel.max.x, Y0 = panel.min.y, Y1 = panel.max.y, depth = thickness - TOPPING;
   const hx0 = X0 + from("left"), hx1 = X1 - from("right"), hy0 = Y0 + from("bottom"), hy1 = Y1 - from("top");
   const cz = zTop - TOPPING / 1000 - depth / 2000, out: Solid[] = [];

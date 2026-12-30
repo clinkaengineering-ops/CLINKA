@@ -8,7 +8,7 @@
 //   fail    inconsistent or unsafe as reported
 import { carriedWall } from "./beamWall";
 import { beamOwn } from "./beamSelf";
-import { ribGoesOn, ribbedWeight, runsOf } from "./hourdi";
+import { ribEnds, ribGoesOn, ribbedWeight, runsOf, solidFrom } from "./hourdi";
 import { beamHalves } from "./drawings";
 import { buildingHeight } from "./storeys";
 import type { DesignInputs, DesignResult, Layout } from "./types";
@@ -267,11 +267,11 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     const topArea = s.rib.topBar?.area ?? 0;
     // over the supports the compression is in the web — or in the whole width where
     // the blocks stop short of the beam (a solid zone wider than the usual 30 cm)
-    const topWidth = (s.rib.solidStrip ?? 300) > 300 ? s.rib.spacing : s.rib.width;
+    const topWidth = (dir: "X" | "Y") => (Math.min(...ribEnds(dir).map((k) => solidFrom(s.rib!, k))) > 300 ? s.rib!.spacing : s.rib!.width);
     // each direction the ribs run, with its own share, span and ends
     const ways: ["X" | "Y", number, number][] = [[shortIsX ? "X" : "Y", w, L]];
     if (s.rib.dir === "both") ways.push([shortIsX ? "Y" : "X", (1 - share) * s.wu * (s.rib.spacing / 1000), s.lb / 1000]);
-    if (ways.some(([dir, q, l]) => cap(s.bottomShort.area, s.rib!.spacing) < (0.95 * q * l * l) / [8, 10, 12][goesOn(dir)] || (over(dir) && cap(topArea, topWidth) < (0.95 * q * l * l) / 10))) ribFail++;
+    if (ways.some(([dir, q, l]) => cap(s.bottomShort.area, s.rib!.spacing) < (0.95 * q * l * l) / [8, 10, 12][goesOn(dir)] || (over(dir) && cap(topArea, topWidth(dir)) < (0.95 * q * l * l) / 10))) ribFail++;
   }
   if (ribs)
     add(
@@ -307,7 +307,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       const s = f.design.slabs.find((q) => q.id === p.id);
       if (!s?.rib || p.poly) continue;
       const wx = (p.max.x - p.min.x) / 1000, wy = (p.max.y - p.min.y) / 1000, A = wx * wy;
-      const h = beamHalves(f.layout, f.design, p), gap = (k: "left" | "right" | "bottom" | "top") => Math.max(300, s.rib!.solidStrip ?? 0, h[k] + 100, s.rib!.solidSides?.[k] ?? 0) / 1000;
+      const h = beamHalves(f.layout, f.design, p), gap = (k: "left" | "right" | "bottom" | "top") => Math.max(solidFrom(s.rib!, k), h[k] + 100) / 1000;
       const bx = wx - gap("left") - gap("right"), by = wy - gap("bottom") - gap("top");
       const blocks = bx < 0.6 || by < 0.6 ? 0 : bx * by * (s.rib.dir === "both" ? 0.64 : 0.8) * (s.rib.blockH / 1000); // m³
       solidAll += A * (s.thickness / 1000) * CONCRETE_UNIT - blocks * (CONCRETE_UNIT - 8);

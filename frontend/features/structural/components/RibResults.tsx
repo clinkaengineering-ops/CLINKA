@@ -3,6 +3,7 @@
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import type { NoRibs, RibCheck, RibFloor } from "../engine/grillage";
+import { ribEnds, solidFrom } from "../engine/hourdi";
 import type { SlabDesign } from "../engine/types";
 
 /** what the ribs' analysis of a floor says: its balance, what it is, and each panel's forces beside its own bars */
@@ -42,7 +43,7 @@ export function RibResults({ floor, checks, slabs, ultimate }: { floor: RibFloor
                     <td>{c.shear.toFixed(1)}</td>
                     <td>{s?.rib?.bars}</td>
                     <td>{s?.rib?.top ?? "—"}</td>
-                    <td>{Math.round((s?.rib?.solidStrip ?? 0) / 10)}</td>
+                    <td><bdi>{s?.rib ? [...new Set(ribEnds(c.dir).map((k) => Math.round(solidFrom(s.rib!, k) / 10)))].join(" · ") : 0}</bdi></td>
                     {ultimate && <td><bdi>{use(c.bottom)} · {use(c.top)} · {use(c.web)}</bdi>{over && <b className="ms-1">{t("st.ribs.over")}</b>}</td>}
                   </tr>
                 );

@@ -25,6 +25,7 @@ const method = (k: MethodKey) => {
 };
 import { ECP201, ECP201_RULES } from "./ecp201";
 import { NO_WALL } from "../bracing";
+import { solidFrom } from "../hourdi";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 import { builtFloors } from "../floorSet";
 import { beamStirrups, shearCapacity, shearDepth } from "../stirrups";
@@ -324,7 +325,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
         },
         inputs: { "short span mm": s.la, "long span mm": s.lb, way: s.type, t: s.thickness, wu: r2(s.wu), ...(ribbed ? { "ribs along": s.rib!.dir, "rib spacing mm": s.rib!.spacing, "rib width mm": s.rib!.width, "block mm": s.rib!.blockH } : {}) },
         output: ribbed
-          ? { "rib bars": s.rib!.bars, "top over the beams": s.rib!.top ?? "—", "cross ribs": s.rib!.cross ?? 0, "solid from the beam mm": s.rib!.solidStrip ?? 300, "topping mesh": s.top.label }
+          ? { "rib bars": s.rib!.bars, "top over the beams": s.rib!.top ?? "—", "cross ribs": s.rib!.cross ?? 0, "solid from the beam mm": s.rib!.zones ? (["left", "right", "bottom", "top"] as const).map((k) => `${k} ${solidFrom(s.rib!, k)}`).join(", ") : (s.rib!.solidStrip ?? 300), "topping mesh": s.top.label }
           : flat
             ? { "column strip top": s.strips!.csTop.label, "column strip bottom": s.strips!.csBot.label, "middle strip top": s.strips!.msTop.label, "middle strip bottom": s.strips!.msBot.label }
             : { "bottom, short way": s.bottomShort.label, "bottom, long way": s.bottomLong.label, top: s.top.label },

@@ -132,7 +132,9 @@ export interface DesignInputs {
   system?: SlabSystem;
   /** where the soil pressure comes from */
   /** not an input: what the ribs of a panel must take by the finished building's own analysis, given back to the design (grillage.ts) */
-  ribNeeds?: Record<string, { pos: number; neg: number; strip: number }>;
+  ribNeeds?: Record<string, RibNeed>;
+  /** …and of the slabs that are not the design floor's: "O0" the first different floor, "roof", "ground". Panels of different floors have the same names, and are not the same panels (P-306) */
+  ribNeedsOf?: Record<string, Record<string, RibNeed>>;
   /** what the analysis of the whole flat floor asked for (flatPlate.ts): the least thickness (mm), the strips' steel per panel (mm² a metre) and the share of its area's load each column takes */
   flatNeeds?: { t: number; strips: Record<string, { csTop: number; csBot: number; msTop: number; msBot: number }>; shares: Record<string, number> };
   /** not an input: what the balconies with no slab behind them ask of their beams and of the columns at their ends, given back to the design (balconyBeams.ts) */
@@ -430,6 +432,8 @@ export interface SlabDesign {
     solidStrip?: number;
     /** the part of the panel outside its beams that is solid (0–1): its weight and its concrete (hourdi.ts) */
     solidShare?: number;
+    /** what each side asks of that zone, mm: wide where ribs end on the beam and are short there, 300 along a beam they run beside (hourdi.ts solidFrom) */
+    zones?: Record<"left" | "right" | "bottom" | "top", number>;
     /** a wider solid zone at one side, mm from the beam's axis: behind a balcony */
     solidSides?: Partial<Record<"left" | "right" | "bottom" | "top", number>>;
     /** ribs added across the panel's own behind a balcony, where they stand along the ribs' direction, mm */
@@ -439,6 +443,14 @@ export interface SlabDesign {
   walls?: number;
   /** flat slab: column strip / middle strip steel per metre */
   strips?: { csTop: BarSet; csBot: BarSet; msTop: BarSet; msBot: BarSet };
+}
+
+/** what the ribs of a panel must take: moments (kN·m per rib), and how far from the beams' axes the floor must be solid for their shear (mm), the most of its sides and each of them */
+export interface RibNeed {
+  pos: number;
+  neg: number;
+  strip: number;
+  sides?: Partial<Record<"left" | "right" | "bottom" | "top", number>>;
 }
 
 export interface BeamDesign {

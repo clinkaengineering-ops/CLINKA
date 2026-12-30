@@ -29,9 +29,9 @@ import {
 } from "./design";
 import { CONCRETE_UNIT, LIVE_FACTOR, SPAN_DEPTH, family, factoredSum, gravityUltimate, ribShearQcu, slabMinSteel } from "./codes/active";
 import { PRACTICE_MIN_COLUMN_LENGTH, PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
-import { RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING, hollowWeight, ribbedConcrete, ribbedWeight, ribDir, ribGoesOn, solidShare, type Runs, type Side } from "./hourdi";
+import { RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING, hollowWeight, ribbedConcrete, ribbedWeight, ribDir, ribEnds, ribGoesOn, solidShare, type Runs, type Side } from "./hourdi";
 import { balconyRib, designCantilever, panelsBehind } from "./cantilevers";
-import { ribChecks, ribGridOf, ribNeeds, solveRibs } from "./grillage";
+import { moreOf, ribChecks, ribGridOf, ribNeeds, solveRibs } from "./grillage";
 import { dropQuantities, dropWeight, floorPunching, frameShares, type PunchingCheck } from "./punching";
 
 const area = (d: number) => (Math.PI * d * d) / 4;
@@ -79,6 +79,11 @@ export function ribTopBars(as: number, bentDia: number): BarSet {
     for (const n of [1, 2]) if (bent + n * area(dia) >= as) return { count: n, dia, label: `+${n}Φ${dia} top /rib`, area: bent + n * area(dia) };
   return { count: 2, dia: 20, label: "+2Φ20 top /rib", area: bent + 2 * area(20) };
 }
+
+/** how far from the beam's axis the blocks stop at each side of a panel, mm */
+type Zones = Record<Side, number>;
+const LEAST: Zones = { left: SOLID_FROM_AXIS, right: SOLID_FROM_AXIS, bottom: SOLID_FROM_AXIS, top: SOLID_FROM_AXIS };
+const SIDES = Object.keys(LEAST) as Side[];
 
 /** how much of a rib's strength its floor's analysis may use here: the beams and the columns can still grow after it (the 3-D check, the types), and the ribs' forces move with them */
 const RIB_USE = 0.9;
@@ -134,10 +139,10 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
   // over 5 m (live ≤ 3 kN/m²) or from 4 to 7 m (heavier live load), three beyond 7 m;
   // same section and bottom steel as the main rib, top steel half of it
   const crossOf = (p: SlabPanel) => { const la = spans(p).la; return ribDir(p) === "both" ? 0 : la > 7000 ? 3 : inputs.liveLoad <= 3 ? (la > 5000 ? 1 : 0) : la >= 4000 ? 1 : 0; };
-  /** the panel's solid share and its own weight per m², with its blocks stopping `strip` mm from the beams' axes */
-  const weightOf = (p: SlabPanel, bh: number, strip = SOLID_FROM_AXIS) => {
+  /** the panel's solid share and its own weight per m², with its blocks stopping as far from each beam's axis as `zones` says (mm) */
+  const weightOf = (p: SlabPanel, bh: number, zones: Zones = LEAST) => {
     const both = ribDir(p) === "both", back = balconies(p, bh + TOPPING), la = spans(p).la;
-    let share = solidShare(p, strip, back.sides);
+    let share = solidShare(p, SOLID_FROM_AXIS, { left: Math.max(zones.left, back.sides.left ?? 0), right: Math.max(zones.right, back.sides.right ?? 0), bottom: Math.max(zones.bottom, back.sides.bottom ?? 0), top: Math.max(zones.top, back.sides.top ?? 0) });
     // the cross ribs are solid 20 cm wide, those behind a balcony 10 cm
     share = Math.min(1, share + (1 - share) * Math.min(1, (crossOf(p) * 200 + back.at.length * RIB_W) / la));
     return { share, self: (1 - share) * hollowWeight(bh, both) + (share * CONCRETE_UNIT * (bh + TOPPING)) / 1000 };
@@ -179,17 +184,16 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
   // (`needs`: what the floor's own analysis asks of a panel's ribs, found below)
   const needs = new Map(Object.entries(inputs.ribNeeds ?? {}));
   const slabsNow = (): SlabDesign[] => layout.slabs.map((p) => {
-    let one = panel(p, Math.max(SOLID_FROM_AXIS, needs.get(p.id)?.strip ?? 0));
-    for (let k = 0; k < 3 && one.rib && (one.rib.solidStrip ?? 0) > 0; k++) {
-      const again = panel(p, one.rib.solidStrip!);
-      const settled = again.rib!.solidStrip === one.rib.solidStrip;
+    let one = panel(p, LEAST);
+    for (let k = 0; k < 4 && one.rib?.zones; k++) {
+      const was = one.rib.zones, again = panel(p, was), settled = SIDES.every((q) => again.rib!.zones![q] === was[q]);
       one = again;
       if (settled) break;
     }
     return one;
   });
 
-  function panel(p: SlabPanel, strip: number): SlabDesign {
+  function panel(p: SlabPanel, given: Zones): SlabDesign {
     const s = spans(p);
     if (p.wet) {
       // bathrooms and kitchens: solid slab, lowered 10 cm for the floor drains
@@ -199,7 +203,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     }
     const r = s.lb / s.la;
     const twoWay = r <= 1.5;
-    const { share, self } = weightOf(p, blockH, strip);
+    const { share, self } = weightOf(p, blockH, given);
     const wuP = gravityUltimate(self + inputs.floorCover + partitionOf(p), inputs.liveLoad);
     const wRib = (wuP * RIB_SPACING) / 1000; // kN/m per rib
     // the span's moment by where the ribs really go on; the top steel over every beam with a slab behind it
@@ -229,16 +233,14 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     const v = (alpha * wRib * La) / 2 * (overBeam ? 1.15 : 1);
     // where the 10 cm web cannot take the shear, the blocks stop further from the
     // beam: a solid zone out to where the shear drops to the web's capacity
-    let solidStrip = 300;
+    // — at the two sides those ribs end on; the ribs the other way have their own shear and their own two sides (P-306)
+    const zones: Zones = { ...LEAST }, widen = (dir: "X" | "Y", to: number) => { for (const k of ribEnds(dir)) zones[k] = Math.max(zones[k], to); };
     const vc = (qcu * RIB_W * d) / 1000; // kN
-    if (v > vc) {
-      notes.push("rib-shear-solid-strip");
-      solidStrip = Math.max(solidStrip, Math.ceil(((v - vc) / Math.max(1e-6, alpha * wRib)) * 10) * 100);
-    }
-    if (asked && asked.strip > solidStrip) {
-      if (v <= vc) notes.push("rib-shear-solid-strip");
-      solidStrip = up(asked.strip, 50);
-    }
+    const vLong = twoWay ? (((1 - alpha) * wRib * Lb) / 2) * (overLong ? 1.15 : 1) : 0;
+    if (v > vc) widen(along, Math.ceil(((v - vc) / Math.max(1e-6, alpha * wRib)) * 10) * 100);
+    if (vLong > vc) widen(other, Math.ceil(((vLong - vc) / Math.max(1e-6, (1 - alpha) * wRib)) * 10) * 100);
+    if (asked) for (const k of twoWay ? SIDES : ribEnds(along)) { const to = asked.sides ? asked.sides[k] ?? 0 : asked.strip; if (to > zones[k]) zones[k] = up(to, 50); }
+    if (SIDES.some((k) => zones[k] > SOLID_FROM_AXIS)) notes.push("rib-shear-solid-strip");
     // Negative moment over the (hidden) beams: top steel in the rib, compression
     // in the 10 cm web — or a solid strip at the support when the web is too
     // small. The bent bar gives one bar on top; what is missing are extra top
@@ -247,14 +249,17 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     let top: BarSet | undefined;
     if (overBeam || overLong) {
       const negShort = overBeam ? (alpha * wRib * La * La) / 10 : 0, negLong = overLong ? ((1 - alpha) * wRib * Lb * Lb) / 10 : 0;
-      const mNeg = Math.max(negShort, negLong, asked?.neg ?? 0), span = negLong > negShort || mNeg > negShort ? s.lb : s.la;
+      const mNeg = Math.max(negShort, negLong, asked?.neg ?? 0), tooMuch = (m: number) => flexureSteel(m, RIB_W, d, inputs.fcu, inputs.fy) === null;
       let asTop = flexureSteel(mNeg, RIB_W, d, inputs.fcu, inputs.fy);
       if (asTop === null) {
         // the hogging moment needs the full width in compression: solid out to
         // about 0.15 L, where it falls to a third of its value
         notes.push("solid-strip-at-supports");
         asTop = flexureSteel(mNeg, RIB_SPACING, d, inputs.fcu, inputs.fy) ?? 2 * area(16);
-        solidStrip = Math.max(solidStrip, Math.ceil((0.15 * span) / 100) * 100);
+        // (each way by its own ribs; what the floor's analysis found is not said to be of the one or of the other)
+        const either = tooMuch(asked?.neg ?? 0);
+        if (either || tooMuch(negShort)) widen(along, Math.ceil((0.15 * s.la) / 100) * 100);
+        if (twoWay && (either || tooMuch(negLong))) widen(other, Math.ceil((0.15 * s.lb) / 100) * 100);
       }
       top = ribTopBars(asTop, short.dia);
     }
@@ -274,7 +279,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       ok,
       notes,
       kind: "ribbed",
-      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}), ...(cross ? { cross } : {}), solidStrip, solidShare: Math.round(share * 1000) / 1000, ...(Object.keys(back.sides).length ? { solidSides: back.sides } : {}), ...(back.at.length ? { crossAt: back.at } : {}) },
+      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}), ...(cross ? { cross } : {}), solidStrip: Math.max(...SIDES.map((k) => zones[k])), zones, solidShare: Math.round(share * 1000) / 1000, ...(Object.keys(back.sides).length ? { solidSides: back.sides } : {}), ...(back.at.length ? { crossAt: back.at } : {}) },
     };
   }
 
@@ -311,9 +316,9 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     for (const c of ribChecks(floor, slabs, inputs)) worst.set(c.panel, Math.max(worst.get(c.panel) ?? 0, c.bottom, c.top, c.web));
     for (const [id, n] of ribNeeds(floor, slabs, inputs, RIB_USE)) {
       if ((worst.get(id) ?? 0) <= RIB_USE) continue;
-      const was = needs.get(id), p = layout.slabs.find((q) => q.id === id)!, most = Math.min(p.max.x - p.min.x, p.max.y - p.min.y) / 3;
-      const now = { pos: Math.max(was?.pos ?? 0, n.pos), neg: Math.max(was?.neg ?? 0, n.neg), strip: Math.max(was?.strip ?? 0, Math.min(most, n.strip)) };
-      if (!was || now.pos > was.pos * 1.005 || now.neg > was.neg * 1.005 || now.strip > was.strip + 25) { more = true; needs.set(id, now); }
+      const was = needs.get(id), p = layout.slabs.find((q) => q.id === id)!;
+      const now = moreOf(was, n, p);
+      if (!was || now.pos > was.pos * 1.005 || now.neg > was.neg * 1.005 || SIDES.some((k) => now.sides![k]! > (was.sides ? was.sides[k] ?? 0 : was.strip) + 25)) { more = true; needs.set(id, now); }
     }
     if (!more) break;
     slabs = slabsNow();

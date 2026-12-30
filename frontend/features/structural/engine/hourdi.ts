@@ -39,6 +39,18 @@ export const hollowWeight = (blockH: number, both: boolean): number =>
 /** how far from the panel's side (the beam's axis) the blocks start, mm; `half`: half the beam's width there */
 export const blocksFrom = (solidStrip: number, half: number): number => Math.max(SOLID_FROM_AXIS, solidStrip, half > 0 ? half + PAST_FACE : 0);
 
+/** the two sides on which the ribs that run this way end */
+export const ribEnds = (dir: "X" | "Y"): [Side, Side] => (dir === "X" ? ["left", "right"] : ["bottom", "top"]);
+/**
+ * How far the design keeps the blocks from the beam's axis at one side, mm. The solid part is for the ribs' shear and
+ * hogging at their supports (ECP 203-2025 6-2-2-4): along a beam the ribs run beside it has nothing to do, and one end
+ * can ask for more than the other (P-306: all four sides took the widest).
+ */
+export const solidFrom = (rib: NonNullable<SlabDesign["rib"]>, side: Side): number => {
+  const widest = rib.solidStrip ?? 0;
+  return Math.max(SOLID_FROM_AXIS, Math.min(widest, rib.zones?.[side] ?? widest), rib.solidSides?.[side] ?? 0);
+};
+
 /**
  * The share of a panel, outside its beams, that is solid. The beams are not sized yet when the slab is: an inner one
  * is taken 40 cm wide (the least hidden beam), an outer one 25 cm. A wider one takes the zone's place and brings its

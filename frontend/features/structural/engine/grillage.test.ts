@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { buildModel } from "./buildingModel";
 import { designStructure } from "./design";
-import { ribChecks, ribFloor, ribForces, ribGridOf, settleRibs, solveRibs, type RibFloor } from "./grillage";
+import { columnsInRibs, moreOf, ribChecks, ribFloor, ribForces, ribGridOf, settleRibs, solveRibs, type RibFloor } from "./grillage";
+import { solidFrom, solidShare } from "./hourdi";
 import { TEST_INPUTS } from "./testInputs";
 import type { BeamDesign, ColumnDesign, DesignInputs, Layout, SlabDesign } from "./types";
 
@@ -97,6 +98,42 @@ describe("a hollow-block floor's ribs and beams solved together", () => {
     const bad = settleRibs(lay, inputs, () => thin);
     expect(bad.warnings.find((w) => w.startsWith("rib-analysis:"))).toContain("P0");
   }, 20000);
+
+  it("P-306: the blocks stop far from the beams only where ribs end on them: beside the ribs they come to 30 cm", () => {
+    // ribs one way, along the 4 m: they end on the left and the right beams, and run beside the other two
+    const lay = grid([4000, 4000, 4000], [7000, 7000, 7000]), heavy = { ...inputs, liveLoad: 10 }, r = designStructure(lay, heavy);
+    const wide = r.slabs.filter((s) => s.rib!.dir === "X" && s.rib!.solidStrip! > 300);
+    expect(wide.length).toBeGreaterThan(0);
+    for (const s of wide) {
+      const p = lay.slabs.find((q) => q.id === s.id)!;
+      expect([solidFrom(s.rib!, "bottom"), solidFrom(s.rib!, "top")]).toEqual([300, 300]);
+      expect(Math.max(solidFrom(s.rib!, "left"), solidFrom(s.rib!, "right"))).toBe(s.rib!.solidStrip);
+      // its weight is of what is really solid
+      expect(s.rib!.solidShare!).toBeLessThan(solidShare(p, s.rib!.solidStrip!) - 0.02);
+    }
+    // and every rib still has what it needs
+    const f = ok(solveRibs(ribGridOf(lay, r, r.slabs, heavy, { t: r.slabThickness, panelWu: (p) => r.slabs.find((s) => s.id === p.id)!.wu })));
+    for (const c of ribChecks(f, r.slabs, heavy)) expect(Math.max(c.bottom, c.top, c.web), c.panel + c.dir).toBeLessThanOrEqual(1.005);
+    // a design saved before the sides were told apart reads as it did
+    expect(solidFrom({ ...wide[0].rib!, zones: undefined }, "top")).toBe(wide[0].rib!.solidStrip);
+  }, 20000);
+
+  it("P-306: a rib's solid zone is held by its own length, and a column standing inside a hollow-block panel is named", () => {
+    const { lay, r } = long(), p = lay.slabs.find((q) => q.id === "P11")!, need = moreOf(undefined, { pos: 0, neg: 0, strip: 9000, sides: { left: 9000, top: 9000 } }, p);
+    expect(need.sides).toEqual({ left: 1600, right: 0, bottom: 0, top: 2400 });
+    expect(columnsInRibs(lay, r.slabs)).toEqual([]);
+    const inside = { ...lay, columns: [...lay.columns, { ...lay.columns[0], id: "C99", at: { x: p.min.x + 1500, y: p.min.y + 2000 } }] };
+    expect(columnsInRibs(inside, r.slabs)).toEqual(["C99 (P11)"]);
+    expect(settleRibs(inside, inputs, () => r).warnings).toContain("rib-column-inside:C99 (P11)");
+  }, 20000);
+
+  it("P-306: what one floor's ribs ask for is not given to another floor's panel of the same name", () => {
+    const { lay } = long(), need = { pos: 0, neg: 0, strip: 1200 }, at = (r: ReturnType<typeof designStructure>) => [r.slabs, r.roof!.slabs].map((l) => l.find((s) => s.id === "P11")!.rib!.solidStrip!);
+    const plain = at(designStructure(lay, inputs)), floor = at(designStructure(lay, { ...inputs, ribNeeds: { P11: need } })), roof = at(designStructure(lay, { ...inputs, ribNeedsOf: { roof: { P11: need } } }));
+    expect(Math.max(...plain)).toBeLessThan(1200);
+    expect(floor).toEqual([1200, plain[1]]);
+    expect(roof).toEqual([plain[0], 1200]);
+  }, 30000);
 
   it("an L-shaped slab is solved on its own outline: no load and no rib where there is no floor", () => {
     const { lay, r } = long(), P = lay.slabs[0], flat = (poly: { x: number; y: number }[]) => ({ ...lay, slabs: lay.slabs.map((p, k) => (k ? p : { ...p, irregular: true, poly })) });
