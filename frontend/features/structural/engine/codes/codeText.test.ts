@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { BOND, SPAN_DEPTH, SPAN_DEPTH_TABLE, developmentDiameters, lapDiameters, spanDepthLimit, topLapDiameters, withCode } from "./active";
 import { ECP201, ECP201_RULES } from "./ecp201";
-import { ECP203_RULES, PUNCHING_MAX, punchingQcup, punchingSize, punchingSteel, shearQcu, shearQcuCracked } from "./ecp203";
+import { DEFLECTION, WIND_FACTOR, cMaxRatio, columnAxial, fyd, gravityUltimate, minEccentricity, shearQmax, stressBlock, ECP203_RULES, PUNCHING_MAX, punchingQcup, punchingSize, punchingSteel, shearQcu, shearQcuCracked } from "./ecp203";
 import { designStructure } from "../design";
 import { buildDrawingSet } from "../drawings";
 import { parseDxf } from "../dxfParser";
@@ -110,8 +110,33 @@ describe("ECP 203-2025, read on its pages", () => {
     expect(us.some((t) => t.includes("no more than half the bars lapped at one section"))).toBe(false);
   });
 
+  it("the loads, the factors and the sections are the code's own figures (pp. 3-2 to 3-5, 4-4 to 4-18, 6-42, 6-55)", () => {
+    expect(gravityUltimate(1, 0)).toBeCloseTo(1.4, 9); // Eq. 3-1
+    expect(gravityUltimate(0, 1)).toBeCloseTo(1.6, 9);
+    expect(WIND_FACTOR).toBeCloseTo(0.8 * 1.6, 9); // Eq. 3-4
+    expect(stressBlock(30)).toBeCloseTo((0.67 * 30) / 1.5, 9); // Fig. 4-4
+    expect(fyd(400)).toBeCloseTo(400 / 1.15, 9);
+    // Eq. 4-12-a: 0.35 fcu (Ac − Asc) + 0.67 fy Asc, kN
+    expect(columnAxial(30, 400, 150_000, 1500)).toBeCloseTo((0.35 * 30 * 148_500 + 0.67 * 400 * 1500) / 1000, 6);
+    // Table 4-3: the largest shear stress; the code stops at 4.4, the platform at 4.0
+    for (const [fcu, q] of [[20, 2.56], [25, 2.86], [30, 3.13], [35, 3.38], [40, 3.6 + 0.01]] as const) expect(Math.abs(shearQmax(fcu) - q)).toBeLessThan(0.05);
+    expect(shearQmax(60)).toBeLessThanOrEqual(4.4);
+    expect(minEccentricity(300)).toBe(20); expect(minEccentricity(800)).toBe(40); // 6-4-3
+    expect(DEFLECTION).toMatchObject({ limit: 250, liveLimit: 360, creep: 2, ruptureFactor: 0.6 }); // Eq. 4-74, 4-76, 4-73, 4-71-b
+  });
+
+  it("Table 4-1 (p. 4-6): the deepest neutral axis is never deeper than the code's", () => {
+    for (const [fy, most] of [[240, 0.5], [350, 0.45], [400, 0.42], [420, 0.41], [500, 0.39]] as const) {
+      expect(cMaxRatio(fy)).toBeLessThanOrEqual(most + 0.006); // the table is rounded to 0.01
+      expect(cMaxRatio(fy)).toBeGreaterThan(most - 0.02);
+    }
+  });
+
   it("the rules read on the pages say where, and no other rule claims it", () => {
-    const read = [ECP203_RULES.shearQcu, ECP203_RULES.punching, ECP203_RULES.punchingSteel, ECP203_RULES.lap, ECP203_RULES.spanDepth, ECP201_RULES.R];
+    const read = [ECP203_RULES.shearQcu, ECP203_RULES.punching, ECP203_RULES.punchingSteel, ECP203_RULES.lap, ECP203_RULES.spanDepth, ECP201_RULES.R,
+      // read on 2026-12-30
+      ECP203_RULES.gammaC, ECP203_RULES.gammaS, ECP203_RULES.gravityCombo, ECP203_RULES.seismicCombo, ECP203_RULES.windCombo, ECP203_RULES.stressBlock, ECP203_RULES.shearQmax,
+      ECP203_RULES.torsion, ECP203_RULES.columnAxial, ECP203_RULES.columnMinSteel, ECP203_RULES.columnMinEccentricity, ECP203_RULES.deflection];
     for (const r of read) { expect(r.status, r.id).toBe("verified-text"); expect(r.ref.clause, r.id).toMatch(/p{1,2}\. /); }
     expect(ECP203_RULES.spanDepth.ref.clause).toContain("Table 4-10");
     expect(ECP203_RULES.punching.ref.clause).toContain("4-46");

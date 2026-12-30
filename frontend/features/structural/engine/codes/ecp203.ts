@@ -18,10 +18,10 @@ const rule = (id: string, en: string, ar: string, equation: string, note?: RuleI
 });
 
 export const ECP203_RULES = {
-  gammaC: rule("material.gammaC", "Material factor for concrete", "معامل أمان الخرسانة", "γc = 1.5"),
-  gammaS: rule("material.gammaS", "Material factor for steel", "معامل أمان حديد التسليح", "γs = 1.15"),
+  gammaC: rule("material.gammaC", "Material factor for concrete", "معامل أمان الخرسانة", "γc = 1.5", { en: "For bending with compression the code raises both factors while e/t is under 0.5 (Eq. 3-16: × (7/6 − (e/t)/3)); the platform's column sections do not, and are up to 15 % on the unsafe side there, within the limit of the axial formula.", ar: "مع الانحناء المصحوب بضغط يزيد الكود المعاملين ما دامت e/t أقل من 0.5 (معادلة 3-16: × (7/6 − (e/t)/3))، ولا تطبق المنصة ذلك في قطاعات الأعمدة، فتكون في الجانب غير الآمن بما يصل إلى 15% في هذا النطاق، في حدود معادلة الحمل المحوري." }, "Eq. 3-15-a (p. 3-5)"),
+  gammaS: rule("material.gammaS", "Material factor for steel", "معامل أمان حديد التسليح", "γs = 1.15", { en: "For bending with compression the code raises both factors while e/t is under 0.5 (Eq. 3-16: × (7/6 − (e/t)/3)); the platform's column sections do not, and are up to 15 % on the unsafe side there, within the limit of the axial formula.", ar: "مع الانحناء المصحوب بضغط يزيد الكود المعاملين ما دامت e/t أقل من 0.5 (معادلة 3-16: × (7/6 − (e/t)/3))، ولا تطبق المنصة ذلك في قطاعات الأعمدة، فتكون في الجانب غير الآمن بما يصل إلى 15% في هذا النطاق، في حدود معادلة الحمل المحوري." }, "Eq. 3-15-b (p. 3-5)"),
   unitWeight: rule("loads.concreteUnitWeight", "Unit weight of reinforced concrete", "وزن وحدة الحجوم للخرسانة المسلحة", "25 kN/m³"),
-  gravityCombo: rule("loads.gravity", "Ultimate gravity load combination", "تجميعة الأحمال القصوى الرأسية", "U = 1.4 D + 1.6 L"),
+  gravityCombo: rule("loads.gravity", "Ultimate gravity load combination", "تجميعة الأحمال القصوى الرأسية", "U = 1.4 D + 1.6 L", undefined, "Eq. 3-1 (p. 3-2)"),
   seismicCombo: rule(
     "loads.seismic",
     "Load combinations with earthquake",
@@ -31,9 +31,10 @@ export const ECP203_RULES = {
       en: "Columns use 0.75·Pu and 0.55·Pu of the gravity Pu as an approximation of these two combinations.",
       ar: "تستخدم الأعمدة 0.75 و0.55 من الحمل الرأسي الأقصى تقريباً للتجميعتين.",
     },
+    "Eq. 3-5, 3-6 (p. 3-3)",
   ),
-  windCombo: rule("loads.wind", "Load combination with wind", "تجميعة الأحمال مع الرياح", "U = 0.8 (1.4 D + 1.6 L + 1.6 W) → wind × 1.28"),
-  stressBlock: rule("flexure.stressBlock", "Rectangular stress block", "مستطيل الإجهادات المكافئ", "0.67 fcu / γc over a = 0.8 c"),
+  windCombo: rule("loads.wind", "Load combination with wind", "تجميعة الأحمال مع الرياح", "U = 0.8 (1.4 D + 1.6 L + 1.6 W) → wind × 1.28", undefined, "Eq. 3-4 (p. 3-3)"),
+  stressBlock: rule("flexure.stressBlock", "Rectangular stress block", "مستطيل الإجهادات المكافئ", "0.67 fcu / γc over a = 0.8 c", undefined, "§4-2-1-1, Fig. 4-4 (p. 4-4)"),
   cMax: rule("flexure.cMax", "Maximum neutral axis depth (ductility)", "أقصى عمق لمحور التعادل", "c ≤ (2/3)·600/(600 + fy/γs)·d"),
   shearQcu: rule(
     "shear.qcu",
@@ -52,9 +53,10 @@ export const ECP203_RULES = {
     "أقصى إجهاد قص أقصى",
     "qu,max = 0.7 √(fcu/γc) ≤ 4 N/mm²",
     {
-      en: "A secondary source citing ECP 203-2020 Eq. 4-27 gives the cap as 4.4 N/mm²; the platform keeps 4.0 (on the safe side) until checked on the printed code.",
-      ar: "مصدر ثانوي يستشهد بـ ECP 203-2020 معادلة 4-27 يذكر أن الحد 4.4؛ والمنصة تُبقي 4.0 (في الجانب الآمن) إلى أن يُراجَع على الكود المطبوع.",
+      en: "The code's cap is 4.4 N/mm²; the platform keeps 4.0, on the safe side: they differ only for concrete over 49 N/mm².",
+      ar: "حد الكود 4.4 ن/مم²، والمنصة تُبقي 4.0 في الجانب الآمن: ولا يختلفان إلا لخرسانة تزيد على 49 ن/مم².",
     },
+    "Eq. 4-27, Table 4-3 (p. 4-18)",
   ),
   torsion: rule(
     "torsion.beam",
@@ -62,9 +64,10 @@ export const ECP203_RULES = {
     "كمرة عليها لَيّ مع القص (بلكونة لا بلاطة خلفها)",
     "qtu = Mtu / (2 Ao te), Ao = 0.85 Aoh, te = Aoh / ph ; left out under 0.06 √(fcu/γc) ; √(qu² + qtu²) ≤ qu,max ; one leg = Mtu / (2 Ao fyst/γs) ; bars = leg · ph · fyst/fy ; spacing ≤ min(ph/8, 200 mm)",
     {
-      en: "Written from the usual thin-tube form of this clause: no open source was found to confirm its figures. To be read against the printed code before it is relied on.",
-      ar: "مكتوب من الصيغة المعتادة للأنبوب رقيق الجدار، ولم يوجد مصدر مفتوح يؤكد أرقامه. يُراجَع على الكود المطبوع قبل الاعتماد عليه.",
+      en: "As the code writes it, with its least bars (Eq. 4-63-b) and least stirrups (Eq. 4-62).",
+      ar: "كما يكتبها الكود، بأقل أسياخ طولية (معادلة 4-63-ب) وأقل كانات (معادلة 4-62).",
     },
+    "Eq. 4-28, 4-57, 4-58, 4-60 to 4-63 (pp. 4-18, 4-43 to 4-47)",
   ),
   ribShear: rule("shear.ribs", "Concrete shear strength of ribs (ribbed slabs, no stirrups)", "مقاومة الخرسانة للقص في الأعصاب (دون كانات)", "qcu,rib = 1.1 × 0.16 √(fcu/γc)"),
   punching: rule(
@@ -137,14 +140,14 @@ export const ECP203_RULES = {
       ar: "مقاس مبدئي بالاستاتيكا وليس تصميم الكمرة: الترخيم، والقص عند الركائز (الكمرة العميقة تعمل كضاغط وشداد)، والأعمدة الحاملة، وسلوك العمود غير المستمر في الزلازل على المهندس.",
     },
   ),
-  columnAxial: rule("columns.axial", "Axially loaded short column capacity", "حمل العمود القصير المحوري", "Pu = 0.35 fcu (Ac − As) + 0.67 fy As (ECP 203-2025 Eq. 4-12-a)"),
+  columnAxial: rule("columns.axial", "Axially loaded short column capacity", "حمل العمود القصير المحوري", "Pu = 0.35 fcu (Ac − As) + 0.67 fy As (ECP 203-2025 Eq. 4-12-a)", undefined, "Eq. 4-12-a (p. 4-11)"),
   columnPM: rule(
     "columns.pm",
     "Column under axial load and bending (strain compatibility)",
     "العمود تحت ضغط وعزم (توافق الانفعالات)",
     "εcu = 0.003, Es = 200 GPa, bars equal on both faces at 50 mm",
   ),
-  columnMinSteel: rule("columns.minSteel", "Minimum column steel used by the platform", "أقل تسليح للأعمدة في المنصة", "As ≥ 0.8 % Ac"),
+  columnMinSteel: rule("columns.minSteel", "Minimum column steel used by the platform", "أقل تسليح للأعمدة في المنصة", "As ≥ 0.8 % Ac", { en: "The code asks 0.8 % of the area the load needs (0.6 % of the real one at least) of a short column, and 0.25 + 0.052 λb % of a slender one (Eq. 6-49): this is not applied yet.", ar: "يطلب الكود 0.8% من المساحة اللازمة للحمل (و0.6% من الفعلية على الأقل) للعمود القصير، و0.25 + 0.052 λb % للعمود النحيف (معادلة 6-49): وهذه لم تُطبق بعد." }, "§6-4-7 (p. 6-55)"),
   footingMinSteel: rule("footings.minSteel", "Minimum bottom steel of footings and rafts (as for slabs)", "أقل تسليح سفلي للقواعد واللبشة (كما في البلاطات)", "As ≥ 0.6 / fy · b · d each way, and ≥ 0.075 % b·h"),
   columnGravityMoment: rule(
     "columns.gravityMoment",
@@ -182,9 +185,10 @@ export const ECP203_RULES = {
     "ترخيم الكمرات تحت أحمال التشغيل",
     "Ie = Icr + (Ig − Icr)(Mcr/Ma)³, Mcr = 0.6√fcu·Ig/yt ; δ = 5wL⁴/384EIe − (M1+M2)L²/16EIe ; total = δ(D+L) + 2·δ(D+0.25L) ≤ L/250 ; live δ ≤ L/360",
     {
-      en: "Published sources on ECP 203 give total long-term ≤ L/250 and live-load ≤ L/360 (both used). The code's creep coefficient α (on the dead-load deflection) was not found in public sources: the platform's ×2 on D + 0.25 L is to be checked on the printed code.",
-      ar: "المصادر المنشورة عن ECP 203 تذكر: الترخيم الكلي على المدى الطويل ≤ البحر/250، والحي ≤ البحر/360 (والحدّان مستخدمان). معامل الزحف α في الكود لم يُعثر عليه في مصادر عامة، والمنصة تستخدم ×2 على الميت + ربع الحي إلى أن يُراجَع على الكود المطبوع.",
+      en: "The code's α for creep is ξ/(1 + 50μ′) with ξ = 2.0 after five years: the platform takes 2.0 and leaves out the help of the top bars, on the safe side, on D + 0.25 L (the live load's lasting part is the platform's figure).",
+      ar: "معامل الزحف α في الكود = ξ/(1 + 50μ′) وξ = 2.0 بعد خمس سنوات: تأخذ المنصة 2.0 وتهمل أثر الحديد العلوي، في الجانب الآمن، على الميت + ربع الحي (ونسبة الحي الدائم من المنصة).",
     },
+    "Eq. 4-70 to 4-74, 4-76 (pp. 4-60 to 4-63)",
   ),
   spanDepth: rule(
     "serviceability.spanDepth",
@@ -267,15 +271,15 @@ export const ECP203_RULES = {
       ar: "يُفترض منسوب المياه عند سطح الأرض. معامل أمان 1.1 ضد الطفو بالأحمال الدائمة فقط (دون الحمل الحي والطوب). تُحسب الأرضية كفلات سلاب مقلوبة بين الأعمدة؛ ويجب مراجعة المعاملات على الكود المطبوع.",
     },
   ),
-  columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (مشمولة في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm"),
+  columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (مشمولة في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm", undefined, "Eq. 4-11 (p. 4-11); §6-4-3 (p. 6-42)"),
   columnSlenderness: rule(
     "columns.slenderness",
     "Slenderness of braced columns and additional moment",
     "نحافة الأعمدة المقيدة والعزم الإضافي",
     "λ = 0.85 H / t ; λ > 15 → Madd = Pu · λ² · t / 2000",
     {
-      en: "The building is taken as braced; an unbraced frame has a lower limit and needs the full code check.",
-      ar: "يُعدّ المبنى مقيداً جانبياً؛ والإطار غير المقيد حدّه أقل ويحتاج إلى مراجعة الكود كاملة.",
+      en: "The building is taken as braced. The code (§6-4-2) calls it so only with concrete walls over its whole height; without them the limit is 10, He is 1.2 Ho or more, and the added moment acts at the column's ends (Tables 6-7, 6-10-b, Eq. 6-40): not applied yet.",
+      ar: "يُعدّ المبنى مقيداً جانبياً. ولا يعدّه الكود كذلك (بند 6-4-2) إلا بحوائط خرسانية بكامل ارتفاعه؛ ودونها يكون الحد 10 وHe لا يقل عن 1.2 Ho ويؤثر العزم الإضافي عند طرفي العمود (جدولا 6-7 و6-10-ب ومعادلة 6-40): وهذا لم يُطبق بعد.",
     },
   ),
 } as const;
