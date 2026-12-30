@@ -134,6 +134,12 @@ export interface DesignInputs {
    * other building (P-315).
    */
   pool?: import("./siteWorks").PoolInput;
+  /** the plans' titles and written levels put the storeys two ways: which the engineer said is right (storeyMap.ts) */
+  storeyOrder?: "levels" | "titles";
+  /** a basement is drawn in the file, and the engineer answered whether the building has one: `basement` holds the answer (buildingConfirm.ts) */
+  basementSaid?: boolean;
+  /** a pool is drawn on the roof: left out by the engineer's word, or to be designed with this depth of water, mm */
+  poolSaid?: "none" | { depth: number };
   /** a basement under the building */
   basement?: import("./basement").BasementInputs;
   /** slab system: solid slab on dropped beams, hollow-block ribbed (هوردي) with hidden beams, flat slab */

@@ -36,6 +36,11 @@ import { ModelViewer3D } from "./ModelViewer3D";
 import { ConcreteView3D } from "./ConcreteView3D";
 import { FoundationCard } from "./FoundationCard";
 import { roofPlan } from "../engine/roofRooms";
+import { storeyMap } from "../engine/storeyMap";
+import { basementHeight, buildingQuestions, groundApart, placedPool, poolOnRoof } from "../engine/buildingConfirm";
+import { poolOf } from "../engine/siteWorks";
+import { withSite, withoutSite } from "../engine/siteInputs";
+import { BuildingConfirmCard } from "./BuildingConfirmCard";
 import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
 import { ReadingReview, groupAsks, type ReviewFloor } from "./ReadingReview";
@@ -77,7 +82,7 @@ import { trySystem } from "../engine/systemCompare";
 import { designExtras, otherPlans, roomsCeiling, throughFloors, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
-import { classifySheets, columnsAgainstPlans, levelMarks, listFloors, storeyDoubt, storeyLevels, storeysUnderRoof, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
+import { classifySheets, columnsAgainstPlans, levelMarks, listFloors, planParts, storeyDoubt, storeyLevels, storeysUnderRoof, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
 import { floorSequence, shareFloorSlabs } from "../engine/floorDesign";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
 import { FloorPlan, FloorsDesignCard, floorId } from "./FloorsDesignCard";
@@ -811,6 +816,22 @@ export function StructuralAssistantPage() {
   const levelHint = useMemo(() => (levelsRead ? withoutRoofRooms(levelsRead, floors) : null), [levelsRead, floors]);
   const storeysDoubt = useMemo(() => (floors.length > 1 || levelsRead ? storeyDoubt(inputs, levelsRead, floors) : null), [inputs, levelsRead, floors]);
   const titlesDoubt = useMemo(() => (raw ? titlesAgainstLevels(raw.drawing, raw.sheets, floors, levelsRead) : []), [raw, floors, levelsRead]);
+  // What the plans show of the building itself, put to the engineer before the design (P-316): which storey each plan is,
+  // a basement, a pool on the roof. Read from the file alone, whatever plan the columns start from.
+  const storeysRead = useMemo(() => (raw && floors.length > 1 ? storeyMap(raw.drawing, raw.sheets, floors, levelsRead) : null), [raw, floors, levelsRead]);
+  const roofSheet = useMemo(() => { const top = floors.find((f) => f.kind === "roof"); return raw && top ? raw.sheets[top.sheet] ?? null : null; }, [raw, floors]);
+  const poolDrawn = useMemo(() => (raw && roofSheet ? poolOnRoof(raw.drawing, roofSheet) : null), [raw, roofSheet]);
+  const buildingRead = useMemo(() => ({ map: storeysRead, groundApart: groundApart(floors, designFloor), pool: poolDrawn }), [storeysRead, floors, designFloor, poolDrawn]);
+  const buildingOpen = useMemo(() => buildingQuestions(buildingRead, inputs), [buildingRead, inputs]);
+  /** the engineer pressed "design" with one of them open: they are shown as what stops the design */
+  const [buildingAsked, setBuildingAsked] = useState(false);
+  /** the columns start from the plan of this kind (the ground floor's under a basement, the lowest storey's in its yard) */
+  const startFrom = (kind: "ground" | "basement") => {
+    const f = floors.find((q) => q.kind === kind && q.repeats === undefined), s = raw && f ? raw.sheets[f.sheet] : null;
+    if (!raw || !f || !s) return;
+    setRefPick(f.sheet);
+    pickSheet(raw.name, cropToSheet(raw.drawing, s), s.title, null, String(f.sheet));
+  };
   /** the steps drawn ask for another storey height: offered beside the height's question and with the remarks */
   const stairHint = useMemo(() => storeyFromStairs(layout?.stairs ?? (loaded ? climbingStairs(loaded.stairs ?? [], Math.min(...storeyHeights(inputs))).stairs : undefined), inputs, levelHint ? levelHint.height * 1000 : null), [layout, loaded, inputs, levelHint]);
   const stairNote = stairHint ? <StairStoreyNote hint={stairHint} onUse={(floorHeight) => setInputs((s) => ({ ...s, floorHeight }))} /> : null;
@@ -870,6 +891,16 @@ export function StructuralAssistantPage() {
     () => (layout && loaded && auto ? applyFloorEdits(inputs.floors, layout, otherFloors, deferredEdits, (e) => layoutWithEdits(loaded, auto, deferredEdits, inputs, baseOpts, e), roomsRoof) : null),
     [layout, loaded, auto, otherFloors, deferredEdits, inputs, baseOpts, roomsRoof],
   );
+  /**
+   * The same, read before the design from the lowest plan's own drawn columns: the engineer is asked then whether the
+   * basement is a storey open to its yard, and the building is designed so from the first time (P-316).
+   */
+  const yardRead = useMemo(() => {
+    const low = floors[designFloor], s = raw && low ? raw.sheets[low.sheet] : null;
+    if (low?.kind !== "basement" || !raw || !s || stage !== "inputs") return null;
+    const d = cropToSheet(raw.drawing, s), columns = planParts(raw.drawing, s).cols;
+    return columns.length >= 4 ? readSite(d, columns, levelMarks(d)) : null;
+  }, [floors, designFloor, raw, stage]);
   /** the works around a building whose lowest storey, the design floor, stands in an open yard (siteRead.ts) */
   const siteFound = useMemo(() => {
     const low = floors[designFloor];
@@ -887,9 +918,9 @@ export function StructuralAssistantPage() {
   /** the storeys' levels for that design, the rooms on the roof told apart by the roof plan's own level when the plans' names do not */
   const siteLevels = useMemo(() => {
     const top = floors.find((f) => f.kind === "roof");
-    if (!siteFound || !raw || !levelHint || !top || "roofRooms" in levelHint) return levelHint;
+    if ((!siteFound && !yardRead) || !raw || !levelHint || !top || "roofRooms" in levelHint) return levelHint;
     return storeysUnderRoof(levelHint, levelMarks(cropToSheet(raw.drawing, raw.sheets[top.sheet])));
-  }, [siteFound, raw, levelHint, floors]);
+  }, [siteFound, yardRead, raw, levelHint, floors]);
   /** while edits wait: the floor open in the editor with them (its geometry only) */
   const previewFloor = useMemo(() => {
     const from = previewLayout ?? layout;
@@ -1107,7 +1138,24 @@ export function StructuralAssistantPage() {
       document.getElementById(`q-${gate.missing[0].key}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
+    // the building itself first: a basement, a pool, storeys whose order the file gives two ways (P-316)
+    if (buildingOpen.length) {
+      setBuildingAsked(true);
+      document.getElementById("building-confirm")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     const test = proposeLayout(loaded.walls, loaded.doors, inputs, baseOpts);
+    // the pool the engineer asked for, where it stands on this building: it is designed or the design does not start
+    if (typeof inputs.poolSaid === "object" && !poolOf(inputs) && raw && roofSheet) {
+      const pool = test.slabs.length ? placedPool(test, loaded.walls, cropToSheet(raw.drawing, roofSheet), inputs, inputs.poolSaid.depth) : null;
+      if (!pool) {
+        setError(t("st.err.poolPlace"));
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      // (with the site's works it is the site's pool: one pool, in one place)
+      setInputs((s) => (s.site ? { ...s, site: { ...s.site, pool } } : { ...s, pool }));
+    }
     if (test.warnings.includes("no-grid") || test.slabs.length === 0) {
       setError(t("st.err.noGrid"));
       return;
@@ -1391,7 +1439,8 @@ export function StructuralAssistantPage() {
     validated: !!design && checkFails === 0,
     fails: checkFails,
     redesigning: redesigning || pending,
-    unanswered: openNotices,
+    // (what the file shows of the building and the engineer has not settled is unanswered too: no approval past it, P-316)
+    unanswered: openNotices + buildingOpen.length,
     openEnds: slopedBeams.reduce((n, b) => n + b.supports.filter((s) => s.kind === "new").length, 0),
   };
   const setReviewed = (v: boolean) => { setReviewedModel(v ? modelNow : null); if (!v) setApprovedModel(null); };
@@ -2052,6 +2101,15 @@ export function StructuralAssistantPage() {
             </div>
           )}
 
+          {storeysRead && (
+            <div className="mt-5">
+              <BuildingConfirmCard read={buildingRead} open={buildingOpen} asked={buildingAsked} inputs={inputs} setInputs={setInputs} onStartFrom={startFrom} designKind={floors[designFloor]?.kind ?? null}
+                yard={yardRead ? { t: yardRead.t, depth: yardRead.yard, ramp: !!yardRead.ramp, bridges: yardRead.bridges?.length ?? 0 } : null}
+                // (the lowest storey is one of the building's: said or not, it is counted — a storey was missing without it)
+                onYard={(on) => setInputs((s) => (on ? (yardRead ? withSite({ ...s, basementSaid: true, basement: s.basement ?? { height: (storeysRead ? basementHeight(storeysRead) : null) ?? 3000, groundLive: 4, water: false } }, yardRead, floors.some((f) => f.kind === "roof"), siteLevels) : s) : withoutSite(s)))} />
+            </div>
+          )}
+
           {scan && (
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-teal/30 bg-brand-teal/5 p-4 text-sm">
               <span>{t("st.scan.from")}</span>
@@ -2274,6 +2332,7 @@ export function StructuralAssistantPage() {
             inputs={inputs}
             setInputs={setInputs}
             heightNote={stairNote}
+            basementDrawn={!!storeysRead?.basement}
             extra={
               <div className="grid gap-4 sm:grid-cols-2">
                 <TextField label={t("st.in.project")} value={project} onChange={setProject} placeholder={loaded.sheetTitle || baseName} />
@@ -2494,6 +2553,13 @@ export function StructuralAssistantPage() {
                     {t(inputs.system === "flat" ? "st.tool.system.flatOn" : "st.tool.system.flat")}
                   </button>
                 )}
+              </div>
+            )}
+            {buildingOpen.length > 0 && (
+              // a project designed before these were asked: said at the top of its result, and it is not ready until they are answered
+              <div role="alert" data-testid="building-open" className="flex flex-wrap items-center justify-between gap-3 border-b border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+                <span>{t("st.bc.openResult", { list: buildingOpen.map((q) => t(`st.bc.open.${q}`)).join("، ") })}</span>
+                <Button size="sm" variant="secondary" onClick={() => { setBuildingAsked(true); setStage("inputs"); }}>{t("st.bc.answer")}</Button>
               </div>
             )}
             <div className="border-b border-slate-200 dark:border-slate-800">

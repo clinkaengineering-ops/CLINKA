@@ -98,14 +98,15 @@ describe("the storeys a file's plans show (P-314)", () => {
 });
 
 describe("which plan makes which slab (P-314)", () => {
-  const inputs: DesignInputs = { ...TEST_INPUTS, floors: 5, floorHeight: 3200 };
+  const INPUTS: DesignInputs = { ...TEST_INPUTS, floors: 5, floorHeight: 3200 };
   /** the building as the page makes it: the columns start from `from` */
-  function built(list: Parameters<typeof file>[0], from: string, more: Partial<BuildingPlans> = {}) {
+  function built(list: Parameters<typeof file>[0], from: string, said: Partial<DesignInputs> = {}) {
+    const inputs = { ...INPUTS, ...said };
     const { d, sheets, floors } = file(list), at = sheets.findIndex((s) => s.title === from);
     const loaded = readPlan("made-up.dxf", from, cropToSheet(d, sheets[at]));
     const opts = { archColumns: loaded.archColumns, edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps };
     const layout = finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, opts), loaded, inputs);
-    const p: BuildingPlans = { loaded, raw: { drawing: d, sheets }, floors, designFloor: floors.findIndex((f) => f.title === from), answers: {}, floorCounts: {}, hallSlab: {}, ...more };
+    const p: BuildingPlans = { loaded, raw: { drawing: d, sheets }, floors, designFloor: floors.findIndex((f) => f.title === from), answers: {}, floorCounts: {}, hallSlab: {} };
     const others = otherPlans(p, throughFloors(p, layout, inputs), layout, inputs);
     return floorSequence(inputs.floors, others).map((k) => (k === null ? from : others[k].title));
   }
@@ -116,7 +117,7 @@ describe("which plan makes which slab (P-314)", () => {
     expect(built(SWAPPED, "FOURTH FLOOR PLAN")).toEqual(["FIRST FLOOR PLAN", "SECOND FLOOR PLAN", "THIRD FLOOR PLAN", "FOURTH FLOOR PLAN"]);
   });
   it("F: the engineer's word that the levels are right puts the plan marked +4.10 under the one marked +7.30; that the titles are, leaves them", () => {
-    expect(built(SWAPPED, "FOURTH FLOOR PLAN", { order: "levels" })).toEqual(["SECOND FLOOR PLAN", "FIRST FLOOR PLAN", "THIRD FLOOR PLAN", "FOURTH FLOOR PLAN"]);
-    expect(built(SWAPPED, "FOURTH FLOOR PLAN", { order: "titles" })).toEqual(["FIRST FLOOR PLAN", "SECOND FLOOR PLAN", "THIRD FLOOR PLAN", "FOURTH FLOOR PLAN"]);
+    expect(built(SWAPPED, "FOURTH FLOOR PLAN", { storeyOrder: "levels" })).toEqual(["SECOND FLOOR PLAN", "FIRST FLOOR PLAN", "THIRD FLOOR PLAN", "FOURTH FLOOR PLAN"]);
+    expect(built(SWAPPED, "FOURTH FLOOR PLAN", { storeyOrder: "titles" })).toEqual(["FIRST FLOOR PLAN", "SECOND FLOOR PLAN", "THIRD FLOOR PLAN", "FOURTH FLOOR PLAN"]);
   });
 });
