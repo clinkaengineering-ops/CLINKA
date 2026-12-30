@@ -102,6 +102,8 @@ export let ribShearQcu: (fc: number, d?: number, rho?: number) => number = ECP.r
 export let shearQmax: (fc: number) => number = ECP.shearQmax;
 export let punchingQcup: (fc: number, a: number, b: number, alpha: number, d: number, b0: number) => number = ECP.punchingQcup;
 export let punchingQcupFooting: (fc: number, a: number, b: number, d?: number) => number = ECP.punchingQcupFooting;
+/** stirrups that carry punching: the Egyptian code's rules; null where the project's code has none written here */
+export let punchingSteel: typeof ECP.punchingSteel | null = ECP.punchingSteel;
 export let columnAxial: (fc: number, fy: number, ac: number, as: number) => number = ECP.columnAxial;
 export let columnAxialSteel: (pu: number, fc: number, fy: number, ac: number) => number = ECP.columnAxialSteel;
 export let columnAreaFor: (pu: number, fc: number, fy: number) => number = ECP.columnAreaFor;
@@ -132,7 +134,7 @@ const ECP_SET = {
   PATTERN_UNLOADED_DEAD, RUPTURE_FACTOR, gravityUltimate, stressBlock, blockDepthRatio, cMaxRatio, fyd, stirrupFyd, shearQcu, shearQcuCracked,
   BEAM_COVER: 25, WORKING_DIVISOR: 1.45, TIE_DIA: 8,
   ribShearQcu, shearQmax, punchingQcup, punchingQcupFooting, columnAxial, columnAxialSteel, columnAreaFor, columnStressBlock, columnFyd,
-  concreteE, beamMinSteel, slabMinSteel, beamFloorSteel, lapDiameters, BEAM_TOP_SHARE: 0.1,
+  concreteE, beamMinSteel, slabMinSteel, beamFloorSteel, lapDiameters, BEAM_TOP_SHARE: 0.1, punchingSteel: ECP.punchingSteel as typeof ECP.punchingSteel | null,
 };
 type CodeSet = typeof ECP_SET;
 const ACI_SET: CodeSet = {
@@ -144,7 +146,7 @@ const ACI_SET: CodeSet = {
   punchingQcup: ACI.punchingQcup, punchingQcupFooting: ACI.punchingQcupFooting, columnAxial: ACI.columnAxial,
   columnAxialSteel: ACI.columnAxialSteel, columnAreaFor: ACI.columnAreaFor, columnStressBlock: ACI.columnStressBlock,
   columnFyd: ACI.columnFyd, concreteE: ACI.concreteE, beamMinSteel: ACI.beamMinSteel, slabMinSteel: ACI.slabMinSteel,
-  beamFloorSteel: () => 0, lapDiameters: ACI.lapDiameters, BEAM_TOP_SHARE: 0,
+  beamFloorSteel: () => 0, lapDiameters: ACI.lapDiameters, BEAM_TOP_SHARE: 0, punchingSteel: null,
 };
 const EC_SET: CodeSet = {
   family: "EC", BEAM_COVER: 25, WORKING_DIVISOR: 1.38, TIE_DIA: 8, GAMMA_C: EC.GAMMA_C, GAMMA_S: EC.GAMMA_S, CONCRETE_UNIT: EC.CONCRETE_UNIT, DEAD_FACTOR: EC.DEAD_FACTOR,
@@ -155,7 +157,7 @@ const EC_SET: CodeSet = {
   punchingQcup: EC.punchingQcup, punchingQcupFooting: EC.punchingQcupFooting, columnAxial: EC.columnAxial,
   columnAxialSteel: EC.columnAxialSteel, columnAreaFor: EC.columnAreaFor, columnStressBlock: EC.columnStressBlock,
   columnFyd: EC.columnFyd, concreteE: EC.concreteE, beamMinSteel: EC.beamMinSteel, slabMinSteel: EC.slabMinSteel,
-  beamFloorSteel: () => 0, lapDiameters: EC.lapDiameters, BEAM_TOP_SHARE: 0.25,
+  beamFloorSteel: () => 0, lapDiameters: EC.lapDiameters, BEAM_TOP_SHARE: 0.25, punchingSteel: null,
 };
 
 function apply(s: CodeSet) {
@@ -166,7 +168,7 @@ function apply(s: CodeSet) {
   shearQcu = s.shearQcu; shearQcuCracked = s.shearQcuCracked; ribShearQcu = s.ribShearQcu; shearQmax = s.shearQmax;
   punchingQcup = s.punchingQcup; punchingQcupFooting = s.punchingQcupFooting; columnAxial = s.columnAxial;
   columnAxialSteel = s.columnAxialSteel; columnAreaFor = s.columnAreaFor; columnStressBlock = s.columnStressBlock; columnFyd = s.columnFyd;
-  concreteE = s.concreteE; beamMinSteel = s.beamMinSteel; slabMinSteel = s.slabMinSteel; beamFloorSteel = s.beamFloorSteel; lapDiameters = s.lapDiameters; BEAM_TOP_SHARE = s.BEAM_TOP_SHARE;
+  concreteE = s.concreteE; beamMinSteel = s.beamMinSteel; slabMinSteel = s.slabMinSteel; beamFloorSteel = s.beamFloorSteel; lapDiameters = s.lapDiameters; BEAM_TOP_SHARE = s.BEAM_TOP_SHARE; punchingSteel = s.punchingSteel;
 }
 
 /** factored dead + live, before the dead-alone combination is looked at (for loads that are added up before it is: `governing`) */

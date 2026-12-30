@@ -73,10 +73,21 @@ export const ECP203_RULES = {
     "مقاومة القص الثاقب",
     "qcup = λs · min(0.316(0.5 + a/b), 0.8(αd/b0 + 0.2), 0.316) · √(fcu/γc) ≤ 1.70, λs = (1000/d)^0.25 ≤ 1 (ECP 203-2025 Eq. 4-46)",
     {
-      en: "As the code writes it, α = 4 inside, 3 at an edge, 2 at a corner. The 2025 edition also lets stirrups carry punching in slabs 250 mm thick or more (Eq. 4-47): the platform does not design them — a thicker slab or a drop panel is its only answer.",
-      ar: "كما يكتبها الكود، وα = 4 للعمود الداخلي و3 للطرفي و2 للركن. ويسمح إصدار 2025 بكانات تقاوم القص الثاقب في البلاطات بسمك 250 مم فأكثر (معادلة 4-47)، والمنصة لا تصممها: حلّها الوحيد زيادة السمك أو بلاطة سقوط.",
+      en: "As the code writes it, α = 4 inside, 3 at an edge, 2 at a corner. Where a drop panel is not enough in a slab 250 mm thick or more, stirrups carry it (Eq. 4-47: a rule of its own).",
+      ar: "كما يكتبها الكود، وα = 4 للعمود الداخلي و3 للطرفي و2 للركن. وإذا لم تكفِ بلاطة السقوط في بلاطة بسمك 250 مم فأكثر، تقاومه كانات (معادلة 4-47، ولها قاعدة مستقلة).",
     },
     "Eq. 4-46-a, 4-46-b, 4-46-c (p. 4-28)",
+  ),
+  punchingSteel: rule(
+    "punching.stirrups",
+    "Stirrups carrying punching shear",
+    "كانات مقاومة القص الثاقب",
+    "qup = 0.12 λs √(fcu/γc) + Ast fy / (s b0 γs) ≤ 0.45 √(fcu/γc), fy ≤ 350 ; slab ≥ 250 mm ; s ≤ d/2, legs ≤ 2d apart, 2 rows at least ; outside the last row at d/2: the concrete alone (Eq. 4-46) ; reach from the column's axis: L/6 of the longer bay at least, a quarter of the shorter at most",
+    {
+      en: "Used only where the slab with its drop panel fails. The first row stands s/2 from the column's face, legs no closer than 100 mm and rows no closer than 100 mm: the platform's own rules, not the code's. Where the shorter bay is too short for the reach the concrete needs, no stirrups are given and the column stays failing.",
+      ar: "لا تُستخدم إلا حيث لا تكفي البلاطة مع بلاطة السقوط. والصف الأول على بعد نصف المسافة بين الصفوف من وجه العمود، ولا تقل المسافة بين الأفرع أو بين الصفوف عن 100 مم: وهذه قواعد المنصة لا الكود. وإذا كانت الباكية الأصغر أقصر من الامتداد اللازم فلا توضع كانات ويبقى العمود غير محقق.",
+    },
+    "Eq. 4-47-a, 4-47-b, 4-47-c; Figures 4-12, 4-14-a, 4-14-b (pp. 4-26 to 4-31)",
   ),
   lap: rule(
     "bars.lap",
@@ -307,6 +318,23 @@ export const PUNCHING_MAX = 1.7;
 export const punchingQcup = (fcu: number, a: number, b: number, alpha: number, d: number, b0: number) => {
   const k = punchingSize(d) * punchingRoot(fcu);
   return Math.min(0.316 * (0.5 + a / b) * k, 0.8 * ((alpha * d) / b0 + 0.2) * k, 0.316 * k, PUNCHING_MAX);
+};
+/**
+ * Stirrups that carry punching, ECP 203-2025 §4-2-2-3 (pp. 4-26 to 4-31): the slab 250 mm or more; the cracked concrete's
+ * share and the most of both (Eq. 4-47-a, 4-47-c), N/mm²; their yield not over 350; rows no more than d/2 apart and two at
+ * least, legs no more than 2d (Figure 4-14); they reach a sixth of the longer bay from the column's axis, and not past
+ * a quarter of the shorter.
+ */
+export const punchingSteel = {
+  minThickness: 250,
+  maxYield: 350,
+  rowGap: 1 / 2,
+  legGap: 2,
+  minRows: 2,
+  reachLeast: 1 / 6,
+  reachMost: 1 / 4,
+  qCracked: (fcu: number, d: number) => 0.12 * punchingSize(d) * punchingRoot(fcu),
+  qMax: (fcu: number) => 0.45 * punchingRoot(fcu),
 };
 /** Punching strength for footings and rafts (column shape term only), N/mm²; d gives the size factor. */
 export const punchingQcupFooting = (fcu: number, a: number, b: number, d?: number) => {

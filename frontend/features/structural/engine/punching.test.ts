@@ -9,7 +9,10 @@ import { barsOutsideConcrete, buildDrawingSet } from "./drawings";
 import { columnLevels } from "./levels";
 import { dropQuantities, lostPerimeter } from "./punching";
 import { buildingQuantities } from "./quantities";
+import { punchingStirrups, stirrupPieces, stirrupVolume, type StirrupAsk } from "./punchingStirrups";
 import { TEST_INPUTS } from "./testInputs";
+import { withCode } from "./codes/active";
+import { ECP203_RULES } from "./codes/ecp203";
 
 function grid(dx: number[], dy: number[]): Layout {
   const at = (a: number[]) => a.reduce((s, v) => [...s, s[s.length - 1] + v], [0]);
@@ -116,5 +119,101 @@ describe("flat slab punching", () => {
     // the same building with one section all the way up: the smaller column needs a drop, or has the higher ratio
     const same = designStructure(lay, { ...tall, floorsPerGroup: 8 }).punching!.find((p) => p.id === "C11")!, here = r.punching!.find((p) => p.id === "C11")!;
     expect((here.drop && !same.drop) || here.ratio > same.ratio).toBe(true);
+  });
+});
+
+describe("P-293: stirrups carry the punching where the slab and its drop panel do not (ECP 203-2025, Eq. 4-47)", () => {
+  // a stair well along one long side of an inner column: 44 % of its perimeter is lost
+  const well = (l: number) => ({ ...three(l), openings: [{ at: { x: l, y: l + 1010 }, w: 2400, h: 1500, kind: "well" as const }] }) as Layout;
+  const two = { ...inputs, floors: 2, liveLoad: 5 } as DesignInputs;
+  const lay = well(8000), r = designStructure(lay, two), row = r.punching!.find((q) => q.id === "C11")!, s = row.stirrups!;
+  /** an inner column 400 × 400 in bays of 8 m, d = 270, nothing in the way */
+  const ask = (x: Partial<StirrupAsk> = {}): StirrupAsk => ({
+    half: { x: 200, y: 200 }, at: { x: 0, y: 0 }, t: 300, d: 270, q: 1.5, vu: (1.5 * 4 * 670 * 270) / 1000, b0: 4 * 670, alpha: 4, fcu: 25, counted: () => true, free: () => true,
+    sides: { left: true, right: true, up: true, down: true }, bays: { left: 8000, right: 8000, up: 8000, down: 8000 }, ...x,
+  });
+  const area = (d: number) => (Math.PI * d * d) / 4, root = Math.sqrt(25 / 1.5);
+
+  it("a column that failed with its drop stands with stirrups, and no other column has any", () => {
+    expect(row.ok).toBe(true);
+    expect(row.ratio).toBeLessThanOrEqual(1);
+    expect(s.q).toBeGreaterThan(0.316 * root); // more than concrete alone may ever carry
+    expect(r.punching!.filter((q) => q.stirrups).map((q) => q.id)).toEqual(["C11"]);
+    expect(r.warnings).toContain("flat-punching-stirrups");
+  });
+
+  it("the strength by hand: 0.12 of the concrete and the legs that cross, never over 0.45", () => {
+    const b0 = 4 * 670, k = withCode("EG", () => punchingStirrups(ask()))!;
+    const legs = k.arms.reduce((n, a) => n + a.legs, 0), qs = (legs * area(k.dia) * (240 / 1.15)) / (k.s * b0);
+    expect(k.crossing).toBe(legs);
+    expect(k.qu).toBeCloseTo(Math.min(0.45 * root, 0.12 * root + qs), 6);
+    expect(k.qu).toBeGreaterThanOrEqual(1.5);
+    expect(k.qMax).toBeCloseTo(1.837, 3);
+    // over the most the code allows, no steel is enough
+    expect(withCode("EG", () => punchingStirrups(ask({ q: 1.84 })))).toBeNull();
+  });
+
+  it("the cages keep the figure's rules: rows, legs, reach", () => {
+    const k = withCode("EG", () => punchingStirrups(ask()))!;
+    expect(k.arms).toHaveLength(4);
+    expect(k.s).toBeLessThanOrEqual(270 / 2);
+    for (const a of k.arms) {
+      expect(a.rows).toBeGreaterThanOrEqual(2);
+      expect(a.legs % 2).toBe(0);
+      expect(a.width / (a.legs - 1)).toBeLessThanOrEqual(2 * 270);
+      expect(a.reach).toBeGreaterThanOrEqual(8000 / 6 - 1e-6);
+      expect(a.reach).toBeLessThanOrEqual(8000 / 4 + 1e-6);
+      expect(a.reach).toBeCloseTo(a.face + k.s / 2 + (a.rows - 1) * k.s, 6);
+    }
+    // outside the last row, by hand: the eight-sided line of the figure with the concrete alone
+    const e = k.arms[0].reach + 135, line = 4 * 400 + 4 * Math.SQRT2 * (e - 200);
+    expect(k.outside).toBeCloseTo((1.5 * 4 * 670) / line / Math.min(0.316 * root, 0.8 * ((4 * 270) / line + 0.2) * root), 2);
+  });
+
+  it("where the code's rules leave no room there are none: a thin slab, a short bay beside a long one, a side with no cage", () => {
+    expect(withCode("EG", () => punchingStirrups(ask({ t: 249 })))).toBeNull();
+    // a sixth of 8 m is past a quarter of 2.7 m
+    expect(withCode("EG", () => punchingStirrups(ask({ bays: { left: 8000, right: 8000, up: 2700, down: 8000 } })))).toBeNull();
+    // something stands in the way of one cage while that side is still counted: never a bare side
+    expect(withCode("EG", () => punchingStirrups(ask({ free: (b) => b.x1 <= 300 })))).toBeNull();
+    // the side the opening takes whole needs none, the other three have theirs
+    expect(s.arms.map((a) => a.side).sort()).toEqual(["down", "left", "right"]);
+  });
+
+  it("only the Egyptian code's rules are written: another code's project has none", () => {
+    for (const profile of ["US", "SA", "UK"] as const) expect(withCode(profile, () => punchingStirrups(ask())), profile).toBeNull();
+    const us = designStructure(lay, { ...two, profile: "US", fcu: 28, fy: 420, sds: 0.21, sd1: 0.13, windSpeed: 45 } as DesignInputs);
+    expect(us.punching!.some((q) => q.stirrups)).toBe(false);
+  });
+
+  it("a cage stays inside its drop panel, with the section outside it", () => {
+    const q = row.panel!, d = Math.round(r.slabThickness * 1.5) - 30, room = { left: 8000 - q.min.x, right: q.max.x - 8000, up: q.max.y - 8000, down: 8000 - q.min.y };
+    for (const a of s.arms) expect(a.reach + d / 2).toBeLessThanOrEqual(room[a.side] + 1e-6);
+  });
+
+  it("they are in the bar schedule, the quantities, the sheets and the calculation records", () => {
+    const pieces = stirrupPieces(s), rows = barSchedule(lay, r, two, columnLevels(lay, r, two)).rows.filter((q) => q.mark === "PS-C11");
+    expect(rows.reduce((n, q) => n + q.perMember, 0)).toBeGreaterThanOrEqual(pieces.reduce((n, q) => n + q.count, 0));
+    expect(rows.every((q) => q.dia === s.dia || q.dia === 10)).toBe(true);
+    // legs: every row of a cage is closed stirrups, one outer and the inner ones
+    const closed = pieces.filter((q) => q.kind !== "bar").reduce((n, q) => n + q.count, 0);
+    expect(closed).toBe(s.arms.reduce((n, a) => n + (a.rows * a.legs) / 2, 0));
+    const without = r.punching!.map((q) => (q.id === "C11" ? { ...q, stirrups: undefined } : q));
+    expect(dropQuantities(r.punching).steel - dropQuantities(without).steel).toBeCloseTo(stirrupVolume(s), 9);
+    expect(stirrupVolume(s) * 7850).toBeGreaterThan(50);
+    const set = buildDrawingSet(lay, r, [], two, { project: "t", date: "-" });
+    const sheet = set.sheets.find((q) => q.items.some((i) => i.k === "text" && /PUNCHING STIRRUPS/.test(i.en)))!;
+    expect(sheet.items.some((i) => i.k === "text" && i.en.startsWith("PS-C11: "))).toBe(true);
+    expect(barsOutsideConcrete(sheet)).toEqual([]);
+    const rec = r.records!.find((q) => q.rule === ECP203_RULES.punchingSteel.id)!;
+    expect(rec.subject.en).toContain("C11");
+    expect(rec.check!.ok).toBe(true);
+  });
+
+  it("a floor that stood with its drops alone is as it was", () => {
+    const plain = designStructure(three(8000), two);
+    expect(plain.punching!.some((q) => q.drop)).toBe(true);
+    expect(plain.punching!.some((q) => q.stirrups)).toBe(false);
+    expect(plain.warnings).not.toContain("flat-punching-stirrups");
   });
 });

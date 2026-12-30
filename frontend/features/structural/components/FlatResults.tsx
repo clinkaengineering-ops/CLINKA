@@ -77,7 +77,7 @@ export function FlatResults({ floor, ultimate }: { floor: FlatFloorResults; ulti
           <summary className={head}>{t("st.flat.punching")} ({punching.length})</summary>
           <div className="max-h-72 overflow-auto">
             <table className="w-full text-center tabular-nums">
-              {th(["st.flat.column", "st.flat.v", ...(ultimate ? ["st.flat.plateV"] : []), "st.flat.ratio", "st.flat.drop"])}
+              {th(["st.flat.column", "st.flat.v", ...(ultimate ? ["st.flat.plateV"] : []), "st.flat.ratio", "st.flat.drop", ...(punching.some((p) => p.stirrups) ? ["st.flat.stirrups"] : [])])}
               <tbody dir="ltr">
                 {punching.map((p) => (
                   <tr key={p.id} className={cn(row, !p.ok && mark)}>
@@ -86,6 +86,7 @@ export function FlatResults({ floor, ultimate }: { floor: FlatFloorResults; ulti
                     {ultimate && <td>{p.kind === "interior" && floor.reactions.has(p.id) ? Math.round(floor.reactions.get(p.id)!) : "—"}</td>}
                     <td>{pct(p.ratio)}{!p.ok && over}</td>
                     <td>{p.panel ? `+${p.panel.extra} mm` : "—"}</td>
+                    {punching.some((q) => q.stirrups) && <td>{p.stirrups ? `Φ${p.stirrups.dia}@${p.stirrups.s}` : "—"}</td>}
                   </tr>
                 ))}
               </tbody>

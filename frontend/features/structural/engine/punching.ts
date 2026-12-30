@@ -7,14 +7,18 @@
 // The force is what the floor really puts on the column: its tributary area, raised where the equivalent frames
 // give the column more than its area (the first column inside an edge takes about a tenth more). Openings and stair
 // wells near the column take away the part of the perimeter that faces them.
+//  3. where a drop is not enough either, stirrups carry it, in the slab alone or in the drop (punchingStirrups.ts): the
+//     Egyptian code, a slab of 250 mm or more.
 // The strength and the perimeter's shape term are the active code's (codes/): nothing of a code is written here.
 import type { BarSet, Beam, BeamDesign, Column, ColumnDesign, DesignInputs, DesignResult, Layout } from "./types";
 import type { GravityAnalysis } from "./frameAnalysis";
-import { CONCRETE_UNIT, punchingQcup, slabMinSteel, withCode } from "./codes/active";
+import { CONCRETE_UNIT, punchingQcup, punchingSteel, slabMinSteel, withCode } from "./codes/active";
 import { OPENING_REACH } from "./codes/assumptions";
 import { slabBars } from "./design";
 import { realFloors, type RealFloor } from "./floorSet";
 import { columnLevels } from "./levels";
+import { columnRect } from "./orientation";
+import { punchingStirrups, stirrupVolume, type PunchingStirrups } from "./punchingStirrups";
 
 /** cover + half a bar each way, mm: what the slab's depth loses */
 const COVER = 30;
@@ -45,6 +49,8 @@ export interface PunchingCheck {
   drop: boolean;
   /** the drop panel, where one is needed */
   panel?: DropPanel;
+  /** the stirrups that carry it, where neither the slab nor a drop does alone */
+  stirrups?: PunchingStirrups;
   /** part of the perimeter lost to openings, 0–1 */
   lost?: number;
   ok: boolean;
@@ -132,7 +138,7 @@ function checkColumn(
   const q = quarters(layout, c), alpha = ALPHA[q.kind], beta = MOMENT[q.kind], d = t - COVER;
   const round = !!c.arch?.round;
   let worstLost = 0;
-  const atColumn = (dd: number) => {
+  const force = (dd: number) => {
     const { b, t: h } = size;
     // (which way an edge column stands is not settled here: the shorter of the two perimeters)
     const full = q.kind === "interior" ? 2 * (b + dd + h + dd) * (round ? Math.PI / 4 : 1)
@@ -142,9 +148,12 @@ function checkColumn(
     const lost = lostPerimeter(c.at, { x: m, y: m }, holes, Math.max(b, h) / 2, OPENING_REACH * t);
     worstLost = Math.max(worstLost, lost);
     const b0 = full * onSlab(q.kind, lost);
-    if (b0 <= 0) return 9.99;
     const vu = Math.max(0, v - wu * ((b + dd) / 1000) * ((h + dd) / 1000)) * beta;
-    return (vu * 1000) / (b0 * dd) / punchingQcup(inputs.fcu, Math.min(b, h), Math.max(b, h), alpha, dd, b0);
+    return { b0, vu };
+  };
+  const atColumn = (dd: number) => {
+    const { b0, vu } = force(dd);
+    return b0 <= 0 ? 9.99 : (vu * 1000) / (b0 * dd) / punchingQcup(inputs.fcu, Math.min(size.b, size.t), Math.max(size.b, size.t), alpha, dd, b0);
   };
   const r2 = (x: number) => Math.round(Math.min(9.99, x) * 100) / 100;
   const bare = atColumn(d);
@@ -158,6 +167,7 @@ function checkColumn(
   const span = spansAt(layout, c), extra = up(t / 2, 10), D = Math.round(t * 1.5) - COVER;
   const withDrop = atColumn(D);
   let best: { panel: DropPanel; outside: number } | null = null;
+  const tried: { panel: DropPanel; outside: number }[] = [];
   for (const part of [1 / 6, 1 / 5, 1 / 4]) {
     const hx = up(span.x * part, 50), hy = up(span.y * part, 50), face = Math.min(size.b, size.t) / 2; // (it stops at the slab's edge)
     const min = { x: c.at.x - (q.left ? hx : face), y: c.at.y - (q.down ? hy : face) }, max = { x: c.at.x + (q.right ? hx : face), y: c.at.y + (q.up ? hy : face) };
@@ -171,9 +181,47 @@ function checkColumn(
     const outside = b0 > 0 ? (vu * 1000) / (b0 * d) / punchingQcup(inputs.fcu, Math.min(X, Y), Math.max(X, Y), alpha, d, b0) : 9.99;
     const mesh = slabBars(slabMinSteel(inputs.fy, 1000, D, undefined, inputs.fcu));
     best = { outside, panel: { min, max, extra, outside: r2(outside), mesh } };
-    if (outside <= 1) break;
+    tried.push(best);
+    if (outside <= 1 && withDrop <= 1) break;
   }
+  // (the first drop whose edge is safe is the one a column that stands with it gets, and the one a failing column shows)
+  const first = tried.find((p) => p.outside <= 1) ?? best!;
+  if (withDrop > 1 || first.outside > 1) {
+    const stir = (tt: number, within?: DropPanel) => stirrupsAt(layout, c, size, tt, inputs, holes, force(tt - COVER), alpha, within);
+    const alone = stir(t);
+    if (alone) return row(stirrupRatio(alone), { stirrups: alone });
+    for (const p of tried) {
+      const inDrop = p.outside <= 1 && t >= (punchingSteel?.minThickness ?? Infinity) ? stir(D + COVER, p.panel) : null;
+      if (inDrop) return row(Math.max(stirrupRatio(inDrop), p.outside), { drop: true, panel: p.panel, stirrups: inDrop });
+    }
+  }
+  best = first;
   return row(Math.max(withDrop, best!.outside), { drop: true, panel: best!.panel });
+}
+const stirrupRatio = (p: PunchingStirrups) => Math.max(p.q / p.qu, p.q / p.qMax, p.outside);
+/** the stirrups at a column (punchingStirrups.ts), told where its slab, its openings and its bays are */
+function stirrupsAt(
+  layout: Layout, c: Column, size: { b: number; t: number }, t: number, inputs: DesignInputs, holes: Box[], at: { b0: number; vu: number }, alpha: number, within?: DropPanel,
+): PunchingStirrups | null {
+  if (!punchingSteel || c.arch?.round || c.arch?.angle || at.b0 <= 0) return null; // (a round or a turned column's cages are not laid out)
+  const r = columnRect(c, size.b, size.t, (c.arch && c.arch.w !== c.arch.h ? c.arch.w > c.arch.h : c.along !== "Y") ? "X" : "Y");
+  const mid = { x: (r.minX + r.maxX) / 2, y: (r.minY + r.maxY) / 2 }, half = { x: (r.maxX - r.minX) / 2, y: (r.maxY - r.minY) / 2 }, d = t - COVER, q = quarters(layout, c);
+  const cell = (right: boolean, up: boolean) => !!layout.inside[c.xi - (right ? 0 : 1)]?.[c.yi - (up ? 0 : 1)];
+  const near = holes.filter((h) => Math.hypot(Math.max(h.x0 - mid.x, 0, mid.x - h.x1), Math.max(h.y0 - mid.y, 0, mid.y - h.y1)) - Math.max(half.x, half.y) <= OPENING_REACH * (t - (within?.extra ?? 0)));
+  // a point beside the column (within its width) belongs to the slab on either side of its axis
+  const counted = (p: { x: number; y: number }) =>
+    [true, false].some((R) => (Math.abs(p.x) <= half.x || R === p.x > 0) && [true, false].some((U) => (Math.abs(p.y) <= half.y || U === p.y > 0) && cell(R, U))) && !near.some((h) => facing(mid, p, h));
+  const bay = (axis: "x" | "y", way: 1 | -1) => {
+    const g = layout.columns.filter((o) => (axis === "x" ? o.yi === c.yi : o.xi === c.xi) && o.id !== c.id).map((o) => (o.at[axis] - c.at[axis]) * way).filter((v) => v > 0);
+    return g.length ? Math.min(...g) : 0;
+  };
+  return punchingStirrups({
+    half, at: mid, t, d, q: (at.vu * 1000) / (at.b0 * d), vu: at.vu, b0: at.b0, alpha, fcu: inputs.fcu, counted,
+    free: (b) => !holes.some((h) => h.x0 < mid.x + b.x1 && h.x1 > mid.x + b.x0 && h.y0 < mid.y + b.y1 && h.y1 > mid.y + b.y0),
+    sides: { left: q.left, right: q.right, up: q.up, down: q.down },
+    bays: { left: bay("x", -1), right: bay("x", 1), up: bay("y", 1), down: bay("y", -1) },
+    ...(within ? { within: { left: mid.x - within.min.x, right: within.max.x - mid.x, up: within.max.y - mid.y, down: mid.y - within.min.y } } : {}),
+  });
 }
 /** an opening is lost from the whole round of the column; an edge column has only part of it, so it loses a larger share of what it has */
 const onSlab = (kind: Kind, lost: number) => Math.max(0, 1 - lost * (kind === "interior" ? 1 : kind === "edge" ? 4 / 3 : 2));
@@ -202,6 +250,7 @@ export function floorPunching(layout: Layout, columns: ColumnDesign[], shares: M
 export function dropQuantities(rows: PunchingCheck[] | undefined): { concrete: number; sides: number; steel: number } {
   let concrete = 0, sides = 0, steel = 0;
   for (const p of rows ?? []) {
+    if (p.stirrups) steel += stirrupVolume(p.stirrups);
     if (!p.panel) continue;
     const X = (p.panel.max.x - p.panel.min.x) / 1000, Y = (p.panel.max.y - p.panel.min.y) / 1000, e = p.panel.extra / 1000;
     concrete += X * Y * e; sides += 2 * (X + Y) * e; steel += (2 * p.panel.mesh.area * X * Y) / 1e6;
@@ -242,8 +291,9 @@ export function punchEveryFloor(layout: Layout, design: DesignResult, inputs: De
       else if (f.kind === "other" && f.other !== undefined && out.otherFloors) out.otherFloors[f.other] = { ...out.otherFloors[f.other], punching: rows };
       else out.punching = rows;
     }
-    const warnings = design.warnings.filter((w) => w !== "flat-drop-panels" && w !== "flat-punching-failed" && w !== "flat-opening-near-column");
+    const warnings = design.warnings.filter((w) => w !== "flat-drop-panels" && w !== "flat-punching-stirrups" && w !== "flat-punching-failed" && w !== "flat-opening-near-column");
     if (all.some((p) => p.drop)) warnings.push("flat-drop-panels");
+    if (all.some((p) => p.stirrups)) warnings.push("flat-punching-stirrups");
     if (all.some((p) => !p.ok)) warnings.push("flat-punching-failed");
     if (all.some((p) => (p.lost ?? 0) >= 0.05)) warnings.push("flat-opening-near-column");
     return { ...out, warnings };

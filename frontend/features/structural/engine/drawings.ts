@@ -10,6 +10,7 @@ import { checkStatus, type CheckStatus, noteChecks } from "./checkStatus";
 import { designChecks } from "./quality/designChecks";
 import type { DesignInputs, DesignResult, Layout, Pt, SlabDesign, Wall } from "./types";
 import { columnOrientation, columnRect } from "./orientation";
+import { HANGER, stirrupWords } from "./punchingStirrups";
 import { builtTransfers, transferAnchor } from "./transferBeams";
 import { capsAsFootings, designPiles, type PileFoundation } from "./piles";
 import { columnLevels, sectionInStorey, floorRange, type ColumnTypeLevels } from "./levels";
@@ -1120,6 +1121,21 @@ function slabSheet(
     pen.line({ x: a.x, y: b.y }, { x: a.x, y: a.y }, "BEAM", true);
     const size = `${((q.max.x - q.min.x) / 1000).toFixed(2)}×${((q.max.y - q.min.y) / 1000).toFixed(2)}`;
     pen.text({ x: (a.x + b.x) / 2, y: a.y - 2.2 }, 1.6, `DROP ${size} +${q.extra / 10} cm`, `سقوط ${size} +${q.extra / 10} سم`, "BEAM");
+  }
+  // the stirrups that carry punching at a column: every row of every cage, and what they are
+  for (const p of design.punching ?? []) {
+    const s = p.stirrups;
+    if (!s) continue;
+    for (const a of s.arms) {
+      const xWay = a.side === "left" || a.side === "right", sign = a.side === "left" || a.side === "down" ? -1 : 1;
+      const at = (along: number, off: number) => m.P(xWay ? { x: s.at.x + sign * along, y: s.at.y + off } : { x: s.at.x + off, y: s.at.y + sign * along });
+      const c0 = at(a.face, -a.width / 2), c1 = at(a.reach, a.width / 2);
+      pen.solidRect(Math.min(c0.x, c1.x), Math.min(c0.y, c1.y), Math.abs(c1.x - c0.x), Math.abs(c1.y - c0.y)); // (the slab the cage is in)
+      for (let k = 0; k < a.rows; k++) { const r = a.face + s.s / 2 + k * s.s; pen.line(at(r, -a.width / 2), at(r, a.width / 2), "STEEL"); }
+      for (const off of [-a.width / 2, a.width / 2]) pen.line(at(a.face, off), at(a.reach, off), "STEEL");
+    }
+    const low = Math.max(p.panel ? s.at.y - p.panel.min.y : 0, ...s.arms.map((a) => (a.side === "down" ? a.reach : a.width / 2))), t = m.P({ x: s.at.x, y: s.at.y - low }); // (under the drop's own label)
+    pen.text({ x: t.x, y: t.y - 4.8 }, 1.6, `PS-${p.id}: Φ${s.dia}@${s.s} mm`, `كانات اختراق PS-${p.id}: Φ${s.dia} كل ${s.s} مم`, "STEEL");
   }
   // light wells / shafts: an opening with an X, and trimmer bars ("فواتير") on every
   // side no beam runs along — they carry the slab bars the opening cuts: half the cut
@@ -2804,6 +2820,36 @@ function ribDetail(pen: Pen, design: DesignResult, x: number, top: number, w: nu
   return y0 - 18;
 }
 
+/** Flat slab: the stirrups that carry punching, column by column, and the section along a cage. */
+function stirrupDetail(pen: Pen, all: NonNullable<DesignResult["punching"]>, x: number, top: number, w: number): number {
+  const rows = all.flatMap((p) => (p.stirrups ? [{ p, s: p.stirrups }] : []));
+  if (!rows.length) return top;
+  const span = (v: number[]) => [...new Set(v)].sort((a, b) => a - b).join("/");
+  const h = pen.table(
+    x, top,
+    [w * 0.18, w * 0.2, w * 0.14, w * 0.14, w * 0.16, w * 0.18],
+    [{ en: "COLUMN", ar: "العمود" }, { en: "STIRRUPS", ar: "الكانات" }, { en: "LEGS", ar: "الأفرع" }, { en: "ROWS", ar: "الصفوف" }, { en: "SIDES", ar: "الجهات" }, { en: "REACH m", ar: "الامتداد م" }],
+    rows.map(({ p, s }) => [p.id, `Φ${s.dia}@${s.s}`, span(s.arms.map((a) => a.legs)), span(s.arms.map((a) => a.rows)), `${s.arms.length}`, span(s.arms.map((a) => a.reach / 1000)).split("/").map((v) => Number(v).toFixed(2)).join("/")]),
+    { en: "PUNCHING STIRRUPS (ECP 203-2025, Eq. 4-47)", ar: "كانات مقاومة القص الثاقب (معادلة 4-47)" },
+  );
+  let y = top - h;
+  pen.text({ x: x + 2, y: y - 4 }, 2.2, "Closed stirrups in cages out from the column's faces; the first row half a spacing from the face. Reach from the column's middle to the last row.", "كانات مقفولة على شكل أقفاص تمتد من أوجه العمود؛ الصف الأول على بعد نصف المسافة من الوجه. والامتداد من منتصف العمود حتى آخر صف.", "TEXT", { align: "l", arRight: x + w - 2 });
+  y -= 8;
+  // the section along a cage, not to scale: column, slab (and drop), rows, corner bars
+  const { p, s } = rows[0], a = s.arms.reduce((u, v) => (v.rows > u.rows ? v : u));
+  pen.text({ x: x + w / 2, y: y - 4 }, 3.2, `SECTION ALONG A CAGE — ${p.id} (N.T.S.)`, `قطاع بطول القفص — ${p.id.replace(/^C(?=\d)/, "ع")} (بدون مقياس)`, "TEXT", { bold: true });
+  const W = Math.min(w - 40, 110), x0 = x + (w - W) / 2, ts = 12, yt = y - 11, cw = W * 0.14, xe = x0 + W, n = a.rows, gap = (W - cw - 14) / n, xr = (k: number) => x0 + cw + gap / 2 + k * gap;
+  pen.solidRect(x0, yt - ts, W, ts);
+  pen.line({ x: x0, y: yt }, { x: xe, y: yt }, "BEAM");
+  pen.line({ x: x0 + cw, y: yt - ts }, { x: xe, y: yt - ts }, "BEAM");
+  for (const px of [x0, x0 + cw]) pen.line({ x: px, y: yt - ts }, { x: px, y: yt - ts - 8 }, "COLUMN");
+  for (const yy of [yt - 1.5, yt - ts + 1.5]) pen.line({ x: x0 + 1.5, y: yy }, { x: xr(n - 1) + Math.min(3, gap / 2), y: yy }, "STEEL");
+  for (let k = 0; k < n; k++) pen.line({ x: xr(k), y: yt - 1.5 }, { x: xr(k), y: yt - ts + 1.5 }, "STEEL");
+  const words = stirrupWords(s);
+  pen.text({ x: x + w / 2, y: yt - ts - 12 }, 2.3, `${words.en}; stirrup height ${s.h} mm, Φ${HANGER} bar at every corner`, `${words.ar}؛ ارتفاع الكانة ${s.h} مم، وسيخ Φ${HANGER} في كل ركن`, "STEEL");
+  return yt - ts - 17;
+}
+
 /** Flat slab: punching shear at the columns, the worst first, and the section of a drop panel. */
 function punchingTable(pen: Pen, design: DesignResult, x: number, top: number, w: number): number {
   const all = [...(design.punching ?? [])].sort((a, b) => b.ratio - a.ratio), rows = all.slice(0, 12);
@@ -2823,7 +2869,7 @@ function punchingTable(pen: Pen, design: DesignResult, x: number, top: number, w
   let y = top - h;
   const drops = all.filter((p) => p.panel).length;
   pen.text({ x: x + 2, y: y - 4 }, 2.2, `${rows.length} of ${all.length} columns shown, the highest ratio first; ${drops} with a drop panel. With a drop: the larger of the ratio at the column and outside the drop's edge.`, `يعرض الجدول ${rows.length} من ${all.length} عمود، الأعلى نسبة أولاً؛ منها ${drops} بسقوط. مع السقوط: الأكبر من النسبة عند العمود وخارج حافة السقوط.`, "TEXT", { align: "l", arRight: x + w - 2 });
-  y -= 7;
+  y = stirrupDetail(pen, all, x, y - 7, w);
   const q = all.find((p) => p.panel)?.panel;
   if (!q) return y;
   // the section, not to scale along the slab: slab, drop, column, the drop's mesh bent up into the slab

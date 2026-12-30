@@ -457,6 +457,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
     if (heavy > dropDead + 0.01) return designFlatSlab(layout, inputs, floors, heavy);
   }
   if (punching.some((p) => p.drop)) warnings.push("flat-drop-panels");
+  if (punching.some((p) => p.stirrups)) warnings.push("flat-punching-stirrups");
   if (punching.some((p) => !p.ok)) warnings.push("flat-punching-failed");
 
   return {
@@ -475,7 +476,7 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
 /** one floor's quantities with its drop panels */
 function withDrops(q: { concrete: number; steel: number }, punching: PunchingCheck[]) {
   const d = dropQuantities(punching);
-  return d.concrete > 0 ? { concrete: Math.round((q.concrete + d.concrete) * 10) / 10, steel: Math.round((q.steel + d.steel * STEEL_DENSITY) * 100) / 100 } : q;
+  return d.concrete > 0 || d.steel > 0 ? { concrete: Math.round((q.concrete + d.concrete) * 10) / 10, steel: Math.round((q.steel + d.steel * STEEL_DENSITY) * 100) / 100 } : q;
 }
 
 /**

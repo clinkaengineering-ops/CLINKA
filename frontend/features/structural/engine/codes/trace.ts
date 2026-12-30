@@ -227,6 +227,18 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
           output: { "stress / strength": p.ratio },
           check: { demand: p.ratio, capacity: 1, unit: "", ok: p.ok },
         });
+      // the stirrups that carry it, where neither the slab nor a drop does alone
+      for (const p of rows) {
+        const s = p.stirrups;
+        if (!s) continue;
+        out.push({
+          rule: ECP203_RULES.punchingSteel.id,
+          subject: { en: `column ${p.id}, stirrups carrying the punching — ${title.en}`, ar: `العمود ${p.id}، كانات مقاومة القص الثاقب — ${title.ar}` },
+          inputs: { "qup N/mm²": r2(s.q), "legs crossing the section": s.crossing, Φ: s.dia, "s mm": s.s, fcu: inputs.fcu, "drop panel": p.drop ? "yes" : "no" },
+          output: { "concrete + stirrups N/mm²": r2(s.qu), "most the code allows N/mm²": r2(s.qMax), "outside the last row, stress / strength": r2(s.outside), "reach mm": Math.round(Math.max(...s.arms.map((a) => a.reach))) },
+          check: { demand: r2(s.q), capacity: r2(s.qu), unit: "N/mm²", ok: s.q <= s.qu && s.outside <= 1 },
+        });
+      }
     }
   }
 

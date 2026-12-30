@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { BOND, SPAN_DEPTH, SPAN_DEPTH_TABLE, developmentDiameters, lapDiameters, spanDepthLimit, topLapDiameters, withCode } from "./active";
 import { ECP201, ECP201_RULES } from "./ecp201";
-import { ECP203_RULES, PUNCHING_MAX, punchingQcup, punchingSize, shearQcu, shearQcuCracked } from "./ecp203";
+import { ECP203_RULES, PUNCHING_MAX, punchingQcup, punchingSize, punchingSteel, shearQcu, shearQcuCracked } from "./ecp203";
 import { designStructure } from "../design";
 import { buildDrawingSet } from "../drawings";
 import { parseDxf } from "../dxfParser";
@@ -70,6 +70,13 @@ describe("ECP 203-2025, read on its pages", () => {
     expect(punchingQcup(60 * 1.5 * 1.5 * 20, 500, 500, 4, 200, 2800)).toBe(1.7);
   });
 
+  it("Eq. 4-47 (pp. 4-26 to 4-31): stirrups that carry punching", () => {
+    expect([punchingSteel.minThickness, punchingSteel.maxYield, punchingSteel.minRows, punchingSteel.rowGap, punchingSteel.legGap]).toEqual([250, 350, 2, 0.5, 2]);
+    expect([punchingSteel.reachLeast, punchingSteel.reachMost]).toEqual([1 / 6, 1 / 4]);
+    expect(punchingSteel.qCracked(25, 200)).toBeCloseTo(0.12 * Math.sqrt(25 / 1.5), 9);
+    expect(punchingSteel.qMax(25)).toBeCloseTo(0.45 * Math.sqrt(25 / 1.5), 9);
+  });
+
   it("Eq. 4-66, 4-67 and Tables 4-7 to 4-9 (pp. 4-50 to 4-53): the development length", () => {
     expect([BOND.fbu, BOND.deformedTension, BOND.deformedCompression, BOND.plainTension, BOND.top, BOND.hooked, BOND.lap]).toEqual([0.3, 0.75, 0.45, 1, 1.3, 0.75, 1.3]);
     // Table 4-9 for steel 400 / 420 / 350, straight deformed bars in tension (η = 1): the equation gives it within its rounding
@@ -104,10 +111,11 @@ describe("ECP 203-2025, read on its pages", () => {
   });
 
   it("the rules read on the pages say where, and no other rule claims it", () => {
-    const read = [ECP203_RULES.shearQcu, ECP203_RULES.punching, ECP203_RULES.lap, ECP203_RULES.spanDepth, ECP201_RULES.R];
+    const read = [ECP203_RULES.shearQcu, ECP203_RULES.punching, ECP203_RULES.punchingSteel, ECP203_RULES.lap, ECP203_RULES.spanDepth, ECP201_RULES.R];
     for (const r of read) { expect(r.status, r.id).toBe("verified-text"); expect(r.ref.clause, r.id).toMatch(/p{1,2}\. /); }
     expect(ECP203_RULES.spanDepth.ref.clause).toContain("Table 4-10");
     expect(ECP203_RULES.punching.ref.clause).toContain("4-46");
+    expect(ECP203_RULES.punchingSteel.ref.clause).toContain("4-47");
     expect(ECP203_RULES.shearQcu.ref.clause).toContain("4-29");
     expect(ECP203_RULES.lap.ref.clause).toContain("4-66");
     expect(ECP203_RULES.shearQcu.ref.edition).toBe("2025");
