@@ -52,6 +52,22 @@ export const floorBarMarks = (element: BbsRow["element"], mark: string, also?: (
   barMarks((r) => r.element === element && (r.mark === floor + mark || (!!also && r.mark.startsWith(floor) && also(r.mark.slice(floor.length)))));
 
 /**
+ * A bar's own number beside its label in a section — " [12]" — read from the schedule like the tables' column. Nothing
+ * when the schedule has no such bar, or when its numbers are too many to stand beside a label: the table has them.
+ */
+export function barTag(pick: (r: BbsRow) => boolean): string {
+  const m = barMarks(pick);
+  return m && m.length <= 12 ? ` [${m}]` : "";
+}
+
+/** the same for bars of an element of the floor being drawn */
+export const floorBarTag = (element: BbsRow["element"], mark: string, bar: string, also: (r: BbsRow) => boolean = () => true) =>
+  barTag((r) => r.element === element && r.mark === floor + mark && r.bar === bar && also(r));
+
+/** what the square brackets are, for the sheets that have them */
+export const BAR_TAG_NOTE = { en: "[ ] = the bar's number in the bar bending schedule", ar: "[ ] = رقم السيخ في جدول تفريد الحديد" };
+
+/**
  * A table with the bar marks as its last column: the other columns give up the room it needs, so the table keeps its
  * width. `marks` has one text per row of the body. With no schedule at hand the table is returned as it was.
  * `from`: the columns that give up the room (all of them when not said) — a column of long words keeps its width.

@@ -41,6 +41,8 @@ export interface BbsRow {
   element: "beam" | "column" | "slab" | "rib" | "stair" | "cantilever" | "wall" | "core-wall" | "footing" | "tie-beam";
   /** type or panel, e.g. B3, C2 (floors 1–4), S7 */
   mark: string;
+  /** a beam's rows: which members of its type they are for — length (m), and does the beam run on past each end */
+  run?: { L: number; cs: boolean; ce: boolean };
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
   bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter" | "cross-tie" | "hanger-stirrup" | "strip-top" | "strip-bottom" | "trimmer" | "end-vertical" | "horizontal" | "punching-stirrup" | "punching-inner" | "punching-bar";
   dia: number;
@@ -132,27 +134,27 @@ function barScheduleImpl(
     const run = (dia: number) => supplied(L + anchor(dia) + (2 * HOOK * dia) / 1000, anchor(dia));
     // bottom: continuous through the supports, half a lap each side of the centre line
     const bot = run(b.bottom.dia);
-    add({ element: "beam", mark, bar: "bottom", dia: b.bottom.dia, shape: "hooked", perMember: bars(b.bottom) * bot.pieces, members: n, length: bot.each });
+    add({ element: "beam", mark, run: { L, cs, ce }, bar: "bottom", dia: b.bottom.dia, shape: "hooked", perMember: bars(b.bottom) * bot.pieces, members: n, length: bot.each });
     // hangers, full length (beamDetailing.ts: the same two bars the sheets show)
     const hang = run(BEAM_HANGERS.dia);
-    add({ element: "beam", mark, bar: "hanger", dia: BEAM_HANGERS.dia, shape: "hooked", perMember: BEAM_HANGERS.count * hang.pieces, members: n, length: hang.each });
+    add({ element: "beam", mark, run: { L, cs, ce }, bar: "hanger", dia: BEAM_HANGERS.dia, shape: "hooked", perMember: BEAM_HANGERS.count * hang.pieces, members: n, length: hang.each });
     // side bars of a deep beam, full length (the SIDE column of the beam schedule)
     const side = sideBarsOf(b.h, b.side);
-    if (side && (b.side || !b.hidden)) { const s = supplied(L + anchor(side.dia), anchor(side.dia)); add({ element: "beam", mark, bar: "side", dia: side.dia, shape: "straight", perMember: side.count * s.pieces, members: n, length: s.each }); }
+    if (side && (b.side || !b.hidden)) { const s = supplied(L + anchor(side.dia), anchor(side.dia)); add({ element: "beam", mark, run: { L, cs, ce }, bar: "side", dia: side.dia, shape: "straight", perMember: side.count * s.pieces, members: n, length: s.each }); }
     // top bars over the supports: L/4 into this span at continuous ends, L/5 at the ends, + anchorage
     if (!b.hidden || b.top.area > 0) {
       const ends = [cs ? L / 4 : L / 5, ce ? L / 4 : L / 5];
-      for (const reach of ends) add({ element: "beam", mark, bar: "top", dia: b.top.dia, shape: "hooked", perMember: bars(b.top), members: n, length: reach + anchor(b.top.dia) / 2 + (HOOK * b.top.dia) / 1000 });
+      for (const reach of ends) add({ element: "beam", mark, run: { L, cs, ce }, bar: "top", dia: b.top.dia, shape: "hooked", perMember: bars(b.top), members: n, length: reach + anchor(b.top.dia) / 2 + (HOOK * b.top.dia) / 1000 });
     }
     // closed stirrups along the span
     const st = stirrupOf(b.stirrups);
     const perim = (2 * (b.b + b.h) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * st.dia) / 1000;
     // (the end quarters at the end spacing, the middle half at its own where the type has one: stirrupZones.ts)
     const sets = stirrupCount(b, L);
-    add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: sets, members: n, length: perim, dims: `${b.b - 2 * BEAM_COVER}×${b.h - 2 * BEAM_COVER}` });
+    add({ element: "beam", mark, run: { L, cs, ce }, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: sets, members: n, length: perim, dims: `${b.b - 2 * BEAM_COVER}×${b.h - 2 * BEAM_COVER}` });
     if (st.legs > 2) {
       const inner = innerStirrup(b.b, st.legs);
-      add({ element: "beam", mark, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: (st.legs / 2 - 1) * sets, members: n, length: (2 * (inner + b.h - 2 * BEAM_COVER)) / 1000 + (2 * HOOK * st.dia) / 1000, dims: `${inner}×${b.h - 2 * BEAM_COVER}` });
+      add({ element: "beam", mark, run: { L, cs, ce }, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: (st.legs / 2 - 1) * sets, members: n, length: (2 * (inner + b.h - 2 * BEAM_COVER)) / 1000 + (2 * HOOK * st.dia) / 1000, dims: `${inner}×${b.h - 2 * BEAM_COVER}` });
     }
   }
 

@@ -33,8 +33,9 @@ import { groundRise } from "./stairs";
 import { crossTieAt, tieZones, extraBars } from "./columnDetailing";
 import { storeyHeights as storeyHeightsOf } from "./storeys";
 import { barSchedule } from "./bbs";
+import { EM_PER_CAP, estimateWidth } from "./cadArabic";
 import { END_ZONE, middleStirrups, stirrupsShown } from "./stirrupZones";
-import { BAR_MARK_HEAD, barMarks, floorBarMarks, onFloor, withBarSchedule, withMarks } from "./barMarks";
+import { BAR_MARK_HEAD, BAR_TAG_NOTE, barMarks, barTag, floorBarMarks, floorBarTag, onFloor, withBarSchedule, withMarks } from "./barMarks";
 import { buildingQuantities, type BuildingQuantities } from "./quantities";
 import { siteDatum, slabLevels, storeyHeights } from "./storeys";
 import { columnPlans, columnsStanding, realFloors, storeyRange, type RealFloor } from "./floorSet";
@@ -163,6 +164,13 @@ export class Pen {
   // ltr: an engineering label ("ك٢ (٢٥×٧٠)", "٥Φ١٠/م") read left to right even in Arabic.
   text(at: Pt, h: number, en: string, ar: string | undefined, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean; arRight?: number; ltr?: boolean } = {}) {
     this.items.push({ k: "text", at, h, en, ar, layer, align: o.align ?? "c", rot: o.rot, bold: o.bold, arRight: o.arRight, ltr: o.ltr, ...this.scope });
+  }
+  /** the numbers of a label's bars in the bar schedule (barMarks.ts), a text of its own after the label just written */
+  tag(no: string, ar = no) {
+    const of = this.items[this.items.length - 1];
+    if (!no || of?.k !== "text") return;
+    const w = Math.max(estimateWidth(of.en, of.h / EM_PER_CAP), estimateWidth(of.ar ?? of.en, of.h / EM_PER_CAP));
+    this.text({ x: of.at.x + (of.align === "l" ? w : w / 2) + 4, y: of.at.y }, of.h, no.trim(), ar.trim(), of.layer, { align: "l", ltr: no === ar });
   }
   /** An engineering label: Arabic version from arLabel, always left to right. */
   label(at: Pt, h: number, en: string, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean } = {}) {
@@ -1564,7 +1572,14 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
         pen.line({ x: hx, y: hy - 0.8 }, { x: hx + hl * 0.7, y: hy - 0.8 - hl * 0.7 }, "STEEL");
       }
       pen.text({ x: cx, y: cy - h / 2 - 4 }, 2.6, `${bb / 10}×${tt / 10}`, `${bb / 10}×${tt / 10}`, "DIM", { bold: true, ltr: true });
+      // (the schedule's rows of these storeys: "C1 (1–3)", the basement's "C1 (B)" with the lowest)
+      const ofStoreys = (bar: string) => barTag((q) => {
+        const m = q.element === "column" && q.bar === bar && q.mark.startsWith(`${r.type} (`) ? /\((B|\d+)(?:–(\d+))?\)/.exec(q.mark) : null;
+        return !!m && (m[1] === "B" ? l === r.levels[0] : Number(m[1]) >= l.fromFloor && Number(m[2] ?? m[1]) <= l.toFloor);
+      });
+      const noV = ofStoreys("vertical"), noT = ofStoreys("tie");
       pen.text({ x: cx, y: cy - h / 2 - 8 }, 2.4, l.bars.label, arLabel(l.bars.label), "TEXT");
+      pen.tag(noV + (noT && `, ties${noT}`), noV + (noT && `، كانات${noT}`));
       {
         // this section's own lap, and its ties: half the spacing over Lo at both ends of every storey
         const s0 = Number(/@\s*(\d+)/.exec(l.ties)?.[1] ?? 200);
@@ -1617,6 +1632,7 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
     { en: "Under each section: its lap length, and the length Lo at both ends of every storey where the ties are at the closer spacing.", ar: "تحت كل قطاع: طول وصلته، والطول Lo من طرفي كل دور الذي تُكثَّف فيه الكانات." },
     { en: "Where the section reduces at a floor, the bars of the larger section are cranked into the smaller one at a slope of 1 in 6 inside the beam depth, or stopped and replaced by starters — the engineer chooses.", ar: "عند تصغير القطاع في دور تُكسَّح أسياخ القطاع الأكبر إلى داخل الأصغر بميل 1 إلى 6 داخل عمق الكمرة، أو تُوقف وتُستبدل بأشاير — حسب اختيار المهندس." },
   ];
+  notes[3] = { en: `${notes[3].en} ${BAR_TAG_NOTE.en}.`, ar: `${notes[3].ar} ${BAR_TAG_NOTE.ar}.` };
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 16 - i * 5 }, 2.2, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x0 + elevW + 4 }));
   pen.line({ x: AREA.x0 + elevW + 6, y: AREA.y0 }, { x: AREA.x0 + elevW + 6, y: AREA.y1 }, "TABLE");
   return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
@@ -1683,15 +1699,20 @@ function raftDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignIn
   // what is what
   const lab = (at: Pt, en: string, ar: string, layer: Layer = "TEXT") => pen.text(at, 2.8, en, ar, layer, { align: "l" });
   const tx = x0 + W + 8;
+  const noTop = barTag((q) => q.element === "footing" && q.mark === "RAFT" && q.bar.startsWith("top")), noBottom = barTag((q) => q.element === "footing" && q.mark === "RAFT" && q.bar.startsWith("bottom")), noChair = barTag((q) => q.element === "footing" && q.mark === "RAFT" && q.bar === "chair");
   lab({ x: tx, y: yTop - 1 }, `TOP MESH ${raft.top.label} each way`, `الشبكة العلوية ${arLabel(raft.top.label)} في الاتجاهين`, "STEEL");
+  pen.tag(noTop);
   lab({ x: tx, y: yBot - 1 }, `BOTTOM MESH ${raft.bottom.label} each way`, `الشبكة السفلية ${arLabel(raft.bottom.label)} في الاتجاهين`, "STEEL");
+  pen.tag(noBottom);
   lab({ x: tx, y: (yBot + yTop) / 2 }, "CHAIRS Φ16, one every m² of raft", "كراسي Φ16، واحد لكل م² من اللبشة");
+  pen.tag(noChair);
   lab({ x: tx, y: yb + pcT / 2 - 1 }, `PLAIN CONCRETE ${PC_THICKNESS / 10} cm, ${atLine ? "to the raft's edge" : `${pcOut / 10} cm beyond the raft`}`, `خرسانة عادية ${PC_THICKNESS / 10} سم، ${atLine ? "حتى حرف اللبشة" : `تبرز ${pcOut / 10} سم عن اللبشة`}`);
   pen.text({ x: x0 - pcOut * k - 3, y: yb + pcT + h / 2 }, 2.6, `t = ${raft.h / 10}`, `ت = ${raft.h / 10}`, "DIM", { align: "r", ltr: true });
   pen.text({ x: x0 + (proj * k) / 2, y: yb - 6 }, 2.4, `${(proj / 1000).toFixed(2)} m`, `${(proj / 1000).toFixed(2)} م`, "DIM");
   pen.line({ x: x0, y: yb - 3 }, { x: cxc, y: yb - 3 }, "DIM");
   const st = col ? starterBars(col.bars, raft.h, lapDiameters(inputs)) : null;
   if (st) pen.text({ x: cxc, y: yb + pcT + h + stub + 4 }, 2.4, `starters ${st.count}Φ${st.dia}: ${st.above / 10} cm above the raft (lap), leg ${st.leg / 10} cm on the bottom mesh`, `أشاير ${st.count}Φ${st.dia}: تبرز ${st.above / 10} سم فوق اللبشة (وصلة)، ورجل ${st.leg / 10} سم على الشبكة السفلية`, "TEXT");
+  if (noTop || noBottom) pen.text({ x: x0 + W / 2, y: yb - 19 }, 2.2, BAR_TAG_NOTE.en, BAR_TAG_NOTE.ar, "TEXT");
   pen.text({ x: x0 + W / 2, y: yb - 14 }, 3.4, `SECTION AT THE RAFT'S EDGE AND A COLUMN  1:${sc}`, `قطاع عند حرف اللبشة وعمود  1:${sc}`, "TEXT", { bold: true });
   // the table and the notes
   const v = (en: string, ar: string) => ({ en, ar });
@@ -1958,8 +1979,11 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
       const xx = px - L / 2 + c + (i * (L - 2 * c)) / Math.max(1, nB - 1);
       pen.line({ x: xx, y: py - B / 2 + c }, { x: xx, y: py + B / 2 - c }, "STEEL");
     }
+    const noOf = (bar: string) => barTag((q) => q.element === "footing" && q.mark === f.type && q.bar === bar), noL = noOf("bottom-x"), noB = noOf("bottom-y");
     pen.text({ x: px, y: py + B / 2 + pc + 2 }, 2.4, `∥L ${nL}Φ${f.meshL.dia} (${f.meshL.label})`, `في اتجاه L ${nL}Φ${f.meshL.dia} (${arLabel(f.meshL.label)})`, "TEXT");
+    pen.tag(noL);
     pen.text({ x: px, y: py - B / 2 - pc - 4 }, 2.4, `∥B ${nB}Φ${f.meshB.dia} (${f.meshB.label})`, `في اتجاه B ${nB}Φ${f.meshB.dia} (${arLabel(f.meshB.label)})`, "TEXT");
+    pen.tag(noB);
     pen.text({ x: px, y: py - B / 2 - pc - 8 }, 2.6, "PLAN", "مسقط", "TEXT", { bold: true });
     // section (right half): plain concrete, footing, column stub with starter bars
     // cut along the longer side: that is where the columns of a combined footing and the piles of a cap show
@@ -1982,6 +2006,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
       const yt = sy + pcT + h - c;
       pen.line({ x: sx - SL / 2 + c, y: yt - 1.2 }, { x: sx + SL / 2 - c, y: yt - 1.2 }, "STEEL");
       pen.text({ x: sx, y: sy + pcT + h - c - 4 }, 2.2, `top ${f.top.label}`, `علوي ${arLabel(f.top.label)}`, "TEXT");
+      pen.tag(noOf("top"));
     }
     // bottom mesh: bars along L as a line, bars along B as dots
     const yb = sy + pcT + c;
@@ -2997,12 +3022,15 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     pen.text({ x: ex + sw * 1.5 + len, y: ey + 10.5 }, 1.9, ce0 ? "beam runs on" : "outer end", ce0 ? "الكمرة مستمرة" : "طرف خارجي", "DIM");
     pen.line({ x: ex + sw, y: ey - hh - 4 }, { x: ex + sw + len, y: ey - hh - 4 }, "DIM");
     pen.text({ x: ex + sw + len / 2, y: ey - hh - 7.5 }, 2.4, `L = ${(b.maxLength / 1000).toFixed(2)} m`, `البحر ${(b.maxLength / 1000).toFixed(2)} م`, "DIM");
-    // bar labels
-    pen.label({ x: ex + sw + len / 2, y: yb + 1 }, 2.4, `${b.bottom.label}`, "STEEL", { bold: true });
-    pen.label({ x: ex + sw + qs / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
-    pen.label({ x: ex + sw + len - qe / 2, y: yt - 4.5 }, 2.2, `${b.top.label}`, "STEEL");
-    pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, BEAM_HANGERS.label, "STEEL");
+    // bar labels, each with its number in the bar schedule
+    // (a type has a row for every length of it: the numbers are those of the beam drawn, its longest)
+    const no = (bar: string) => floorBarTag("beam", b.type, bar, (r) => !!r.run && Math.round(r.run.L * 20) === Math.round(b.maxLength / 50) && r.run.cs === cs0 && r.run.ce === ce0), noBot = no("bottom"), noUp = no("top"), noHang = no("hanger"), noSide = no("side"), noSt = no("stirrup");
+    pen.label({ x: ex + sw + len / 2, y: yb + 1 }, 2.4, `${b.bottom.label}${noBot}`, "STEEL", { bold: true });
+    pen.label({ x: ex + sw + qs / 2, y: yt - 4.5 }, 2.2, `${b.top.label}${noUp}`, "STEEL");
+    pen.label({ x: ex + sw + len - qe / 2, y: yt - 4.5 }, 2.2, `${b.top.label}${noUp}`, "STEEL");
+    pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, `${BEAM_HANGERS.label}${noHang}`, "STEEL");
     pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${midSt ? `${b.stirrups} in the end quarters of the span, ${midSt} in its middle half` : `${b.stirrups}, the same spacing along the span`}${sideBarsOf(b.h, b.side) ? ` — side bars ${sideBarsOf(b.h, b.side)!.label}` : ""} — laps ${lap}Φ`, `كانات ${midSt ? `${arLabel(b.stirrups)} في ربعي البحر عند الركيزتين، و${arLabel(midSt)} في نصفه الأوسط` : `${arLabel(b.stirrups)} بتقسيط واحد على طول البحر`}${sideBarsOf(b.h, b.side) ? ` — برندات ${sideBarsOf(b.h, b.side)!.label}` : ""} — وصلات ${lap}Φ`, "TEXT");
+    pen.tag((noSt && `stirrups${noSt}`) + (noSide && `, side bars${noSide}`), (noSt && `كانات${noSt}`) + (noSide && `، برندات${noSide}`));
     // section marks on the elevation
     const mark = (x: number, t: string) => {
       pen.line({ x, y: ey + 7 }, { x, y: ey - hh - 2 }, "DIM", true);
@@ -3057,8 +3085,9 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
         }
       }
       pen.text({ x: sx + bw / 2, y: sy - bh - 4 }, 2.8, `${which}-${which}  1:${cs}`, `${which}-${which}  1:${cs}`, "TEXT", { bold: true, ltr: true });
-      pen.text({ x: sx + bw / 2, y: sy - bh - 8 }, 2.1, which === "A" ? `top ${b.top.label} + ${BEAM_HANGERS.label}` : `top ${BEAM_HANGERS.label}`, which === "A" ? `علوي ${arLabel(b.top.label)} + ${BEAM_HANGERS.label}` : `علوي ${BEAM_HANGERS.label}`, "TEXT");
-      pen.text({ x: sx + bw / 2, y: sy - bh - 11.5 }, 2.1, `bottom ${b.bottom.label}`, `سفلي ${arLabel(b.bottom.label)}`, "TEXT");
+      pen.text({ x: sx + bw / 2, y: sy - bh - 8 }, 2.1, which === "A" ? `top ${b.top.label}${noUp} + ${BEAM_HANGERS.label}${noHang}` : `top ${BEAM_HANGERS.label}${noHang}`, which === "A" ? `علوي ${arLabel(b.top.label)}${noUp} + ${BEAM_HANGERS.label}${noHang}` : `علوي ${BEAM_HANGERS.label}${noHang}`, "TEXT");
+      pen.text({ x: sx + bw / 2, y: sy - bh - 11.5 }, 2.1, `bottom ${b.bottom.label}${noBot}`, `سفلي ${arLabel(b.bottom.label)}${noBot}`, "TEXT");
+      if (which === "B") pen.text({ x: sx + bw / 2, y: sy - bh - 15 }, 1.8, `${BAR_TAG_NOTE.en}, for the longest beam of the type`, `${BAR_TAG_NOTE.ar} لأطول كمرة من النوع`, "DIM");
       pen.end();
     };
     section(AREA.x1 - 2 * secW + (secW - bw) / 2, "A");

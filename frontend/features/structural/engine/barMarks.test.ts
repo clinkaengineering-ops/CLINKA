@@ -1,7 +1,7 @@
 // P-284: the reinforcement tables of the sheets name each element's rows in the bar bending schedule
 import { describe, expect, it } from "vitest";
 import { barSchedule, type BbsRow } from "./bbs";
-import { BAR_MARK_HEAD, barMarks, markRanges, withBarSchedule, withMarks } from "./barMarks";
+import { BAR_MARK_HEAD, barMarks, barTag, floorBarTag, markRanges, onFloor, withBarSchedule, withMarks } from "./barMarks";
 import { designStructure } from "./design";
 import { buildDrawingSet, type DrawingSheet } from "./drawings";
 import { parseDxf } from "./dxfParser";
@@ -124,5 +124,71 @@ describe("P-284: bar marks tie the sheets to the bar bending schedule", () => {
       expect(kept.reduce((s, v) => s + v, 0)).toBeCloseTo(100, 6);
     });
     expect(barMarks(() => true)).toBe("");
+  });
+});
+
+describe("P-296: a bar's number stands beside it in the sections", () => {
+  /** every label with a number: "3Φ16 [12]" → what is before the brackets, and the numbers */
+  const tags = (s: DrawingSheet) => (s.items as (Text & { ar: string })[]).filter((i) => i.k === "text").flatMap((i) =>
+    [...i.en.matchAll(/(\S+) \[(\d[\d–, ]*)\]/g)].map((m) => ({ label: m[1], nos: numbers(m[2]), en: i.en, ar: i.ar })));
+  /** the same for the numbers written as a text of their own after the label, on its line */
+  const after = (s: DrawingSheet) => {
+    const texts = (s.items as (Text & { ar: string })[]).filter((i) => i.k === "text");
+    return texts.filter((t) => /^\[\d/.test(t.en)).map((t) => {
+      const label = texts.filter((q) => q !== t && same(q.at.y, t.at.y) && q.at.x < t.at.x).sort((a, b) => b.at.x - a.at.x)[0];
+      return { label: label.en, nos: numbers(/^\[([^\]]+)\]/.exec(t.en)![1]), ties: numbers(/ties \[([^\]]+)\]/.exec(t.en)?.[1] ?? "—"), ar: t.ar, en: t.en };
+    });
+  };
+  const row = (b: typeof villa, n: number) => b.bbs.rows.find((r) => r.no === n)!;
+  const dia = (label: string) => Number(/Φ(\d+)/.exec(label)?.[1]);
+
+  it("on the beams', the columns' and the foundations' sheets, each number is a row of that element with that bar's diameter", () => {
+    const of = { "BEAMS DETAILS": "beam", "COLUMNS DETAILS": "column", "FOOTINGS & TIE BEAMS": "footing", "RAFT DETAILS": "footing" } as Record<string, string>;
+    const seen = new Set<string>();
+    for (const b of [villa, tall]) for (const s of b.set.sheets) {
+      const head = Object.keys(of).find((h) => s.title.en.startsWith(h));
+      if (!head) continue;
+      for (const t of after(s)) {
+        seen.add(head);
+        for (const n of t.nos) { expect(row(b, n).element, t.label).toBe(of[head]); expect(row(b, n).dia, t.label).toBe(dia(t.label)); }
+        for (const n of t.ties) expect(row(b, n).bar, t.label).toBe("tie");
+      }
+      for (const t of tags(s)) {
+        seen.add(head);
+        for (const n of t.nos) {
+          expect(row(b, n).element, t.en).toBe(of[head]);
+          if (dia(t.label)) expect(row(b, n).dia, t.en).toBe(dia(t.label));
+        }
+        // the Arabic label has the same numbers
+        for (const m of t.en.match(/\[\d[^\]]*\]/g)!) expect(t.ar, t.en).toContain(m);
+      }
+    }
+    expect([...seen].sort()).toEqual(Object.keys(of).sort());
+  });
+
+  it("the bottom bars of a beam have the bottom row's number, its top bars the top row's", () => {
+    const sheet = villa.set.sheets.find((s) => s.title.en.startsWith("BEAMS DETAILS") && !s.title.en.includes("ROOF"))!, kinds = { bottom: 0, top: 0 };
+    for (const t of tags(sheet)) for (const k of ["bottom", "top"] as const)
+      if (t.en.startsWith(`${k} `) && t.en.indexOf(t.label) === k.length + 1) for (const n of t.nos) {
+        const r = row(villa, n), longest = Math.max(...villa.bbs.rows.filter((q) => q.mark === r.mark && q.run).map((q) => q.run!.L));
+        expect(r.bar, t.en).toBe(k === "top" && !t.en.includes("+") ? "hanger" : k);
+        expect(r.mark.startsWith("R-"), t.en).toBe(false);
+        // the beam drawn is the longest of its type
+        expect(r.run!.L, t.en).toBeCloseTo(longest, 1);
+        kinds[k]++;
+      }
+    expect(kinds.bottom).toBeGreaterThan(0);
+    expect(kinds.top).toBeGreaterThan(0);
+  });
+
+  it("numbers of the floor being drawn only; none without a schedule, none when they are too many for a label", () => {
+    const rows = [4, 6, 8, 10, 12, 14, 16].map((no) => ({ no, element: "beam", mark: no === 4 ? "B1" : no === 6 ? "R-B1" : "B2", bar: "bottom" }) as BbsRow);
+    expect(barTag(() => true)).toBe("");
+    withBarSchedule(rows, () => {
+      expect(floorBarTag("beam", "B1", "bottom")).toBe(" [4]");
+      onFloor("R-", () => expect(floorBarTag("beam", "B1", "bottom")).toBe(" [6]"));
+      expect(floorBarTag("beam", "B1", "top")).toBe("");
+      expect(floorBarTag("beam", "B2", "bottom")).toBe("");
+    });
   });
 });
