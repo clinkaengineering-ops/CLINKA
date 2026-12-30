@@ -63,6 +63,7 @@ export function mergeFree(a: FreeElements | undefined, b: FreeElements | undefin
     cuts: byUid(a.cuts, b.cuts, gone),
     slabs: byUid(a.slabs, b.slabs, gone),
     ...(a.cores ? { cores: a.cores } : {}),
+    ...(a.stands || b.stands ? { stands: [...(b.stands ?? []), ...(a.stands ?? [])] } : {}), // (the floor's own word is found first)
     removedOpenings: [...new Set([...(a.removedOpenings ?? []), ...(b.removedOpenings ?? [])])],
     removedSloped: [...new Set([...(a.removedSloped ?? []), ...(b.removedSloped ?? [])])],
   };

@@ -24,10 +24,10 @@ const together = (spans: [number, number][]) => {
 
 /** The long lines drawn outside the slabs and balconies of a floor, by the side they are on (N: the top of the plan). */
 /** One line drawn outside the slab: the side it is on, how far, its span along the edge and its layer. */
-export interface EdgeLine { side: EdgeLines["side"]; gap: number; lo: number; hi: number; layer: string }
-export function edgeLinesOutside(layout: Pick<Layout, "slabs" | "cantilevers">, d: ParsedDrawing, site?: Pick<SiteInputs, "outer" | "inner">, fence: Wall[] = []): EdgeLines[] {
+export interface EdgeLine { side: EdgeLines["side"]; gap: number; /** where it is on the plan: its y on N and S, its x on E and W, mm */ at: number; lo: number; hi: number; layer: string }
+export function edgeLinesOutside(layout: Pick<Layout, "slabs" | "cantilevers">, d: ParsedDrawing, site?: Pick<SiteInputs, "outer" | "inner">, fence: Wall[] = [], /** the engineer said what it is (standOut.ts) */ answered?: (l: EdgeLine) => boolean): EdgeLines[] {
   const found = new Map<EdgeLines["side"], { gaps: number[]; spans: [number, number][] }>();
-  for (const l of edgeLineList(layout, d, site, fence)) { const q = found.get(l.side) ?? { gaps: [], spans: [] }; q.gaps.push(l.gap); q.spans.push([l.lo, l.hi]); found.set(l.side, q); }
+  for (const l of edgeLineList(layout, d, site, fence)) { if (answered?.(l)) continue; const q = found.get(l.side) ?? { gaps: [], spans: [] }; q.gaps.push(l.gap); q.spans.push([l.lo, l.hi]); found.set(l.side, q); }
   return [...found].map(([side, q]) => ({ side, from: Math.min(...q.gaps), to: Math.max(...q.gaps), length: together(q.spans) })).filter((q) => q.length >= LONG).sort((a, b) => b.length - a.length);
 }
 export function edgeLineList(layout: Pick<Layout, "slabs" | "cantilevers">, d: ParsedDrawing, site?: Pick<SiteInputs, "outer" | "inner">, fence: Wall[] = []): EdgeLine[] {
@@ -57,7 +57,7 @@ export function edgeLineList(layout: Pick<Layout, "slabs" | "cantilevers">, d: P
       if (!best || gap < best.gap) best = { side: H ? (past > 0 ? "N" : "S") : past > 0 ? "E" : "W", gap };
     }
     if (!best || best.gap < NEAR || best.gap > FAR) continue;
-    out.push({ side: best.side, gap: best.gap, lo, hi, layer: s.layer });
+    out.push({ side: best.side, gap: best.gap, at, lo, hi, layer: s.layer });
   }
   return out;
 }
@@ -77,8 +77,8 @@ export function sayArchApart(layout: Pick<Layout, "columns" | "grid" | "warnings
 
 const m = (v: number) => (v / 1000).toFixed(2);
 /** The floor with what its plan draws and the design left out said in its warnings. */
-export function sayUnread<L extends Layout>(layout: L, d: ParsedDrawing, inputs: Pick<DesignInputs, "site">, fence: Wall[] = []): L {
-  const lines = edgeLinesOutside(layout, d, inputs.site, fence), more: string[] = [];
+export function sayUnread<L extends Layout>(layout: L, d: ParsedDrawing, inputs: Pick<DesignInputs, "site">, fence: Wall[] = [], answered?: (l: EdgeLine) => boolean): L {
+  const lines = edgeLinesOutside(layout, d, inputs.site, fence, answered), more: string[] = [];
   if (lines.length) more.push(`edge-lines-outside:${lines.map((q) => `${q.side} ${m(q.from)}${q.to - q.from > 50 ? `–${m(q.to)}` : ""}/${m(q.length)}`).join("، ")}`);
   if (rampNamed(d) && !inputs.site?.ramp) more.push("ramp-not-designed");
   const apart = sayArchApart(layout, findArchColumns(d));

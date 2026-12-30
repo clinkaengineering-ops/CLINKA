@@ -71,6 +71,8 @@ import { StairStoreyNote } from "./StairStoreyNote";
 import { ChecksList, NoticeList, Remarks, type Notice } from "./ReviewNotices";
 import { LiftCoreCard, type SayLiftCore } from "./LiftCoreCard";
 import { SystemCompareCard } from "./SystemCompareCard";
+import { StandOutCard, type StandFloor } from "./StandOutCard";
+import { setStand } from "../engine/standOut";
 import { trySystem } from "../engine/systemCompare";
 import { designExtras, otherPlans, roomsCeiling, throughFloors, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
 import { projectKeyOfFile } from "../plans/plans";
@@ -959,6 +961,23 @@ export function StructuralAssistantPage() {
       }] : [];
     }).flat();
   }, [layout, design, loaded, inputs.floors, otherFloors, builtFloors, edits.floors]);
+  /** the slabs with one plan each, and that plan: what it draws outside their edge is asked about (standOut.ts) */
+  const standFloors = useMemo<StandFloor[]>(() => {
+    if (!layout || !design || !loaded) return [];
+    const seq = floorSequence(inputs.floors, otherFloors), out: StandFloor[] = [];
+    for (let k = 1; k <= Math.max(1, inputs.floors - 1); k++) {
+      const f = builtFloors.find((x) => x.slabs.includes(k)), src = otherFloors[seq[k - 1] ?? -1];
+      if (!f) continue;
+      const mine = out.find((o) => o.layout === f.layout);
+      if (mine) { if (mine.slabs) mine.slabs.push(k); continue; }
+      out.push({
+        slabs: src ? [k] : null, layout: f.layout, title: { en: `Slab over the ${storeyName(k, inputs).en}`, ar: `سقف ${storeyName(k, inputs).ar}` },
+        drawing: src?.check.drawing ?? loaded.drawing, fence: src ? src.check.fence : loaded.fence,
+        said: freeOn(edits, String(k), !src).stands ?? [],
+      });
+    }
+    return out;
+  }, [layout, design, loaded, inputs, otherFloors, builtFloors, edits]);
   const shownFloor = builtFloors.find((f) => floorId(f) === planFloor);
   // bar bending schedule of the whole building (columns per group of floors, the foundations once)
   const bbs = useMemo(() => {
@@ -2485,6 +2504,7 @@ export function StructuralAssistantPage() {
                 onGo={(why) => { if (why === "notices") showNotices(); else if (why === "ends") openEditor({ panel: "issues" }); else openTab(listFails ? "review" : "quality", "st-results"); }}
               />
               {layout && loaded && <div className="px-3 pb-3 empty:hidden"><LiftCoreCard layout={layout} walls={loaded.walls} floors={inputs.floors} answers={edits.free?.cores} onSay={sayLiftCore} /></div>}
+              {!pending && <div className="px-3 pb-3 empty:hidden"><StandOutCard floors={standFloors} site={inputs.site} onSay={(f, s, slab) => edit((e) => setStand(e, f.slabs, s, slab))} /></div>}
               {layout && plans && !pending && <div className="px-3 pb-3"><SystemCompareCard key={compareKey} current={inputs.system ?? "solid"} onTry={trySlabSystem} onChoose={(system) => setInputs((v) => ({ ...v, system }))} ownSlabs={Object.keys(edits.systems ?? {}).length} /></div>}
               {notices.length > 0 && <div id="st-notices" className="scroll-mt-24 px-3 pb-3"><NoticeList notices={notices} onGo={showInEditor} /></div>}
             </div>

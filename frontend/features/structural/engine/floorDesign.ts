@@ -14,6 +14,7 @@ import { levelMarks, placedLevels } from "./buildingFloors";
 import { sayPanelLevels } from "./panelLevels";
 import { sayYardCover } from "./yardCover";
 import { sayUnread } from "./edgeLines";
+import { standFor, standSlabs } from "./standOut";
 import type { GroundCheck } from "./groundCheck";
 import { detectDoors, outlineEdges } from "./walls";
 import { noSlabBeside } from "./beamSelf";
@@ -454,7 +455,9 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
   // its balconies, and where it stands out past the building's last axis: a slab carried beyond the façade beam
   const pockets = pocket && !more.only ? pocketBalconies(design, base, inputs.floorHeight) : [];
   const balconies = more.only ? [] : [...pockets, ...findCantilevers(d, base).filter((c) => !pockets.some((p) => p.beamId === c.beamId && p.side === c.side))];
-  const cantilevers = more.only ? [] : [...balconies, ...findProjections(check.walls, base, inputs.floorHeight, balconies)].map((c, k) => ({ ...c, id: `K${k + 1}` }));
+  const projections = more.only ? [] : findProjections(check.walls, base, inputs.floorHeight, balconies);
+  // …and what the engineer said is a slab standing out (standOut.ts)
+  const cantilevers = more.only ? [] : [...balconies, ...projections, ...standSlabs(base, free?.stands, [...balconies, ...projections])].map((c, k) => ({ ...c, id: `K${k + 1}` }));
   const edged = applySlabEdges(
     removeVoidPanels(markWetPanels({ ...base, ...(corners.length ? { warnings: [...base.warnings, `open-corner:${corners.length}`] } : {}), openings, ...(design.minarets?.length ? { minarets: design.minarets } : {}), stairs: stairsWithin(ownStairs, base), cantilevers }, roomNames(on))),
     offAxis, edges, inputs, walls, more.edits?.beams,
@@ -467,7 +470,7 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
     if (bare) edged.warnings = [...edged.warnings, `terrace-bare:${bare}`];
   }
   const cut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged, cutOut = more.lowest && !more.only ? openEntrances(cut, inputs.site) : cut;
-  const layout0 = withStairTrimmers(yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut), inputs.system), layout1 = more.only || more.standing ? layout0 : sayPanelLevels(layout0, placedLevels(d)), layout2 = more.lowest && !more.only ? sayYardCover(layout1, check.walls, roomNames(on), inputs.site) : layout1, layout = more.only || more.standing ? layout2 : sayUnread(layout2, d, inputs, plot);
+  const layout0 = withStairTrimmers(yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut), inputs.system), layout1 = more.only || more.standing ? layout0 : sayPanelLevels(layout0, placedLevels(d)), layout2 = more.lowest && !more.only ? sayYardCover(layout1, check.walls, roomNames(on), inputs.site) : layout1, layout = more.only || more.standing ? layout2 : sayUnread(layout2, d, inputs, plot, free?.stands?.length ? (l) => !!standFor(l, free.stands) : undefined);
   const ids: Record<string, string> = {};
   for (const c of layout.columns) {
     const b = at.get(`${c.xi},${c.yi}`);
