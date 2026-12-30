@@ -236,5 +236,33 @@
     "what": "narrower back",
     "reason": "The earthquake is taken with 85 % of R = 5, as ECP 203-2025 6-8-2-1 (p. 6-81) asks where the details of limited ductility are not drawn (P-300): its forces grow by about 18 %. Base shear 425 to 500 kN, beam steel +13 %.",
     "approvedBy": "CLINKA, 2026-12-30 (shown a table of the seven buildings before and after, and Unit 1, with the engineer's advice to accept it, and answered: fine, carry on)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular 3 floors",
+    "reason": "The earthquake's force is taken from the building's whole weight: the columns and beams as they grew, the balconies, the beams under sloped walls and the lifts' concrete walls were left out (P-312). Base shear 548 to 550 kN, weight 6356 to 6373 kN; the largest beam moment +0.2 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the four buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular 9 floors",
+    "reason": "The earthquake's force is taken from the building's whole weight: the columns and beams as they grew, the balconies, the beams under sloped walls and the lifts' concrete walls were left out (P-312). Base shear 1175 to 1194 kN, weight 20171 to 20489 kN; some 250x600 and 300x700 beams become 250x550 and 250x700, beam moments up to +1.9 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the four buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular hourdi",
+    "reason": "The earthquake's force is taken from the building's whole weight: the columns and beams as they grew, the balconies, the beams under sloped walls and the lifts' concrete walls were left out (P-312). Base shear 571 to 583 kN, weight 6624 to 6758 kN; column steel +9.4 %, beam top moment +1.1 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the four buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "sloped corner",
+    "reason": "The earthquake's force is taken from the building's whole weight: the columns and beams as they grew, the balconies, the beams under sloped walls and the lifts' concrete walls were left out (P-312). Base shear 576 to 579 kN, weight 6674 to 6718 kN; beam moments up to +0.7 %.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the four buildings and Unit 1 before and after, with the engineer's advice to accept it, and answered: record the figures)"
   }
 ]
