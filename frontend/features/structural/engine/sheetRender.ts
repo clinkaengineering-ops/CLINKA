@@ -1,6 +1,6 @@
 // Renders the drawing set: SVG (preview and PDF printing, Arabic or English)
 // and an AutoCAD DXF with every sheet side by side at true size.
-import type { DrawingSheet, Item, Layer } from "./drawings";
+import type { Dim, DrawingSheet, Item, Layer } from "./drawings";
 import { PAPER } from "./drawings";
 import type { Pt } from "./types";
 import { arabicDigits, cadEscape, EM_PER_CAP, estimateWidth, layoutLine, type Measure } from "./cadArabic";
@@ -90,6 +90,30 @@ const LAYERS: [Layer, number][] = [
 /** Characters Arial may lack are swapped for safe ones. */
 const cadClean = (s: string) => s.replace(/∥/g, "//").replace(/✕/g, "×");
 
+const styleName = (k: number) => `CLINKA-${k}`;
+/** how CAD redraws a dimension of a sheet at 1:k once it is edited: metres to the centimetre, ticks, the figure over its line */
+const dimStyle = (k: number) =>
+  // AutoCAD refuses an R12 file whose style leaves any of its variables out: every one is written
+  `0\nDIMSTYLE\n2\n${styleName(k)}\n70\n0\n3\n\n4\n\n5\n\n6\n\n7\n\n40\n${k}\n41\n1\n42\n0\n43\n3.75\n44\n1.5\n45\n0\n46\n0\n47\n0\n48\n0\n140\n2.3\n141\n0\n142\n1\n143\n25.4\n144\n0.001\n145\n0\n146\n1\n147\n1\n71\n0\n72\n0\n73\n0\n74\n0\n75\n0\n76\n0\n77\n1\n78\n0\n170\n0\n171\n2\n172\n1\n173\n0\n174\n0\n175\n0\n176\n0\n177\n0\n178\n0`;
+
+/** A dimension as CAD has it: the DIMENSION, and the block with its picture as it is on paper (R12 needs both). */
+function dimensionDxf(d: Dim, name: string, k: number, P: (p: Pt) => Pt, lang: "ar" | "en"): { block: string; entity: string } {
+  const H = d.way === "H", on = (q: Pt, past = 0): Pt => (H ? { x: q.x, y: d.at + past } : { x: d.at + past, y: q.y });
+  const xy = (p: Pt, i: number) => `${10 + i}\n${p.x.toFixed(1)}\n${20 + i}\n${p.y.toFixed(1)}\n${30 + i}\n0`;
+  const line = (a: Pt, b: Pt) => `0\nLINE\n8\nDIM\n${xy(P(a), 0)}\n${xy(P(b), 1)}`;
+  const A = on(d.a), B = on(d.b), parts = [line(A, B)];
+  for (const [foot, end] of [[d.a, on(d.a, d.past)], [d.b, on(d.b, d.past)]] as const) if (Math.hypot(foot.x - end.x, foot.y - end.y) > 1e-6) parts.push(line(foot, end));
+  for (const c of [A, B]) parts.push(line({ x: c.x - d.tick, y: c.y - d.tick }, { x: c.x + d.tick, y: c.y + d.tick }));
+  const cap = d.h / EM_PER_CAP, s = lang === "ar" ? arabicDigits(d.s) : d.s, rot = H ? 0 : 90;
+  parts.push(`0\nTEXT\n8\nDIM\n${xy(P(d.text), 0)}\n40\n${(cap * k).toFixed(1)}\n1\n${cadEscape(s)}\n50\n${rot}\n7\nAR\n72\n1\n${xy(P(d.text), 1)}`);
+  const mid = H ? { x: d.text.x, y: d.text.y + cap / 2 } : { x: d.text.x - cap / 2, y: d.text.y };
+  return {
+    block: `0\nBLOCK\n8\n0\n2\n${name}\n70\n1\n10\n0\n20\n0\n30\n0\n3\n${name}\n${parts.join("\n")}\n0\nENDBLK\n8\n0`,
+    // 70: level or upright (0), its figure where we put it (128); the figure itself is measured, never typed
+    entity: `0\nDIMENSION\n8\nDIM\n2\n${name}\n${xy(P(B), 0)}\n${xy(P(mid), 1)}\n70\n128\n${xy(P(d.a), 3)}\n${xy(P(d.b), 4)}\n50\n${rot}\n3\n${styleName(k)}`,
+  };
+}
+
 export interface DxfOptions {
   /** text language; Arabic uses Arial and is laid out right to left by us */
   lang?: "ar" | "en";
@@ -101,6 +125,8 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
   const lang = opts.lang ?? "ar";
   const measure = opts.measure ?? estimateWidth;
   const out: string[] = [];
+  // each dimension's own picture is a block of its own, and the style it is redrawn with when it is edited goes by the sheet's scale
+  const blocks: string[] = [], styles = new Set<number>();
   let ox = 0;
   // sheets with no single scale (general notes, special elements) are laid out at the scale of the first plan, so
   // that they stand beside the others the size of a sheet — not shrunk to a point (scale 0) or to paper size (1)
@@ -136,6 +162,7 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
       out.push(`0\nTEXT\n8\nTITLE\n10\n${ox.toFixed(1)}\n20\n${(-12 * k).toFixed(1)}\n30\n0\n40\n${(5 * k).toFixed(1)}\n1\n${cadEscape(cadClean(/[\u0600-\u06FF]/.test(label) ? `${sheet.no}  1:${sheet.scale > 1 ? sheet.scale : "-"}` : label))}\n7\nAR`);
     }
     for (const it of sheet.items as Item[]) {
+      if (it.paper) continue; // a dimension: below
       cur = it;
       switch (it.k) {
         case "line":
@@ -187,15 +214,21 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
         }
       }
     }
+    for (const d of sheet.dims ?? []) {
+      styles.add(k);
+      const { block, entity } = dimensionDxf(d, `*D${blocks.length + 1}`, k, P0, lang);
+      blocks.push(block); out.push(entity);
+    }
     ox += (PAPER.w + 60) * k;
   }
   const layerTable = LAYERS.map(([n, c]) => `0\nLAYER\n2\n${n}\n70\n0\n62\n${c}\n6\nCONTINUOUS`).join("\n");
   return [
-    "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC",
+    "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n9\n$LUNITS\n70\n2\n9\n$LUPREC\n70\n2\n9\n$TEXTSTYLE\n7\nAR\n0\nENDSEC",
     // the line type the layers name is defined in the file (a reader that checks it — a DWG converter — warned without it)
     `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n0\nENDTAB\n` +
     `0\nTABLE\n2\nLAYER\n70\n${LAYERS.length}\n${layerTable}\n0\nENDTAB\n` +
-      `0\nTABLE\n2\nSTYLE\n70\n1\n0\nSTYLE\n2\nAR\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\narial.ttf\n4\n\n0\nENDTAB\n0\nENDSEC`,
+      `0\nTABLE\n2\nSTYLE\n70\n1\n0\nSTYLE\n2\nAR\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\narial.ttf\n4\n\n0\nENDTAB\n${styles.size ? `0\nTABLE\n2\nDIMSTYLE\n70\n${styles.size}\n${[...styles].map(dimStyle).join("\n")}\n0\nENDTAB\n` : ""}0\nENDSEC`,
+    ...(blocks.length ? ["0\nSECTION\n2\nBLOCKS", ...blocks, "0\nENDSEC"] : []),
     "0\nSECTION\n2\nENTITIES",
     ...out,
     "0\nENDSEC\n0\nEOF\n",

@@ -51,7 +51,26 @@ export type Layer =
  * scale it is drawn at, and the paper point it is drawn about. On paper it is where it is; in the CAD file, where
  * the sheet is laid out at true size, the detail is drawn about that point at ITS scale, so that it measures true.
  */
-export interface DetailScale { ds?: number; dorg?: Pt }
+export interface DetailScale { ds?: number; dorg?: Pt; /** drawn on paper only: the CAD file has a dimension entity (Dim) in its place */ paper?: boolean }
+/**
+ * A distance written on a plan, in metres. On paper it is lines and a text; in the CAD file it is a DIMENSION, which
+ * measures what it spans: the engineer moves an axis and its figure follows.
+ */
+export interface Dim {
+  /** what it spans: the feet of its two extension lines, mm on paper */
+  a: Pt;
+  b: Pt;
+  /** the y of a level dimension line, the x of an upright one, and how far the extension lines run past it */
+  at: number;
+  way: "H" | "V";
+  past: number;
+  /** half a tick */
+  tick: number;
+  /** the figure: its words, height, place (the middle of its foot) */
+  s: string;
+  h: number;
+  text: Pt;
+}
 export type Item = DetailScale & (
   | { k: "line"; a: Pt; b: Pt; layer: Layer; dash?: boolean; w?: number }
   | { k: "rect"; x: number; y: number; w: number; h: number; layer: Layer; fill?: boolean; dash?: boolean }
@@ -67,6 +86,8 @@ export interface DrawingSheet {
   items: Item[];
   /** outlines of the concrete in the details (not drawn): the bars must lie inside */
   concrete?: Pt[][];
+  /** its dimensions, for the CAD file */
+  dims?: Dim[];
   /** where the items of its status stamp begin (they are its last ones) */
   stampFrom?: number;
 }
@@ -147,6 +168,9 @@ export class Pen {
    * drawn on the STEEL layer must lie inside one of them (checked by the tests).
    */
   concrete: Pt[][] = [];
+  dims: Dim[] = [];
+  /** draws a dimension's lines and figures for the paper, and keeps what the CAD file needs to have it as a DIMENSION */
+  dimensions(dims: Dim[], draw: () => void) { const was = this.scope; this.scope = { ...was, paper: true }; draw(); this.scope = was; this.dims.push(...dims); }
   /** the detail being drawn: every item pushed between begin() and end() carries its scale */
   private scope: DetailScale = {};
   begin(scale: number, origin: Pt) { this.scope = { ds: scale, dorg: origin }; }
@@ -348,7 +372,8 @@ function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
   // along X, below (out = -1) and above (out = +1) the plan
   for (const out of [-1, 1]) {
     const edge = out < 0 ? bottom : top;
-    const dy = edge + out * 9;
+    const dy = edge + out * 9, dims: Dim[] = [], foot = edge + out * 2;
+    pen.dimensions(dims, () => {
     pen.line({ x: px[0] - 2, y: dy }, { x: px[px.length - 1] + 2, y: dy }, "DIM");
     let flip = false;
     px.forEach((x, i) => {
@@ -358,18 +383,24 @@ function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
       const s = ((xs[i].pos - xs[i - 1].pos) / 1000).toFixed(2);
       flip = fits(x - px[i - 1], s) ? false : !flip;
       const above = out > 0 ? !flip : flip;
-      pen.text({ x: (px[i - 1] + x) / 2, y: above ? dy + 1 : dy - DH - 1.2 }, DH, s, undefined, "DIM");
+      const text = { x: (px[i - 1] + x) / 2, y: above ? dy + 1 : dy - DH - 1.2 };
+      pen.text(text, DH, s, undefined, "DIM");
+      dims.push({ a: { x: px[i - 1], y: foot }, b: { x, y: foot }, at: dy, way: "H", past: out * 1.5, tick: 1, s, h: DH, text });
     });
     const dy2 = dy + out * (2 * DH + 6);
     pen.line({ x: px[0], y: dy2 }, { x: px[px.length - 1], y: dy2 }, "DIM");
     tick({ x: px[0], y: dy2 });
     tick({ x: px[px.length - 1], y: dy2 });
-    pen.text({ x: (px[0] + px[px.length - 1]) / 2, y: dy2 + 1 }, DH + 0.6, ((m.maxX - m.minX) / 1000).toFixed(2), undefined, "DIM", { bold: true });
+    const whole = ((m.maxX - m.minX) / 1000).toFixed(2), text = { x: (px[0] + px[px.length - 1]) / 2, y: dy2 + 1 };
+    pen.text(text, DH + 0.6, whole, undefined, "DIM", { bold: true });
+    if (px.length > 1) dims.push({ a: { x: px[0], y: dy2 }, b: { x: px[px.length - 1], y: dy2 }, at: dy2, way: "H", past: 0, tick: 1, s: whole, h: DH + 0.6, text });
+    });
   }
   // along Y, right (out = +1) and left (out = -1) of the plan
   for (const out of [1, -1]) {
     const edge = out > 0 ? right : left;
-    const dx = edge + out * 9;
+    const dx = edge + out * 9, dims: Dim[] = [], foot = edge + out * 2;
+    pen.dimensions(dims, () => {
     pen.line({ x: dx, y: py[0] - 2 }, { x: dx, y: py[py.length - 1] + 2 }, "DIM");
     let flip = false;
     py.forEach((y, j) => {
@@ -378,13 +409,18 @@ function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
       if (j === 0) return;
       const s = ((ys[j].pos - ys[j - 1].pos) / 1000).toFixed(2);
       flip = fits(y - py[j - 1], s) ? false : !flip;
-      pen.text({ x: flip ? dx + DH + 1.2 : dx - 1, y: (py[j - 1] + y) / 2 }, DH, s, undefined, "DIM", { rot: 90 });
+      const text = { x: flip ? dx + DH + 1.2 : dx - 1, y: (py[j - 1] + y) / 2 };
+      pen.text(text, DH, s, undefined, "DIM", { rot: 90 });
+      dims.push({ a: { x: foot, y: py[j - 1] }, b: { x: foot, y }, at: dx, way: "V", past: out * 1.5, tick: 1, s, h: DH, text });
     });
     const dx2 = dx + out * (2 * DH + 6);
     pen.line({ x: dx2, y: py[0] }, { x: dx2, y: py[py.length - 1] }, "DIM");
     tick({ x: dx2, y: py[0] });
     tick({ x: dx2, y: py[py.length - 1] });
-    pen.text({ x: dx2 - 1, y: (py[0] + py[py.length - 1]) / 2 }, DH + 0.6, ((m.maxY - m.minY) / 1000).toFixed(2), undefined, "DIM", { rot: 90, bold: true });
+    const whole = ((m.maxY - m.minY) / 1000).toFixed(2), text = { x: dx2 - 1, y: (py[0] + py[py.length - 1]) / 2 };
+    pen.text(text, DH + 0.6, whole, undefined, "DIM", { rot: 90, bold: true });
+    if (py.length > 1) dims.push({ a: { x: dx2, y: py[0] }, b: { x: dx2, y: py[py.length - 1] }, at: dx2, way: "V", past: 0, tick: 1, s: whole, h: DH + 0.6, text });
+    });
   }
 }
 /** A rectangle outlined and hatched with 45° lines, as columns are drawn on Egyptian sheets. */
@@ -610,7 +646,7 @@ function axesColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult,
   pen.text({ x, y: y - 7 }, 2.4, `Lap length ≥ ${lapDiameters(inputs)}Φ, staggered; floors counted from the lowest level`, `طول الوصلات ≥ ${lapDiameters(inputs)}Φ بالتبادل؛ ترقيم الأدوار من أسفل`, "TEXT", { align: "l", arRight: x + W });
   if (planArea.y0 > AREA.y0) notesAndLevels(pen, sideX, box.yTop, sideW);
   else notesAndLevels(pen, x, y - 12, W);
-  return { no: "S-01", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+  return { no: "S-01", title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, walls: Wall[], footings: FootingDesign[], raft: RaftDesign | null, warnings: string[], inputs: DesignInputs, ties: TieBeamDesign[] = [], piles: PileFoundation | null = null): DrawingSheet {
@@ -730,6 +766,11 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         const ax = m.P({ x: f.at.x, y: f.at.y });
         const DH = 1.5, ty = c.y - 2.2, tx = c.x - 2.2;
         const tickAt = (q: Pt) => pen.line({ x: q.x - 0.5, y: q.y - 0.5 }, { x: q.x + 0.5, y: q.y + 0.5 }, "DIM");
+        const w = (hx / 1000).toFixed(2), v = (hy / 1000).toFixed(2), H = { at: ty, way: "H" as const, past: 0, tick: 0.5, s: w, h: DH }, V = { at: tx, way: "V" as const, past: 0, tick: 0.5, s: v, h: DH };
+        pen.dimensions([
+          { ...H, a: { x: c.x, y: ty }, b: { x: ax.x, y: ty }, text: { x: (c.x + ax.x) / 2, y: ty - DH - 0.4 } }, { ...H, a: { x: ax.x, y: ty }, b: { x: d.x, y: ty }, text: { x: (ax.x + d.x) / 2, y: ty - DH - 0.4 } },
+          { ...V, a: { x: tx, y: c.y }, b: { x: tx, y: ax.y }, text: { x: tx - 0.4, y: (c.y + ax.y) / 2 } }, { ...V, a: { x: tx, y: ax.y }, b: { x: tx, y: d.y }, text: { x: tx - 0.4, y: (ax.y + d.y) / 2 } },
+        ], () => {
         pen.line({ x: c.x, y: ty }, { x: d.x, y: ty }, "DIM");
         for (const xx of [c.x, ax.x, d.x]) tickAt({ x: xx, y: ty });
         pen.text({ x: (c.x + ax.x) / 2, y: ty - DH - 0.4 }, DH, (hx / 1000).toFixed(2), undefined, "DIM");
@@ -738,6 +779,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
         for (const yy of [c.y, ax.y, d.y]) tickAt({ x: tx, y: yy });
         pen.text({ x: tx - 0.4, y: (c.y + ax.y) / 2 }, DH, (hy / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
         pen.text({ x: tx - 0.4, y: (ax.y + d.y) / 2 }, DH, (hy / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
+        });
       }
     }
     // tie beams between the footings: two dashed lines and the type
@@ -893,7 +935,7 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   // under the plan the tables leave the sheet's other side free: the notes go there; beside the plan, under the tables
   const under = planArea.y0 > AREA.y0;
   notesBlock(pen, under ? x + W + 8 : x, under ? box.yTop : y - 2, under ? AREA.x1 - (x + W + 8) - 2 : W, { en: "FOUNDATION NOTES", ar: "ملاحظات الأساسات" }, [...notes, ...foundationNotes(inputs)]);
-  return { no: "S-02", title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+  return { no: "S-02", title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 function slabSheet(
@@ -1392,7 +1434,7 @@ function slabSheet(
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 10.5 }, 5, `${title.en}  1:${m.scale} — ${sysNote.en}`, `${title.ar}  1:${m.scale} — ${sysNote.ar}`, "TEXT", { bold: true });
   pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams and balcony top bars, with their length L (m) — dashed double line off the axes: a beam under a sloped wall or drawn by the engineer", "الأزرق: تسليح سفلي — البرتقالي: تسليح علوي فوق الكمرات وتسليح البلكونات العلوي بطوله ط (م) — الخط المزدوج المتقطع خارج المحاور: كمرة تحت حائط مائل أو مرسومة", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   if (o.extraNote) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 5.5 }, 2.4, o.extraNote.en, o.extraNote.ar, "TEXT", { align: "l", arRight: AREA.x1 - 2 });
-  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** the marks of a floor's beams in the bar schedule begin with this (bbs.ts) */
@@ -1484,7 +1526,7 @@ function upperColumnsSheet(meta: SheetMeta, layout: Layout, design: DesignResult
     `Dimensions from the axes: sheet S-01.${plan.ended.length ? ` Crossed out: the column ends at the slab below (${plan.ended.join(", ")}).` : ""}`,
     `أبعاد الأعمدة من المحاور: لوحة S-01.${plan.ended.length ? ` المشطوب: عمود ينتهي عند السقف الأسفل (${plan.ended.map(arLabel).join("، ")}).` : ""}`,
     "TEXT", { align: "l", arRight: box.x + W });
-  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** Bars of a column section placed round its perimeter: corners first, the rest along the long faces. */
@@ -1635,7 +1677,7 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
   notes[3] = { en: `${notes[3].en} ${BAR_TAG_NOTE.en}.`, ar: `${notes[3].ar} ${BAR_TAG_NOTE.ar}.` };
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 2, y: AREA.y0 + 16 - i * 5 }, 2.2, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x0 + elevW + 4 }));
   pen.line({ x: AREA.x0 + elevW + 6, y: AREA.y0 }, { x: AREA.x0 + elevW + 6, y: AREA.y1 }, "TABLE");
-  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /**
@@ -1738,7 +1780,7 @@ function raftDetailSheet(meta: SheetMeta, design: DesignResult, inputs: DesignIn
     v("Insulation under and round the raft as the soil report asks.", "العزل أسفل اللبشة وحولها حسب توصيات تقرير التربة."),
   ];
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 10, y: y - 3 - i * 6 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x0 + 10 + tw }));
-  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /**
@@ -1872,7 +1914,7 @@ function sectionSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     `A section of the structure as designed, to scale: sizes, depths and levels. ${bh ? "Levels from the slab over the basement (0.00); the basement walls are on their own sheet." : inputs.site ? "Levels from the street (0.00)." : "Levels from the top of the footings (0.00)."} The ground level, the finishes and the founding depth are not known to the design and are not drawn; the reinforcement is on the detail sheets.`,
     `قطاع في الهيكل الإنشائي كما صُمِّم، بمقياس الرسم: القطاعات والأعماق والمناسيب. ${bh ? "المناسيب من ظهر بلاطة سقف البدروم (0.00)؛ وحوائط البدروم في لوحتها." : inputs.site ? "المناسيب من الشارع (0.00)." : "المناسيب من ظهر القواعد (0.00)."} منسوب الأرض والتشطيبات وعمق التأسيس غير معلومة للتصميم وغير مرسومة؛ والتسليح في لوحات التفاصيل.`,
     "TEXT", { align: "l", arRight: AREA.x1 - 4 });
-  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** The quantities of the whole building, with the rule each is measured by. */
@@ -1922,7 +1964,7 @@ function quantitiesSheet(meta: SheetMeta, q: BuildingQuantities, no: string): Dr
     v("The column «BBS No.» in the tables of these sheets gives, for every element, the numbers of its rows in that schedule.", "عمود «رقم التفريد» في جداول هذه اللوحات يعطي لكل عنصر أرقام بنوده في ذلك الجدول."),
   ];
   notes.forEach((n, i) => pen.text({ x, y: yLow - 6 - i * 6.5 }, 2.6, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: x + w + 170 }));
-  return { no, title, scale: 1, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: 1, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** footing types detailed on one sheet */
@@ -2094,7 +2136,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
   }
   if (footings.length && new Set(footings.map((f) => f.type)).size > 6) pen.text({ x: AREA.x0 + tieW + 12, y: AREA.y0 + 2 }, 2.4, "Details for the first 6 footing types; the others follow the schedule on the foundation plan.", "التفاصيل لأول 6 أنواع قواعد، والباقي حسب الجدول في لوحة الأساسات.", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   void inputs;
-  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /**
@@ -2293,7 +2335,7 @@ function stairSheet(meta: SheetMeta, layout: Layout, design: DesignResult, input
   if (types.length > 2) notes.push(v("Sections drawn for the first two types; the others follow the schedule.", "القطاعات لأول نوعين، والباقي حسب الجدول."));
   if (types.some((s) => !s.ok)) notes.unshift(v("Types marked ! need a thicker waist slab.", "الأنواع المعلَّمة بعلامة ! تحتاج إلى سُمك أكبر."));
   wrapNotes(pen, x, y - 4, tableW, notes, 2.6);
-  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** Basement retaining wall: a typical vertical section with its bars, and the table. */
@@ -2388,7 +2430,7 @@ function basementWallSheet(meta: SheetMeta, design: DesignResult, no: string): D
   if (u?.needsAnchors) notes.unshift(v("NOT SAFE AGAINST FLOATING: tension piles or ground anchors required (geotechnical design).", "غير آمن ضد الطفو: تلزم خوازيق شد أو مثبّتات أرضية (تصميم جيوتقني)."));
   else if (u && !u.ok) notes.unshift(v("Weight below 1.1 × water uplift: thicken the floor or add tension piles.", "الوزن أقل من 1.1 × ضغط المياه: زِد سُمك الأرضية أو نفّذ خوازيق شد."));
   wrapNotes(pen, x, y - 4, panelW, notes, 2.6, { boldFirst: !w.ok || (!!u && !u.ok) });
-  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: sc, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** half the width of the widest beam along each side of a panel, mm (0: no beam there) */
@@ -2797,7 +2839,7 @@ function specialSheet(meta: SheetMeta, design: DesignResult, no: string): Drawin
     }
   });
   pen.text({ x: AREA.x0 + 4, y: AREA.y0 + 6 }, 2.4, "Preliminary design of each element alone; an engineer ties it to the building and checks wind uplift, bracing and connections.", "تصميم مبدئي لكل عنصر لوحده؛ المهندس يربطه بالمبنى ويراجع رفع الرياح والتربيط والوصلات.", "TEXT", { align: "l", arRight: AREA.x1 - 4 });
-  return { no, title, scale: 0, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: 0, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** Typical rib section of the hourdi slab: blocks, ribs with their bars, topping and top mesh. */
@@ -3093,7 +3135,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     section(AREA.x1 - 2 * secW + (secW - bw) / 2, "A");
     section(AREA.x1 - secW + (secW - bw) / 2, "B");
   });
-  return { no, title, scale: Math.max(...scalesUsed), items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: Math.max(...scalesUsed), items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** concrete and steel notes in the terms of the code in force */
@@ -3224,7 +3266,7 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
   pen.text({ x: (AREA.x0 + AREA.x1) / 2, y: AREA.y1 - 10 }, 7, title.en, title.ar, "TEXT", { bold: true });
   const gap = Math.min(12, (AREA.y1 - AREA.y0 - 40) / Math.max(1, notes.length));
   notes.forEach((n, i) => pen.text({ x: AREA.x0 + 20, y: AREA.y1 - 30 - i * gap }, 4, `${i + 1}. ${n.en}`, `${i + 1}. ${n.ar}`, "TEXT", { align: "l", arRight: AREA.x1 - 20 }));
-  return { no, title, scale: 1, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: 1, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 const ZONE_AR = (z: string | number) => String(z).replace("A", " أ").replace("B", " ب");
@@ -3299,7 +3341,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     notes.unshift(w("NOT FOR CONSTRUCTION: this building needs a full dynamic analysis (ETABS / SAP) — see reasons in the review notes.", "غير صالح للتنفيذ: هذا المبنى يحتاج إلى تحليل ديناميكي كامل (ETABS / SAP) — انظر الأسباب في ملاحظات المراجعة."));
   }
   wrapNotes(pen, x, y - 2, panelW, notes, 2.6, { boldFirst: L.needsDynamic });
-  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** Beams passing over the lifts' and stairs' concrete walls: where, and the top bars they are given there. */
@@ -3325,7 +3367,7 @@ function coreBeamSheet(meta: SheetMeta, layout: Layout, building: DesignResult, 
     w("The wall holds the beam up, so the beam hogs over it. These top bars run each side of the wall's middle by the lengths given, beside the beam's own steel, which stays as designed without the wall.", "الحائط يسند الكمرة فينشأ فوقه عزم سالب. يمتد هذا الحديد العلوي من منتصف الحائط بالطولين المبينين في الجهتين، مع حديد الكمرة نفسه الذي يبقى كما صُمم دون الحائط."),
     w("! : the section is not enough over the wall: the engineer enlarges the beam or ends it at the wall.", "! : القطاع لا يكفي فوق الحائط: يكبّر المهندس الكمرة أو ينهيها عند الحائط."),
   ], 2.6);
-  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** The transfer beams of a slab: schedule, elevation with the column that starts on each, and its section. */
@@ -3423,7 +3465,7 @@ function transferSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wa
     pen.text({ x: sx + bw / 2, y: sy - bh - 12.5 }, 2.2, `stirrups ${t.stirrups}${side ? ` — side ${side.label}` : ""}`, `كانات ${arLabel(t.stirrups)}${side ? ` — جانبي ${side.label}` : ""}`, "TEXT");
     pen.end();
   });
-  return { no, title, scale: Math.max(...scales), items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: Math.max(...scales), items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** Beams under sloped walls: where they lie on the plan, and their schedule. */
@@ -3482,7 +3524,7 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   ];
   y = wrapNotes(pen, x, y - 3, panelW, notes, 2.6);
   offAxisSections(pen, x, Number.isFinite(y) ? y : AREA.y0, panelW, beams);
-  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete };
+  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
 /** The section of every different beam of the schedule with its bars, 1:20, under it: as many rows as the sheet has room for (P-276). */
