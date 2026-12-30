@@ -24,6 +24,7 @@ const method = (k: MethodKey) => {
   return own && k in own ? own[k as OwnKey].id : METHOD_RULES[k].id;
 };
 import { ECP201, ECP201_RULES } from "./ecp201";
+import { NO_WALL } from "../bracing";
 import { biaxialUse, momentCovered } from "../gravityMoments";
 import { builtFloors } from "../floorSet";
 import { beamStirrups, shearCapacity, shearDepth } from "../stirrups";
@@ -136,7 +137,16 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
 
   // Edge / corner columns: axial load + gravity moments (biaxial at corners),
   // the governing member of each type, on its final section and bars
-  const bending = design.columns.filter((c) => c.gravity && (c.gravity.dX > 0 || c.gravity.dY > 0) && c.gravity.position !== "interior");
+  const bending = design.columns.filter((c) => c.gravity && (c.gravity.dX > 0 || c.gravity.dY > 0) && (c.gravity.position !== "interior" || !!design.sway));
+  if (design.sway) {
+    const s = design.sway, said = (w: "X" | "Y") => (s.alpha[w] >= NO_WALL ? "no concrete walls" : r2(s.alpha[w]));
+    out.push({
+      rule: ECP203_RULES.columnSlenderness.id,
+      subject: { en: "the building held sideways by concrete walls, or not (then every column takes its storey's displacement)", ar: "تقييد المبنى جانبياً بحوائط خرسانية (وفي غير المقيد يأخذ كل عمود إزاحة الدور)" },
+      inputs: { "α X": said("X"), "α Y": said("Y"), "α limit": r2(s.alpha.limit), H: s.height },
+      output: { X: s.X ? "unbraced" : "braced", Y: s.Y ? "unbraced" : "braced", ...(s.X ? { "δav X mm": Math.max(s.X.addLow, s.X.addTypical) } : {}), ...(s.Y ? { "δav Y mm": Math.max(s.Y.addLow, s.Y.addTypical) } : {}) },
+    });
+  }
   for (const c of worstOfType(bending, (k) => (k.gravity!.dX + k.gravity!.dY) / Math.max(1, k.b * k.t))) {
     const g = c.gravity!;
     const long = Math.max(c.b, c.t), short = Math.min(c.b, c.t);
@@ -147,7 +157,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       rule: method("columnGravityMoment"),
       subject: {
         en: `column ${c.type} (${c.id}), ${g.position}, lowest floor`,
-        ar: `العمود ${c.type} (${c.id})، ${g.position === "corner" ? "ركن" : "طرف"}، أسفل دور`,
+        ar: `العمود ${c.type} (${c.id})، ${g.position === "corner" ? "ركن" : g.position === "interior" ? "داخلي" : "طرف"}، أسفل دور`,
       },
       inputs: { b: c.b, t: c.t, Pu: Math.round(c.pu), MX: g.dX, MY: g.dY, bars: c.bars.label, slender: g.slender ? "yes" : "no" },
       output: { "Mx/Mux + My/Muy": Number.isFinite(use) ? r2(use) : "—" },

@@ -6,6 +6,7 @@ import { columnBars, withGravity } from "./design";
 import { columnSteelWithMoments } from "./columnPM";
 import { swaySteel } from "./columnSway";
 import { PREFERRED_MAX_STEEL, gravityColumnSteel } from "./gravityMoments";
+import { atStorey } from "./bracing";
 import { floorSequence } from "./floorDesign";
 import { storeyHeights } from "./storeys";
 import { PRACTICE_MIN_COLUMN_LENGTH } from "./codes/assumptions";
@@ -77,7 +78,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
 
   // every storey's own height decides the slenderness there (as in the design); a column that passes a floor unheld is
   // as slender as its whole unbraced height, on every storey of it
-  const tallIn = (c: { unbraced?: number }, from: number, to: number) => ({ ...inputs, floorHeight: Math.max(c.unbraced ?? 0, ...heights.slice(from - 1, to)) });
+  const tallIn = (c: { unbraced?: number }, from: number, to: number) => atStorey({ ...inputs, sway: design.sway, floorHeight: Math.max(c.unbraced ?? 0, ...heights.slice(from - 1, to)) }, to === 1 ? "low" : "typical");
   const starts: number[] = [];
   for (let start = 1; start <= n; start += g) starts.push(start);
   // The top storey on its own: its columns carry one floor and the whole roof
@@ -113,10 +114,13 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
           const pos = gr.position;
           const typ = { id: m.id, mX: gr.mX, mY: gr.mY, position: pos };
           const roof = { id: m.id, mX: gr.mXTop, mY: gr.mYTop, position: pos };
-          const checks: [number, typeof typ, DesignInputs][] = [[m.pu, n > 1 ? typ : roof, tallIn(m, start, end)]];
+          const checks: [number, typeof typ, DesignInputs][] = [];
+          // the lowest storey stands on its foundation: it bows less than the ones over it, under more load (bracing.ts)
+          if (design.sway && start === 1) { checks.push([m.pu, n > 1 ? typ : roof, tallIn(m, 1, 1)]); if (end > 1) checks.push([puAt(m, carried - 1, false), typ, tallIn(m, 2, end)]); }
+          else checks.push([m.pu, n > 1 ? typ : roof, tallIn(m, start, end)]);
           if (end === n && n > 1) checks.push([m.top, roof, tallIn(m, n, n)]);
           for (const [p, gm, at] of checks) {
-            if (!gm.mX && !gm.mY) continue;
+            if (!gm.mX && !gm.mY && !design.sway) continue;
             const d = gravityColumnSteel(col, b, tv, p, gm, 1, at).steel;
             need = d === null || need === null ? null : Math.max(need, d);
           }

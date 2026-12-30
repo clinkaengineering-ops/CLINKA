@@ -92,6 +92,8 @@ export interface Wall {
 }
 
 export interface DesignInputs {
+  /** worked out by the design, never asked: the directions in which no walls hold the building (bracing.ts) */
+  sway?: import("./bracing").Sway;
   buildingType: "villa" | "residential" | "office" | "hospital" | "factory" | "assembly";
   floors: number;
   floorHeight: number; // mm
@@ -565,6 +567,8 @@ export interface OtherFloorDesign {
 }
 
 export interface DesignResult {
+  /** the directions in which no walls hold the building, and what that adds to its columns (bracing.ts) */
+  sway?: import("./bracing").Sway;
   /** the moments of the columns whose centre stands off the beams' axis, inside the façade's face (columnFace.ts), kN·m */
   faceMoments?: import("./columnFace").FaceMoments;
   /** beams under sloped walls, designed apart from the grid (the design floor) */

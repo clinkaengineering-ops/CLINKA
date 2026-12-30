@@ -18,8 +18,8 @@ const rule = (id: string, en: string, ar: string, equation: string, note?: RuleI
 });
 
 export const ECP203_RULES = {
-  gammaC: rule("material.gammaC", "Material factor for concrete", "معامل أمان الخرسانة", "γc = 1.5", { en: "For bending with compression the code raises both factors while e/t is under 0.5 (Eq. 3-16: × (7/6 − (e/t)/3)); the platform's column sections do not, and are up to 15 % on the unsafe side there, within the limit of the axial formula.", ar: "مع الانحناء المصحوب بضغط يزيد الكود المعاملين ما دامت e/t أقل من 0.5 (معادلة 3-16: × (7/6 − (e/t)/3))، ولا تطبق المنصة ذلك في قطاعات الأعمدة، فتكون في الجانب غير الآمن بما يصل إلى 15% في هذا النطاق، في حدود معادلة الحمل المحوري." }, "Eq. 3-15-a (p. 3-5)"),
-  gammaS: rule("material.gammaS", "Material factor for steel", "معامل أمان حديد التسليح", "γs = 1.15", { en: "For bending with compression the code raises both factors while e/t is under 0.5 (Eq. 3-16: × (7/6 − (e/t)/3)); the platform's column sections do not, and are up to 15 % on the unsafe side there, within the limit of the axial formula.", ar: "مع الانحناء المصحوب بضغط يزيد الكود المعاملين ما دامت e/t أقل من 0.5 (معادلة 3-16: × (7/6 − (e/t)/3))، ولا تطبق المنصة ذلك في قطاعات الأعمدة، فتكون في الجانب غير الآمن بما يصل إلى 15% في هذا النطاق، في حدود معادلة الحمل المحوري." }, "Eq. 3-15-b (p. 3-5)"),
+  gammaC: rule("material.gammaC", "Material factor for concrete", "معامل أمان الخرسانة", "γc = 1.5", { en: "For bending with compression the code raises both factors while e/t is under 0.5 (Eq. 3-16: × (7/6 − (e/t)/3)); the platform's column sections do so.", ar: "مع الانحناء المصحوب بضغط يزيد الكود المعاملين ما دامت e/t أقل من 0.5 (معادلة 3-16: × (7/6 − (e/t)/3))، وتطبق المنصة ذلك في قطاعات الأعمدة." }, "Eq. 3-15-a (p. 3-5)"),
+  gammaS: rule("material.gammaS", "Material factor for steel", "معامل أمان حديد التسليح", "γs = 1.15", { en: "For bending with compression the code raises both factors while e/t is under 0.5 (Eq. 3-16: × (7/6 − (e/t)/3)); the platform's column sections do so.", ar: "مع الانحناء المصحوب بضغط يزيد الكود المعاملين ما دامت e/t أقل من 0.5 (معادلة 3-16: × (7/6 − (e/t)/3))، وتطبق المنصة ذلك في قطاعات الأعمدة." }, "Eq. 3-15-b (p. 3-5)"),
   unitWeight: rule("loads.concreteUnitWeight", "Unit weight of reinforced concrete", "وزن وحدة الحجوم للخرسانة المسلحة", "25 kN/m³"),
   gravityCombo: rule("loads.gravity", "Ultimate gravity load combination", "تجميعة الأحمال القصوى الرأسية", "U = 1.4 D + 1.6 L", undefined, "Eq. 3-1 (p. 3-2)"),
   seismicCombo: rule(
@@ -147,7 +147,7 @@ export const ECP203_RULES = {
     "العمود تحت ضغط وعزم (توافق الانفعالات)",
     "εcu = 0.003, Es = 200 GPa, bars equal on both faces at 50 mm",
   ),
-  columnMinSteel: rule("columns.minSteel", "Minimum column steel used by the platform", "أقل تسليح للأعمدة في المنصة", "As ≥ 0.8 % Ac", { en: "The code asks 0.8 % of the area the load needs (0.6 % of the real one at least) of a short column, and 0.25 + 0.052 λb % of a slender one (Eq. 6-49): this is not applied yet.", ar: "يطلب الكود 0.8% من المساحة اللازمة للحمل (و0.6% من الفعلية على الأقل) للعمود القصير، و0.25 + 0.052 λb % للعمود النحيف (معادلة 6-49): وهذه لم تُطبق بعد." }, "§6-4-7 (p. 6-55)"),
+  columnMinSteel: rule("columns.minSteel", "Minimum column steel used by the platform", "أقل تسليح للأعمدة في المنصة", "As ≥ 0.8 % Ac", { en: "The code asks 0.8 % of the area the load needs (0.6 % of the real one at least) of a short column, and 0.25 + 0.052 λb % of a slender one (Eq. 6-49).", ar: "يطلب الكود 0.8% من المساحة اللازمة للحمل (و0.6% من الفعلية على الأقل) للعمود القصير، و0.25 + 0.052 λb % للعمود النحيف (معادلة 6-49)." }, "§6-4-7 (p. 6-55)"),
   footingMinSteel: rule("footings.minSteel", "Minimum bottom steel of footings and rafts (as for slabs)", "أقل تسليح سفلي للقواعد واللبشة (كما في البلاطات)", "As ≥ 0.6 / fy · b · d each way, and ≥ 0.075 % b·h"),
   columnGravityMoment: rule(
     "columns.gravityMoment",
@@ -274,12 +274,12 @@ export const ECP203_RULES = {
   columnMinEccentricity: rule("columns.minEccentricity", "Minimum eccentricity (covered by the axial formula)", "أقل لامركزية (مشمولة في معادلة الحمل المحوري)", "e_min = 0.05 t ≥ 20 mm", undefined, "Eq. 4-11 (p. 4-11); §6-4-3 (p. 6-42)"),
   columnSlenderness: rule(
     "columns.slenderness",
-    "Slenderness of braced columns and additional moment",
-    "نحافة الأعمدة المقيدة والعزم الإضافي",
-    "λ = 0.85 H / t ; λ > 15 → Madd = Pu · λ² · t / 2000",
+    "Slenderness of columns and additional moment",
+    "نحافة الأعمدة والعزم الإضافي",
+    "braced: λ = 0.85 H / t ; λ > 15 → Madd = Pu · λ² · t / 2000 ; unbraced: λ = (1.2 … 1.5) Ho / t, limit 10, Madd = Pu · δav",
     {
-      en: "The building is taken as braced. The code (§6-4-2) calls it so only with concrete walls over its whole height; without them the limit is 10, He is 1.2 Ho or more, and the added moment acts at the column's ends (Tables 6-7, 6-10-b, Eq. 6-40): not applied yet.",
-      ar: "يُعدّ المبنى مقيداً جانبياً. ولا يعدّه الكود كذلك (بند 6-4-2) إلا بحوائط خرسانية بكامل ارتفاعه؛ ودونها يكون الحد 10 وHe لا يقل عن 1.2 Ho ويؤثر العزم الإضافي عند طرفي العمود (جدولا 6-7 و6-10-ب ومعادلة 6-40): وهذا لم يُطبق بعد.",
+      en: "A direction is braced only where concrete walls hold it (§6-4-2, Eq. 6-31). Otherwise the limit is 10, He is 1.2 Ho or more (Tables 6-7, 6-10-b), and every column of the storey takes the mean added displacement at its ends (Eq. 6-40, 6-41). The added moment is not carried into the beams, and whether the walls stand symmetric in the plan is the engineer's to judge.",
+      ar: "لا يُعدّ الاتجاه مقيداً إلا بحوائط خرسانية تكفيه (بند 6-4-2 ومعادلة 6-31). ودونها يكون الحد 10 وHe لا يقل عن 1.2 Ho (جدولا 6-7 و6-10-ب)، ويأخذ كل عمود في الدور متوسط الإزاحة الإضافية عند طرفيه (معادلتا 6-40 و6-41). ولا يُنقل العزم الإضافي إلى الكمرات، ويبقى تماثل الحوائط في المسقط لتقدير المهندس.",
     },
   ),
 } as const;
@@ -380,6 +380,12 @@ export const EFFECTIVE_HEIGHT_BRACED = 0.85;
 export const EFFECTIVE_HEIGHT_FLEXIBLE = 1.0;
 /** Slenderness limit of a short braced column (He / side). */
 export const SHORT_COLUMN_LIMIT = 15;
+/** a building not held by walls (6-4-2, Table 6-7, 6-8, 6-10-b): α's limit, a short and the most slender column, He / Ho by the ends' cases 1 and 2 */
+export const UNBRACED = { alphaMost: 0.6, short: 10, most: 23, effective: [[1.2, 1.3], [1.3, 1.5]] } as const;
+/** least steel of a slender rectangular column, share of the section (Eq. 6-49) */
+export const slenderLeast = (lambda: number) => (0.25 + 0.052 * lambda) / 100;
+/** both material factors grow by this under axial load with bending at e / t (Eq. 3-16) */
+export const eccentricFactor = (e: number) => Math.max(1, 7 / 6 - Math.max(0, e) / 3);
 /** Additional moment of a long braced column, kN·m: Pu · λ² · side / 2000. */
 export const slenderMoment = (pu: number, lambda: number, side: number, limit = SHORT_COLUMN_LIMIT) =>
   lambda > limit ? (pu * ((lambda * lambda * side) / 2000)) / 1000 : 0;

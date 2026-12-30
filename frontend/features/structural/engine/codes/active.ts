@@ -26,6 +26,10 @@ export const columnMoment = (pu: number, height: number, side: number, width: nu
   family === "ACI"
     ? ACI.magnifiedMoment(pu, height, side, width, m, fc)
     : m + ECP.slenderMoment(pu, (effectiveHeight(flexible) * height) / side, side, SHORT_COLUMN_LIMIT);
+/** the growth of both material factors with a small eccentricity e / t (ECP 203-2025 Eq. 3-16); the other codes have it in their own factors */
+export const eccentricFactor = (e: number) => (family === "ECP" ? ECP.eccentricFactor(e) : 1);
+/** the least steel of a slender column, share of its section (ECP 203-2025 Eq. 6-49); 0: nothing more than any column's */
+export const slenderLeast = (lambda: number) => (family === "ECP" ? ECP.slenderLeast(lambda) : 0);
 /** shares of the gravity Pu that come with the earthquake or the wind: the most and the least */
 export const seismicAxial = (): { high: number; low: number } => (family !== "ACI" ? ECP.SEISMIC_AXIAL : profileId === "SA" ? ACI.SEISMIC_AXIAL_SBC : ACI.SEISMIC_AXIAL_ASCE);
 /** spacing of a column's ties, mm, to the 25 mm under: the code's, and never more than 20 cm (practice) */

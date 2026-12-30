@@ -3,7 +3,7 @@
 // the bars go all round the section, so those on the side faces work too, but
 // with a shorter arm than the ones on the two bending faces.
 
-import { barCentre, COLUMN_MIN_STEEL, seismicAxial, blockDepthRatio, columnAxial, columnFyd, columnStressBlock } from "./codes/active";
+import { barCentre, COLUMN_MIN_STEEL, seismicAxial, blockDepthRatio, columnAxial, columnFyd, columnStressBlock, eccentricFactor } from "./codes/active";
 const ES = 200_000; // N/mm²
 const EPS_CU = 0.003;
 const SIDE_LAYERS = 6;
@@ -48,7 +48,7 @@ export function pmOk(b: number, t: number, as: number, fcu: number, fy: number, 
   // ECP 203 upper limit on axial load for columns
   const pMax = columnAxial(fcu, fy, b * t, as);
   if (pu > pMax) return false;
-  const cap = pmCapacity(b, t, as, fcu, fy, pu, sideShare(as, b, t));
+  const cap = pmCapacitySafe(b, t, as, fcu, fy, pu, sideShare(as, b, t));
   return cap !== null && cap >= mu - 1e-6;
 }
 
@@ -58,7 +58,9 @@ export function pmOk(b: number, t: number, as: number, fcu: number, fy: number, 
  * bending faces and the rest on them). null when the section cannot carry Pu at all.
  */
 export function pmCapacity(b: number, t: number, as: number, fcu: number, fy: number, pu: number, side = 0): number | null {
-  if (pu > columnAxial(fcu, fy, b * t, as)) return null;
+  return pu > columnAxial(fcu, fy, b * t, as) ? null : bent(b, t, as, fcu, fy, pu, side);
+}
+function bent(b: number, t: number, as: number, fcu: number, fy: number, pu: number, side: number): number | null {
   // the neutral axis that gives N = Pu (N grows with c)
   let lo = 1, hi = 3 * t;
   if (section(hi, b, t, as, fcu, fy, side).n < pu) return null;
@@ -99,4 +101,20 @@ export function columnSteelWithMoments(b: number, t: number, pu: number, mStrong
   const s2 = pmSteel(big, small, fcu, fy, cases(mWeak));
   if (s1 === null || s2 === null) return null;
   return Math.max(s1, s2);
+}
+
+/**
+ * The same with the material factors ECP 203-2025 Eq. 3-16 gives a small eccentricity: both grow by k, so the section
+ * carries N and M when it carries k·N and k·M with the factors as they are. k goes by the eccentricity of the answer itself.
+ */
+export function pmCapacitySafe(b: number, t: number, as: number, fcu: number, fy: number, pu: number, side = 0): number | null {
+  let m = pmCapacity(b, t, as, fcu, fy, pu, side), k = 1;
+  // (the axial limit above has its own factors and is not raised)
+  for (let i = 0; i < 12 && m !== null && pu > 0; i++) {
+    const next = eccentricFactor((m * 1000) / (pu * t));
+    if (next <= k + 1e-6) break;
+    k = next;
+    m = (bent(b, t, as, fcu, fy, pu * k, side) ?? 0) / k;
+  }
+  return m;
 }

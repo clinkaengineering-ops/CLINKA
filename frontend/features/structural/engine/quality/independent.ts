@@ -102,8 +102,13 @@ export function drawnShare(walls: Wall[], segments: { a: Pt; b: Pt }[]): number[
  * The moment a column section carries together with an axial load, kN·m (null: not even the load). The section is cut
  * into strips and the depth in compression moved until the forces balance; its bars stand round its sides one by one.
  */
-export function fibreMoment(width: number, depth: number, bars: { count: number; area: number }, fcu: number, fy: number, pu: number): number | null {
-  const EDGE = barCentre(), STRIPS = 60, fc = columnStressBlock(fcu), fs = columnFyd(fy);
+export const fibreMoment = (width: number, depth: number, bars: { count: number; area: number }, fcu: number, fy: number, pu: number): number | null => fibreAt(width, depth, bars, fcu, fy, pu, 1);
+/** the same with the larger factors of a small eccentricity */
+export function fibreMomentSafe(width: number, depth: number, bars: { count: number; area: number }, fcu: number, fy: number, pu: number): number | null {
+  return raised((g) => fibreAt(width, depth, bars, fcu, fy, pu, g), (m) => (pu > 0 && m !== null ? (1000 * m) / (pu * depth) : Infinity));
+}
+function fibreAt(width: number, depth: number, bars: { count: number; area: number }, fcu: number, fy: number, pu: number, g: number): number | null {
+  const EDGE = barCentre(), STRIPS = 60, fc = columnStressBlock(fcu) / g, fs = columnFyd(fy) / g;
   const n = Math.max(4, bars.count), one = bars.area / n;
   const ys: number[] = [EDGE, EDGE, depth - EDGE, depth - EDGE];
   const side = Math.floor(((n - 4) / 2) * ((depth - 2 * EDGE) / Math.max(1, width + depth - 4 * EDGE)));
@@ -141,12 +146,29 @@ function unscheduled(c: QualityContext): string[] {
 const has3d = "no 3-D analysis of this design";
 
 /**
+ * A result with the material factors ECP 203-2025 Eq. 3-16 gives a section pressed and bent: both 7/6 − (e/t)/3 times the
+ * usual ones, never less than them. `et` is the e/t of a result; halved in between, for a section loses strength as they grow.
+ */
+function raised<T>(of: (g: number) => T, et: (r: T) => number): T {
+  if (family !== "ECP") return of(1);
+  let lo = 1, hi = 7 / 6;
+  for (let i = 0; i < 10; i++) { const g = (lo + hi) / 2; if (7 / 6 - et(of(g)) / 3 > g) lo = g; else hi = g; }
+  return of(hi < 1.0002 ? 1 : hi);
+}
+
+/**
  * The part of a column's strength that a load with moments both ways uses, by its own arithmetic: the bars as they are
  * drawn (their number, round the section), the pressed concrete cut exactly out of the section, and the strain planes tried one after the other for
  * the one that holds the load and whose moment points the same way. (columnSway.ts, which sized it, is not called.)
  */
-export function biaxialShare(b: number, t: number, bars: { count: number; area: number }, fcu: number, fy: number, q: { n: number; strong: number; weak: number }): number {
-  const small = Math.min(b, t), big = Math.max(b, t), e = barCentre(), fc = columnStressBlock(fcu), fs = columnFyd(fy), a1 = blockDepthRatio(fcu), one = bars.area / bars.count;
+export const biaxialShare = (b: number, t: number, bars: { count: number; area: number }, fcu: number, fy: number, q: { n: number; strong: number; weak: number }): number => shareAt(b, t, bars, fcu, fy, q, 1);
+/** the same with the larger factors of a small eccentricity */
+export function biaxialShareSafe(b: number, t: number, bars: { count: number; area: number }, fcu: number, fy: number, q: { n: number; strong: number; weak: number }): number {
+  const e = q.n > 0 ? Math.max((1000 * q.strong) / (q.n * Math.max(b, t)), (1000 * q.weak) / (q.n * Math.min(b, t))) : Infinity;
+  return raised((g) => shareAt(b, t, bars, fcu, fy, q, g), (use) => (use > 0 && use < Infinity ? e / use : 0));
+}
+function shareAt(b: number, t: number, bars: { count: number; area: number }, fcu: number, fy: number, q: { n: number; strong: number; weak: number }, g: number): number {
+  const small = Math.min(b, t), big = Math.max(b, t), e = barCentre(), fc = columnStressBlock(fcu) / g, fs = columnFyd(fy) / g, a1 = blockDepthRatio(fcu), one = bars.area / bars.count;
   // one at each corner, the others shared by the faces by their length; none between the corners of a short face under 300 mm
   const steel: Pt[] = [], X = big / 2 - e, Y = small / 2 - e, pairs = Math.max(0, Math.round((bars.count - 4) / 2)), long = small < 300 ? pairs : Math.round((pairs * big) / (big + small));
   for (const x of [-X, X]) for (const y of [-Y, Y]) steel.push({ x, y });
@@ -356,7 +378,7 @@ export const RULES: Rule[] = [
         // the four that ask most: the largest moment each way, and the least and the largest load
         const top = (f: (q: (typeof cases)[number]) => number) => cases.reduce((p, q) => (f(q) > f(p) ? q : p));
         for (const q of new Set([top((x) => x.strong), top((x) => x.weak), top((x) => -x.n), top((x) => x.n), top((x) => x.strong / Math.max(row.b, row.t) + x.weak / Math.min(row.b, row.t))])) {
-          const use = biaxialShare(row.b, row.t, row.bars, c.inputs.fcu, c.inputs.fy, q);
+          const use = biaxialShareSafe(row.b, row.t, row.bars, c.inputs.fcu, c.inputs.fy, q);
           if (use > worst) { worst = use; name = `${k.id} floor ${i + 1}`; }
           if (use > 1.07) bad.add(k.id);
         }
@@ -378,7 +400,7 @@ export const RULES: Rule[] = [
         const long = Math.max(k.b, k.t), short = Math.min(k.b, k.t), g = k.gravity!;
         for (const [m, along] of [[g.dX, g.xIsLong], [g.dY, !g.xIsLong]] as const) {
           if (!(m > 0)) continue;
-          const cap = fibreMoment(along ? short : long, along ? long : short, k.bars, c.inputs.fcu, c.inputs.fy, k.pu), use = cap && cap > 0 ? m / cap : 9;
+          const cap = fibreMomentSafe(along ? short : long, along ? long : short, k.bars, c.inputs.fcu, c.inputs.fy, k.pu), use = cap && cap > 0 ? m / cap : 9;
           if (use > worst) { worst = use; name = k.id; }
           // two ways of standing the same bars round a section differ by a few per cent
           if (use > 1.07) bad.add(k.id);

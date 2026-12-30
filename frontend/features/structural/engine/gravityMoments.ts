@@ -19,9 +19,11 @@ import { beamOwn } from "./beamSelf";
 import type { BeamDesign, Column, DesignInputs, Layout } from "./types";
 import {
   CONCRETE_UNIT, COLUMN_MIN_STEEL, DEAD_FACTOR, effectiveHeight, columnMoment, GRAVITY_MOMENT, LIVE_FACTOR, SHORT_COLUMN_LIMIT, governing,
-  columnAxial, minEccentricity,
+  columnAxial, family, minEccentricity, slenderLeast,
 } from "./codes/active";
-import { pmCapacity, sideShare } from "./columnPM";
+import { UNBRACED } from "./codes/ecp203";
+import { swayAdded, swaySlenderness } from "./bracing";
+import { pmCapacitySafe, sideShare } from "./columnPM";
 
 export type ColumnPosition = "interior" | "edge" | "corner";
 
@@ -201,8 +203,8 @@ export function biaxialUse(dx: number, dy: number, as: number, pu: number, mX: n
   // The bars go round the section: the 4 at the corners work both ways, the others are spread on the faces by
   // length. The side-face bars used to be left out altogether — two rows of a column carrying a hall's roof beams
   // in both directions came out 30Φ25 where 20Φ25 do (independent biaxial strain-compatibility check).
-  const cx = mX > 0 ? pmCapacity(dy, dx, as, fcu, fy, pu, sideShare(as, dy, dx)) : Infinity;
-  const cy = mY > 0 ? pmCapacity(dx, dy, as, fcu, fy, pu, sideShare(as, dx, dy)) : Infinity;
+  const cx = mX > 0 ? pmCapacitySafe(dy, dx, as, fcu, fy, pu, sideShare(as, dy, dx)) : Infinity;
+  const cy = mY > 0 ? pmCapacitySafe(dx, dy, as, fcu, fy, pu, sideShare(as, dx, dy)) : Infinity;
   if (cx === null || cy === null) return Infinity;
   return (mX > 0 ? mX / cx : 0) + (mY > 0 ? mY / cy : 0);
 }
@@ -221,7 +223,7 @@ export function gravityColumnSteel(
   share: number,
   inputs: DesignInputs,
 ): ColumnMomentDemand {
-  const H = inputs.floorHeight;
+  const H = inputs.floorHeight, sway = family === "ECP" ? inputs.sway : undefined;
   const ways: [number, number][] = [];
   if (col?.arch && col.arch.w !== col.arch.h) ways.push(col.arch.w > col.arch.h ? [t, b] : [b, t]);
   else if (b === t) ways.push([b, t]);
@@ -229,11 +231,18 @@ export function gravityColumnSteel(
   let worst: ColumnMomentDemand | null = null;
   for (const [dx, dy] of ways) {
     const flex = flexibleFraming(inputs);
-    const mX = columnMoment(pu, H, dx, dy, (gm?.mX ?? 0) * share, inputs.fcu, flex);
-    const mY = columnMoment(pu, H, dy, dx, (gm?.mY ?? 0) * share, inputs.fcu, flex);
-    const slender = slenderness(H, Math.min(dx, dy), flex) > SHORT_COLUMN_LIMIT;
+    // in a direction no walls hold, every column moves with its storey (bracing.ts); held, a slender one bows by itself
+    const along = (way: "X" | "Y", side: number, other: number, m: number) => {
+      const w = sway?.[way];
+      if (!w) return { m: columnMoment(pu, H, side, other, m, inputs.fcu, flex), lambda: slenderness(H, side, flex), short: SHORT_COLUMN_LIMIT, most: Infinity };
+      return { m: m + (pu * swayAdded(sway!, w, H)) / 1000, lambda: swaySlenderness(sway!, w, H, side), short: UNBRACED.short, most: UNBRACED.most };
+    };
+    const X = along("X", dx, dy, (gm?.mX ?? 0) * share), Y = along("Y", dy, dx, (gm?.mY ?? 0) * share), mX = X.m, mY = Y.m;
+    const slender = X.lambda > X.short || Y.lambda > Y.short;
     const covered = momentCovered(dx, dy, pu, mX, mY);
-    const steel = covered ? 0 : biaxialSteel(dx, dy, pu, mX, mY, inputs.fcu, inputs.fy);
+    const bent = X.lambda > X.most || Y.lambda > Y.most ? null : covered ? 0 : biaxialSteel(dx, dy, pu, mX, mY, inputs.fcu, inputs.fy);
+    // a slender column's own least steel (0 under the codes that have none)
+    const steel = bent === null ? null : slender ? Math.max(bent, slenderLeast(Math.max(X.lambda, Y.lambda)) * dx * dy) : bent;
     const d: ColumnMomentDemand = { mX, mY, steel, slender, xIsLong: dx >= dy };
     // keep the way that needs more steel (null = not enough even at 4 %)
     if (!worst || steel === null || (worst.steel !== null && steel > worst.steel)) worst = d;

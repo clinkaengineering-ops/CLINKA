@@ -8,7 +8,7 @@
 // instant, for every combination, with the whole earthquake one way and 30 % of it the other (ECP 201, 8-7-3-5-1;
 // SBC 301 and ASCE 7, 12.5.3 and 12.5.4; EN 1998-1, 4.3.3.5.1), and a section checked for both moments at once.
 import { lateralCombos, type ModelResults, type Pattern } from "./buildingModel";
-import { COLUMN_MIN_STEEL, barCentre, blockDepthRatio, columnAxial, columnFyd, columnStressBlock, family, minEccentricity, profileId } from "./codes/active";
+import { COLUMN_MIN_STEEL, barCentre, blockDepthRatio, columnAxial, columnFyd, columnStressBlock, eccentricFactor, family, minEccentricity, profileId } from "./codes/active";
 import { FRAME_MIN_SHARE } from "./codes/assumptions";
 import type { LateralResult } from "./lateral";
 import type { ColumnDesign, DesignResult } from "./types";
@@ -93,9 +93,29 @@ function surface(small: number, big: number, as: number, fcu: number, fy: number
   return rows;
 }
 
-/** the part of the section's strength a case uses (Infinity: its load alone is too much) */
+/** the part of the section's strength a case uses, with the usual material factors (Infinity: its load alone is too much) */
 export function swayUse(b: number, t: number, as: number, c: SwayCase, fcu: number, fy: number): number {
   if (c.n > columnAxial(fcu, fy, b * t, as)) return Infinity;
+  return shareUsed(b, t, as, c, fcu, fy);
+}
+
+/**
+ * The same with the larger material factors of a small eccentricity (ECP 203-2025 Eq. 3-16; columnPM.ts): the same as a
+ * larger load, by the eccentricity at which the section would be at its limit. What the columns are designed by.
+ */
+export function swayUseSafe(b: number, t: number, as: number, c: SwayCase, fcu: number, fy: number): number {
+  let use = swayUse(b, t, as, c, fcu, fy), k = 1;
+  const e = c.n > 0 ? (Math.max(c.strong / Math.max(b, t), c.weak / Math.min(b, t)) * 1000) / c.n : Infinity;
+  for (let i = 0; i < 12 && Number.isFinite(use) && use > 0; i++) {
+    const next = eccentricFactor(e / use);
+    if (next <= k + 1e-4) break;
+    k = next;
+    use = shareUsed(b, t, as, { n: k * c.n, strong: k * c.strong, weak: k * c.weak }, fcu, fy);
+  }
+  return use;
+}
+
+function shareUsed(b: number, t: number, as: number, c: SwayCase, fcu: number, fy: number): number {
   const M = Math.hypot(c.strong, c.weak);
   if (M < 1e-6) return 0;
   const ring: { s: number; w: number }[] = [];
@@ -122,7 +142,7 @@ export function swayUse(b: number, t: number, as: number, c: SwayCase, fcu: numb
 
 /** the least steel, 1 % to 4 % of the section, that carries every case; null when 4 % does not */
 export function swaySteel(b: number, t: number, cases: SwayCase[], fcu: number, fy: number): number | null {
-  for (let ratio = COLUMN_MIN_STEEL; ratio <= 0.04 + 1e-9; ratio += 0.002) if (cases.every((c) => swayUse(b, t, ratio * b * t, c, fcu, fy) <= 1)) return ratio * b * t;
+  for (let ratio = COLUMN_MIN_STEEL; ratio <= 0.04 + 1e-9; ratio += 0.002) if (cases.every((c) => swayUseSafe(b, t, ratio * b * t, c, fcu, fy) <= 1)) return ratio * b * t;
   return null;
 }
 

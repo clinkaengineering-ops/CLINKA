@@ -21,6 +21,7 @@ import type {
   SlabDesign,
   SlabPanel,
 } from "./types";
+import { atStorey, swayOf, type Sway } from "./bracing";
 import { blocksApart, floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
 import { settleFlat } from "./flatPlate";
 import { settleTwist } from "./balconyBeams";
@@ -631,8 +632,8 @@ export function designColumns(
     // only on the top floors, in the floor-by-floor schedule (levels.ts); this
     // design is the lowest storey's.
     const topSteel = (bb: number, tv: number) =>
-      inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gmTop, 1, tall !== undefined && tall > Hg ? lowInputs : { ...inputs, floorHeight: lastStorey }).steel : 0;
-    let demand = gravityColumnSteel(c, b, tt, pu, gm, share, lowInputs);
+      inputs.floors > 1 ? gravityColumnSteel(c, bb, tv, 1.1 * perFloorWith(bb, tv), gmTop, 1, atStorey(tall !== undefined && tall > Hg ? lowInputs : { ...inputs, floorHeight: lastStorey }, "typical")).steel : 0;
+    let demand = gravityColumnSteel(c, b, tt, pu, gm, share, atStorey(lowInputs, "low"));
     let top = topSteel(b, tt);
     // like an engineer: widen before going past 3 % steel, not only when 4 % fails
     const over = (s: number | null) => s === null || s > PREFERRED_MAX_STEEL * b * tt;
@@ -640,7 +641,7 @@ export function designColumns(
       if (b + 50 <= tt) b += 50;
       else tt += 50;
       pu = puFor(b, tt);
-      demand = gravityColumnSteel(c, b, tt, pu, gm, share, lowInputs);
+      demand = gravityColumnSteel(c, b, tt, pu, gm, share, atStorey(lowInputs, "low"));
       top = topSteel(b, tt);
     }
     const ac = b * tt;
@@ -1068,7 +1069,14 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const below = { extraLoad, extraHeight: bm?.height };
   // columns of a hall open to the floor below pass the gallery's level unheld: their unbraced height is the storeys together
   const unbraced = n > 1 && building.otherFloors?.length ? unbracedHeights(layout.columns, storeyHeights(inputs), building.otherFloors.filter((o) => o.layout.slabs.length > 0)) : undefined;
-  let r = n > 1 ? designGravity(layout, inputs, { roofLoad, ...below, ...(unbraced?.size ? { unbraced } : {}) }) : designGravity(roofLay, roofIn, { ...parapet, ...below });
+  const gravity = (sway?: Sway) => (n > 1 ? designGravity(layout, { ...inputs, sway }, { roofLoad, ...below, ...(unbraced?.size ? { unbraced } : {}) }) : designGravity(roofLay, { ...roofIn, sway }, { ...parapet, ...below }));
+  let r = gravity();
+  // Held by walls or not (bracing.ts): the columns sized once say how far a storey moves, and are sized again with it.
+  if (family === "ECP" && r.columns.length) {
+    const deep = r.beams.filter((b) => b.h > 0).map((b) => b.h), service = r.columns.reduce((s, c) => s + (c.axial ?? c.pu / 1.1), 0) / 1.45;
+    const sway = swayOf(layout, r.columns, deep.length && !flexibleFraming(inputs) ? Math.min(...deep) : r.slabThickness, tallestStorey(inputs), inputs, { height: buildingHeight(inputs) + (bm?.height ?? 0), storeys: n + (bm ? 1 : 0), service });
+    if (sway) r = { ...gravity(sway), sway };
+  }
   if (bm && groundSlab) {
     const wall = designRetainingWall(bm, inputs, outlineLength(layout));
     // concrete of every storey above the basement floor: typical floors, the roof, the ground slab
