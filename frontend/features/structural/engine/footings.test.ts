@@ -129,7 +129,8 @@ describe("isolated footings, combined footings, or a raft", () => {
 });
 
 describe("pile caps that would run into each other", () => {
-  const inputs = { ...base, floors: 10 };
+  // (seven floors: with the earthquake of P-300 ten ask for more piles than caps can hold, which is said: pile-caps-overlap)
+  const inputs = { ...base, floors: 7 };
   const design = designStructure(layout, inputs);
   // weak piles: many under every column, so neighbouring caps meet
   const p = designPiles(layout, design, inputs, { diameter: 400, capacity: 250 }, () => "X");

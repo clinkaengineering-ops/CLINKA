@@ -352,8 +352,8 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     T = (hasCore ? ECP201.Ct.walls : ECP201.Ct.frame) * Math.pow(H, 0.75);
     ag = ECP201.ag[String(opts.zone)];
     gI = ECP201.importance[inputs.buildingType];
-    R = ECP201.R;
-    warnings.push("detailing-not-drawn"); // R = 5 counts on a ductility whose details are not drawn (P-229)
+    R = ECP201.R * ECP201.undetailed; // the details R = 5 counts on are not drawn (P-300)
+    warnings.push("detailing-not-drawn"); // (P-229)
     // the spectrum of the site, where the engineer said which; else the larger of the two (ecp201.ts)
     const kinds: (1 | 2)[] = inputs.spectrum ? [inputs.spectrum] : [1, 2];
     sd = Math.max(...kinds.map((k) => designSpectrum(T, ag, gI, R, ECP201.spectrum[k][opts.soil])));

@@ -380,6 +380,8 @@ export const EFFECTIVE_HEIGHT_BRACED = 0.85;
 export const EFFECTIVE_HEIGHT_FLEXIBLE = 1.0;
 /** Slenderness limit of a short braced column (He / side). */
 export const SHORT_COLUMN_LIMIT = 15;
+/** a column's bar farther than this from a held one is held too, mm (6-4-7, p. 6-55) */
+export const UNHELD = 150;
 /** a building not held by walls (6-4-2, Table 6-7, 6-8, 6-10-b): α's limit, a short and the most slender column, He / Ho by the ends' cases 1 and 2 */
 export const UNBRACED = { alphaMost: 0.6, short: 10, most: 23, effective: [[1.2, 1.3], [1.3, 1.5]] } as const;
 /** least steel of a slender rectangular column, share of the section (Eq. 6-49) */

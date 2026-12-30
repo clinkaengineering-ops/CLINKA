@@ -38,7 +38,7 @@ export const columnTieSpacing = (bar: number, side: number) =>
 /** the same said on the sheets */
 export const tieSpacingRule = () => (family === "ACI" ? { en: `16Φ of the main bars, 48Φ of the tie, the column's least side`, ar: "16 مرة قطر السيخ الرئيسي و48 مرة قطر الكانة وأصغر بعد للعمود" } : { en: "15Φ of the main bars", ar: "15 مرة قطر السيخ الرئيسي" });
 /** clear distance past which every bar of a column's face is held, mm; Infinity: every other one is enough */
-export const unheldClear = () => (family === "ACI" ? ACI.UNHELD_CLEAR : Infinity);
+export const unheldClear = () => (family === "ACI" ? ACI.UNHELD_CLEAR : family === "ECP" ? ECP.UNHELD : Infinity);
 /** least live load of a stair, kN/m² */
 export const stairLiveMin = (building: string, floors: number) => {
   if (family !== "ACI") return ECP.STAIR.liveMin;

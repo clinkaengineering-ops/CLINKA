@@ -70,7 +70,8 @@ describe("P-215: the columns' forces under the earthquake", () => {
 
 describe("the second-order factor", () => {
   it("is in the columns' cases, each direction with its own, once", () => {
-    const own = proposeLayout(walls, [], { ...inputs, floors: 5 }, { edges }), d = designStructure(own, { ...inputs, floors: 5 }), so = d.lateral!.secondOrder!;
+    // (seven floors: under the larger earthquake of P-300 the columns of five need no factor)
+    const own = proposeLayout(walls, [], { ...inputs, floors: 7 }, { edges }), d = designStructure(own, { ...inputs, floors: 7 }), so = d.lateral!.secondOrder!;
     expect(Math.max(so.x, so.y)).toBeGreaterThan(1.05);
     const cs = columnCombos(d, false), most = (p: "EQX" | "EQY") => Math.max(...cs.map((f) => Math.abs(f[p] ?? 0)));
     expect(most("EQX")).toBeCloseTo(so.x, 6);

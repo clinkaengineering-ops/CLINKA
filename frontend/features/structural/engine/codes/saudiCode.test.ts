@@ -98,7 +98,9 @@ describe("P-121: column ties (25.7.2)", () => {
     // 700 long: (700 − 130)/3 − 16 = 174 > 150: both bars between the corners; 4 bars on 600: 141: every other one
     expect(sa(() => crossTieAt(4, { side: 700, dia: 16 }))).toEqual([1, 2]);
     expect(sa(() => crossTieAt(4, { side: 600, dia: 16 }))).toEqual([1]);
-    expect(eg(() => crossTieAt(4, { side: 700, dia: 16 }))).toEqual([1]);
+    // the Egyptian code asks the same (ECP 203-2025, 6-4-7; P-301)
+    expect(eg(() => crossTieAt(4, { side: 700, dia: 16 }))).toEqual([1, 2]);
+    expect(eg(() => crossTieAt(4, { side: 550, dia: 16 }))).toEqual([1]); // (550 - 100)/3 - 16 = 134
   });
 });
 

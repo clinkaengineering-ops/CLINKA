@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NO_WALL, atStorey, bracing, meanAdded, swayAdded, swayOf, swaySlenderness } from "./bracing";
 import { eccentricFactor, slenderLeast, withCode } from "./codes/active";
+import { crossTieAt } from "./columnDetailing";
 import { pmCapacity, pmCapacitySafe, sideShare } from "./columnPM";
 import { swayUse, swayUseSafe } from "./columnSway";
 import { designStructure } from "./design";
@@ -54,6 +55,19 @@ describe("P-298: a building of columns and beams alone is not braced (ECP 203-20
   });
   it("the other codes' columns are what they were", () => {
     for (const p of ["SA", "US", "UK"] as const) withCode(p, () => { expect(eccentricFactor(0.1)).toBe(1); expect(slenderLeast(20)).toBe(0); });
+  });
+});
+
+describe("the earthquake's details (ECP 203-2025, 6-8-2-1 and 6-4-7)", () => {
+  it("P-300: with no ductile details drawn the earthquake is taken with 85 % of R", () => {
+    const l = designStructure(plan(inputs), inputs).lateral!;
+    expect(l.R).toBeCloseTo(4.25, 9);
+    expect(l.warnings).toContain("detailing-not-drawn");
+  });
+  it("P-301: a column's bar farther than 150 mm from a held one has its cross-tie", () => {
+    // 900 mm face, 5 bars: about 200 mm apart — all three between the corners; 300 less with 5: every other one
+    expect(crossTieAt(5, { side: 900, dia: 18 })).toEqual([1, 2, 3]);
+    expect(crossTieAt(5, { side: 600, dia: 18 })).toEqual([1, 3]);
   });
 });
 

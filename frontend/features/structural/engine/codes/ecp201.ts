@@ -41,10 +41,10 @@ export const ECP201_RULES = {
     "seismic.R",
     "Response modification factor",
     "معامل تعديل الاستجابة",
-    "R = 5: moment frames of limited ductility (5.0), frames with reinforced-concrete shear walls taking the lateral load (5.0), frames and walls together with limited ductility (5.0)",
+    "R = 5: moment frames of limited ductility (5.0), frames with reinforced-concrete shear walls taking the lateral load (5.0), frames and walls together with limited ductility (5.0) ; × 0.85 = 4.25 without the details of ECP 203-2025 6-8-2-2",
     {
-      en: "Table 8-A: bearing walls 4.5 (RC shear walls), 3.5 (reinforced masonry), 2.0 (plain masonry); building frames 5.0 (RC walls), 4.5 (reinforced masonry, braced frames); moment frames 7.0 (adequate ductility), 5.0 (limited); dual systems 6.0 / 5.0; lattice towers 3.0; minarets, chimneys and silos 3.5. The platform designs columns and beams, with or without concrete walls round the lifts and stairs, and draws no ductile detailing: each of its systems is a 5.0 of the table. A building whose walls carry most of its weight (4.5) is not one of them, and a minaret takes the coefficient the engineer gives.",
-      ar: "جدول 8-أ: الحوائط الحاملة 4.5 (حوائط قص خرسانية) و3.5 (مبانٍ مسلحة) و2.0 (مبانٍ غير مسلحة)؛ الإطارات البسيطة 5.0 (حوائط قص خرسانية) و4.5 (مبانٍ مسلحة أو شكالات)؛ الإطارات المقاومة للعزوم 7.0 (ممطولية كافية) و5.0 (محدودة)؛ النظام المركب 6.0 / 5.0؛ الأبراج الشبكية 3.0؛ المآذن والمداخن والصوامع 3.5. والمنصة تصمم أعمدة وكمرات، مع حوائط خرسانية حول المصاعد والسلالم أو بدونها، ولا ترسم تفاصيل الممطولية: فكل نظام لها قيمته 5.0 في الجدول. والمبنى الذي تحمل حوائطه معظم وزنه (4.5) ليس منها، والمئذنة تأخذ المعامل الذي يدخله المهندس.",
+      en: "Table 8-A: bearing walls 4.5 (RC shear walls), 3.5 (reinforced masonry), 2.0 (plain masonry); building frames 5.0 (RC walls), 4.5 (reinforced masonry, braced frames); moment frames 7.0 (adequate ductility), 5.0 (limited); dual systems 6.0 / 5.0; lattice towers 3.0; minarets, chimneys and silos 3.5. The platform designs columns and beams, with or without concrete walls round the lifts and stairs, and draws no ductile detailing: each of its systems is a 5.0 of the table, taken at 85 % (4.25) as ECP 203-2025 6-8-2-1 (p. 6-81) asks where the details of limited ductility are not applied. A building whose walls carry most of its weight (4.5) is not one of them, and a minaret takes the coefficient the engineer gives.",
+      ar: "جدول 8-أ: الحوائط الحاملة 4.5 (حوائط قص خرسانية) و3.5 (مبانٍ مسلحة) و2.0 (مبانٍ غير مسلحة)؛ الإطارات البسيطة 5.0 (حوائط قص خرسانية) و4.5 (مبانٍ مسلحة أو شكالات)؛ الإطارات المقاومة للعزوم 7.0 (ممطولية كافية) و5.0 (محدودة)؛ النظام المركب 6.0 / 5.0؛ الأبراج الشبكية 3.0؛ المآذن والمداخن والصوامع 3.5. والمنصة تصمم أعمدة وكمرات، مع حوائط خرسانية حول المصاعد والسلالم أو بدونها، ولا ترسم تفاصيل الممطولية: فكل نظام لها قيمته 5.0 في الجدول، ويؤخذ منها 85% (4.25) كما يطلب الكود 203-2025 في البند 6-8-2-1 (ص 6-81) عند عدم تطبيق تفاصيل الممطولية المحدودة. والمبنى الذي تحمل حوائطه معظم وزنه (4.5) ليس منها، والمئذنة تأخذ المعامل الذي يدخله المهندس.",
     },
     "Annex 8-A, Table 8-A (p. 155)",
   ),
@@ -78,6 +78,8 @@ export const ECP201 = {
   // assembly (mosques, halls, schools): 1.2 — DRAFT, to check on the printed ECP 201 table
   importance: { hospital: 1.4, office: 1.0, residential: 1.0, villa: 1.0, factory: 1.0, assembly: 1.2 } as Record<DesignInputs["buildingType"], number>,
   R: 5,
+  /** share of R for frames without the details of limited ductility (ECP 203-2025, 6-8-2-1, p. 6-81): the platform draws none of them */
+  undetailed: 0.85,
   Ct: { frame: 0.075, walls: 0.05 },
   sdMinFactor: 0.2,
   /** share of the live load in the seismic weight, ECP 201-2012 Table 8-7: 0.25 housing, 0.5 public buildings (hospitals, offices, shops), 1.0 storage */
