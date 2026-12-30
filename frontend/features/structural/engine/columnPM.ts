@@ -65,9 +65,20 @@ function bent(b: number, t: number, as: number, fcu: number, fy: number, pu: num
   let lo = 1, hi = 3 * t;
   if (section(hi, b, t, as, fcu, fy, side).n < pu) return null;
   if (section(lo, b, t, as, fcu, fy, side).n > pu) lo = 0.5;
+  // N alone, as section() has it to the last bit, with all that does not change with c taken out of the loop
+  const ratio = blockDepthRatio(fcu), block = columnStressBlock(fcu), fyd = columnFyd(fy), edge = barCentre(), d = t - edge;
+  const half = ((1 - side) * as) / 2, layer = (side * as) / SIDE_LAYERS;
+  const axial = (c: number) => {
+    const at = (y: number) => { const s = ES * ((EPS_CU * (c - y)) / c), up = s < fyd ? s : fyd; return up > -fyd ? up : -fyd; };
+    const a = Math.min(ratio * c, t);
+    let n = block * a * b + half * at(edge) + half * at(d);
+    if (side > 0) for (let k = 0; k < SIDE_LAYERS; k++) n += layer * at(edge + ((k + 0.5) * (d - edge)) / SIDE_LAYERS);
+    return n / 1000;
+  };
   for (let i = 0; i < 60; i++) {
     const mid = (lo + hi) / 2;
-    if (section(mid, b, t, as, fcu, fy, side).n < pu) lo = mid;
+    if (mid === hi) break; // (nothing between the two any more)
+    if (axial(mid) < pu) lo = mid;
     else hi = mid;
   }
   return Math.max(0, section(hi, b, t, as, fcu, fy, side).m);

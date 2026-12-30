@@ -249,7 +249,7 @@ class Skyline {
         const fi = first[i], pi = ptr[i];
         const lo = Math.max(fi, fj);
         let s = 0;
-        for (let k = lo; k < i; k++) s += a[pi + (k - fi)] * a[pj + (k - fj)];
+        for (let k = pi + (lo - fi), m = pj + (lo - fj), end = pi + (i - fi); k < end; k++, m++) s += a[k] * a[m];
         a[pj + (i - fj)] -= s;
       }
       // L_ij = g_ij / d_i ; d_j = K_jj − Σ L_ij g_ij
@@ -464,19 +464,48 @@ export function momentZAt(e: Ends3, x: number) {
   return -e.i[5] + e.i[1] * x + load;
 }
 
-/** largest sagging Mz along the member (scanned finely, plus the strip ends) */
+const SCAN = 200;
+let scanX = new Float64Array(1024), scanLoad = new Float64Array(1024);
+/**
+ * Largest sagging Mz along the member (scanned finely, plus the strip ends). A third of a building's design was spent
+ * here, so the points are taken strip by strip and not point by point: the same sums in the same order as momentZAt,
+ * to the last bit (frame3d.test.ts).
+ */
 export function maxSaggingZ(e: Ends3): number {
-  const xs = [0, e.L, ...e.qy.flatMap((t) => [t.a, t.b])];
-  for (let k = 1; k < 200; k++) xs.push((k * e.L) / 200);
+  const L = e.L, n = 1 + 1 + 2 * e.qy.length + SCAN - 1;
+  if (n > scanX.length) { scanX = new Float64Array(2 * n); scanLoad = new Float64Array(2 * n); }
+  const xs = scanX, load = scanLoad, own = n - (SCAN - 1); // the ends of the member and of its strips, then the even points
+  let c = 0;
+  xs[c++] = 0; xs[c++] = L;
+  for (const t of e.qy) { xs[c++] = t.a; xs[c++] = t.b; }
+  for (let k = 1; k < SCAN; k++) xs[c++] = (k * L) / SCAN;
+  load.fill(0, 0, n);
+  for (const { a, b, wa, wb } of e.qy) {
+    const k = (wb - wa) / Math.max(1e-12, b - a);
+    // (the even points before the strip carry none of it)
+    const skip = L > 0 && a > 0 ? Math.min(SCAN - 1, Math.max(0, Math.floor((a / L) * SCAN) - 1)) : 0;
+    for (let q = 0; q < n; q++) {
+      if (q === own) q += skip;
+      if (q >= n) break;
+      const x = xs[q], end = b < x ? b : x;
+      if (end <= a) continue;
+      const u = end - a, d = x - a;
+      load[q] += wa * (d * u - (u * u) / 2) + k * ((d * u * u) / 2 - (u * u * u) / 3);
+    }
+  }
+  const m0 = -e.i[5], v0 = e.i[1];
+  let best = -Infinity, at = 0;
+  for (let q = 0; q < n; q++) {
+    const m = m0 + v0 * xs[q] + load[q];
+    if (m !== m) return NaN; // (a force that is not a number stays one: it is never "enough")
+    if (m > best) { best = m; at = xs[q]; }
+  }
   // refine around the best point
-  let best = Math.max(...xs.map((x) => momentZAt(e, x)));
-  let at = xs.find((x) => momentZAt(e, x) === best) ?? 0;
-  for (let h = e.L / 400; h > 1e-6; h /= 2)
-    for (const x of [at - h, at + h])
-      if (x > 0 && x < e.L && momentZAt(e, x) > best) {
-        best = momentZAt(e, x);
-        at = x;
-      }
+  for (let h = L / 400; h > 1e-6; h /= 2) {
+    const before = at - h, after = at + h;
+    if (before > 0 && before < L) { const m = momentZAt(e, before); if (m > best) { best = m; at = before; } }
+    if (after > 0 && after < L) { const m = momentZAt(e, after); if (m > best) { best = m; at = after; } }
+  }
   return best;
 }
 

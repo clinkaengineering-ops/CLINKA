@@ -128,7 +128,10 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
         return need;
       };
       // axial load, gravity moments, and the earthquake / wind moments of the frames (they shrink going up)
+      const found = new Map<number, number>();
       const steelFor = (tv: number): number => {
+        const had = found.get(tv);
+        if (had !== undefined) return had;
         let as = Math.max(0, columnAxialSteel(pu, inputs.fcu, inputs.fy, b * tv), gravitySteel(tv) ?? 0.04 * b * tv);
         // a transfer beam's end bends the columns that hold it
         for (const m of members) if (m.transferM && start <= m.transferM.upTo) as = Math.max(as, columnSteelWithMoments(b, tv, Math.max(m.transferM.n, m.pu), m.transferM.strong, m.transferM.weak, inputs.fcu, inputs.fy) ?? 0.04 * b * tv);
@@ -151,6 +154,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
             as = Math.max(as, columnSteelWithMoments(b, tv, member.pu, wg.strong, wg.weak, inputs.fcu, inputs.fy) ?? 0.04 * b * tv);
           }
         }
+        found.set(tv, as);
         return as;
       };
       // the smallest section this group could have: its axial load, the practice

@@ -694,7 +694,9 @@ export function analyzeModel(model: BuildingModel): ModelResults {
     });
     const sum = (pick: (r: Frame3Result) => number[][]) =>
       model.nodes.map((_, n) => [0, 1, 2, 3, 4, 5].map((d) => fs.reduce((s, [p, f]) => s + f * pick(byPattern[p])[n][d], 0)));
-    return { ends, disp: sum((r) => r.disp), reactions: sum((r) => r.reactions) };
+    // (most who ask for a combination want its members' forces alone: the others are summed when they are looked at)
+    let disp: number[][] | null = null, reactions: number[][] | null = null;
+    return { ends, get disp() { return (disp ??= sum((r) => r.disp)); }, get reactions() { return (reactions ??= sum((r) => r.reactions)); } };
   };
   let bays: Ends3[][] | null = null;
   return { model, byPattern, combine, live: () => (bays ??= liveByBays(model, frame)) };
@@ -768,6 +770,11 @@ export function lateralCombos(design: DesignResult, walled = false): Partial<Rec
   return out;
 }
 
+/** what the combinations find in each beam of some storeys */
+type BeamForces = Map<string, { pos: number; neg: number; v: number; lat: number; parts: Map<number, number> }>;
+/** …kept with the analysis they are of: the same analysis is compared with the design before its bars are raised and after */
+const beamForces = new WeakMap<ModelResults, Map<string, BeamForces>>();
+
 export function compareWithDesign(res: ModelResults, design: DesignResult): ModelComparison {
   const { model } = res;
   const envs = model.combos.map((c) => res.combine(c.factors));
@@ -776,8 +783,9 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
   // beams stay on the gravity combinations (and the note says so).
   // With the walls in it (`walled`) they are in the envelope again.
   const lateral = lateralCombos(design, model.walled);
-  const beamEnvs = [...envs, ...lateral.map((c) => res.combine(c))];
-  const worstLive = livePatternForces(res);
+  let beamEnvs: { ends: Ends3[] }[] | null = null;
+  const worstLive = livePatternForces(res), known = beamForces.get(res) ?? new Map<string, BeamForces>(), combos = JSON.stringify(lateral);
+  beamForces.set(res, known);
   // columns: axial force at the foot of the lowest storey
   const firstStorey = 0;
   const colDesign = new Map(design.columns.map((c) => [c.id, c]));
@@ -793,12 +801,13 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
   const beamChecks = (si: number[], list: { id: string; type: string; mPos: number; mNeg: number; vu: number }[], of: string) => {
     const pos: ForceCheck[] = [], neg: ForceCheck[] = [], shear: ForceCheck[] = [];
     const by = new Map(list.map((b) => [b.id, b]));
-    const agg = new Map<string, { pos: number; neg: number; v: number; lat: number; parts: Map<number, number> }>();
-    model.members.forEach((m, k) => {
+    const key = si.join() + combos, had = known.get(key), agg: BeamForces = had ?? new Map();
+    const all = had ? [] : (beamEnvs ??= [...envs, ...lateral.map((c) => res.combine(c))]);
+    if (!had) model.members.forEach((m, k) => {
       if (m.kind !== "beam" || !si.includes(m.storey)) return;
       const a = agg.get(m.ref) ?? { pos: 0, neg: 0, v: 0, lat: 0, parts: new Map<number, number>() };
       a.parts.set(m.storey, (a.parts.get(m.storey) ?? 0) + 1);
-      beamEnvs.forEach((e, q) => {
+      all.forEach((e, q) => {
         a.pos = Math.max(a.pos, maxSaggingZ(e.ends[k]));
         const h = hoggingZ(e.ends[k]);
         a.neg = Math.max(a.neg, h.i, h.j);
@@ -811,6 +820,7 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
       if (w) { a.pos = Math.max(a.pos, w.pos); a.neg = Math.max(a.neg, w.neg); a.v = Math.max(a.v, w.v); }
       agg.set(m.ref, a);
     });
+    known.set(key, agg);
     for (const [id, a] of agg) {
       const d = by.get(id);
       if (!d) continue;
