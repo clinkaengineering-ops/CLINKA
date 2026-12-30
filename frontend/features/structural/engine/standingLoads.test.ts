@@ -69,7 +69,8 @@ describe("what stands on the roof", () => {
     const top = (r: typeof bare) => r.storeys[r.storeys.length - 1].w;
     // ten cubic metres of water, and the tanks themselves
     expect(top(tanks) - top(bare)).toBeGreaterThan(100);
-    expect(tanks.storeys[0].w).toBeCloseTo(bare.storeys[0].w, 0);
+    // the floors under it gain nothing but what heavier columns weigh (P-298): none of the tanks' own 100 kN
+    expect(Math.abs(tanks.storeys[0].w - bare.storeys[0].w)).toBeLessThan(10);
     const outer = [{ x: -3000, y: -3000 }, { x: 13000, y: -3000 }, { x: 13000, y: 13000 }, { x: -3000, y: 13000 }];
     const pool = designStructure(l, { ...inputs, site: { outer, pool: { min: { x: 1000, y: 1000 }, max: { x: 4000, y: 4000 }, depth: 1200 } } } as typeof inputs);
     // 3 × 3 × 1.2 m of water alone is 108 kN

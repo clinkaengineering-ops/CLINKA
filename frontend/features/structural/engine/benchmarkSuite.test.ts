@@ -115,12 +115,13 @@ describe("benchmark: buildings on their axes", () => {
   it("many storeys on slender columns: the second-order check does not pass them, and says what to do", () => {
     // by the simple method for the columns, whose model stood some of them turned (P-217): soft enough to go past the factor
     const low = { ...TEST_INPUTS, seismicZone: 1 as const, columnsFromModel: false };
-    const four = build(hallWalls, [], { ...low, floors: 4 }), six = build(hallWalls, [], { ...low, floors: 6 });
-    const a = four.r.model3d!.stability!, b = six.r.model3d!.stability!;
+    // (seven storeys: the columns of six are stiffer since P-298)
+    const four = build(hallWalls, [], { ...low, floors: 4 }), many = build(hallWalls, [], { ...low, floors: 7 });
+    const a = four.r.model3d!.stability!, b = many.r.model3d!.stability!;
     expect(b.theta).toBeGreaterThan(1.5 * a.theta);
     expect(b.verdict).not.toBe("none");
-    expect(item(six.r, "second-order")!.status).not.toBe("pass");
-    expect(six.r.warnings.some((w) => w.startsWith("p-delta-second-order"))).toBe(true);
+    expect(item(many.r, "second-order")!.status).not.toBe("pass");
+    expect(many.r.warnings.some((w) => w.startsWith("p-delta-second-order"))).toBe(true);
     // the rest of the building is still in equilibrium: it is soft, not wrongly analysed
     expect(b.worstPattern).toBeLessThan(0.005);
     expect(b.worstStorey).toBeLessThan(0.01);

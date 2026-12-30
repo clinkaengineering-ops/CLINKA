@@ -145,5 +145,47 @@
     "what": "regular 9 floors",
     "reason": "A beam is kept shallow enough for a door under it: the 250x800 beams become 300x700. Largest beam moment 299.58 to 282.55 kN.m, beam steel +0.2 %, column steel +0.8 %. No other reference building changes.",
     "approvedBy": "CLINKA, 2026-12-29 (told that the beams become 300x700 instead of 250x800 and the steel rises by less than 1 %, and agreed)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular 3 floors",
+    "reason": "Columns by the pages of ECP 203-2025: a building no concrete walls hold is not braced (6-4-2 to 6-4-5, P-298), larger material factors at a small eccentricity (Eq. 3-16) and the least steel of a slender column (Eq. 6-49, P-299). Column steel +23 %, steel of a floor 3.54 to 3.94 t.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the six buildings' steel before and after, with the engineer's advice to accept it as the old was less safe than the code, and answered: do what is best in engineering)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular 9 floors",
+    "reason": "Columns by the pages of ECP 203-2025: a building no concrete walls hold is not braced (6-4-2 to 6-4-5, P-298), larger material factors at a small eccentricity (Eq. 3-16) and the least steel of a slender column (Eq. 6-49, P-299). Column steel +9 %, steel of a floor 3.71 to 4.52 t; 250x650 to 250x750 and 300x900 to 300x1000.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the six buildings' steel before and after, with the engineer's advice to accept it as the old was less safe than the code, and answered: do what is best in engineering)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "regular hourdi",
+    "reason": "Columns by the pages of ECP 203-2025: a building no concrete walls hold is not braced (6-4-2 to 6-4-5, P-298), larger material factors at a small eccentricity (Eq. 3-16) and the least steel of a slender column (Eq. 6-49, P-299). Column steel +10 %, steel of a floor 3.59 to 3.74 t.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the six buildings' steel before and after, with the engineer's advice to accept it as the old was less safe than the code, and answered: do what is best in engineering)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "L-shaped",
+    "reason": "Columns by the pages of ECP 203-2025: a building no concrete walls hold is not braced (6-4-2 to 6-4-5, P-298), larger material factors at a small eccentricity (Eq. 3-16) and the least steel of a slender column (Eq. 6-49, P-299). Column steel +32 %, steel of a floor 2.94 to 3.41 t.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the six buildings' steel before and after, with the engineer's advice to accept it as the old was less safe than the code, and answered: do what is best in engineering)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "sloped corner",
+    "reason": "Columns by the pages of ECP 203-2025: a building no concrete walls hold is not braced (6-4-2 to 6-4-5, P-298), larger material factors at a small eccentricity (Eq. 3-16) and the least steel of a slender column (Eq. 6-49, P-299). Column steel +8 %, steel of a floor 3.59 to 4.01 t.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the six buildings' steel before and after, with the engineer's advice to accept it as the old was less safe than the code, and answered: do what is best in engineering)"
+  },
+  {
+    "date": "2026-12-30",
+    "kind": "baseline-changed",
+    "what": "narrower back",
+    "reason": "Columns by the pages of ECP 203-2025: a building no concrete walls hold is not braced (6-4-2 to 6-4-5, P-298), larger material factors at a small eccentricity (Eq. 3-16) and the least steel of a slender column (Eq. 6-49, P-299). Column steel +5 %, steel of a floor 3.96 to 4.14 t.",
+    "approvedBy": "CLINKA, 2026-12-30 (shown a table of the six buildings' steel before and after, with the engineer's advice to accept it as the old was less safe than the code, and answered: do what is best in engineering)"
   }
 ]

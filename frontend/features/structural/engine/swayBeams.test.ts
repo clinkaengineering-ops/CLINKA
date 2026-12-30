@@ -23,7 +23,8 @@ function regular(dx: number[], dy: number[]): Layout {
   } as unknown as Layout;
 }
 
-const inputs = { ...TEST_INPUTS, system: "hourdi" as const, floors: 3 };
+// (four floors: since P-298 the middle columns of three stand the other way, and their sway is under the limit)
+const inputs = { ...TEST_INPUTS, system: "hourdi" as const, floors: 4 };
 
 describe("P-189: the sway's factor on the earthquake reaches the beams", () => {
   for (const dx of [[5000, 1000, 5000], [6000, 1200, 6000], [5000, 4000, 5000]])

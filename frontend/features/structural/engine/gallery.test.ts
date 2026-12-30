@@ -138,9 +138,12 @@ describe("the hall's columns pass the gallery's level unheld", () => {
     // the same building with the hall's columns held at every floor needs no more steel in them than this one
     const plain = designStructure(base, inputs);
     for (const id of hallIds) {
-      // one storey: a short column; the two together: a long one, with its additional moment
-      expect(plain.columns.find((c) => c.id === id)!.gravity!.slender).toBe(false);
-      expect(r.columns.find((c) => c.id === id)!.gravity!.slender).toBe(true);
+      // no walls hold this building, so one storey is already a long column (ECP 203-2025 Table 6-7: 10, not 15; P-298);
+      // the two together are longer, with a larger additional moment
+      const one = plain.columns.find((c) => c.id === id)!.gravity!, two = r.columns.find((c) => c.id === id)!.gravity!;
+      expect(one.slender).toBe(true);
+      expect(two.slender).toBe(true);
+      expect(Math.min(two.dX, two.dY)).toBeGreaterThan(1.5 * Math.min(one.dX, one.dY));
     }
   });
 
