@@ -73,6 +73,21 @@ export interface RaftExtra {
   fore: number;
 }
 
+/** punching of the raft round one column, at d/2 from it, with the raft's final thickness */
+export interface RaftPunch {
+  id: string;
+  type: string;
+  /** the column's section, mm, and its ultimate load, kN */
+  b: number;
+  t: number;
+  p: number;
+  /** stress and strength, N/mm², and the one over the other */
+  q: number;
+  qc: number;
+  ratio: number;
+  /** the raft is not all round it: the plot's edge is near, and governs */
+  edge: boolean;
+}
 export interface RaftDesign {
   /** bounding box of the raft, mm (the raft itself follows the building: outline) */
   x0: number; y0: number; x1: number; y1: number;
@@ -103,6 +118,8 @@ export interface RaftDesign {
   };
   /** its widest crack under the working loads, where the concrete does crack (crackWidth.ts): a check, it changes no steel */
   crack?: { w: number; stress: number; at: "under" | "field" | "top" };
+  /** punching round every column on it, the highest ratio first */
+  punching: RaftPunch[];
   /** raft area, m² (the building outline grown by the projection) */
   area: number;
   /** edges of the raft and of the plain concrete under it (mm) */
@@ -254,15 +271,16 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     // turned an unknown way: the worse of the two
     return Math.max(...(way ? [way] : (["X", "Y"] as const)).map((q) => punchAtEdge(load(c), qu, q === "X" ? long : short, q === "X" ? short : long, d, reach)));
   };
+  const punchOf = (c: DesignResult["columns"][number], qu: number, d: number) => {
+    const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
+    const round = ((load(c) - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d), atEdge = edgePunch(c, qu, d);
+    return { q: Math.max(round, atEdge), qc: punchingQcupFooting(inputs.fcu, c.b, c.t, d), edge: atEdge > round + 1e-9 };
+  };
   const depthFor = (qu: number) => {
     let h = 600;
     for (; h < 3000; h += 50) {
       const d = h - 80;
-      const punch = design.columns.every((c) => {
-        const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
-        const qp = ((load(c) - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d);
-        return Math.max(qp, edgePunch(c, qu, d)) <= punchingQcupFooting(inputs.fcu, c.b, c.t, d);
-      });
+      const punch = design.columns.every((c) => { const k = punchOf(c, qu, d); return k.q <= k.qc; });
       // wide beam: a 1 m strip, at d from the face of the column, half the span loaded
       const v = qu * Math.max(0, span / 2 - minSide / 2 - d) / 1000; // kN per m
       const asR = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
@@ -421,7 +439,8 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     const mx = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wx, 1)), my = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wy, 1));
     qQuake = qWork + Math.max((6 * mx) / (A * ((u.box.x1 - u.box.x0) / 1000)), (6 * my) / (A * ((u.box.y1 - u.box.y0) / 1000)));
   }
-  const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: topMesh, extra, ...(crack ? { crack } : {}), ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
+  const punching: RaftPunch[] = design.columns.map((c) => { const k = punchOf(c, qu, d), q = Math.max(0, k.q); return { id: c.id, type: c.type, b: c.b, t: c.t, p: Math.round(load(c)), q, qc: k.qc, ratio: q / k.qc, edge: k.edge }; }).sort((a, b) => b.ratio - a.ratio);
+  const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: topMesh, extra, ...(crack ? { crack } : {}), ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, punching, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
   RAFT_MODELS.set(made, { rects: plate, cols: onRaft, E, ks: subgradeModulus(Math.max(50, inputs.soilBearing)) });
   return made;
 }

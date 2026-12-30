@@ -366,6 +366,14 @@ function foundationSection(f: NonNullable<ReportNotes["foundation"]>, inputs: De
   if (f.raft) {
     const r = f.raft;
     const bad = r.qAverage > q, edge = !bad && r.qWork > q;
+    // every column, the highest ratio first: what fixed the thickness, or how far it is from doing so
+    const over = r.punching.filter((p) => p.ratio > 1), atEdge = r.punching.some((p) => p.edge);
+    const punching = `<h3>${tr("Punching of the raft round each column", "القص الثاقب للبشة عند كل عمود")}</h3>
+  <table data-raft-punching><thead><tr><th>${tr("Column", "العمود")}</th><th>${tr("Section (cm)", "القطاع (سم)")}</th><th>${tr("Ultimate load (kN)", "الحمل النهائي (كن)")}</th><th>${tr("Stress (N/mm²)", "الإجهاد (ن/مم²)")}</th><th>${tr("Strength (N/mm²)", "المقاومة (ن/مم²)")}</th><th>${tr("Ratio", "النسبة")} <span dir="ltr">(≤ 1)</span></th></tr></thead><tbody>
+  ${r.punching.map((p) => `<tr><td>${lab(p.id)}${p.type ? ` (${lab(p.type)})` : ""}${p.edge ? " *" : ""}</td><td dir="ltr">${p.b / 10} × ${p.t / 10}</td><td dir="ltr">${p.p}</td><td dir="ltr">${p.q.toFixed(2)}</td><td dir="ltr">${p.qc.toFixed(2)}</td><td dir="ltr" class="${p.ratio > 1 ? "bad" : "ok"}">${(p.ratio > 1 ? Math.ceil(p.ratio * 100 - 1e-9) / 100 : p.ratio).toFixed(2)}</td></tr>`).join("")}
+  </tbody></table>
+  <p class="muted">${tr("At d/2 from the column's face with the raft's final thickness, concrete only, less the net soil pressure inside the section.", "عند مسافة d/2 من وجه العمود بالسُمك النهائي للبشة، بمقاومة الخرسانة وحدها، بعد خصم ضغط التربة الصافي داخل القطاع.")}${atEdge ? ` ${tr("* the raft's edge is near this column: the section has fewer than four sides.", "* حرف اللبشة قريب من هذا العمود: القطاع الحرج أقل من أربعة أضلاع.")}` : ""} ${tr("Not in it: the moment a column brings to the raft, and the earthquake's axial load. Each column is taken alone, also where it joins a concrete wall or stands close to another.", "لا يشمل: العزم المنقول من العمود إلى اللبشة، ولا القوة المحورية من الزلازل. ويُحسب كل عمود منفردًا، حتى لو اتصل بحائط خرساني أو تقارب مع عمود آخر.")}</p>
+  ${over.length ? `<p class="bad">${tr("NOT ADEQUATE in punching at", "غير كافية في القص الثاقب عند")}: ${over.map((p) => lab(p.id)).join(tr(", ", "، "))}</p>` : ""}`;
     return `${head}
   <table><tbody>
     <tr><th style="width:38%">${tr("Thickness / area", "السُمك / المساحة")}</th><td><span dir="ltr">${r.h / 10} cm / ${Math.round(r.area)} m²</span></td></tr>
@@ -378,7 +386,8 @@ function foundationSection(f: NonNullable<ReportNotes["foundation"]>, inputs: De
     <tr><th>${tr("Largest local soil pressure on the springs", "أكبر ضغط موضعي على السوست")}</th><td><span dir="ltr">${Math.round(r.springs.qPeak)}</span> ${kN}</td></tr>` : `<tr><th>${tr("Bending", "الانحناء")}</th><td class="bad">${tr("hand rule q·L²/10 × 1.25: the raft could not be solved on springs", "قاعدة يدوية q·L²/10 × 1.25: تعذّر حل اللبشة على السوست")}</td></tr>`}
     <tr><th>${tr("Extra bottom bars under columns", "حديد سفلي إضافي تحت الأعمدة")}</th><td>${r.extra.length ? `${r.extra.length} (${new Set(r.extra.map((e) => e.mark)).size} ${tr("kinds, on the raft details sheet", "نوع، في لوحة تفاصيل اللبشة")})` : tr("none needed", "غير مطلوب")}</td></tr>
   </tbody></table>
-  ${bad ? `<p class="bad">${tr("NOT ADEQUATE: the average soil pressure is above the allowable — piles are needed (enter the pile diameter and safe load from the soil report).", "غير كافية: متوسط ضغط التربة أكبر من المسموح — يلزم خوازيق (أدخل قطر الخازوق وحمله الآمن من تقرير التربة).")}</p>` : edge ? `<p class="bad">${tr("ECCENTRIC: the edge pressure is above the allowable — extend the raft on the heavier side until the resultant is at its centre, or use piles.", "لامركزية: الضغط عند الحرف أكبر من المسموح — مُدّ اللبشة ناحية الأحمال الأثقل حتى تقع المحصلة في مركزها، أو استخدم خوازيق.")}</p>` : ""}`;
+  ${bad ? `<p class="bad">${tr("NOT ADEQUATE: the average soil pressure is above the allowable — piles are needed (enter the pile diameter and safe load from the soil report).", "غير كافية: متوسط ضغط التربة أكبر من المسموح — يلزم خوازيق (أدخل قطر الخازوق وحمله الآمن من تقرير التربة).")}</p>` : edge ? `<p class="bad">${tr("ECCENTRIC: the edge pressure is above the allowable — extend the raft on the heavier side until the resultant is at its centre, or use piles.", "لامركزية: الضغط عند الحرف أكبر من المسموح — مُدّ اللبشة ناحية الأحمال الأثقل حتى تقع المحصلة في مركزها، أو استخدم خوازيق.")}</p>` : ""}
+  ${punching}`;
   }
   return `${head}
   <table><thead><tr><th>${tr("Type", "النموذج")}</th><th>${tr("No.", "العدد")}</th><th>L × B × h (m)</th><th>${tr("Working load (kN)", "حمل التشغيل (كن)")}</th><th>${tr("Soil pressure", "ضغط التربة")} (${kN})</th><th>${tr("Bottom steel L / B", "التسليح السفلي L / B")}</th><th>${tr("Top", "علوي")}</th></tr></thead><tbody>

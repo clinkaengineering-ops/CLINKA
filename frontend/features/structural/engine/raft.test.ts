@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { designFootings, designRaft, rectUnion } from "./footings";
+import { buildCalcReport } from "./codes/report";
+import { punchAtEdge } from "./raftPunching";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignResult, Layout } from "./types";
 
@@ -97,5 +99,62 @@ describe("raft", () => {
     ]);
     expect(u.area).toBeCloseTo(81, 6); // the 3 × 3 well filled
     expect(u.edges.length).toBe(4);
+  });
+});
+
+describe("P-294: the raft's punching ratio is told for every column", () => {
+  const g = [0, 6000, 12000, 18000], all = [[true, true, true], [true, true, true], [true, true, true]];
+  const root = Math.sqrt(25 / 1.5);
+  /** by hand: a 300 × 600 column of P kN, net pressure qu, depth d (past 1 m the strength falls: Eq. 4-46) */
+  const hand = (P: number, qu: number, d: number) => ((P - qu * (0.6 + d / 1000) * (0.3 + d / 1000)) * 1000) / (2 * (900 + 2 * d) * d) / (0.316 * root * Math.min(1, (1000 / d) ** 0.25));
+  const { layout, design } = building(g, g, all, 3000);
+  design.columns.find((c) => c.id === "c1-1")!.pu = 6000;
+  const r = designRaft(layout, design, TEST_INPUTS), qu = (15 * 3000 + 6000) / 400;
+
+  it("one row a column, the highest first, each as worked by hand with the raft's final thickness", () => {
+    expect(r.punching).toHaveLength(16);
+    expect(r.punching[0].id).toBe("c1-1");
+    expect(r.punching.map((p) => p.ratio)).toEqual([...r.punching.map((p) => p.ratio)].sort((a, b) => b - a));
+    for (const p of r.punching) {
+      expect(p.ratio, p.id).toBeCloseTo(hand(p.id === "c1-1" ? 6000 : 3000, qu, r.h - 80), 6);
+      expect(p.ratio).toBeCloseTo(p.q / p.qc, 9);
+      expect(p.ratio).toBeLessThanOrEqual(1);
+      expect(p.edge).toBe(false);
+    }
+  });
+
+  it("a raft made thicker by the engineer has the ratios of that thickness", () => {
+    const thick = designRaft(layout, design, { ...TEST_INPUTS, foundationMin: { raft: r.h + 300 } } as typeof TEST_INPUTS);
+    expect(thick.h).toBe(r.h + 300);
+    expect(thick.punching[0].ratio).toBeCloseTo(hand(6000, qu, r.h + 220), 6);
+    expect(thick.punching[0].ratio).toBeLessThan(r.punching[0].ratio);
+  });
+
+  it("on a plot, a column at the raft's edge is checked with the sides it has, and says so", () => {
+    const outer = [{ x: -150, y: -300 }, { x: 18150, y: -300 }, { x: 18150, y: 18300 }, { x: -150, y: 18300 }];
+    const s = designRaft(layout, design, { ...TEST_INPUTS, site: { outer } } as unknown as typeof TEST_INPUTS, () => "Y"), d = s.h - 80, p = s.punching.find((q) => q.id === "c0-1")!;
+    expect(p.edge).toBe(true);
+    expect(s.punching.find((q) => q.id === "c1-1")!.edge).toBe(false);
+    const sq = (15 * 3000 + 6000) / s.area;
+    expect(p.q).toBeCloseTo(punchAtEdge(3000, sq, 300, 600, d, [150, 4000, 4000, 4000]), 6);
+    expect(p.ratio).toBeLessThanOrEqual(1);
+  });
+
+  it("the calculation report lists them all, in both languages, and names a column that fails", () => {
+    const notes = (raft: typeof r) => ({ warnings: [], assumptions: [], foundation: { foundation: "raft" as const, footings: [], raft, piles: null, ties: [] } });
+    const whole = { ...design, slabs: [], beams: [], warnings: [], records: [], slabThickness: 160 } as unknown as DesignResult;
+    const table = (html: string) => html.slice(html.indexOf("data-raft-punching"), html.indexOf("</table>", html.indexOf("data-raft-punching")));
+    for (const lang of ["ar", "en"] as const) {
+      const html = buildCalcReport(whole, TEST_INPUTS, { project: "p", date: "-" }, notes(r), lang), rows = table(html);
+      expect(rows.match(/<tr>/g)).toHaveLength(17); // the head and sixteen columns
+      expect(rows).toContain(r.punching[0].ratio.toFixed(2));
+      expect(html).toContain(lang === "ar" ? "القص الثاقب للبشة عند كل عمود" : "Punching of the raft round each column");
+      expect(html).not.toContain(lang === "ar" ? "غير كافية في القص الثاقب" : "NOT ADEQUATE in punching");
+    }
+    // just over 1 is never written 1.00
+    const failed = { ...r, punching: r.punching.map((p, k) => (k ? p : { ...p, ratio: 1.001 })) };
+    const html = buildCalcReport(whole, TEST_INPUTS, { project: "p", date: "-" }, notes(failed), "en");
+    expect(table(html)).toContain('class="bad">1.01<');
+    expect(html).toContain("NOT ADEQUATE in punching at: c1-1");
   });
 });
