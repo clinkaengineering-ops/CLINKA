@@ -29,7 +29,7 @@ import {
 } from "./design";
 import { CONCRETE_UNIT, LIVE_FACTOR, SPAN_DEPTH, family, factoredSum, gravityUltimate, ribShearQcu, slabMinSteel } from "./codes/active";
 import { PRACTICE_MIN_COLUMN_LENGTH, PRACTICE_MIN_RIB_BAR } from "./codes/assumptions";
-import { RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING, hollowWeight, ribbedConcrete, ribbedWeight, ribDir, ribEnds, ribGoesOn, solidShare, type Runs, type Side } from "./hourdi";
+import { RIB_SPACING, RIB_W, SOLID_FROM_AXIS, TOPPING, hollowWeight, ribbedConcrete, ribbedWeight, ribDir, ribEnds, ribGoesOn, solidShare, type RibHead, type Runs, type Side } from "./hourdi";
 import { balconyRib, designCantilever, panelsBehind } from "./cantilevers";
 import { moreOf, ribChecks, ribGridOf, ribNeeds, solveRibs } from "./grillage";
 import { dropQuantities, dropWeight, floorPunching, frameShares, type PunchingCheck } from "./punching";
@@ -140,9 +140,9 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
   // same section and bottom steel as the main rib, top steel half of it
   const crossOf = (p: SlabPanel) => { const la = spans(p).la; return ribDir(p) === "both" ? 0 : la > 7000 ? 3 : inputs.liveLoad <= 3 ? (la > 5000 ? 1 : 0) : la >= 4000 ? 1 : 0; };
   /** the panel's solid share and its own weight per m², with its blocks stopping as far from each beam's axis as `zones` says (mm) */
-  const weightOf = (p: SlabPanel, bh: number, zones: Zones = LEAST) => {
+  const weightOf = (p: SlabPanel, bh: number, zones: Zones = LEAST, heads?: RibHead[]) => {
     const both = ribDir(p) === "both", back = balconies(p, bh + TOPPING), la = spans(p).la;
-    let share = solidShare(p, SOLID_FROM_AXIS, { left: Math.max(zones.left, back.sides.left ?? 0), right: Math.max(zones.right, back.sides.right ?? 0), bottom: Math.max(zones.bottom, back.sides.bottom ?? 0), top: Math.max(zones.top, back.sides.top ?? 0) });
+    let share = solidShare(p, SOLID_FROM_AXIS, { left: Math.max(zones.left, back.sides.left ?? 0), right: Math.max(zones.right, back.sides.right ?? 0), bottom: Math.max(zones.bottom, back.sides.bottom ?? 0), top: Math.max(zones.top, back.sides.top ?? 0) }, heads);
     // the cross ribs are solid 20 cm wide, those behind a balcony 10 cm
     share = Math.min(1, share + (1 - share) * Math.min(1, (crossOf(p) * 200 + back.at.length * RIB_W) / la));
     return { share, self: (1 - share) * hollowWeight(bh, both) + (share * CONCRETE_UNIT * (bh + TOPPING)) / 1000 };
@@ -203,7 +203,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
     }
     const r = s.lb / s.la;
     const twoWay = r <= 1.5;
-    const { share, self } = weightOf(p, blockH, given);
+    const heads = needs.get(p.id)?.heads, { share, self } = weightOf(p, blockH, given, heads);
     const wuP = gravityUltimate(self + inputs.floorCover + partitionOf(p), inputs.liveLoad);
     const wRib = (wuP * RIB_SPACING) / 1000; // kN/m per rib
     // the span's moment by where the ribs really go on; the top steel over every beam with a slab behind it
@@ -279,7 +279,7 @@ export function designHourdi(layout: Layout, inputs: DesignInputs, floors: Floor
       ok,
       notes,
       kind: "ribbed",
-      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}), ...(cross ? { cross } : {}), solidStrip: Math.max(...SIDES.map((k) => zones[k])), zones, solidShare: Math.round(share * 1000) / 1000, ...(Object.keys(back.sides).length ? { solidSides: back.sides } : {}), ...(back.at.length ? { crossAt: back.at } : {}) },
+      rib: { dir: twoWay ? "both" : s.shortIsX ? "X" : "Y", bars: short.label, blockH, spacing: RIB_SPACING, width: RIB_W, ...(top ? { top: top.label, topBar: top } : {}), ...(cross ? { cross } : {}), solidStrip: Math.max(...SIDES.map((k) => zones[k])), zones, solidShare: Math.round(share * 1000) / 1000, ...(heads?.length ? { heads } : {}), ...(Object.keys(back.sides).length ? { solidSides: back.sides } : {}), ...(back.at.length ? { crossAt: back.at } : {}) },
     };
   }
 

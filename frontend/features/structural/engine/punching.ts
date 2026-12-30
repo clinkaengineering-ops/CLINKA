@@ -16,6 +16,7 @@ import { CONCRETE_UNIT, punchingQcup, punchingSteel, slabMinSteel, withCode } fr
 import { OPENING_REACH } from "./codes/assumptions";
 import { slabBars } from "./design";
 import { realFloors, type RealFloor } from "./floorSet";
+import type { RibHead } from "./hourdi";
 import { columnLevels } from "./levels";
 import { columnRect } from "./orientation";
 import { punchingStirrups, stirrupVolume, type PunchingStirrups } from "./punchingStirrups";
@@ -51,6 +52,8 @@ export interface PunchingCheck {
   panel?: DropPanel;
   /** the stirrups that carry it, where neither the slab nor a drop does alone */
   stirrups?: PunchingStirrups;
+  /** a column inside a hollow-block panel (ribPunching.ts): the solid part round it, how far it goes past the column's faces, and the two ratios — at the column, and of the ribs where the solid part ends */
+  ribs?: { panel: string; head: RibHead; past: number; column: number; edge: number; slab: number; reaction: number; size: [number, number] };
   /** part of the perimeter lost to openings, 0–1 */
   lost?: number;
   ok: boolean;
@@ -85,7 +88,7 @@ export function lostPerimeter(at: { x: number; y: number }, half: { x: number; y
   return lost / (2 * N * (half.x + half.y));
 }
 /** does the ray from `at` towards p meet the box (a column standing in the box: is the point in it) */
-function facing(at: { x: number; y: number }, p: { x: number; y: number }, h: Box): boolean {
+export function facing(at: { x: number; y: number }, p: { x: number; y: number }, h: Box): boolean {
   if (at.x > h.x0 + 1 && at.x < h.x1 - 1 && at.y > h.y0 + 1 && at.y < h.y1 - 1) return at.x + p.x > h.x0 && at.x + p.x < h.x1 && at.y + p.y > h.y0 && at.y + p.y < h.y1;
   let lo = 0, hi = Infinity;
   for (const [o, d, a, b] of [[at.x, p.x, h.x0, h.x1], [at.y, p.y, h.y0, h.y1]] as const) {
@@ -97,7 +100,7 @@ function facing(at: { x: number; y: number }, p: { x: number; y: number }, h: Bo
 }
 
 /** openings and stair wells of a floor */
-const holesOf = (layout: Layout): Box[] => [
+export const holesOf = (layout: Layout): Box[] => [
   ...(layout.openings ?? []).map((o) => ({ x0: o.at.x - o.w / 2, x1: o.at.x + o.w / 2, y0: o.at.y - o.h / 2, y1: o.at.y + o.h / 2 })),
   ...(layout.stairs ?? []).map((s) => ({ x0: s.min.x, x1: s.max.x, y0: s.min.y, y1: s.max.y })),
 ];
@@ -273,6 +276,7 @@ export function punchEveryFloor(layout: Layout, design: DesignResult, inputs: De
       if (!rows || !wu) return rows;
       const at = new Map(f.layout.columns.map((c) => [c.id, c])), sec = new Map(f.design.columns.map((c) => [c.id, c])), holes = holesOf(f.layout), top = f.slabs[f.slabs.length - 1];
       return rows.flatMap((r) => {
+        if (r.ribs) return [r]; // (a column inside a hollow-block panel has its own check, made with its final size)
         const c = at.get(r.id), cd = sec.get(r.id);
         if (!c || !cd) return []; // a column that does not reach this floor
         const l = top > 1 ? byType.get(cd.type)?.find((k) => top >= k.fromFloor && top <= k.toFloor) : undefined;

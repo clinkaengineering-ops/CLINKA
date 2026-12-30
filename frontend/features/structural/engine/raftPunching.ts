@@ -16,7 +16,7 @@ export function raftReach(at: Pt, inside: (x: number, y: number) => boolean): [n
  * across it, and starts `back` before the column's centre; `across` and `beside` say which of its sides are there.
  * With all four it is Eq. 6-23 of ECP 203; with fewer, the same integral on the sides it has (Eq. 6-24).
  */
-function bendingShear(M: number, a: number, b: number, d: number, back: number, across: [boolean, boolean], beside: [boolean, boolean]): number {
+export function bendingShear(M: number, a: number, b: number, d: number, back: number, across: [boolean, boolean], beside: [boolean, boolean]): number {
   if (M <= 0) return 0;
   const ends = [-back, a - back].filter((_, i) => across[i]), n = beside.filter(Boolean).length, mid = a / 2 - back;
   const total = ends.length * b + n * a;

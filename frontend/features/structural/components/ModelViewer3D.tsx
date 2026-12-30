@@ -779,7 +779,7 @@ function Viewer({ layout, design, inputs, raft, hot, onPick }: Props & EditorLin
         </>
       ) : <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t(map?.flat ? `st.flat.why.${map.skipped[0]?.why === "failed" ? "failed" : "outline"}` : "st.map.none")}</p>)}
       {flat && <FlatResults floor={flat} ultimate={mapLoad === "ULS"} />}
-      {ribs && <RibResults floor={ribs.floor} checks={ribs.checks} slabs={ribs.slabs} ultimate={mapLoad === "ULS"} />}
+      {ribs && <RibResults floor={ribs.floor} checks={ribs.checks} slabs={ribs.slabs} ultimate={mapLoad === "ULS"} punching={model ? punchingOf(design, model.storeys[top].kind, model.storeys[top].floor) : []} />}
       {onMap && map && <MapPanels map={map} chosen={panelOn} onPick={(id) => { setSpot(null); setPanelOn(id); }} raft={show === "raftMap"} />}
       {pk >= 0 && !onMap && <MemberData model={model} design={design} k={pk} ends={forces?.[pk] ?? null} loadName={t(`st.m3d.load.${load}`)} onClose={() => setPicked(null)} />}
       {wallsOut && <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.m3d.wallsOut")}</p>}

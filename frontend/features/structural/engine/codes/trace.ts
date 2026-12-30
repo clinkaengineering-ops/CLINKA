@@ -233,9 +233,13 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       for (const p of rows.filter((q) => !q.ok || q === worst))
         out.push({
           rule: pick(ECP203_RULES.punching, "punching"),
-          subject: { en: `column ${p.id}, punching of the flat slab (${p.kind}) — ${title.en}`, ar: `العمود ${p.id}، القص الثاقب للبلاطة اللاكمرية — ${title.ar}` },
-          inputs: { "V kN": p.v, "share of its area's load": p.share, "drop panel": p.drop ? "yes" : "no", ...(p.lost ? { "perimeter lost to openings": p.lost } : {}) },
-          output: { "stress / strength": p.ratio },
+          subject: p.ribs
+            ? { en: `column ${p.id} inside the hollow-block slab ${p.ribs.panel}, punching — ${title.en}`, ar: `العمود ${p.id} داخل بلاطة الهوردي ${p.ribs.panel}، القص الثاقب — ${title.ar}` }
+            : { en: `column ${p.id}, punching of the flat slab (${p.kind}) — ${title.en}`, ar: `العمود ${p.id}، القص الثاقب للبلاطة اللاكمرية — ${title.ar}` },
+          inputs: p.ribs
+            ? { "reaction kN": p.ribs.reaction, "brought by the slab kN": p.ribs.slab, "column mm": p.ribs.size.join(" × "), "solid past the faces mm": p.ribs.past }
+            : { "V kN": p.v, "share of its area's load": p.share, "drop panel": p.drop ? "yes" : "no", ...(p.lost ? { "perimeter lost to openings": p.lost } : {}) },
+          output: { "stress / strength": p.ratio, ...(p.ribs ? { "at the column": p.ribs.column, "ribs at the solid part's edge": p.ribs.edge } : {}) },
           check: { demand: p.ratio, capacity: 1, unit: "", ok: p.ok },
         });
       // the stirrups that carry it, where neither the slab nor a drop does alone

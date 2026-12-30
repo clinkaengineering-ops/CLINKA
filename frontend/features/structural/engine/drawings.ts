@@ -1172,6 +1172,14 @@ function slabSheet(
     const size = `${((q.max.x - q.min.x) / 1000).toFixed(2)}×${((q.max.y - q.min.y) / 1000).toFixed(2)}`;
     pen.text({ x: (a.x + b.x) / 2, y: a.y - 2.2 }, 1.6, `DROP ${size} +${q.extra / 10} cm`, `سقوط ${size} +${q.extra / 10} سم`, "BEAM");
   }
+  // the solid part round a column inside a hollow-block panel: its outline (dashed) and its size
+  for (const p of design.punching ?? []) {
+    if (!p.ribs) continue;
+    const q = p.ribs.head, a = m.P({ x: q.x0, y: q.y0 }), b = m.P({ x: q.x1, y: q.y1 });
+    for (const [u, v] of [[{ x: a.x, y: a.y }, { x: b.x, y: a.y }], [{ x: b.x, y: a.y }, { x: b.x, y: b.y }], [{ x: b.x, y: b.y }, { x: a.x, y: b.y }], [{ x: a.x, y: b.y }, { x: a.x, y: a.y }]]) pen.line(u, v, "BEAM", true);
+    const size = `${((q.x1 - q.x0) / 1000).toFixed(2)}×${((q.y1 - q.y0) / 1000).toFixed(2)}`;
+    pen.text({ x: (a.x + b.x) / 2, y: b.y + 1 }, 1.6, `SOLID ROUND ${p.id} ${size}`, `مصمت حول ${p.id.replace(/^C(?=\d)/, "ع")} ${size}`, "BEAM");
+  }
   // the stirrups that carry punching at a column: every row of every cage, and what they are
   for (const p of design.punching ?? []) {
     const s = p.stirrups;
@@ -2493,6 +2501,7 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
   });
   const rect = (ax: number, ay: number, bx: number, by: number) => {
     if (inOpening(ax, ay, bx, by)) return;
+    if (rib.heads?.some((h) => ax < h.x1 - 1 && bx > h.x0 + 1 && ay < h.y1 - 1 && by > h.y0 + 1)) return; // (solid round a column)
     if (outline && ![{ x: ax, y: ay }, { x: bx, y: ay }, { x: bx, y: by }, { x: ax, y: by }].every((q) => pointInPolygon(q, outline) && awayFromEdges(q))) return;
     const a = m.P({ x: ax, y: ay }), b = m.P({ x: bx, y: by });
     pen.rect(a.x, a.y, b.x - a.x, b.y - a.y, "SLAB-BOT");
@@ -2541,8 +2550,10 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
     pen.text(at, 1.8, `RIBS BEHIND BALCONY ×${rib.crossAt.length}`, `أعصاب خلف البلكونة ×${rib.crossAt.length}`, "TEXT", { bold: true, rot: rib.dir === "X" ? 90 : 0 });
   }
   const a = m.P(p.min), b = m.P(p.max);
-  const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-  const fs = Math.min(2.6, (b.y - a.y) / 7);
+  const cx = (a.x + b.x) / 2, fs = Math.min(2.6, (b.y - a.y) / 7);
+  // (a column in the middle of the panel: its name goes below the solid part round it)
+  const mid = { x: (p.min.x + p.max.x) / 2, y: (p.min.y + p.max.y) / 2 }, over = rib.heads?.find((h) => mid.x > h.x0 - 500 && mid.x < h.x1 + 500 && mid.y > h.y0 - 300 && mid.y < h.y1 + 300);
+  const cy = over ? m.P({ x: mid.x, y: Math.max((p.min.y + over.y0) / 2, over.y0 - 600) }).y : (a.y + b.y) / 2;
   pen.label({ x: cx, y: cy + 0.5 }, fs, rib.bars, "SLAB-TOP", { bold: true });
   if (rib.top) pen.label({ x: cx, y: cy + 0.5 + fs * 1.4 }, fs * 0.85, rib.top, "SLAB-TOP");
   pen.label({ x: cx, y: cy - fs * 1.6 }, fs * 0.85, `${p.id} t=${s.thickness / 10} (${rib.blockH / 10}+5)${rib.dir === "both" ? " 2-way" : ""}`, "TEXT");
@@ -2640,6 +2651,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
   y = diagram(y - 6, true);
   if (design.system === "hourdi" || design.slabs.some((s) => s.kind === "ribbed")) {
     y = ribDetail(pen, design, x, y - 4, w);
+    y = insideColumns(pen, design, x, y, w);
   } else if (design.system === "flat") {
     y = punchingTable(pen, design, x, y - 4, w);
   } else {
@@ -2920,6 +2932,21 @@ function stirrupDetail(pen: Pen, all: NonNullable<DesignResult["punching"]>, x: 
   const words = stirrupWords(s);
   pen.text({ x: x + w / 2, y: yt - ts - 12 }, 2.3, `${words.en}; stirrup height ${s.h} mm, Φ${HANGER} bar at every corner`, `${words.ar}؛ ارتفاع الكانة ${s.h} مم، وسيخ Φ${HANGER} في كل ركن`, "STEEL");
   return yt - ts - 17;
+}
+
+/** Hollow-block floor: the punching round the columns that stand inside a panel, and the stirrups where they are needed. */
+function insideColumns(pen: Pen, design: DesignResult, x: number, top: number, w: number): number {
+  const all = (design.punching ?? []).filter((p) => p.ribs).sort((a, b) => b.ratio - a.ratio), rows = all.slice(0, 12);
+  if (!rows.length) return top;
+  const m = (mm: number) => (mm / 1000).toFixed(2);
+  const h = pen.table(
+    x, top - 4,
+    [w * 0.22, w * 0.18, w * 0.26, w * 0.16, w * 0.18],
+    [{ en: "COLUMN", ar: "العمود" }, { en: "LOAD kN", ar: "الحمل كن" }, { en: "SOLID PART m", ar: "الجزء المصمت م" }, { en: "RATIO", ar: "نسبة الإجهاد" }, { en: "CHECK", ar: "التحقق" }],
+    rows.map((p) => { const q = p.ribs!.head; return [`${p.id} (${p.ribs!.panel})`, `${p.v}`, `${m(q.x1 - q.x0)}×${m(q.y1 - q.y0)}`, p.ratio.toFixed(2), p.ok ? { en: "OK", ar: "آمن" } : { en: "NOT SAFE", ar: "غير آمن" }]; }),
+    { en: `PUNCHING ROUND COLUMNS INSIDE HOLLOW-BLOCK PANELS (${codeNames().concrete})`, ar: "القص الثاقب حول الأعمدة الواقفة داخل بواكي الهوردي" },
+  );
+  return stirrupDetail(pen, all, x, top - 4 - h - 4, w);
 }
 
 /** Flat slab: punching shear at the columns, the worst first, and the section of a drop panel. */

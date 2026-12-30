@@ -8,7 +8,7 @@
 //   fail    inconsistent or unsafe as reported
 import { carriedWall } from "./beamWall";
 import { beamOwn } from "./beamSelf";
-import { ribEnds, ribGoesOn, ribbedWeight, runsOf, solidFrom } from "./hourdi";
+import { headsInBlocks, ribEnds, ribGoesOn, ribbedWeight, runsOf, solidFrom } from "./hourdi";
 import { beamHalves } from "./drawings";
 import { buildingHeight } from "./storeys";
 import type { DesignInputs, DesignResult, Layout } from "./types";
@@ -289,8 +289,8 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
     if (rows.length)
       add(
         "punching",
-        "Flat slabs: punching shear at every column",
-        "البلاطات اللاكمرية: القص الثاقب عند كل عمود",
+        rows.every((r) => r.p.ribs) ? "Hollow-block slabs: punching round the columns inside a panel" : "Flat slabs: punching shear at every column",
+        rows.every((r) => r.p.ribs) ? "بلاطات الهوردي: القص الثاقب حول الأعمدة الواقفة داخل باكية" : "البلاطات اللاكمرية: القص الثاقب عند كل عمود",
         bad.length ? "fail" : "pass",
         `${rows.length} columns on ${new Set(rows.map((r) => r.f)).size} floor plans, failing ${bad.length}${bad.length ? `: ${bad.slice(0, 8).map((r) => `${r.p.id} ${r.f} ${r.p.ratio}`).join(", ")}${bad.length > 8 ? ` +${bad.length - 8}` : ""}` : ""}, highest stress / strength ${Math.max(...rows.map((r) => r.p.ratio))}`,
       );
@@ -309,7 +309,7 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       const wx = (p.max.x - p.min.x) / 1000, wy = (p.max.y - p.min.y) / 1000, A = wx * wy;
       const h = beamHalves(f.layout, f.design, p), gap = (k: "left" | "right" | "bottom" | "top") => Math.max(solidFrom(s.rib!, k), h[k] + 100) / 1000;
       const bx = wx - gap("left") - gap("right"), by = wy - gap("bottom") - gap("top");
-      const blocks = bx < 0.6 || by < 0.6 ? 0 : bx * by * (s.rib.dir === "both" ? 0.64 : 0.8) * (s.rib.blockH / 1000); // m³
+      const blocks = bx < 0.6 || by < 0.6 ? 0 : (bx * by - headsInBlocks(p, s.rib.heads, (k) => gap(k) * 1000) / 1e6) * (s.rib.dir === "both" ? 0.64 : 0.8) * (s.rib.blockH / 1000); // m³
       solidAll += A * (s.thickness / 1000) * CONCRETE_UNIT - blocks * (CONCRETE_UNIT - 8);
       counted += A * ribbedWeight(s);
       // the inner half of the beams along its sides

@@ -51,18 +51,27 @@ export const solidFrom = (rib: NonNullable<SlabDesign["rib"]>, side: Side): numb
   return Math.max(SOLID_FROM_AXIS, Math.min(widest, rib.zones?.[side] ?? widest), rib.solidSides?.[side] ?? 0);
 };
 
+/** the solid part round a column that stands inside a hollow-block panel, on the plan, mm (ribPunching.ts) */
+export interface RibHead { id: string; x0: number; y0: number; x1: number; y1: number }
+/** how much of the heads lies where a panel's blocks would be (`from`: how far the blocks keep from each side's axis), mm² */
+export function headsInBlocks(p: SlabPanel, heads: RibHead[] | undefined, from: (s: Side) => number): number {
+  const x0 = p.min.x + from("left"), x1 = p.max.x - from("right"), y0 = p.min.y + from("bottom"), y1 = p.max.y - from("top");
+  if (x1 - x0 < LEAST_BLOCKS || y1 - y0 < LEAST_BLOCKS) return 0;
+  return (heads ?? []).reduce((s, h) => s + Math.max(0, Math.min(x1, h.x1) - Math.max(x0, h.x0)) * Math.max(0, Math.min(y1, h.y1) - Math.max(y0, h.y0)), 0);
+}
+
 /**
  * The share of a panel, outside its beams, that is solid. The beams are not sized yet when the slab is: an inner one
  * is taken 40 cm wide (the least hidden beam), an outer one 25 cm. A wider one takes the zone's place and brings its
  * own weight.
  */
-export function solidShare(p: SlabPanel, solidStrip: number, sides: Partial<Record<Side, number>> = {}): number {
+export function solidShare(p: SlabPanel, solidStrip: number, sides: Partial<Record<Side, number>> = {}, heads?: RibHead[]): number {
   const half = (s: Side) => (p.cont[s] ? 200 : 125);
   const from = (s: Side) => blocksFrom(Math.max(solidStrip, sides[s] ?? 0), half(s));
   const wx = p.max.x - p.min.x, wy = p.max.y - p.min.y;
   const bx = wx - from("left") - from("right"), by = wy - from("bottom") - from("top");
   if (bx < LEAST_BLOCKS || by < LEAST_BLOCKS) return 1;
-  return Math.min(1, Math.max(0, 1 - (bx * by) / Math.max(1, (wx - half("left") - half("right")) * (wy - half("bottom") - half("top")))));
+  return Math.min(1, Math.max(0, 1 - Math.max(0, bx * by - headsInBlocks(p, heads, from)) / Math.max(1, (wx - half("left") - half("right")) * (wy - half("bottom") - half("top")))));
 }
 
 /** concrete in one square metre of a designed ribbed panel outside its beams, m³ */

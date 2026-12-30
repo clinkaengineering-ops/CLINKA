@@ -438,6 +438,8 @@ export interface SlabDesign {
     solidSides?: Partial<Record<"left" | "right" | "bottom" | "top", number>>;
     /** ribs added across the panel's own behind a balcony, where they stand along the ribs' direction, mm */
     crossAt?: number[];
+    /** the solid parts round the columns that stand inside the panel, away from its beams (P-307) */
+    heads?: import("./hourdi").RibHead[];
   };
   /** flat slab: the walls standing on it, spread over the floor in its load, kN/m² (not factored) */
   walls?: number;
@@ -451,6 +453,8 @@ export interface RibNeed {
   neg: number;
   strip: number;
   sides?: Partial<Record<"left" | "right" | "bottom" | "top", number>>;
+  /** the solid parts asked for round the columns inside the panel */
+  heads?: import("./hourdi").RibHead[];
 }
 
 export interface BeamDesign {

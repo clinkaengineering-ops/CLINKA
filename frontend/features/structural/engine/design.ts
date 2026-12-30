@@ -905,7 +905,8 @@ export function designStructure(layout: Layout, inputs: DesignInputs, building: 
  * longer the design's (P-288).
  */
 function withPunchingSaid(layout: Layout, d: DesignResult, inputs: DesignInputs): DesignResult {
-  if (inputs.system !== "flat" || !d.punching) return d;
+  const inRibs = [d, d.roof, d.basement, ...(d.otherFloors ?? [])].some((f) => f?.punching?.some((p) => p.ribs));
+  if ((inputs.system !== "flat" || !d.punching) && !inRibs) return d;
   return { ...d, validation: validateDesign(layout, d, inputs), records: traceDesign(d, inputs) };
 }
 

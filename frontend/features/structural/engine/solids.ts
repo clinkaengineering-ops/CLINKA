@@ -460,6 +460,8 @@ export function ribSolids(panel: SlabPanel, rib: NonNullable<DesignResult["slabs
   const solid = `${panel.id} solid ${thickness} mm`, name = `${panel.id} rib ${rib.width / 10}×${thickness / 10}`;
   if (hx1 - hx0 < LEAST_BLOCKS || hy1 - hy0 < LEAST_BLOCKS) { box(X0, Y0, X1, Y1, solid); return out; }
   box(X0, Y0, hx0, Y1, solid); box(hx1, Y0, X1, Y1, solid); box(hx0, Y0, hx1, hy0, solid); box(hx0, hy1, hx1, Y1, solid);
+  // the solid part round a column inside the panel, as far as it lies among the blocks
+  for (const h of rib.heads ?? []) box(Math.max(hx0, h.x0), Math.max(hy0, h.y0), Math.min(hx1, h.x1), Math.min(hy1, h.y1), solid);
   const w = rib.width / 2;
   // ribs along X stand at their spacing across Y, and the other way about
   const alongX = (y: number) => box(hx0, y - w, hx1, y + w, name), alongY = (x: number) => box(x - w, hy0, x + w, hy1, name);

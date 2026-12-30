@@ -325,9 +325,11 @@ export function flatChecks(g: FlatGrid, f: FlatFloor, inputs: DesignInputs): Fla
 
 /** the punching rows of a storey of the model, with their drop panels */
 export function punchingOf(design: DesignResult, kind: string, floor?: number): PunchingCheck[] {
-  if (kind === "ground") return design.basement?.punching ?? design.punching ?? [];
-  if (kind === "roof") return design.roof?.punching ?? design.punching ?? [];
-  return (floor === undefined ? undefined : design.otherFloors?.[floor]?.punching) ?? design.punching ?? [];
+  // (a hollow-block floor's rows are of its own columns inside a panel: a floor with none has none, and does not show the design floor's)
+  const typical = kind === "typical" ? design.punching ?? [] : (design.punching ?? []).filter((p) => !p.ribs);
+  if (kind === "ground") return design.basement?.punching ?? typical;
+  if (kind === "roof") return design.roof?.punching ?? typical;
+  return (floor === undefined ? undefined : design.otherFloors?.[floor]?.punching) ?? typical;
 }
 
 /** mm added to the slab at a time, and the most rounds of design */
