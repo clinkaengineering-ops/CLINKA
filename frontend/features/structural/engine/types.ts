@@ -42,6 +42,16 @@ export interface ParsedDrawing {
   /** how drawing units were converted to mm */
   unitScale: number;
   unitSource: "header" | "guessed" | "content";
+  /**
+   * The drawing is not drawn at the building's size (drawingScale.ts): real length ÷ drawn length, already in
+   * `unitScale` and in every coordinate here. Absent: drawn at its size. `scaleFrom`: what gave it.
+   */
+  drawnScale?: number;
+  scaleFrom?: "dimensions" | "header" | "engineer";
+  /** the size cannot be trusted and nothing in the file settles it: a door leaf as read, mm, and the factor that would make the doors door-sized */
+  scaleDoubt?: { door: number; factor?: number };
+  /** a door leaf as read, mm (three doors and more) */
+  doorLeaf?: number;
   bounds: { min: Pt; max: Pt };
   /** the engineer named the wall layers (layerRoles.ts): walls are read from them only */
   wallLayersSet?: boolean;

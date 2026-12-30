@@ -56,6 +56,28 @@ it("P-316: shows what was read, asks what the plans do not settle, and each answ
   expect(now().poolSaid).toEqual({ depth: 1500 });
 });
 
+it("P-319: one plan with doors of 1.5 m: the size is shown, asked about, and read again at the size the engineer picks", () => {
+  const said = vi.fn(), scale = { w: 44000, h: 34000, door: 1500, doubt: { door: 1500, factor: 0.5 }, said: false, can: true };
+  const read: BuildingRead = { map: null, groundApart: false, pool: null, scale: { doubt: true, said: false } };
+  render(<BuildingConfirmCard read={read} open={buildingQuestions(read, { ...TEST_INPUTS, floors: 5 })} asked inputs={{ ...TEST_INPUTS, floors: 5 }} setInputs={() => undefined} onStartFrom={() => undefined} designKind={null} scale={scale} onScale={said} />);
+  const box = within(screen.getByTestId("bc-scale"));
+  // the building's size and its door, as read: 44 × 34 m, doors of 1.50 m
+  expect(screen.getByTestId("bc-scale").textContent).toContain('"w":"44.00","h":"34.00"');
+  expect(screen.getByTestId("bc-scale").textContent).toContain('st.bc.scale.q {"d":"1.50"}');
+  // the offer: doors of 0.75 m, a building of 22 × 17 m (hand: half of each)
+  fireEvent.click(box.getByRole("button", { name: 'st.bc.scale.use {"d":"0.75","w":"22.00","h":"17.00"}' }));
+  expect(said).toHaveBeenLastCalledWith(0.5);
+  fireEvent.click(box.getByRole("button", { name: 'st.bc.scale.asIs {"d":"1.50"}' }));
+  expect(said).toHaveBeenLastCalledWith("as-is");
+  // a factor of his own; one no drawing has is refused
+  fireEvent.change(box.getByRole("spinbutton"), { target: { value: "0" } });
+  fireEvent.click(box.getByRole("button", { name: "st.bc.scale.apply" }));
+  expect(said).toHaveBeenCalledTimes(2);
+  fireEvent.change(box.getByRole("spinbutton"), { target: { value: "0.4" } });
+  fireEvent.click(box.getByRole("button", { name: "st.bc.scale.apply" }));
+  expect(said).toHaveBeenLastCalledWith(0.4);
+});
+
 it("P-316: \"no basement\" and \"no pool\" are answers too, and can be taken back", () => {
   const { now } = shown();
   fireEvent.click(within(screen.getByTestId("bc-basement")).getByRole("button", { name: "st.bc.basement.no" }));

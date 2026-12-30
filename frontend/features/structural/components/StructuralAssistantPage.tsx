@@ -472,7 +472,16 @@ export function StructuralAssistantPage() {
     setStage("sheet");
   };
 
-  const load = (name: string, text: string, opts: { trustHeader?: boolean } = {}) => {
+  /** the file as it was last read, so that it can be read again at another size (P-319) */
+  const sourceRef = useRef<{ name: string; text: string; opts: { trustHeader?: boolean } } | null>(null);
+  /** the engineer said what size the drawing is drawn at (or that it is right as read) */
+  const [scaleSaid, setScaleSaid] = useState(false);
+  /** a file is held that can be read again at another size */
+  const [canRescale, setCanRescale] = useState(false);
+  const load = (name: string, text: string, opts: { trustHeader?: boolean; factor?: number } = {}) => {
+    sourceRef.current = { name, text, opts: { trustHeader: opts.trustHeader } };
+    setScaleSaid(opts.factor !== undefined);
+    setCanRescale(true);
     // a new building: forget the previous one's ground floor plan, picked area and layer choices
     forgetLayerRoles();
     setGroundFile(null);
@@ -821,7 +830,20 @@ export function StructuralAssistantPage() {
   const storeysRead = useMemo(() => (raw && floors.length > 1 ? storeyMap(raw.drawing, raw.sheets, floors, levelsRead) : null), [raw, floors, levelsRead]);
   const roofSheet = useMemo(() => { const top = floors.find((f) => f.kind === "roof"); return raw && top ? raw.sheets[top.sheet] ?? null : null; }, [raw, floors]);
   const poolDrawn = useMemo(() => (raw && roofSheet ? poolOnRoof(raw.drawing, roofSheet) : null), [raw, roofSheet]);
-  const buildingRead = useMemo(() => ({ map: storeysRead, groundApart: groundApart(floors, designFloor), pool: poolDrawn }), [storeysRead, floors, designFloor, poolDrawn]);
+  /** the size the drawing was read at, and what the file says of it (drawingScale.ts): shown to the engineer before the design */
+  const scaleRead = useMemo(() => {
+    const d = raw?.drawing ?? loaded?.drawing;
+    if (!d || !loaded || scan) return null;
+    const xs = loaded.walls.flatMap((w) => [w.a.x, w.b.x]), ys = loaded.walls.flatMap((w) => [w.a.y, w.b.y]);
+    return { w: xs.length ? Math.max(...xs) - Math.min(...xs) : 0, h: ys.length ? Math.max(...ys) - Math.min(...ys) : 0, door: d.doorLeaf, applied: d.drawnScale, from: d.scaleFrom, doubt: d.scaleDoubt, said: scaleSaid, can: canRescale && !pdf };
+  }, [raw, loaded, scan, scaleSaid, pdf, canRescale]);
+  /** read the file again at the size the engineer gave; "as-is": it is right as read */
+  const sayScale = (f: number | "as-is") => {
+    const s = sourceRef.current;
+    if (f === "as-is" || !s) { setScaleSaid(true); return; }
+    load(s.name, s.text, { ...s.opts, factor: f });
+  };
+  const buildingRead = useMemo(() => ({ map: storeysRead, groundApart: groundApart(floors, designFloor), pool: poolDrawn, scale: { doubt: !!scaleRead?.doubt, said: scaleSaid } }), [storeysRead, floors, designFloor, poolDrawn, scaleRead, scaleSaid]);
   const buildingOpen = useMemo(() => buildingQuestions(buildingRead, inputs), [buildingRead, inputs]);
   /** the engineer pressed "design" with one of them open: they are shown as what stops the design */
   const [buildingAsked, setBuildingAsked] = useState(false);
@@ -2089,7 +2111,8 @@ export function StructuralAssistantPage() {
               {t("st.read.summary", {
                 walls: loaded.walls.length,
                 doors: loaded.doors.length,
-                unit: UNIT_NAMES[loaded.drawing.unitScale] ?? `×${loaded.drawing.unitScale}`,
+                // (the unit itself: a drawing not at its size is a unit times a factor, and the factor is said in the card below)
+                  unit: (() => { const u = Math.round((loaded.drawing.unitScale / (loaded.drawing.drawnScale ?? 1)) * 1000) / 1000; return UNIT_NAMES[u] ?? UNIT_NAMES[loaded.drawing.unitScale] ?? `×${loaded.drawing.unitScale}`; })(),
               })}{" "}
               {!!loaded.windows && `${t("st.read.windows", { n: loaded.windows })} `}
               {!!shapeWindows && `${t("st.read.windowShapes", { n: shapeWindows })} `}
@@ -2103,9 +2126,9 @@ export function StructuralAssistantPage() {
             </div>
           )}
 
-          {storeysRead && (
+          {(storeysRead || scaleRead) && (
             <div className="mt-5">
-              <BuildingConfirmCard read={buildingRead} open={buildingOpen} asked={buildingAsked} inputs={inputs} setInputs={setInputs} onStartFrom={startFrom} designKind={floors[designFloor]?.kind ?? null}
+              <BuildingConfirmCard scale={scaleRead} onScale={sayScale} read={buildingRead} open={buildingOpen} asked={buildingAsked} inputs={inputs} setInputs={setInputs} onStartFrom={startFrom} designKind={floors[designFloor]?.kind ?? null}
                 yard={yardRead ? { t: yardRead.t, depth: yardRead.yard, ramp: !!yardRead.ramp, bridges: yardRead.bridges?.length ?? 0 } : null}
                 // (the lowest storey is one of the building's: said or not, it is counted — a storey was missing without it)
                 onYard={(on) => setInputs((s) => (on ? (yardRead ? withSite({ ...s, basementSaid: true, basement: s.basement ?? { height: (storeysRead ? basementHeight(storeysRead) : null) ?? 3000, groundLive: 4, water: false } }, yardRead, floors.some((f) => f.kind === "roof"), siteLevels) : s) : withoutSite(s)))} />

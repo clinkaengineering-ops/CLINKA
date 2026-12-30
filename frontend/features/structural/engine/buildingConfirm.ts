@@ -14,6 +14,8 @@ import type { StoreyMap } from "./storeyMap";
 import type { DesignInputs, Layout, ParsedDrawing, Wall } from "./types";
 
 export type BuildingQuestion =
+  /** the drawing's size cannot be trusted: its doors are not door-sized, and the engineer has not said what size it is drawn at (drawingScale.ts) */
+  | "drawing-scale"
   /** the plans' titles put the storeys one way and the levels written on them another */
   | "storey-order"
   /** a basement is drawn, and the engineer has not said whether the building has one */
@@ -28,6 +30,8 @@ export interface BuildingRead {
   groundApart: boolean;
   /** the pool drawn on the roof's plan: its sides, mm */
   pool: { lx: number; ly: number } | null;
+  /** the drawing's size is in doubt (ParsedDrawing.scaleDoubt), and whether the engineer has said what it is */
+  scale?: { doubt: boolean; said: boolean };
 }
 
 /** The ground floor's own plan is not the one the columns start from, nor the same floor as it. */
@@ -56,6 +60,8 @@ export function placedPool(layout: Layout, walls: Wall[], roof: ParsedDrawing, i
 /** What the engineer has still to say of the building before it is designed, in the order it is asked. */
 export function buildingQuestions(read: BuildingRead, inputs: DesignInputs): BuildingQuestion[] {
   const open: BuildingQuestion[] = [];
+  // first of all: a building of the wrong size is wrong in everything that follows
+  if (read.scale?.doubt && !read.scale.said) open.push("drawing-scale");
   if (read.map?.askOrder && !inputs.storeyOrder) open.push("storey-order");
   // (with the site's works the lowest storey is a storey in its yard: the question is answered by them)
   if (read.map?.basement && !inputs.basement && !inputs.site && inputs.basementSaid === undefined) open.push("basement");

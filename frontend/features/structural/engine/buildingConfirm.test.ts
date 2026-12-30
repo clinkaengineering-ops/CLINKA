@@ -61,6 +61,15 @@ describe("what the engineer says of the building before the design (P-316)", () 
     expect(buildingQuestions(read, { ...IN, storeyOrder: "titles" })).toEqual([]);
   });
 
+  it("P-319: a drawing whose size is in doubt is asked about before anything else, and the engineer's word closes it", () => {
+    const read = READ({ map: MAP({ basement: BASEMENT }), scale: { doubt: true, said: false } });
+    expect(buildingQuestions(read, IN)).toEqual(["drawing-scale", "basement"]);
+    expect(buildingQuestions({ ...read, scale: { doubt: true, said: true } }, IN)).toEqual(["basement"]);
+    expect(buildingQuestions(READ({ scale: { doubt: false, said: false } }), IN)).toEqual([]);
+    // one plan alone, with no storeys to map: asked all the same
+    expect(buildingQuestions({ map: null, groundApart: false, pool: null, scale: { doubt: true, said: false } }, IN)).toEqual(["drawing-scale"]);
+  });
+
   it("asks everything that is open, in one list", () => {
     const read = READ({ map: MAP({ askOrder: true, basement: BASEMENT }), pool: { lx: 5000, ly: 4000 } });
     expect(buildingQuestions(read, IN)).toEqual(["storey-order", "basement", "pool"]);

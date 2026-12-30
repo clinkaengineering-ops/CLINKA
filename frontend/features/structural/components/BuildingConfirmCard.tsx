@@ -15,7 +15,7 @@ const m = (v: number) => (v / 1000).toFixed(2), lv = (v: number) => `${v >= 0 ? 
  * which storey each plan is and by what that is known, a basement, a pool on the roof. What the plans do not settle is
  * asked here once, and the design does not start past an open question.
  */
-export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onStartFrom, designKind, yard, onYard }: {
+export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onStartFrom, designKind, yard, onYard, scale, onScale }: {
   read: BuildingRead; open: BuildingQuestion[]; /** "design" was pressed with a question open */ asked: boolean;
   inputs: DesignInputs; setInputs: (f: (s: DesignInputs) => DesignInputs) => void;
   onStartFrom: (kind: "ground" | "basement") => void; designKind: string | null;
@@ -23,14 +23,27 @@ export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onSt
   yard?: { t: number; depth: number; ramp: boolean; bridges: number } | null;
   /** design the lowest storey as one open to that yard, with the works round it — or take that back */
   onYard?: (on: boolean) => void;
+  /**
+   * The size the drawing was read at (engine/drawingScale.ts): the building's extent, mm; a door leaf, mm; the factor
+   * applied and what gave it; the doubt, when the doors are not door-sized; `can`: the file can be read again at another size.
+   */
+  scale?: { w: number; h: number; door?: number; applied?: number; from?: string; doubt?: { door: number; factor?: number }; said: boolean; can: boolean } | null;
+  onScale?: (f: number | "as-is") => void;
 }) {
   const { t } = useI18n();
   const map = read.map, pool = poolOf(inputs);
   const [depth, setDepth] = useState("1.20"), [bad, setBad] = useState(false);
-  if (!map) return null;
+  const [factor, setFactor] = useState(""), [badFactor, setBadFactor] = useState(false), [change, setChange] = useState(false);
+  if (!map && !scale) return null;
+  const sayFactor = () => {
+    const f = Number(factor.replace(",", "."));
+    if (!(f >= 0.01 && f <= 100) || !onScale) { setBadFactor(true); return; }
+    setBadFactor(false);
+    onScale(f);
+  };
   const has = (q: BuildingQuestion) => open.includes(q);
   const box = (q: BuildingQuestion) => `mt-3 rounded-lg border p-3 ${has(q) ? (asked ? "border-red-400 bg-red-50 dark:border-red-700 dark:bg-red-950/40" : "border-amber-400 bg-amber-50 dark:border-amber-600/60 dark:bg-amber-500/10") : "border-slate-200 dark:border-slate-700"}`;
-  const basementH = basementHeight(map);
+  const basementH = map ? basementHeight(map) : null;
   const sayPool = () => {
     const d = Math.round(Number(depth.replace(",", ".")) * 1000);
     if (!(d >= 500 && d <= 3000)) { setBad(true); return; }
@@ -43,6 +56,36 @@ export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onSt
       <p className="mt-1 text-xs leading-relaxed text-slate-500">{t("st.bc.hint")}</p>
       {open.length > 0 && <p role={asked ? "alert" : undefined} className={`mt-2 text-xs font-semibold ${asked ? "text-red-700 dark:text-red-300" : "text-amber-700 dark:text-amber-300"}`}>{t("st.bc.stops")}</p>}
 
+      {scale && (
+        <div className={box("drawing-scale")} data-testid="bc-scale">
+          <p className="font-semibold">{t("st.bc.scale.size", { w: m(scale.w), h: m(scale.h) })}{scale.door !== undefined ? ` — ${t("st.bc.scale.door", { d: m(scale.door) })}` : ""}</p>
+          {scale.applied !== undefined && <p className="mt-1 text-xs text-teal-700 dark:text-teal-300" data-testid="bc-scale-applied">{t(`st.bc.scale.from.${scale.from ?? "engineer"}`, { f: scale.applied >= 1 ? `1:${+scale.applied.toFixed(2)}` : `${+(1 / scale.applied).toFixed(2)}:1` })}</p>}
+          {scale.doubt && !scale.said && (
+            <div className="mt-2 text-xs">
+              <p className="font-semibold text-red-700 dark:text-red-300">{t("st.bc.scale.q", { d: m(scale.doubt.door) })}</p>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {scale.can && scale.doubt.factor !== undefined && <button type="button" onClick={() => onScale?.(scale.doubt!.factor!)} className={`${BTN} ${ON}`}>{t("st.bc.scale.use", { d: m(scale.doubt.door * scale.doubt.factor), w: m(scale.w * scale.doubt.factor), h: m(scale.h * scale.doubt.factor) })}</button>}
+                <button type="button" onClick={() => onScale?.("as-is")} className={`${BTN} ${OFF}`}>{t("st.bc.scale.asIs", { d: m(scale.doubt.door) })}</button>
+              </div>
+            </div>
+          )}
+          {scale.can && (change || (scale.doubt && !scale.said) ? (
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <label className="text-xs text-slate-500">
+                {t("st.bc.scale.factor")}
+                <input type="number" step="0.05" min="0.01" max="100" dir="ltr" value={factor} onChange={(e) => setFactor(e.target.value)} placeholder="0.5" className="mt-1 block w-24 rounded border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-600" />
+              </label>
+              <button type="button" onClick={sayFactor} className={`${BTN} ${OFF}`}>{t("st.bc.scale.apply")}</button>
+              {badFactor && <span role="alert" className="w-full text-xs text-red-700 dark:text-red-300">{t("st.bc.scale.bad")}</span>}
+              <span className="w-full text-xs text-slate-500">{t("st.bc.scale.how")}</span>
+            </div>
+          ) : (
+            <button type="button" onClick={() => setChange(true)} className="mt-1.5 text-xs underline decoration-dotted">{t("st.bc.scale.change")}</button>
+          ))}
+        </div>
+      )}
+
+      {map && <>
       <div className="mt-3 overflow-x-auto">
         <table className="w-full text-xs">
           <thead><tr className="text-start text-slate-500"><th className="py-1 text-start font-medium">{t("st.bc.col.plan")}</th><th className="py-1 text-start font-medium">{t("st.bc.col.level")}</th><th className="py-1 text-start font-medium">{t("st.bc.col.proof")}</th></tr></thead>
@@ -61,8 +104,9 @@ export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onSt
         </table>
       </div>
       {map.roofRooms !== null && <p className="mt-2 text-xs text-slate-500">{t("st.bc.roofRooms", { v: lv(map.roofRooms) })}</p>}
+      </>}
 
-      {map.askOrder && (
+      {map?.askOrder && (
         <div className={box("storey-order")} data-testid="bc-order">
           <p className="font-semibold">{t("st.bc.order.q")}</p>
           <ul className="mt-1 list-disc space-y-0.5 ps-5 text-xs">
@@ -78,7 +122,7 @@ export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onSt
         </div>
       )}
 
-      {map.basement && !inputs.site && (
+      {map?.basement && !inputs.site && (
         <div className={box("basement")} data-testid="bc-basement">
           <p className="font-semibold">{t("st.bc.basement.q", { titles: map.basement.titles.join("، "), level: map.basement.level === null ? "" : t("st.bc.basement.level", { v: lv(map.basement.level) }) })}</p>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -102,7 +146,7 @@ export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onSt
         </div>
       )}
 
-      {map.basement && inputs.site && (
+      {map?.basement && inputs.site && (
         <div className={box("basement")} data-testid="bc-yard-on">
           <p className="text-xs text-teal-700 dark:text-teal-300">{t("st.bc.yard.isOn", { d: m(inputs.site.yard) })}</p>
           {inputs.site.was && onYard && <button type="button" onClick={() => onYard(false)} className="mt-1.5 text-xs underline decoration-dotted">{t("st.bc.change")}</button>}

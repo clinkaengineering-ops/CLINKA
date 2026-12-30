@@ -7,6 +7,8 @@ import "./readingModel"; // the platform's own layer model: on wherever a drawin
 import { BEHIND, IDENTITY, apply, bowIn, bowPoints, bulgeBow, chain, corners, ellipsePoints, hatchOutlines, move, multiline, scale, splinePoints, sweepOf, turn, type Bow, type Corner, type Frame, type Pair } from "./dxfShapes";
 import { moveSymbols, symbolKind } from "./symbols";
 import type { Arc, Dimension, DrawingText, Fill, ParsedDrawing, PlanSymbol, Pt, Segment } from "./types";
+import { drawnScale, type DrawnScale } from "./drawingScale";
+import { detectDoors } from "./walls";
 
 interface RawEntity {
   type: string;
@@ -119,6 +121,17 @@ const median = (v: number[]) => {
   return s[Math.floor(s.length / 2)];
 };
 
+/** the radii of the door swings, in the drawing's units: the arcs of a door layer when the drawing has one, else every swing-like arc */
+export function swingRadii(arcs: Arc[]): number[] {
+  const swingArcs = arcs.filter((a) => {
+    let sw = (a.end - a.start) % 360;
+    if (sw < 0) sw += 360;
+    return sw >= 60 && sw <= 100 && a.r > 0;
+  });
+  const onDoorLayer = swingArcs.filter((a) => /^(d|dr|door|doors)$|door|باب|ابواب|أبواب/i.test(a.layer));
+  return (onDoorLayer.length >= 3 ? onDoorLayer : swingArcs).map((a) => a.r);
+}
+
 /**
  * Drawing unit → mm from content. Door swings (quarter arcs) are 0.6–1.4 m;
  * wall faces are 0.08–0.45 m apart. Returns null when the evidence is unclear.
@@ -141,13 +154,7 @@ export function inferUnitScale(segments: Segment[], arcs: Arc[], texts: { height
   })() : null;
   // 2) Door swings are drawn as arcs of roughly 60–100° (some offices draw 75°).
   // When the drawing has a door layer, only its arcs count.
-  const swingArcs = arcs.filter((a) => {
-    let sw = (a.end - a.start) % 360;
-    if (sw < 0) sw += 360;
-    return sw >= 60 && sw <= 100 && a.r > 0;
-  });
-  const onDoorLayer = swingArcs.filter((a) => /^(d|dr|door|doors)$|door|باب|ابواب|أبواب/i.test(a.layer));
-  const swings = (onDoorLayer.length >= 3 ? onDoorLayer : swingArcs).map((a) => a.r);
+  const swings = swingRadii(arcs);
   if (swings.length >= 3) {
     // Quarter arcs also appear in sanitary fixtures and furniture, so count
     // how many arcs would be door-sized under each unit and take the clear winner.
@@ -224,7 +231,11 @@ export function plainText(raw: string): string {
 }
 
 /** `trustHeader`: the file was written by the platform itself (from a PDF), its units are certain. */
-export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): ParsedDrawing {
+/**
+ * `factor`: the size the engineer said the drawing is drawn at (real ÷ drawn): used as given, and nothing in the file
+ * is asked about it again.
+ */
+export function parseDxf(text: string, opts: { trustHeader?: boolean; factor?: number } = {}): ParsedDrawing {
   if (text.startsWith("AutoCAD Binary DXF")) {
     throw new DxfError("binary");
   }
@@ -442,7 +453,21 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
     unitScale = size < 300 ? 1000 : size < 8000 ? 10 : 1; // m, cm or mm
   }
 
-  const k = unitScale;
+  // …and the size it is drawn at: a plan drawn twice its size, its dimensions' factor a half, reads as a building of
+  // four times the floor (drawingScale.ts, P-319). The platform's own files (from a PDF) are at their size.
+  const lf = header.findIndex((p) => p.code === 9 && p.value === "$DIMLFAC"), dimFactor = lf >= 0 && header[lf + 1] ? Number(header[lf + 1].value) : NaN;
+  const drawn: DrawnScale = opts.factor && opts.factor > 0
+    ? { factor: opts.factor }
+    : opts.trustHeader && unitSource === "header"
+      ? { factor: 1 }
+      : drawnScale({
+          unitScale,
+          dimRatios: dims.flatMap((m) => { const L = Math.abs((m.b.x - m.a.x) * m.dir.x + (m.b.y - m.a.y) * m.dir.y); return L > 1e-9 && Number.isFinite(m.shown) && m.shown > 0 ? [m.shown / L] : []; }),
+          dimFactor: Number.isFinite(dimFactor) ? dimFactor : null,
+          // the doors as the plan's own reading finds them (a tap's arc and a basin's are none), at the unit alone
+          doors: detectDoors({ segments: segments.map((s) => ({ a: { x: s.a.x * unitScale, y: s.a.y * unitScale }, b: { x: s.b.x * unitScale, y: s.b.y * unitScale }, layer: s.layer })), arcs: arcs.map((a) => ({ ...a, c: { x: a.c.x * unitScale, y: a.c.y * unitScale }, r: a.r * unitScale })), texts: [], layers: [], unitScale, unitSource, bounds: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } } } as ParsedDrawing).map((o) => o.r),
+        });
+  const k = unitScale * drawn.factor;
   // A curve the size of a room's side or more can be a wall's face, a slab's edge or a stair's. A smaller one is the
   // drawing's decoration — taps, grilles, shutters, thousands of them in one block — and says nothing of the building.
   for (const { pts, layer, src } of curves) {
@@ -461,6 +486,9 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean } = {}): Pa
     layers: [...layers],
     unitScale: k,
     unitSource,
+    ...(drawn.factor !== 1 ? { drawnScale: drawn.factor, scaleFrom: opts.factor ? ("engineer" as const) : drawn.from } : {}),
+    ...(drawn.doubt ? { scaleDoubt: drawn.doubt } : {}),
+    ...(drawn.door !== undefined ? { doorLeaf: drawn.door } : {}),
     bounds: { min: { x: minX * k, y: minY * k }, max: { x: maxX * k, y: maxY * k } },
   };
 }
