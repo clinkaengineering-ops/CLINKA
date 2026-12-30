@@ -8,7 +8,7 @@
 //    middle strips, punching shear at every column with drop panels if needed.
 import { besideEntrance } from "./entrances";
 import { carriedWall } from "./beamWall";
-import type { Beam, BarSet, BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign, SlabPanel } from "./types";
+import type { Beam, BarSet, BeamDesign, DesignInputs, DesignResult, FloorQuantities, Layout, SlabDesign, SlabPanel } from "./types";
 import { analyzeGravityFrames } from "./frameAnalysis";
 import { FrameError } from "./frame2d";
 import { afterWallsLimit, beamDeflection } from "./deflection";
@@ -479,9 +479,9 @@ export function designFlatSlab(layout: Layout, inputs: DesignInputs, floors: Flo
 }
 
 /** one floor's quantities with its drop panels */
-function withDrops(q: { concrete: number; steel: number }, punching: PunchingCheck[]) {
+function withDrops(q: FloorQuantities, punching: PunchingCheck[]) {
   const d = dropQuantities(punching);
-  return d.concrete > 0 || d.steel > 0 ? { concrete: Math.round((q.concrete + d.concrete) * 10) / 10, steel: Math.round((q.steel + d.steel * STEEL_DENSITY) * 100) / 100 } : q;
+  return d.concrete > 0 || d.steel > 0 ? { ...q, concrete: Math.round((q.concrete + d.concrete) * 10) / 10, steel: Math.round((q.steel + d.steel * STEEL_DENSITY) * 100) / 100 } : q;
 }
 
 /**

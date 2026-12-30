@@ -34,7 +34,8 @@ const marked = (s: DrawingSheet) => {
     return out;
   });
 };
-const numbers = (marks: string) => (marks === "—" ? [] : marks.split(", ").flatMap((p) => { const [a, b = a] = p.split("–").map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); }));
+/** ("—": the schedule has no such bar; blank: the raft's table is in two halves, and an odd count leaves the last one empty) */
+const numbers = (marks: string) => (marks === "—" || marks === "" ? [] : marks.split(", ").flatMap((p) => { const [a, b = a] = p.split("–").map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); }));
 const named = (sheets: DrawingSheet[]) => new Set(sheets.flatMap((s) => marked(s).flatMap((c) => numbers(c.marks))));
 /** the elements whose tables are on the sheets (a slab's bars are found by its panel's mark on the plan; the raft's chairs have no table) */
 const tabled = (r: BbsRow) => ["beam", "column", "footing", "tie-beam", "core-wall", "stair", "wall"].includes(r.element) && r.bar !== "chair";

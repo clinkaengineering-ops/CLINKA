@@ -560,7 +560,7 @@ export interface OtherFloorDesign {
   system?: SlabSystem;
   slabs: SlabDesign[];
   beams: BeamDesign[];
-  quantities: { concrete: number; steel: number };
+  quantities: FloorQuantities;
   /** total ultimate load of this floor reaching the columns, kN */
   floorLoad: number;
   /** punching at its columns, with the drop panels (punching.ts); flat slabs only */
@@ -584,6 +584,9 @@ export interface OtherFloorDesign {
   warnings: string[];
 }
 
+/** One floor's concrete, m³, and steel, t, as it was designed for gravity; `columns`, `webs`: the part of the concrete in its columns and in its beams below the slab */
+export interface FloorQuantities { concrete: number; steel: number; columns?: number; webs?: number }
+
 export interface DesignResult {
   /** whether beams hidden in the slab frame the columns, where the system's name says otherwise (gravityMoments.ts) */
   flexible?: boolean;
@@ -599,7 +602,7 @@ export interface DesignResult {
   slabs: SlabDesign[];
   beams: BeamDesign[];
   columns: ColumnDesign[];
-  quantities: { concrete: number; steel: number }; // m³ and tonnes, one typical floor
+  quantities: FloorQuantities; // one typical floor
   warnings: string[];
   system?: SlabSystem;
   /** stair waist slabs */

@@ -46,11 +46,12 @@ describe("concrete walls in the 3-D frame", () => {
   });
   it("the core alone sways and turns as a mesh of plates does in OpenSees, within 5 %", () => {
     // OpenSees 3.x, ShellMITC4 of 0.25 m, same loads: top floor, m and radians. The model is linear: the plates were run
-    // under the earthquake of R = 5, and move with the force since it is taken with 85 % of R (P-300).
+    // under the earthquake of R = 5, and move with the force since it is taken with 85 % of R (P-300) and of the whole
+    // weight, the core's own and the grown columns' with it (P-312): 1531 kN at the base when the plates were run.
     const plates = { EQX: [0.1926737, 0, -0.0713311], EQY: [0, 0.2590854, 0], TQX: [-0.0356656, 0, 0.0221559] } as const;
     const m = coreAlone(), r = analyzeModel(m), top = m.diaphragms[m.diaphragms.length - 1].master;
     for (const p of ["EQX", "EQY", "TQX"] as const) [0, 1, 5].forEach((k, n) => {
-      const ref = plates[p][n] / ECP201.undetailed, got = r.byPattern[p].disp[top][k];
+      const ref = (plates[p][n] / ECP201.undetailed) * (design.lateral!.baseShearSeismic / 1531), got = r.byPattern[p].disp[top][k];
       if (ref) expect(Math.abs(got / ref - 1)).toBeLessThan(0.05);
       else expect(Math.abs(got)).toBeLessThan(1e-4);
     });

@@ -16,6 +16,9 @@ import { carriedWall } from "./beamWall";
 import { standsApart } from "./floorDesign";
 import { blocksWeight } from "./hourdi";
 import { slabLevels, storeyHeights } from "./storeys";
+import { columnLevels, sectionInStorey } from "./levels";
+import { balconiesWeight, coreWeight, slopedBeamsWeight, websConcrete } from "./seismicWeight";
+import { designSlopedBeams } from "./slopedBeams";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 
 import { floorSequence } from "./floorDesign";
@@ -52,8 +55,10 @@ export interface LateralOptions {
    * moments the columns and walls are designed for. Not on the drift, which θ itself was worked out from.
    */
   secondOrder?: { x: number; y: number };
-  /** what stands on the roof beside its slab and moves with it — the stair room, the tanks, a pool, a dome — unfactored, kN (P-257) */
+  /** what stands on the roof beside its slab and moves with it — the stair room, the tanks, a dome — unfactored, kN (P-257) */
   onRoof?: number;
+  /** the roof's pool, full, unfactored, kN: on the terrace, a storey below the last slab where that is the ceiling of rooms on the roof */
+  pool?: number;
 }
 
 export interface StoreyForce {
@@ -294,6 +299,21 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const colArea = design.columns.reduce((q, c) => q + (c.b / 1000) * (c.t / 1000), 0);
   const taller = (i: number) => (Math.max(0, hs[i] - h) / 2) * colArea * CONCRETE_UNIT;
   const wSlab = Array.from({ length: n }, (_, i) => { const of = i === n - 1 ? design.roof?.floor ?? null : seqW[i] ?? null; return (of === null ? wFloor : weightOf[of]) + taller(i) + (i === n - 1 ? opts.onRoof ?? 0 : 0) - (i === n - 1 ? onSlabs(of === null ? layout : others[of].layout) / 2 : 0); }); // under the roof only the upper half of a storey's walls
+  // …and what is not in those: the columns and beams as they are now, not as first designed; the balconies; the beams
+  // under sloped walls; the concrete walls round the lifts and stairs; the pool, where it stands (P-312)
+  const sections = columnLevels(layout, design, inputs);
+  const slopedOf = design.slopedBeams ?? (layout.slopedWalls?.length || layout.freeBeams?.length ? designSlopedBeams(layout, design.slabThickness, inputs, layout.slopedWalls ?? [], layout.freeBeams ?? []) : []);
+  const core = coreWeight(coreWalls(layout, Math.max(250, opts.wallThickness ?? 0)));
+  const terrace = Math.max(0, n - 1 - (inputs.site?.rooms ? 1 : 0));
+  for (let i = 0; i < n; i++) {
+    const roof = i === n - 1, k = roof ? design.roof?.floor ?? null : seqW[i] ?? null, f = k === null ? null : others[k];
+    const q = (f ?? design).quantities, here = f ? new Set(Object.values(f.ids)) : null, t = f?.slabThickness ?? design.slabThickness, lay = f?.layout ?? layout;
+    const cols = design.columns.reduce((s, c) => { if (here && !here.has(c.id)) return s; const z = sectionInStorey(sections, c.type, i + 1) ?? c; return s + (z.b / 1000) * (z.t / 1000) * h; }, 0);
+    wSlab[i] += (cols - (q.columns ?? cols)) * CONCRETE_UNIT;
+    if (q.webs !== undefined) wSlab[i] += (websConcrete((f ?? design).slabs, (f ?? design).beams) - q.webs) * CONCRETE_UNIT;
+    wSlab[i] += balconiesWeight(lay.cantilevers, t, inputs, liveMass, roof) + slopedBeamsWeight(f ? f.slopedBeams : slopedOf, t) + core * hs[i];
+    if (i === terrace) wSlab[i] += opts.pool ?? 0;
+  }
   const W = wSlab.reduce((s, w) => s + w, 0);
 
   // Period and design spectrum.

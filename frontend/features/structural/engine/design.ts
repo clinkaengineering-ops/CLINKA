@@ -31,6 +31,7 @@ import { punchEveryFloor } from "./punching";
 import { designFlatSlab, designHourdi, designMixed, isPerimeterBeam } from "./systems";
 import { designLateral, soilClassFor, type LateralResult } from "./lateral";
 import { noSlabBeside, beamOwn } from "./beamSelf";
+import { websConcrete } from "./seismicWeight";
 import { designSlopedBeams, detachedSlopedWalls, slopedLoadsOnGrid, slopedWallsOnSlab, type SlopedBeamDesign } from "./slopedBeams";
 import { slopedKey } from "./freeElements";
 import { columnSteelWithMoments } from "./columnPM";
@@ -1069,7 +1070,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   const roofExtras: Record<string, number> = { ...(room?.perColumn ?? {}) };
   for (const [id, kN] of [...Object.entries(special?.perColumn ?? {}), ...Object.entries(site?.pool?.perColumn ?? {})]) roofExtras[id] = (roofExtras[id] ?? 0) + kN;
   // (a dome is all dead load)
-  const onRoof = (room?.mass ?? 0) + (site?.pool?.mass ?? 0) + Object.values(special?.perColumn ?? {}).reduce((s, v) => s + v, 0) / DEAD_FACTOR;
+  const onRoof = (room?.mass ?? 0) + Object.values(special?.perColumn ?? {}).reduce((s, v) => s + v, 0) / DEAD_FACTOR;
   const extraLoad = mergeLoads(mergeLoads(basementLoad, Object.keys(roofExtras).length ? roofExtras : undefined), other?.change);
   const below = { extraLoad, extraHeight: bm?.height };
   // columns of a hall open to the floor below pass the gallery's level unheld: their unbraced height is the storeys together
@@ -1153,6 +1154,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
       secondOrder,
       wallThickness,
       onRoof,
+      pool: site?.pool?.mass,
       zone: inputs.seismicZone ?? 1,
       soil: inputs.soilClass ?? soilClassFor(inputs.soilSource),
       windSpeed: inputs.windSpeed ?? 33, // listed as an assumption when not given (ECP)
@@ -1635,12 +1637,18 @@ export function designGravity(layout: Layout, inputs: DesignInputs, floors: Floo
     slabs: slabs.map((s) => ({ ...s, kind: "solid" as const })),
     beams,
     columns,
-    quantities: { concrete: Math.round(concrete * 10) / 10, steel: Math.round(steel * STEEL_DENSITY * 100) / 100 },
+    quantities: { concrete: Math.round(concrete * 10) / 10, steel: Math.round(steel * STEEL_DENSITY * 100) / 100, ...frameConcrete(slabs, beams, columns, inputs) },
     warnings,
     system: "solid",
     analysis: framed.analysis,
   };
 }
+
+/** the part of a floor's concrete that grows after it is counted: its columns and beams (seismicWeight.ts) */
+const frameConcrete = (slabs: SlabDesign[], beams: BeamDesign[], columns: ColumnDesign[], inputs: DesignInputs) => ({
+  columns: columns.reduce((s, c) => s + (c.b / 1000) * (c.t / 1000) * (inputs.floorHeight / 1000), 0),
+  webs: websConcrete(slabs, beams),
+});
 
 /** Rough quantities for one floor (m³ concrete, t steel). */
 export function floorQuantities(
@@ -1670,7 +1678,7 @@ export function floorQuantities(
     concrete += (c.b / 1000) * (c.t / 1000) * H;
     steel += (c.bars.area / 1e6) * H * 1.1 + ((2 * (c.b + c.t)) / 1000) * (area(8) / 1e6) * 6 * H;
   }
-  return { concrete: Math.round(concrete * 10) / 10, steel: Math.round(steel * STEEL_DENSITY * 100) / 100 };
+  return { concrete: Math.round(concrete * 10) / 10, steel: Math.round(steel * STEEL_DENSITY * 100) / 100, ...frameConcrete(slabs, beams, columns, inputs) };
 }
 
 /** The architect's columns no floor's design has a column on, each place once: those the design plan already names are not said again. */
