@@ -6,7 +6,7 @@ import { standingPockets } from "./pocketCorner";
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
 import { faceForces, footActions, punchingWithMoment, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
-import { DEAD_FACTOR, family, WORKING_DIVISOR, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
+import { DEAD_FACTOR, family, WORKING_DIVISOR, seismicAxial, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
 import { CRACK_LIMIT, crackWidth } from "./crackWidth";
 import { FOOTING_COVER } from "./foundationDetailing";
 import { raftMoments, subgradeModulus, type RaftColumn } from "./raftSprings";
@@ -87,6 +87,8 @@ export interface RaftPunch {
   ratio: number;
   /** the raft is not all round it: the plot's edge is near, and governs */
   edge: boolean;
+  /** the earthquake (or the wind) governs: the load present with it, kN, and the column's moment, kN·m */
+  quake?: { p: number; m: number };
 }
 export interface RaftDesign {
   /** bounding box of the raft, mm (the raft itself follows the building: outline) */
@@ -265,16 +267,23 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   // on a plot the raft stops at its limit, and so may a column: the concrete is not all round it
   const place = new Map(cols.map((c) => [c.id, c])), onPlot = (x: number, y: number) => cells.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1);
   const reaches = new Map(plot ? cols.map((c) => [c.id, raftReach(c.at, onPlot)] as const) : []);
-  const edgePunch = (c: DesignResult["columns"][number], qu: number, d: number) => {
+  // the earthquake turns each column's foot in the raft, as it does in a footing of its own (P-295)
+  const quake = footActions(design, inputs);
+  const edgePunch = (c: DesignResult["columns"][number], qu: number, d: number, P = load(c), strong = 0, weak = 0) => {
     const reach = reaches.get(c.id), way = place.has(c.id) ? orient?.(place.get(c.id)!) : undefined, long = Math.max(c.b, c.t), short = Math.min(c.b, c.t);
     if (!reach) return 0;
     // turned an unknown way: the worse of the two
-    return Math.max(...(way ? [way] : (["X", "Y"] as const)).map((q) => punchAtEdge(load(c), qu, q === "X" ? long : short, q === "X" ? short : long, d, reach)));
+    return Math.max(...(way ? [way] : (["X", "Y"] as const)).map((q) => punchAtEdge(P, qu, q === "X" ? long : short, q === "X" ? short : long, d, reach, q === "X" ? strong : weak, q === "X" ? weak : strong)));
   };
   const punchOf = (c: DesignResult["columns"][number], qu: number, d: number) => {
     const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
     const round = ((load(c) - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d), atEdge = edgePunch(c, qu, d);
-    return { q: Math.max(round, atEdge), qc: punchingQcupFooting(inputs.fcu, c.b, c.t, d), edge: atEdge > round + 1e-9 };
+    const qc = punchingQcupFooting(inputs.fcu, c.b, c.t, d), still = { q: Math.max(round, atEdge), qc, edge: atEdge > round + 1e-9 }, act = quake.get(c.id);
+    if (!act) return still;
+    const p = quakeAxial(load(c), act), under = seismicAxial().high * qu, V = Math.max(0, p - under * pa * pb);
+    const [strong, weak] = c.t >= c.b ? [act.mL, act.mB] : [act.mB, act.mL];
+    const turned = Math.max(punchingWithMoment(V, act.mL, c.t, c.b, d), punchingWithMoment(V, act.mB, c.b, c.t, d)), turnedEdge = edgePunch(c, under, d, p, strong, weak), q = Math.max(turned, turnedEdge);
+    return q > still.q ? { q, qc, edge: turnedEdge > turned + 1e-9, quake: { p: Math.round(p), m: Math.round(Math.max(act.mL, act.mB)) } } : still;
   };
   const depthFor = (qu: number) => {
     let h = 600;
@@ -439,7 +448,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     const mx = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wx, 1)), my = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wy, 1));
     qQuake = qWork + Math.max((6 * mx) / (A * ((u.box.x1 - u.box.x0) / 1000)), (6 * my) / (A * ((u.box.y1 - u.box.y0) / 1000)));
   }
-  const punching: RaftPunch[] = design.columns.map((c) => { const k = punchOf(c, qu, d), q = Math.max(0, k.q); return { id: c.id, type: c.type, b: c.b, t: c.t, p: Math.round(load(c)), q, qc: k.qc, ratio: q / k.qc, edge: k.edge }; }).sort((a, b) => b.ratio - a.ratio);
+  const punching: RaftPunch[] = design.columns.map((c) => { const k = punchOf(c, qu, d), q = Math.max(0, k.q); return { id: c.id, type: c.type, b: c.b, t: c.t, p: Math.round(load(c)), q, qc: k.qc, ratio: q / k.qc, edge: k.edge, ...("quake" in k ? { quake: k.quake } : {}) }; }).sort((a, b) => b.ratio - a.ratio);
   const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: topMesh, extra, ...(crack ? { crack } : {}), ...(springs ? { springs } : {}), qWork, qAverage, eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, punching, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
   RAFT_MODELS.set(made, { rects: plate, cols: onRaft, E, ks: subgradeModulus(Math.max(50, inputs.soilBearing)) });
   return made;

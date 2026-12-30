@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { designFootings, designRaft, rectUnion } from "./footings";
 import { buildCalcReport } from "./codes/report";
 import { punchAtEdge } from "./raftPunching";
+import { punchingWithMoment } from "./footingQuake";
+import { seismicAxial } from "./codes/active";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignResult, Layout } from "./types";
 
@@ -156,5 +158,46 @@ describe("P-294: the raft's punching ratio is told for every column", () => {
     const html = buildCalcReport(whole, TEST_INPUTS, { project: "p", date: "-" }, notes(failed), "en");
     expect(table(html)).toContain('class="bad">1.01<');
     expect(html).toContain("NOT ADEQUATE in punching at: c1-1");
+  });
+});
+
+describe("P-295: the earthquake's moment is in the raft's punching", () => {
+  const g = [0, 6000, 12000, 18000], all = [[true, true, true], [true, true, true], [true, true, true]];
+  const at = (strong: number, n = 0) => {
+    const { layout, design } = building(g, g, all, 3000);
+    const c = design.columns.find((k) => k.id === "c1-1")!;
+    c.pu = 5000; c.quakeN = n;
+    design.lateral = { columnMoments: [{ id: "c1-1", strong, weak: 0 }], secondOrder: null, storeys: [] } as unknown as NonNullable<DesignResult["lateral"]>;
+    return { layout, design };
+  };
+
+  it("a strong moment thickens the raft, and the ratio is the one worked by hand (Eq. 6-23)", () => {
+    const calm = at(0), hard = at(1500, 400);
+    const r0 = designRaft(calm.layout, calm.design, TEST_INPUTS), r = designRaft(hard.layout, hard.design, TEST_INPUTS);
+    expect(r0.punching[0].quake).toBeUndefined();
+    expect(r.h).toBeGreaterThan(r0.h);
+    const p = r.punching[0], d = r.h - 80, high = seismicAxial().high, P = high * 5000 + 400, qu = (high * (15 * 3000 + 5000)) / 400;
+    expect(p.id).toBe("c1-1");
+    expect(p.quake).toEqual({ p: Math.round(P), m: 1500 });
+    const b1 = 600 + d, b2 = 300 + d, V = (P - (qu * b1 * b2) / 1e6) * 1000;
+    const J = (d * b1 ** 3) / 6 + (d ** 3 * b1) / 6 + (d * b1 ** 2 * b2) / 2, share = 1 - 1 / (1 + (2 / 3) * Math.sqrt(b1 / b2));
+    expect(p.q).toBeCloseTo(V / (2 * (b1 + b2) * d) + (share * 1500e6 * b1) / 2 / J, 6);
+    expect(p.ratio).toBeLessThanOrEqual(1);
+  });
+
+  it("over a basement, whose walls take the shear, nothing changes", () => {
+    const hard = at(1500, 400), calm = at(0), under = { ...TEST_INPUTS, basement: true } as typeof TEST_INPUTS;
+    expect(designRaft(hard.layout, hard.design, under)).toEqual(designRaft(calm.layout, calm.design, under));
+  });
+
+  it("at the raft's edge the moment is on the sides the section has; far from it, on all four", () => {
+    const d = 700, far: [number, number, number, number] = [4000, 4000, 4000, 4000];
+    expect(punchAtEdge(3000, 100, 600, 300, d, far, 500, 0)).toBeCloseTo(punchingWithMoment(3000 - 100 * 1.3 * 1.0, 500, 600, 300, d), 9);
+    expect(punchAtEdge(3000, 100, 600, 300, d, far, 0, 500)).toBeCloseTo(punchingWithMoment(3000 - 100 * 1.3 * 1.0, 500, 300, 600, d), 9);
+    // three sides, by hand: 950 along the moment (300 to the edge, 650 inside), 1000 across
+    const a = 300 + 300 + d / 2, b = 300 + d, sides = b + 2 * a, c = (b * a + 2 * a * (a / 2)) / sides; // from the edge
+    const J = d * b * (a - c) ** 2 + 2 * ((d * a ** 3) / 12 + (a * d ** 3) / 12 + d * a * (a / 2 - c) ** 2);
+    const share = 1 - 1 / (1 + (2 / 3) * Math.sqrt(a / b)), V = (3000 - (100 * a * b) / 1e6) * 1000;
+    expect(punchAtEdge(3000, 100, 600, 300, d, [300, 4000, 4000, 4000], 500, 0)).toBeCloseTo(V / (sides * d) + (share * 500e6 * Math.max(c, a - c)) / J, 9);
   });
 });

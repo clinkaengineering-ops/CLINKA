@@ -12,10 +12,28 @@ export function raftReach(at: Pt, inside: (x: number, y: number) => boolean): [n
 }
 
 /**
+ * What a moment `M` (kN·m) adds to the shear round the column, N/mm²: the section is `a` long along the moment and `b`
+ * across it, and starts `back` before the column's centre; `across` and `beside` say which of its sides are there.
+ * With all four it is Eq. 6-23 of ECP 203; with fewer, the same integral on the sides it has (Eq. 6-24).
+ */
+function bendingShear(M: number, a: number, b: number, d: number, back: number, across: [boolean, boolean], beside: [boolean, boolean]): number {
+  if (M <= 0) return 0;
+  const ends = [-back, a - back].filter((_, i) => across[i]), n = beside.filter(Boolean).length, mid = a / 2 - back;
+  const total = ends.length * b + n * a;
+  if (total <= 0) return 0;
+  const c = (ends.reduce((s, x) => s + b * x, 0) + n * a * mid) / total;
+  const J = ends.reduce((s, x) => s + d * b * (x - c) ** 2, 0) + n * ((d * a ** 3) / 12 + (a * d ** 3) / 12 + d * a * (mid - c) ** 2);
+  if (J <= 0) return 0;
+  const far = Math.max(...ends.map((x) => Math.abs(x - c)), ...(n ? [c + back, a - back - c] : []));
+  return ((1 - 1 / (1 + (2 / 3) * Math.sqrt(a / b))) * M * 1e6 * far) / J;
+}
+
+/**
  * The greatest punching stress round a column `w` × `h` (along X and Y, mm) of load `P` (kN) under a net pressure `qu`
  * (kN/m²), N/mm²: the section at d/2 closed round it, or run out to any edge near it — the least favourable of them.
+ * `mx`, `my`: the column's moments along X and Y (kN·m), each taken alone with the load, on the sides the section has.
  */
-export function punchAtEdge(P: number, qu: number, w: number, h: number, d: number, reach: [number, number, number, number]): number {
+export function punchAtEdge(P: number, qu: number, w: number, h: number, d: number, reach: [number, number, number, number], mx = 0, my = 0): number {
   const half = [w / 2, w / 2, h / 2, h / 2];
   let worst = 0;
   for (let open = 0; open < 16; open++) {
@@ -25,7 +43,9 @@ export function punchAtEdge(P: number, qu: number, w: number, h: number, d: numb
     if (reach.some((r, i) => (open >> i) & 1 && r >= FAR)) continue;
     const a = out[0] + out[1], b = out[2] + out[3], sides = [b, b, a, a].reduce((s, l, i) => s + ((open >> i) & 1 ? 0 : l), 0);
     if (sides <= 0) continue;
-    worst = Math.max(worst, ((P - (qu * a * b) / 1e6) * 1000) / (sides * d));
+    const has = (i: number) => !((open >> i) & 1);
+    const bend = Math.max(bendingShear(mx, a, b, d, out[0], [has(0), has(1)], [has(2), has(3)]), bendingShear(my, b, a, d, out[2], [has(2), has(3)], [has(0), has(1)]));
+    worst = Math.max(worst, ((P - (qu * a * b) / 1e6) * 1000) / (sides * d) + bend);
   }
   return worst;
 }
