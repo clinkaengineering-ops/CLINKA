@@ -1,0 +1,145 @@
+// From the plans as read to the whole building as designed: the steps the page takes, in one place, so that a building
+// designed to be compared (systemCompare.ts) is the very building the page would design.
+import type { ParsedDrawing, DesignInputs, DesignResult, Layout, Wall } from "./types";
+import { columnsThroughFloors, repeatedFloor, type FloorPlan } from "./buildingFloors";
+import { cropToSheet, type Sheet } from "./sheets";
+import { applyAnswers, type Answers } from "./readingReview";
+import { layoutOnFloor, storeysOfSite, type FloorMore } from "./floorDesign";
+import { applyFloorEdits, type EditedFloors, type FloorSource } from "./floorEdits";
+import { openHall } from "./openHalls";
+import { outlineEdges } from "./walls";
+import { roofOverRooms, roofPlan, withRoofPosts } from "./roofRooms";
+import { finishLayout, layoutWithEdits, type Loaded } from "./planLayout";
+import { proposeWithSystems } from "./systemChoice";
+import { designStructure } from "./design";
+import { buildDrawingSet, type DrawingSet } from "./drawings";
+import { barSchedule, type BarSchedule } from "./bbs";
+import type { GroundCheck } from "./groundCheck";
+import type { LayoutEdits } from "./edits";
+import type { LayoutOptions } from "./layout";
+
+type Opening = NonNullable<Layout["openings"]>[number];
+
+/** the plans of the building, as read and as the engineer answered about them */
+export interface BuildingPlans {
+  loaded: Loaded;
+  /** the whole file, when it has more than one sheet */
+  raw: { drawing: ParsedDrawing; sheets: Sheet[] } | null;
+  floors: FloorPlan[];
+  /** which of `floors` the design starts from; −1: the file has one plan */
+  designFloor: number;
+  answers: Record<string, Answers>;
+  /** how many storeys each plan stands for, by sheet, where the engineer said */
+  floorCounts: Record<number, number>;
+  /** the mezzanine halls the engineer said have a slab, by sheet */
+  hallSlab: Record<number, boolean>;
+}
+
+/** the floors laid over the design floor (the roof plan is not a floor to check) */
+export const checkedFloorsOf = (floors: FloorPlan[]) => floors.filter((f) => f.kind !== "roof");
+
+/** the layout with the corners of the rooms on its roof, where the building has a storey for them (roofRooms.ts) */
+export function withRoomPosts(p: BuildingPlans, plain: Layout, inputs: DesignInputs): Layout {
+  const top = inputs.site?.rooms ? p.floors.find((f) => f.kind === "roof") : undefined;
+  return top && p.raw ? withRoofPosts(plain, p.loaded.walls, cropToSheet(p.raw.drawing, p.raw.sheets[top.sheet]), inputs) : plain;
+}
+
+/** each column of the design floor on every other floor's plan; null: there is one plan */
+export function throughFloors(p: BuildingPlans, layout: Layout, inputs: DesignInputs) {
+  const { raw, floors, designFloor } = p;
+  if (!raw || floors.length < 2 || designFloor < 0) return null;
+  const kind = floors[designFloor].sameAs;
+  return columnsThroughFloors(
+    layout,
+    p.loaded.walls,
+    checkedFloorsOf(floors).map((f) => {
+      const same = f.sameAs === kind;
+      return { title: f.title, same, drawing: same ? null : applyAnswers(cropToSheet(raw.drawing, raw.sheets[f.sheet]), p.answers[String(f.sheet)]) };
+    }),
+    inputs.site,
+  );
+}
+export type Through = NonNullable<ReturnType<typeof throughFloors>>;
+
+export interface OtherPlan {
+  check: GroundCheck; voids: Opening[]; sheet: number; title: string; count: number; below: boolean;
+  lay: ReturnType<typeof layoutOnFloor>; make: FloorSource["make"];
+  under: { drawing: ParsedDrawing; walls: Wall[] };
+  hall: { w: number; h: number } | null;
+}
+
+/**
+ * The floors designed from their own plan: the first of each kind that differs
+ * from the design floor and carries a suspended slab (not the ground floor or
+ * a basement, whose walls stand on the ground), and could be laid over it.
+ */
+export function otherPlans(p: BuildingPlans, through: Through | null, layout: Layout, inputs: DesignInputs): OtherPlan[] {
+  const { loaded, raw, floors, designFloor, floorCounts, hallSlab } = p, checkedFloors = checkedFloorsOf(floors);
+  if (!through || designFloor < 0) return [];
+  const kind = floors[designFloor].sameAs;
+  const out: OtherPlan[] = [];
+  // (over a basement open to a sunken yard the ground floor's slab is the first of the building's: its own plan, P-226)
+  const standsOnGround = (f: { kind: string }) => f.kind === "basement" || (f.kind === "ground" && !inputs.site);
+  // the columns start from the ground floor's plan: the floors above repeat the upper floor's, not the ground's
+  const repeats = repeatedFloor(floors, designFloor), size = (i: number) => floorCounts[floors[i].sheet] ?? floors.filter((o) => o.sameAs === i).length;
+  const rest = repeats === null ? 0 : inputs.floors - 1 - checkedFloors.reduce((a, f) => { const i = floors.indexOf(f); return a + (i !== repeats && f.sameAs === i && i !== designFloor && !standsOnGround(f) ? size(i) : 0); }, 0);
+  let above = false; // a different floor above the design floor was met: the next ones stand on it, not on the design floor
+  checkedFloors.forEach((f, k) => {
+    const index = floors.indexOf(f);
+    const check = through.floors[k]?.check;
+    if (f.sameAs !== index || f.sameAs === kind || standsOnGround(f) || !check) return;
+    const members = floors.filter((o) => o.sameAs === index).length;
+    // the floors are listed bottom to top: before the design floor means below it
+    const count = floorCounts[f.sheet] ?? (index === repeats ? Math.max(members, rest) : members), below = index < designFloor;
+    // a mezzanine's hall that its drawing does not cross with an X: taken open, said, and corrected with one click
+    const hall = f.kind === "mezzanine" ? openHall(layoutOnFloor(layout, check, inputs).layout, outlineEdges(check.drawing)) : null;
+    const voids = hall && !hallSlab[f.sheet] ? [hall] : [];
+    const one = { check, voids, sheet: f.sheet, title: f.title, below, hall, under: { drawing: check.drawing, walls: check.walls } };
+    // the first floor above the design floor is the ceiling of its rooms too, those beside it included
+    const under = !below && !above && (inputs.site || floors[designFloor].kind !== "basement") ? { walls: loaded.walls, edges: loaded.edges, offAxis: loaded.offAxis } : undefined;
+    if (!below) above = true;
+    const makeWith = (u: typeof under) => (edits?: LayoutEdits, more?: FloorMore) => layoutOnFloor(layout, check, inputs, { voids, under: u, edits, ...more });
+    const make = makeWith(under), lay = make();
+    if ((lay.terrace || lay.closedYard) && count > 1) out.push({ ...one, count: 1, lay, make }, { ...one, count: count - 1, lay: makeWith(undefined)(), make: makeWith(undefined) });
+    else out.push({ ...one, count, lay, make });
+  });
+  if (!inputs.site) return out;
+  const top = floors.find((f) => f.kind === "roof"), roof = inputs.site.rooms && top && raw ? roofPlan(layout, loaded.walls, cropToSheet(raw.drawing, raw.sheets[top.sheet]), inputs) : null;
+  return storeysOfSite(layout, out, inputs, loaded.drawing, roof && top ? { ...roof, sheet: top.sheet, title: top.title } : null);
+}
+
+/** the last storey is the rooms on the roof: their ceiling is the highest slab (roofRooms.ts) */
+export function roomsCeiling(p: BuildingPlans, layout: Layout, inputs: DesignInputs) {
+  const top = inputs.site?.rooms ? p.floors.find((f) => f.kind === "roof") : undefined, raw = p.raw;
+  if (!top || !raw) return undefined;
+  const make = (e?: LayoutEdits) => roofOverRooms(layout, p.loaded.walls, cropToSheet(raw.drawing, raw.sheets[top.sheet]), inputs, e), lay = make();
+  return lay ? { lay, make } : undefined;
+}
+
+/** planted columns: each starts above the highest floor that does not reach it, and carries the floors from there up */
+export function plantedColumns(through: Through | null, floors: number): { id: string; share: number }[] {
+  return (through?.planted ?? []).map((id) => {
+    let top = -1;
+    through!.floors.forEach((f, k) => { if (f.problems.some((q) => q.id === id && q.issue === "planted")) top = k; });
+    const total = Math.max(1, through!.floors.length);
+    return { id, share: Math.min(1, Math.max(1 / Math.max(1, floors), 1 - (top + 1) / total)) };
+  });
+}
+
+/** what the design takes beside the layout and the inputs */
+export const designExtras = (floors: EditedFloors | null, through: Through | null, storeys: number) =>
+  ({ otherFloors: floors?.others ?? [], ...(floors?.roof ? { roof: floors.roof } : {}), planted: plantedColumns(through, storeys) });
+
+export interface WholeDesign { layout: Layout; design: DesignResult; set: DrawingSet; bbs: BarSchedule }
+
+/** The whole building, from the plans to the bar schedule; null when nothing can be laid out. */
+export function designWhole(p: BuildingPlans, edits: LayoutEdits, opts: LayoutOptions, inputs: DesignInputs): WholeDesign | null {
+  const auto = finishLayout(proposeWithSystems(p.loaded.walls, p.loaded.doors, inputs, opts), p.loaded, inputs);
+  const layout = withRoomPosts(p, layoutWithEdits(p.loaded, auto, edits, inputs, opts), inputs);
+  if (!layout.slabs.length || !layout.columns.length) return null;
+  const through = throughFloors(p, layout, inputs), others = otherPlans(p, through, layout, inputs);
+  const floors = applyFloorEdits(inputs.floors, layout, others, edits, (e) => layoutWithEdits(p.loaded, auto, edits, inputs, opts, e), roomsCeiling(p, layout, inputs));
+  const design = designStructure(layout, inputs, designExtras(floors, through, inputs.floors));
+  const set = buildDrawingSet(layout, design, p.loaded.walls, inputs, { project: "", date: "" });
+  return { layout, design, set, bbs: barSchedule(layout, design, inputs, set.levels, { footings: set.raft ? [] : set.footings, ties: set.ties, raft: set.raft }) };
+}
