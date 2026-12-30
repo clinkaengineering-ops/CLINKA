@@ -131,9 +131,25 @@ export function plantedColumns(through: Through | null, floors: number): { id: s
   });
 }
 
+/**
+ * The ground floor's own plan on the building's columns, for the slab over a buried basement (P-317): when the columns
+ * start from another floor's plan, that slab is still the floor the ground storey stands on. `unlaid`: it has a plan of
+ * its own that could not be laid over the building — the slab is then made from the columns' plan, and that is said.
+ */
+export function groundPlanOf(p: BuildingPlans, through: Through | null, layout: Layout, inputs: DesignInputs): { ground?: { title: string; layout: Layout; ids: Record<string, string>; ended: string[] }; unlaid?: boolean } {
+  const { floors, designFloor } = p;
+  if (!inputs.basement || inputs.site || !through || designFloor < 0) return {};
+  const checked = checkedFloorsOf(floors), k = checked.findIndex((f) => f.kind === "ground" && f.repeats === undefined), f = checked[k];
+  if (!f || f.sameAs === floors[designFloor].sameAs) return {};
+  const check = through.floors[k]?.check;
+  if (!check) return { unlaid: true };
+  const lay = layoutOnFloor(layout, check, inputs, {});
+  return lay.layout.slabs.length ? { ground: { title: f.title, layout: lay.layout, ids: lay.ids, ended: lay.ended } } : { unlaid: true };
+}
+
 /** what the design takes beside the layout and the inputs */
-export const designExtras = (floors: EditedFloors | null, through: Through | null, storeys: number) =>
-  ({ otherFloors: floors?.others ?? [], ...(floors?.roof ? { roof: floors.roof } : {}), planted: plantedColumns(through, storeys) });
+export const designExtras = (floors: EditedFloors | null, through: Through | null, storeys: number, ground: ReturnType<typeof groundPlanOf> = {}) =>
+  ({ otherFloors: floors?.others ?? [], ...(floors?.roof ? { roof: floors.roof } : {}), planted: plantedColumns(through, storeys), ...(ground.ground ? { ground: ground.ground } : {}), ...(ground.unlaid ? { groundUnlaid: true } : {}) });
 
 export interface WholeDesign { layout: Layout; design: DesignResult; set: DrawingSet; bbs: BarSchedule }
 
@@ -144,7 +160,7 @@ export function designWhole(p: BuildingPlans, edits: LayoutEdits, opts: LayoutOp
   if (!layout.slabs.length || !layout.columns.length) return null;
   const through = throughFloors(p, layout, inputs), others = otherPlans(p, through, layout, inputs);
   const floors = applyFloorEdits(inputs.floors, layout, others, edits, (e) => layoutWithEdits(p.loaded, auto, edits, inputs, opts, e), roomsCeiling(p, layout, inputs));
-  const design = designStructure(layout, inputs, designExtras(floors, through, inputs.floors));
+  const design = designStructure(layout, inputs, designExtras(floors, through, inputs.floors, groundPlanOf(p, through, layout, inputs)));
   const set = buildDrawingSet(layout, design, p.loaded.walls, inputs, { project: "", date: "" });
   return { layout, design, set, bbs: barSchedule(layout, design, inputs, set.levels, { footings: set.raft ? [] : set.footings, ties: set.ties, raft: set.raft }) };
 }

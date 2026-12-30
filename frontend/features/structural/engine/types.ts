@@ -655,6 +655,15 @@ export interface DesignResult {
     slabThickness: number;
     slabs: SlabDesign[];
     beams: BeamDesign[];
+    /**
+     * The ground floor's own plan, which this slab is made from where the columns start from another floor's (P-317):
+     * its layout on the building's columns, its column ids → the building's, its title, and its place in `otherFloors`
+     * (an entry no floor slab has, as the roof's own plan is). Absent: the plan the columns start from.
+     */
+    layout?: Layout;
+    ids?: Record<string, string>;
+    plan?: string;
+    floor?: number;
     floorLoad: number;
     columnLoads: Record<string, number>;
     /** punching at its columns, with the drop panels (punching.ts); flat slabs only */

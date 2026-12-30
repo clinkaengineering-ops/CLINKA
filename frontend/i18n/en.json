@@ -4024,5 +4024,7 @@
   "st.bc.yard.ramp": ", a ramp",
   "st.bc.yard.bridges": "and {n} entrance(s) over the yard",
   "st.bc.yard.on": "Design it as a storey in its yard, with the wall and the site works",
-  "st.bc.yard.isOn": "The building's lowest storey is designed open to a yard {d} m below the street, with the boundary wall and the site works. Each slab from its own plan, by the levels."
+  "st.bc.yard.isOn": "The building's lowest storey is designed open to a yard {d} m below the street, with the boundary wall and the site works. Each slab from its own plan, by the levels.",
+  "st.bc.ground.own": "The slab over the basement carries the ground floor: it is designed from the ground floor's own plan on the building's columns, whatever plan the columns start from.",
+  "st.warn.ground-plan-unlaid": "The ground floor's plan could not be laid over the plan the columns start from, so the slab over the basement was designed from the columns' plan, not the ground floor's. Check its stair wells and the walls on it, or start the columns from the ground floor's plan"
 }

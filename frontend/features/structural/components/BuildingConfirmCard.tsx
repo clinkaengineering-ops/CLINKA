@@ -79,19 +79,14 @@ export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onSt
       )}
 
       {map.basement && !inputs.site && (
-        <div className={box(has("basement-ground-plan") ? "basement-ground-plan" : "basement")} data-testid="bc-basement">
+        <div className={box("basement")} data-testid="bc-basement">
           <p className="font-semibold">{t("st.bc.basement.q", { titles: map.basement.titles.join("، "), level: map.basement.level === null ? "" : t("st.bc.basement.level", { v: lv(map.basement.level) }) })}</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" aria-pressed={!!inputs.basement} onClick={() => setInputs((s) => ({ ...s, basementSaid: true, basement: s.basement ?? { height: basementH ?? 3000, groundLive: 4, water: false } }))} className={`${BTN} ${inputs.basement ? ON : OFF}`}>{t("st.bc.basement.yes")}</button>
             <button type="button" aria-pressed={!inputs.basement && inputs.basementSaid === true} onClick={() => setInputs((s) => ({ ...s, basementSaid: true, basement: undefined }))} className={`${BTN} ${!inputs.basement && inputs.basementSaid ? ON : OFF}`}>{t("st.bc.basement.no")}</button>
           </div>
           {inputs.basement && basementH !== null && inputs.basement.height === basementH && <p className="mt-1.5 text-xs text-slate-500">{t("st.bc.basement.height", { h: m(basementH) })}</p>}
-          {has("basement-ground-plan") && (
-            <div className="mt-2 text-xs">
-              <p className="text-red-700 dark:text-red-300">{t("st.bc.ground.q")}</p>
-              <button type="button" onClick={() => onStartFrom("ground")} className={`${BTN} mt-1.5 ${ON}`}>{t("st.bc.ground.from")}</button>
-            </div>
-          )}
+          {inputs.basement && read.groundApart && <p className="mt-1.5 text-xs text-slate-500" data-testid="bc-ground-own">{t("st.bc.ground.own")}</p>}
           {yard && onYard && (
             <div className="mt-2 rounded border border-sky-300 bg-sky-50 p-2 text-xs dark:border-sky-500/40 dark:bg-sky-500/10" data-testid="bc-yard">
               <p>{t("st.bc.yard.read", { t: yard.t / 10, d: m(yard.depth), more: [yard.ramp ? t("st.bc.yard.ramp") : "", yard.bridges ? t("st.bc.yard.bridges", { n: yard.bridges }) : ""].filter(Boolean).join("، ") })}</p>

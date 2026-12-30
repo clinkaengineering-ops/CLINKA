@@ -964,6 +964,14 @@ export interface BuildingFloors {
   roof?: Pick<OtherFloorLayout, "layout" | "ids" | "ended">;
   /** columns that start in mid-air (a floor below does not reach them), with the share of the building's floors standing on each */
   planted?: import("./transferBeams").PlantedColumn[];
+  /**
+   * The ground floor's own plan on the building's columns: the slab over a basement carries the ground floor, and is
+   * made from it. It was made from the plan the columns start from — an upper floor's stair well and bathrooms under
+   * the ground floor's shops (P-317).
+   */
+  ground?: Pick<OtherFloorLayout, "layout" | "ids" | "ended"> & { title: string };
+  /** the ground floor has a plan of its own that could not be laid over the building: said with the design */
+  groundUnlaid?: boolean;
   /** the beams already sized for them: in the 3-D model, their reactions on the columns that hold them */
   transfers?: import("./transferBeams").TransferBeamDesign[];
 }
@@ -1060,8 +1068,12 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   // walls) is one more floor on the columns, and the basement one more storey.
   const bm = inputs.basement;
   const groundLive = bm ? Math.max(bm.groundLive, BASEMENT.groundLiveMin) : 0;
-  const groundSlab = bm && layout.slabs.length ? designGravity(layout, { ...inputs, liveLoad: groundLive, floors: 1, ribNeeds: inputs.ribNeedsOf?.ground }, { storeyUnder: bm.height }) : null;
-  const basementLoad = groundSlab ? new Map(groundSlab.columns.map((c) => [c.id, c.perFloor ?? 0])) : undefined;
+  // …from the ground floor's own plan, where it has one (P-317)
+  const ownGround = bm && building.ground?.layout.slabs.length ? building.ground : undefined;
+  const groundSlab = bm && layout.slabs.length ? designGravity(ownGround?.layout ?? layout, { ...inputs, liveLoad: groundLive, floors: 1, ribNeeds: inputs.ribNeedsOf?.ground }, { storeyUnder: bm.height }) : null;
+  // (by the building's column ids; a column that plan does not reach carries none of it)
+  const basementLoad = groundSlab ? new Map(layout.columns.map((c) => [c.id, 0] as [string, number])) : undefined;
+  if (groundSlab && basementLoad) for (const c of groundSlab.columns) { const id = ownGround ? ownGround.ids[c.id] : c.id; if (id) basementLoad.set(id, (basementLoad.get(id) ?? 0) + (c.perFloor ?? 0)); }
   // The stair room and water tanks on the roof: straight down the core columns, every storey.
   const room = roofRoomLoads(layout, inputs);
   // the special elements: a dome over the hall on the columns round it (every storey below)
@@ -1101,6 +1113,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
         ...(groundSlab.punching ? { punching: groundSlab.punching } : {}),
         floorLoad: Math.round(groundSlab.columns.reduce((s, c) => s + (c.perFloor ?? 0), 0)),
         columnLoads: Object.fromEntries(basementLoad ?? []),
+        ...(ownGround ? { layout: ownGround.layout, ids: ownGround.ids, plan: ownGround.title } : {}),
         wall,
         ...(uplift ? { uplift } : {}),
       },
@@ -1145,6 +1158,23 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     }
     r = { ...r, site, ...(seen.length ? { floorStairs: seen } : {}), warnings: [...r.warnings, ...site.notes] };
   }
+  if (ownGround && groundSlab && r.basement) {
+    // its plan stands among the floors' own plans, with no floor slab to its name (as the roof's own plan does): the
+    // analysis model, the 3-D building and the sheets take every plan from there
+    const entry: OtherFloorDesign = {
+      title: ownGround.title, count: 0, below: true,
+      slabThickness: groundSlab.slabThickness, thinSlabThickness: groundSlab.thinSlabThickness, system: groundSlab.system,
+      slabs: r.basement.slabs, beams: r.basement.beams, quantities: groundSlab.quantities,
+      ...(r.basement.punching ? { punching: r.basement.punching } : {}),
+      floorLoad: r.basement.floorLoad, columnLoads: r.basement.columnLoads, ended: ownGround.ended,
+      layout: ownGround.layout, ids: ownGround.ids,
+      beamWalls: ownGround.layout.beams.filter((b) => carriedWall(b)).map((b) => ({ t: carriedWall(b), len: b.length })),
+      warnings: groundSlab.warnings,
+    };
+    const list = [...(r.otherFloors ?? []), entry];
+    r = { ...r, otherFloors: list, basement: { ...r.basement, floor: list.length - 1 } };
+  }
+  if (bm && building.groundUnlaid) r = { ...r, warnings: [...r.warnings, "ground-plan-unlaid"] };
   if (special) {
     r = { ...r, special: special.result };
     if (special.result.dome) r = { ...r, warnings: [...r.warnings, special.result.dome.columns.length ? `special-dome:${special.result.dome.columns.length}` : "special-dome-unplaced"] };
@@ -1470,7 +1500,7 @@ function withStirrupZones(layout: Layout, r: DesignResult, inputs: DesignInputs)
     beams: zoned(r.beams, layout, "F", r.slabThickness),
     ...(r.roof ? { roof: { ...r.roof, beams: zoned(r.roof.beams, roofPlan(layout, r), "R", r.roof.slabThickness) } } : {}),
     ...(r.otherFloors ? { otherFloors: r.otherFloors.map((f, k) => ({ ...f, beams: zoned(f.beams, f.layout, `O${k + 1}`, f.slabThickness) })) } : {}),
-    ...(r.basement ? { basement: { ...r.basement, beams: zoned(r.basement.beams, layout, "GF", r.basement.slabThickness) } } : {}),
+    ...(r.basement ? { basement: { ...r.basement, beams: zoned(r.basement.beams, r.basement.layout ?? layout, "GF", r.basement.slabThickness) } } : {}),
   };
 }
 

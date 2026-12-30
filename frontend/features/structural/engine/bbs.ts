@@ -375,7 +375,7 @@ function barScheduleImpl(
   });
   // the basement: its roof (the ground floor slab) once, and the retaining walls all round
   if (design.basement) {
-    const bs = barSchedule(layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, basement: undefined, otherFloors: undefined, transfers: undefined, lateral: undefined }, { ...inputs, floors: 1 }, []);
+    const bs = barSchedule(design.basement.layout ?? layout, { ...design, slabs: design.basement.slabs, beams: design.basement.beams, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined, roof: undefined, basement: undefined, otherFloors: undefined, transfers: undefined, lateral: undefined }, { ...inputs, floors: 1 }, []);
     for (const r of bs.rows) rows.push({ ...r, mark: `BS-${r.mark}`, times: 1 });
     const w = design.basement.wall;
     const P = w.perimeter, H = w.H / 1000;

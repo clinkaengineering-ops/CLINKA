@@ -135,7 +135,8 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   let z = 0;
   if (bm) {
     z += bm.height / 1000;
-    storeys.push({ name: "GF", kind: "ground", z, height: bm.height / 1000, slabThickness: design.basement?.slabThickness ?? design.slabThickness, live: Math.max(bm.groundLive, BASEMENT.groundLiveMin), cover: inputs.floorCover });
+    // (its own plan, where the slab over the basement is made from the ground floor's: P-317)
+    storeys.push({ name: "GF", kind: "ground", ...(design.basement?.floor !== undefined && design.otherFloors?.[design.basement.floor] ? { floor: design.basement.floor } : {}), z, height: bm.height / 1000, slabThickness: design.basement?.slabThickness ?? design.slabThickness, live: Math.max(bm.groundLive, BASEMENT.groundLiveMin), cover: inputs.floorCover });
   }
   // The floor slabs F1 … F(n−1), bottom to top: the different floors that sit
   // below the design floor, the design floor's own slabs, then the ones above.
@@ -217,6 +218,9 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
         lay: f.layout, beams: design.roof.beams, slabs: design.roof.slabs, exact: true,
         walls: design.roof.layout, cols: new Set(Object.values(f.ids)) as Set<string> | null, t: design.roof.slabThickness,
       };
+    // the slab over the basement on the ground floor's own plan: that plan, with the basement's own beams and slabs
+    if (f && st.kind === "ground" && design.basement)
+      return { lay: f.layout, beams: design.basement.beams, slabs: design.basement.slabs, exact: true, walls: f.layout, cols: new Set(Object.values(f.ids)) as Set<string> | null, t: design.basement.slabThickness };
     if (f)
       return {
         lay: f.layout, beams: f.beams, slabs: f.slabs, exact: true,

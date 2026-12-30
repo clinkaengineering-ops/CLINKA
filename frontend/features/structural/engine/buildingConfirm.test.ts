@@ -29,9 +29,9 @@ describe("what the engineer says of the building before the design (P-316)", () 
     expect(buildingQuestions(read, { ...IN, site: { outer: [], inner: [], t: 250, yard: 2450 } })).toEqual([]);
   });
 
-  it("B: the slab over a basement is not made from another floor's plan than the ground floor's", () => {
+  it("B: a basement with the columns started from another floor's plan is no question: its slab is made from the ground floor's own (P-317)", () => {
     const bm = { height: 3000, groundLive: 4, water: false };
-    expect(buildingQuestions(READ({ groundApart: true }), { ...IN, basement: bm })).toEqual(["basement-ground-plan"]);
+    expect(buildingQuestions(READ({ groundApart: true }), { ...IN, basement: bm })).toEqual([]);
     expect(buildingQuestions(READ({ groundApart: false }), { ...IN, basement: bm })).toEqual([]);
     // without a basement the ground floor's walls stand on the ground: nothing to ask
     expect(buildingQuestions(READ({ groundApart: true }), IN)).toEqual([]);

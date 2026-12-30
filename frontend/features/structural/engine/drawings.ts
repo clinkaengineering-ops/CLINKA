@@ -1484,8 +1484,8 @@ function floorSheets(meta: SheetMeta, f: RealFloor, design: DesignResult, walls:
     ar.push(`مسقط هذا الدور${f.plan ? ` (${f.plan})` : ""} على أعمدة المبنى نفسها.${ended.length ? ` أعمدة لا تصل إليه: ${ended.map(arLabel).join("، ")}.` : ""}`);
   }
   if (f.kind === "ground") {
-    en.push("The ground floor's slab, over the basement.");
-    ar.push("بلاطة أرضية الدور الأرضي، فوق البدروم.");
+    en.push(`The ground floor's slab, over the basement${f.plan ? `, from the ground floor's own plan (${f.plan}) on the building's columns` : ""}.`);
+    ar.push(`بلاطة أرضية الدور الأرضي، فوق البدروم${f.plan ? `، من مسقط الدور الأرضي نفسه (${f.plan}) على أعمدة المبنى` : ""}.`);
   }
   const transfers = f.kind === "roof" ? [] : builtTransfers(design).filter((t) => f.slabs.includes(t.below));
   for (const t of transfers) {

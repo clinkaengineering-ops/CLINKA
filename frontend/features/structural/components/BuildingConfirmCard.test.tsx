@@ -41,10 +41,10 @@ it("P-316: shows what was read, asks what the plans do not settle, and each answ
   // +0.90 over −2.45: a basement of 3.35 m, from the two levels written
   expect(now().basement).toEqual({ height: 3350, groundLive: 4, water: false });
   expect(now().basementSaid).toBe(true);
-  // …and the slab over it must come from the ground floor's own plan: asked, with the way out beside it
-  expect(buildingQuestions(READ, now())).toEqual(["basement-ground-plan", "pool"]);
-  fireEvent.click(within(screen.getByTestId("bc-basement")).getByRole("button", { name: "st.bc.ground.from" }));
-  expect(from).toHaveBeenCalledWith("ground");
+  // …and the slab over it comes from the ground floor's own plan: said, and nothing more is asked for it (P-317)
+  expect(buildingQuestions(READ, now())).toEqual(["pool"]);
+  expect(screen.getByTestId("bc-ground-own").textContent).toBe("st.bc.ground.own");
+  expect(from).not.toHaveBeenCalled();
 
   // the pool: a depth no pool has is refused, a real one is taken as the engineer's
   const pool = within(screen.getByTestId("bc-pool"));

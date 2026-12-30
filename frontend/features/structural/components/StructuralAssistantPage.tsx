@@ -79,7 +79,7 @@ import { SystemCompareCard } from "./SystemCompareCard";
 import { StandOutCard, type StandFloor } from "./StandOutCard";
 import { setStand } from "../engine/standOut";
 import { trySystem } from "../engine/systemCompare";
-import { designExtras, otherPlans, roomsCeiling, throughFloors, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
+import { designExtras, groundPlanOf, otherPlans, roomsCeiling, throughFloors, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { classifySheets, columnsAgainstPlans, levelMarks, listFloors, planParts, storeyDoubt, storeyLevels, storeysUnderRoof, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
@@ -930,16 +930,18 @@ export function StructuralAssistantPage() {
     return k === inputs.floors ? f.roof?.layout ?? roofLayoutOf(from) : f.others.find((o, i) => floorSequence(inputs.floors, f.others)[k - 1] === i)?.layout ?? from;
   }, [pending, editFloor, loaded, auto, previewLayout, layout, otherFloors, edits, inputs, baseOpts, roomsRoof]);
   const floorShare = useMemo(() => shareFloorSlabs(inputs.floors, otherFloors.map((o) => o.count)), [inputs.floors, otherFloors]);
+  /** the ground floor's own plan, for the slab over a buried basement (P-317) */
+  const groundOwn = useMemo(() => (plans && layout ? groundPlanOf(plans, through, layout, inputs) : {}), [plans, through, layout, inputs]);
   const design = useMemo(() => {
     if (!layout || !layout.slabs.length) return null;
     try {
       // (the beams under sloped walls are designed by the engine itself, from the layout's own sloped walls: design.ts)
-      return timedDesign(layout, inputs, designExtras(editedFloors, through, inputs.floors));
+      return timedDesign(layout, inputs, designExtras(editedFloors, through, inputs.floors, groundOwn));
     } catch (e) {
       if (e instanceof MissingDataError) return null; // the gate: no design without essential data
       throw e;
     }
-  }, [layout, inputs, editedFloors, through]);
+  }, [layout, inputs, editedFloors, through, groundOwn]);
   const trySlabSystem = (system: SlabSystem) => {
     const i = { ...inputs, system };
     const again = settled && loaded ? settledColumns(loaded.walls, loaded.doors, i, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes, ...(oldFloor ? { oldFloor } : {}) }, loaded.openings) : null;

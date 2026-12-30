@@ -106,8 +106,9 @@ export function realFloors(layout: Layout, design: DesignResult, inputs: DesignI
     const out: RealFloor[] = [];
     if (design.basement)
       out.push({
-        key: "GF", kind: "ground", slabs: [0], title: slabTitle([0], n), levels: [0], layout,
-        design: { ...bare, slabs: design.basement.slabs, beams: design.basement.beams, slabThickness: design.basement.slabThickness, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined },
+        // (from the ground floor's own plan where it has one, on the columns that reach it: P-317)
+        key: "GF", kind: "ground", slabs: [0], title: slabTitle([0], n), levels: [0], layout: design.basement.layout ?? layout, ...(design.basement.plan?.trim() ? { plan: design.basement.plan } : {}),
+        design: { ...bare, ...(design.basement.layout && design.basement.ids ? { columns: columnsByIds(design.columns, design.basement.layout, design.basement.ids) } : {}), slabs: design.basement.slabs, beams: design.basement.beams, slabThickness: design.basement.slabThickness, punching: design.basement.punching, stairs: [], cantilevers: [], slopedBeams: undefined },
         live: Math.max(inputs.basement?.groundLive ?? 0, BASEMENT.groundLiveMin), finishes: inputs.floorCover,
       });
     // the floor slabs, neighbours with the same plan together

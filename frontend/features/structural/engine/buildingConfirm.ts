@@ -18,15 +18,13 @@ export type BuildingQuestion =
   | "storey-order"
   /** a basement is drawn, and the engineer has not said whether the building has one */
   | "basement"
-  /** a basement is to be designed, and the slab over it would be made from another floor's plan than the ground floor's */
-  | "basement-ground-plan"
   /** a pool is drawn on the roof, and is neither in the design nor left out by the engineer's word */
   | "pool";
 
 /** what was read from the file, beside the answers */
 export interface BuildingRead {
   map: StoreyMap | null;
-  /** the ground floor has a plan of its own, and the columns start from the plan of another floor */
+  /** the ground floor has a plan of its own, and the columns start from the plan of another floor: the slab over a basement is made from that plan of its own (P-317) */
   groundApart: boolean;
   /** the pool drawn on the roof's plan: its sides, mm */
   pool: { lx: number; ly: number } | null;
@@ -61,7 +59,6 @@ export function buildingQuestions(read: BuildingRead, inputs: DesignInputs): Bui
   if (read.map?.askOrder && !inputs.storeyOrder) open.push("storey-order");
   // (with the site's works the lowest storey is a storey in its yard: the question is answered by them)
   if (read.map?.basement && !inputs.basement && !inputs.site && inputs.basementSaid === undefined) open.push("basement");
-  if (inputs.basement && !inputs.site && read.groundApart) open.push("basement-ground-plan");
   if (read.pool && !poolOf(inputs) && inputs.poolSaid === undefined) open.push("pool");
   return open;
 }
