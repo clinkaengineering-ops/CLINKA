@@ -11,6 +11,7 @@ import type { FootingDesign, RaftDesign } from "../engine/footings";
 import type { TieBeamDesign } from "../engine/tieBeams";
 import type { DesignInputs, DesignResult, Layout } from "../engine/types";
 import type { Picked } from "./PlanCanvas";
+import { COLOR, viewFrom, type View } from "./viewFrom";
 
 /** the element a solid is a piece of: its label on the plan (C3, B12, SB2, S4) */
 const refOf = (s: Solid) => s.label.split(" ")[0];
@@ -33,13 +34,10 @@ interface Props {
   onPick?: (p: Picked | null, slab: number) => void;
 }
 
-/** concrete greys, a little different per element so the eye tells them apart */
-const COLOR: Record<SolidKind, number> = { column: 0x9a968e, beam: 0xaaa69d, slab: 0xc4c0b6, rib: 0xb7b3a8, footing: 0x8a867f, stair: 0xb8a98c, balcony: 0xd0cbbd, core: 0x8f8b84, site: 0x7f8a8c };
 const KINDS: SolidKind[] = ["slab", "rib", "beam", "column", "footing", "stair", "balcony", "core", "site"];
 /** the face a section cuts through the concrete */
 const CUT_COLOR = 0xb4533c;
 
-type View = "iso" | "top" | "bottom" | "front" | "back" | "right" | "left";
 const VIEWS: View[] = ["iso", "top", "bottom", "front", "back", "right", "left"];
 type CutAxis = "none" | "X" | "Y" | "Z";
 /** how the building is shown: all of it is applied to the scene without building it again */
@@ -198,7 +196,7 @@ function Viewer({ layout, design, inputs, footings, raft, ties, hot, onPick }: P
         sun.shadow.bias = -0.0005;
         scene.add(sun);
         // the foundations are lit from below too: looked at from under, they were black
-        const under = new THREE.DirectionalLight(0xffffff, 0.55);
+        const under = new THREE.DirectionalLight(0xffffff, 1.1);
         under.position.set(-span * 0.4, zLo - span, span * 0.3);
         scene.add(under);
 
@@ -208,6 +206,7 @@ function Viewer({ layout, design, inputs, footings, raft, ties, hot, onPick }: P
           new THREE.PlaneGeometry(span * 6, span * 6),
           new THREE.MeshStandardMaterial({ color: dark ? 0x111827 : 0xd5dde3, roughness: 1, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }),
         );
+        const haze = ground.material;
         ground.rotation.x = -Math.PI / 2;
         ground.position.y = -0.02;
         ground.receiveShadow = true;
@@ -304,18 +303,9 @@ function Viewer({ layout, design, inputs, footings, raft, ties, hot, onPick }: P
           controls.update();
         };
         const view = (v: View) => {
-          const d = span * 1.1, mid = z1 / 2;
-          const at: Record<View, [number, number, number]> = {
-            iso: [d * 0.85, z1 * 0.6 + d * 0.55, d * 0.95],
-            top: [0, z1 + d * 1.2, 0.001],
-            bottom: [0, zLo - d * 1.2, 0.001],
-            front: [0, mid, d * 1.25],
-            back: [0, mid, -d * 1.25],
-            right: [d * 1.25, mid, 0],
-            left: [-d * 1.25, mid, 0],
-          };
-          camera.position.set(...at[v]);
-          controls.target.set(0, mid, 0);
+          const now = shownRef.current, { at, to } = viewFrom(v, solids, now.only && !now.found ? now.top : null);
+          camera.position.set(...at);
+          controls.target.set(...to);
           if (camera === orth) frame();
           controls.update();
         };
@@ -445,6 +435,8 @@ function Viewer({ layout, design, inputs, footings, raft, ties, hot, onPick }: P
         let raf = 0;
         const loop = () => {
           controls.update();
+          // (looked at from under it, the ground is a haze over all there is to see)
+          haze.opacity = camera.position.y < 0 ? 0.04 : 0.3;
           renderer.render(scene, camera);
           raf = requestAnimationFrame(loop);
         };

@@ -12,5 +12,6 @@ export default defineConfig({
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },
-  reporter: [["list"]],
+  // (on GitHub the name of a test that failed is written on the check itself, where it can be read without the log)
+  reporter: process.env.CI ? [["list"], ["github"]] : [["list"]],
 });
