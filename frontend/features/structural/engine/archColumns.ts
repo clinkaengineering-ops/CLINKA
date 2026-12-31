@@ -6,6 +6,7 @@ import { findLiftCars } from "./liftCar";
 import { bowPoints, sweepOf } from "./dxfShapes";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 import { outlineColumnLayers } from "./columnOutlines";
+import { clustersNear } from "./near";
 import { detectWalls, distToWall, WALL_LAYER } from "./walls";
 import type { Wall } from "./types";
 
@@ -216,14 +217,13 @@ function columnsOn(d: ParsedDrawing, layers: Set<string>, asBefore = false): Arc
   }
   if (segs.length < 8) return fillColumns(d, layers, asBefore);
 
-  // union-find over segments sharing an endpoint (snap 20 mm)
+  // union-find over segments sharing an endpoint (ends within 10 mm, by distance and not by a fixed cell: P-327)
   const parent = segs.map((_, i) => i);
   const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  const key = (p: Pt) => `${Math.round(p.x / 20)},${Math.round(p.y / 20)}`;
-  const owner = new Map<string, number>();
-  segs.forEach((s, i) => {
-    for (const p of [s.a, s.b]) {
-      const k = key(p);
+  const corner = clustersNear(segs.flatMap((s) => [s.a, s.b]), 10);
+  const owner = new Map<number, number>();
+  segs.forEach((_, i) => {
+    for (const k of [corner[2 * i], corner[2 * i + 1]]) {
       const o = owner.get(k);
       if (o === undefined) owner.set(k, i);
       else parent[find(i)] = find(o);

@@ -6,6 +6,7 @@
 // shape is taken apart into its legs, each with its own place, length and thickness. Only a shape whose sides run along
 // X and Y, of one wall's thickness all over, is taken; anything else is left as it was.
 import type { ArchColumn } from "./archColumns";
+import { clustersNear } from "./near";
 import type { ParsedDrawing, Pt, Segment } from "./types";
 
 /** one straight wall: its centre line, from outer face to outer face, and its thickness (mm) */
@@ -123,7 +124,10 @@ export function coreOf(ring: Pt[]): CoreShape | null {
 
 /** Closed outlines drawn as separate sides, end to end, with the points along a straight side left out. */
 function ringsOf(segs: Segment[]): Pt[][] {
-  const key = (p: Pt) => `${Math.round(p.x / 20)},${Math.round(p.y / 20)}`, ends = new Map<string, number[]>();
+  // corners by distance (ends within 10 mm) and not by a fixed cell: P-327
+  const corner = clustersNear(segs.flatMap((s) => [s.a, s.b]), 10), cornerOf = new Map<Pt, number>();
+  segs.forEach((s, i) => { cornerOf.set(s.a, corner[2 * i]); cornerOf.set(s.b, corner[2 * i + 1]); });
+  const key = (p: Pt) => cornerOf.get(p)!, ends = new Map<number, number[]>();
   segs.forEach((s, i) => { for (const p of [s.a, s.b]) ends.set(key(p), [...(ends.get(key(p)) ?? []), i]); });
   const used = new Set<number>(), out: Pt[][] = [];
   segs.forEach((s, i) => {

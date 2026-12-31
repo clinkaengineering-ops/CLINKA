@@ -7,6 +7,12 @@
 // means the model has to be trained again (LAYER_FEATURES names them).
 import type { Arc, ParsedDrawing, Segment } from "./types";
 import { pairedLength, patternShare } from "./walls";
+import { countNear } from "./near";
+
+/** Two line ends this close, mm, are one corner of a drawn outline. */
+const END_MEETS = 10;
+/** Slack for the last binary digits of a coordinate (mm, or degrees). */
+const FINE = 1e-6;
 
 export const LAYER_FEATURES = [
   "logLines", "logLength", "shareOfDrawing", "medianLen", "p90Len", "meanLenM",
@@ -62,13 +68,17 @@ export function layerFeatures(st: LayerStats, scale: DrawingScale): number[] {
   let aligned = 0, diagonal = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const hist = new Array<number>(12).fill(0);
   // how the lines hang together: ends that meet another line's end (a drawn outline), lines touching nothing
-  const ends = new Map<string, number>();
-  const key = (x: number, y: number) => `${Math.round(x / 20)},${Math.round(y / 20)}`;
+  // (by distance, not by a fixed cell: a cell border moves when the drawing moves — P-327)
+  const met = countNear(st.segs.flatMap((s) => [s.a, s.b]), END_MEETS);
   for (const s of st.segs) {
     const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, len = Math.hypot(dx, dy);
     let ang = (Math.atan2(dy, dx) * 180) / Math.PI;
     if (ang < 0) ang += 180;
-    if (ang >= 180) ang -= 180;
+    // a flat line is 0° whichever way its last digits lean: 179.9999999° is the same line (P-327)
+    // and an upright or 45° line sits exactly on a border of the 15° steps below: keep it on its own side
+    const step = Math.round(ang / 15) * 15;
+    if (Math.abs(ang - step) < FINE) ang = step;
+    if (ang >= 180) ang = 0;
     const off = Math.min(ang % 90, 90 - (ang % 90));
     if (off < 3) aligned += len;
     else if (Math.abs((ang % 90) - 45) < 5) diagonal += len;
@@ -78,13 +88,11 @@ export function layerFeatures(st: LayerStats, scale: DrawingScale): number[] {
       if (p.x > x1) x1 = p.x;
       if (p.y < y0) y0 = p.y;
       if (p.y > y1) y1 = p.y;
-      const k = key(p.x, p.y);
-      ends.set(k, (ends.get(k) ?? 0) + 1);
     }
   }
   let joined = 0, lonely = 0;
-  for (const s of st.segs) {
-    const a = (ends.get(key(s.a.x, s.a.y)) ?? 0) > 1, b = (ends.get(key(s.b.x, s.b.y)) ?? 0) > 1;
+  for (let i = 0; i < n; i++) {
+    const a = met[2 * i] > 1, b = met[2 * i + 1] > 1;
     if (a && b) joined++;
     else if (!a && !b) lonely++;
   }
@@ -102,8 +110,8 @@ export function layerFeatures(st: LayerStats, scale: DrawingScale): number[] {
     q(0.5) / scale.extent,
     q(0.9) / scale.extent,
     Math.min(50, n ? st.length / n / 1000 : 0),
-    n ? lens.filter((l) => l < 300).length / n : 0,
-    n ? lens.filter((l) => l >= 0.45 * scale.extent).length / n : 0,
+    n ? lens.filter((l) => l < 300 - FINE).length / n : 0,
+    n ? lens.filter((l) => l >= 0.45 * scale.extent - FINE).length / n : 0,
     aligned / length,
     diagonal / length,
     spread,

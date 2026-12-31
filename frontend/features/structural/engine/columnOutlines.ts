@@ -5,6 +5,7 @@
 // but they do not stand in the walls; a window does, but it is long, and its glass is drawn inside it. A box with a
 // word, a ring or a table's cross in it is a tag: a room's number and finishes, an axis's name.
 import { sweepOf } from "./dxfShapes";
+import { clustersNear } from "./near";
 import { detectWalls, distToWall } from "./walls";
 import type { ParsedDrawing, Pt, Segment, Wall } from "./types";
 
@@ -30,10 +31,12 @@ const median = (v: number[]) => [...v].sort((p, q) => p - q)[v.length >> 1];
 
 /** Lines that touch end to end (20 mm), as groups. */
 function touching(segs: Segment[]): Segment[][] {
-  const up = segs.map((_, i) => i), find = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; }, owner = new Map<string, number>();
-  segs.forEach((s, i) => {
-    for (const p of [s.a, s.b]) {
-      const k = `${Math.round(p.x / 20)},${Math.round(p.y / 20)}`, o = owner.get(k);
+  const up = segs.map((_, i) => i), find = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; }, owner = new Map<number, number>();
+  // (ends within 10 mm, by distance and not by a fixed cell: P-327)
+  const corner = clustersNear(segs.flatMap((s) => [s.a, s.b]), 10);
+  segs.forEach((_, i) => {
+    for (const k of [corner[2 * i], corner[2 * i + 1]]) {
+      const o = owner.get(k);
       if (o === undefined) owner.set(k, i); else up[find(i)] = find(o);
     }
   });
