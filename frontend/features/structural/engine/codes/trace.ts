@@ -184,6 +184,16 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       check: { demand: r2(shear ? x.vu : x.mu), capacity: r2(most), unit: shear ? "kN" : "kN·m", ok: false },
     });
   }
+  // a beam not carried, of a design made before what stopped it was written down: said as that, with no figure made up
+  for (const f of floors) for (const b of f.beams.filter((k) => !k.ok && !k.failed)) {
+    out.push({
+      rule: pick(ECP203_RULES.stressBlock, "flexure"),
+      subject: { en: `beam ${b.id}: its section does not carry its forces — ${f.title.en}`, ar: `الكمرة ${b.id}: قطاعها لا يحمل قواها — ${f.title.ar}` },
+      inputs: { b: b.b, h: b.h, L: b.length, fcu: inputs.fcu },
+      output: { "Mu kN·m": r2(Math.max(b.mPos, b.mNeg)), "Vu kN": r2(b.vu), notes: b.notes.join(", ") || "—" },
+      check: { demand: 1, capacity: 0, unit: b.notes.join(", ") || "not carried", ok: false },
+    });
+  }
   for (const f of floors) for (const b of worstOfType(f.beams.filter((k) => !k.failed || k.ok), (k) => k.vu)) {
     const d = shearDepth(b.h);
     const qu = (b.vu * 1000) / (b.b * d);
@@ -192,7 +202,9 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
       subject: { en: `beam ${b.type} (${b.id}) — ${f.title.en}`, ar: `الكمرة ${b.type} (${b.id}) — ${f.title.ar}` },
       inputs: { b: b.b, h: b.h, Vu: Math.round(b.vu), fcu: inputs.fcu },
       output: { qu: r2(qu), qmax: r2(qmax), stirrups: b.stirrups, bottom: b.bottom.label, top: b.top.label },
-      check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: qu <= qmax + 1e-9 && b.ok },
+      // (on its shear alone: a beam the 3-D analysis' moment was too much for was written here as a shear stress of 0.48
+      // against 2.86, "failing" — P-325; what stopped it has its own line, above or below)
+      check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: qu <= qmax + 1e-9 },
     });
     // …and what the concrete with the stirrups given carries
     if (b.ok) {

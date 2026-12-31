@@ -1029,11 +1029,14 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
             nowDropped.add(b.id);
           }
           let fits = true;
+          // what stopped it, where no section carries the analysis' forces: written down, so that the record says it (P-325)
+          let by: "bending" | "shear" | null = null;
           for (const [m, which] of [[nd.pos, "bottom"], [nd.neg, "top"]] as const) {
             if (m <= 0) continue;
             const as = helpers.flexureSteel(m, bw, d, inputs.fcu, inputs.fy);
             if (as === null) {
               fits = false;
+              by = "bending";
               continue;
             }
             const cur2 = which === "bottom" ? bottom : top;
@@ -1048,13 +1051,13 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
           const vu = Math.max(b.vu, nd.v);
           if (vu > b.vu || bw !== b.b || bh !== b.h) {
             const st = stirrupsFor(vu, bw, bh);
-            if (st === null) fits = false;
+            if (st === null) { fits = false; by ??= "shear"; }
             else stirrups = bw === b.b && bh === b.h ? mostStirrups([b.stirrups, st]) : st;
           }
           if (!fits) unfit.add(b.id);
           if (!notes.includes("3d")) notes.push("3d");
           raised.add(b.id);
-          return { ...b, b: bw, h: bh, hidden, bottom, top, stirrups, vu, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && fits };
+          return { ...b, b: bw, h: bh, hidden, bottom, top, stirrups, vu, mPos: Math.max(b.mPos, nd.pos), mNeg: Math.max(b.mNeg, nd.neg), notes, ok: b.ok && fits, ...(!fits && by ? { failed: { by, b: bw, h: bh, mu: Math.max(b.mPos, nd.pos, b.mNeg, nd.neg), vu } } : {}) };
         });
         // types again, the way the design made them: the dropped beams first, then the beams hidden in the slab
         const down = out.filter((b) => !b.hidden), inside = out.filter((b) => b.hidden);
