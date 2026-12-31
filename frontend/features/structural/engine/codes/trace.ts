@@ -520,8 +520,20 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
         subject: { en: `shear wall ${w.id}`, ar: `الحائط الخرساني ${w.id}` },
         inputs: { t: w.thickness, L: w.length, Vu: w.vu, Mu: w.mu },
         output: { qu: r2(qu), web: w.web, ends: w.ends, flexure: w.notes.includes("flexure") ? "not enough" : "ok" },
-        check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: w.ok },
+        // (the wall's shear is judged here on its shear alone: a wall whose ends' steel is not enough was written as a shear
+        // stress of 0.14 against 2.86, "failing" — 77 of 640 real drawings designed read that way: P-323)
+        check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: qu <= qmax + 1e-9 && !w.notes.includes("shear") },
       });
+      if (w.notes.includes("flexure")) {
+        const core = L.cores?.find((c) => c.legs.includes(w.id)), use = core && typeof core.use === "number" && Number.isFinite(core.use) ? core.use : null;
+        out.push({
+          rule: pick(ECP203_RULES.stressBlock, "flexure"),
+          subject: { en: `shear wall ${w.id}: the steel at its ends does not carry its bending${core ? ` (core of ${core.legs.join(", ")})` : ""}`, ar: `الحائط الخرساني ${w.id}: حديد أطرافه لا يكفي عزم الانحناء${core ? ` (قلب ${core.legs.join("، ")})` : ""}` },
+          inputs: { t: w.thickness, L: w.length, Mu: core ? Math.max(Math.abs(core.mx), Math.abs(core.my)) : w.mu },
+          output: { ends: w.ends, "end length mm": Math.round(w.endLength), "M / capacity": use === null ? "no steel within the code's most carries it" : r2(use) },
+          check: { demand: use === null ? 99 : r2(use), capacity: 1, unit: "M / capacity", ok: false },
+        });
+      }
     }
   }
   return out;
