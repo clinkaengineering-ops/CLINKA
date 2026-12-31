@@ -619,7 +619,8 @@ export function designColumns(
       pu = puFor(b, tt);
       const acReq = columnAreaFor(pu, inputs.fcu, inputs.fy);
       const tNeed = Math.max(archT, up(acReq / b, 50));
-      if (tNeed > 4 * b) {
+      // (no longer than four times its width — of what the design adds: a wall the architect drew 30 × 416 keeps his 30, P-322)
+      if (tNeed > 4 * b && tNeed > archT) {
         b += 50;
         continue;
       }
