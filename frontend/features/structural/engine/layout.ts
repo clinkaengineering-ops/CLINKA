@@ -253,6 +253,8 @@ export interface LayoutOptions {
   keptAxes?: boolean;
   /** sloped and curved walls (centre lines, mm): they get no axis, their weight goes on the slab under them */
   offAxisWalls?: { a: Pt; b: Pt; thickness: number }[];
+  /** crossings ("X:i,j": the beam along X at axes i, j) where a beam was already decided to rest on the one crossing it: kept from an earlier round of the layout */
+  restsDecided?: string[];
   /** steps up to an entrance (stairs.ts): the landing in front of a door is no floor of the building */
   steps?: { min: Pt; max: Pt }[];
   /** the axes among gridX / gridY that are there only for a column the engineer drew (guestAxes.ts) */
@@ -372,7 +374,7 @@ export function proposeLayout(walls: Wall[], doors: Door[], inputs: DesignInputs
 
 function proposeOn(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, toWalls = false): Layout {
   const added = new Set<string>();
-  const restOn = new Set<string>(); // "X:i,j" — beams along X split at (i, j), resting on the Y beam through it
+  const restOn = new Set<string>(opts.restsDecided ?? []); // "X:i,j" — beams along X split at (i, j), resting on the Y beam through it
   const girders = new Set<string>(); // "X:j,i" — grid edges given a beam so that it carries the ones crossing it
   const needs = new Set<string>(); // corners of the floor whose beams nothing else can hold: a column is proposed there
   const lay = (): Layout => {
@@ -1177,13 +1179,18 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     }
   }
 
+  // A beam rests on another only where that other runs THROUGH the crossing. Where it does not — it ends there too, or was
+  // never laid — the line is one beam from support to support: cut there it was two short spans standing on nothing
+  // (4.9 m and 3.1 m designed where the beam spans 8 m: seen on a quarter of the plans with a bare beam end, P-324).
+  const carried = (axis: "X" | "Y", i: number, j: number) =>
+    restOn.has(`${axis}:${i},${j}`) && (axis === "X" ? j > 0 && j < ny - 1 && !!beamY[i]?.[j - 1] && !!beamY[i]?.[j] : i > 0 && i < nx - 1 && !!beamX[j]?.[i - 1] && !!beamX[j]?.[i]);
   // Horizontal beams (along X) on each Y line, split at columns.
   for (let j = 0; j < ny; j++) {
     let run: number[] = []; // x indices of edges in the current run
     const flush = () => {
       if (run.length === 0) return;
       const pts = [run[0], ...run.map((i) => i + 1)];
-      const supports = pts.filter((i, k) => k === 0 || k === pts.length - 1 || colAt[i][j] || restOn.has(`X:${i},${j}`));
+      const supports = pts.filter((i, k) => k === 0 || k === pts.length - 1 || colAt[i][j] || carried("X", i, j));
       for (let k = 0; k + 1 < supports.length; k++) {
         const i0 = supports[k];
         const i1 = supports[k + 1];
@@ -1219,7 +1226,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     const flush = () => {
       if (run.length === 0) return;
       const pts = [run[0], ...run.map((j) => j + 1)];
-      const supports = pts.filter((j, k) => k === 0 || k === pts.length - 1 || colAt[i][j] || restOn.has(`Y:${i},${j}`));
+      const supports = pts.filter((j, k) => k === 0 || k === pts.length - 1 || colAt[i][j] || carried("Y", i, j));
       for (let k = 0; k + 1 < supports.length; k++) {
         const j0 = supports[k];
         const j1 = supports[k + 1];
@@ -1285,7 +1292,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   // beams resting on beams (instead of a column the platform would have added)
   for (const key of restOn) {
     const [i, j] = key.split(":")[1].split(",").map(Number);
-    if (i < nx && j < ny && !colAt[i]?.[j]) warnings.push(`beam-on-beam:${grid.x[i].id}${grid.y[j].id}`);
+    if (i < nx && j < ny && !colAt[i]?.[j] && carried(key[0] as "X" | "Y", i, j)) warnings.push(`beam-on-beam:${grid.x[i].id}${grid.y[j].id}`);
   }
 
   const comps = panels();
