@@ -33,6 +33,21 @@ A number in the baseline changed? If you did not mean it, it is a regression: st
 
 The same file approves a test, check or defect that has to go (`test-removed`, `test-switched-off`, `check-removed`, `defect-dropped`). Only the owner approves.
 
+## The real drawings (on the owner's PC)
+
+The tests above run on buildings drawn in code: the engineer's drawings are never in this repository. A change that passes them all can still change what the platform does with hundreds of real drawings (P-322 changed the concrete of 136 of 200, and no test saw it). So every change to the engine is also walked over the real drawings, before a merge is asked for:
+
+```
+node scripts/corpus/corpus.mjs run     --root "<drawings>" --out "<corpus folder>" --split val,regression --name after-<what> --move
+node scripts/corpus/corpus.mjs compare --out "<corpus folder>" --name after-<what>
+```
+
+- **A regression** (a status that fell, a check that now fails, a software failure) stops the merge until it is explained or repaired.
+- **A change** in what was read or designed is shown to the owner; the kept results move only with his approval: `accept --by "<his words>"`, written to `accepted.log`.
+- A drawing a defect was confirmed on becomes a permanent regression case: `regress --id F… --defect P-…`.
+- The split of a drawing (develop · validate · blind) is told by its own bytes and never changes. **The blind set is not opened while repairing**: it is walked only to judge readiness (`--split blind --blind`), and reported in totals.
+- The kept results say what the platform did, not that it is right: they stop a change going unseen. Whether a design is right is told by ground truth an engineer confirmed (`truth` in the register), never assumed.
+
 ## Merging
 
 GitHub runs all of the above on every push to a `feat/` branch and on every pull request. Merge into `master` only when it is green **and** the owner has said yes to that merge. To go back: `git revert` the change; nothing is deleted from history.
