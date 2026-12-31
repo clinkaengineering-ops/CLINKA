@@ -16,8 +16,10 @@
 
 /** a door leaf, mm: the swing's radius */
 export const DOOR = { min: 550, max: 1300, usual: 900 };
-/** the units a dimension's number may be shown in, mm */
-const SHOWN_IN = [1, 10, 1000, 25.4, 304.8];
+/** the units a dimension's number may be shown in, mm: the metric ones, then inches and feet */
+const METRIC = [1, 10, 1000], IMPERIAL = [25.4, 304.8];
+/** what is drawn on a sheet is this large, mm: a detail of 3 m to a site of 3 km (P-320) */
+const EXTENT = { min: 3000, max: 3_000_000 };
 /** the dimensions correct what the unit alone reads by this much at most (a unit read wrongly is within it too) */
 const MOST = 10;
 /** the header's factor is a scale within this: beyond it, it is a unit the dimensions are shown in */
@@ -36,6 +38,8 @@ export interface ScaleEvidence {
   dimFactor: number | null;
   /** the door leaves as the unit alone reads them, mm */
   doors: number[];
+  /** the larger side of all that is drawn, in drawing units; absent: not known */
+  extent?: number;
 }
 
 export interface DrawnScale {
@@ -63,13 +67,23 @@ const far = (f: number) => Math.abs(Math.log(f));
  * metres), so each unit a number may be shown in gives one factor. Empty: too few dimensions, or they do not agree
  * with one another.
  */
-export function factorsFromDimensions(ratios: number[], unitScale: number): number[] {
+export function factorsFromDimensions(ratios: number[], unitScale: number, extent?: number): number[] {
   const good = ratios.filter((r) => Number.isFinite(r) && r > 0);
   if (good.length < 3) return [];
   const mid = median(good);
   // the dimensions of one drawing agree: four in five within 2 % of the middle one
   if (good.filter((r) => near(r, mid, 0.02)).length < 0.8 * good.length) return [];
-  return SHOWN_IN.map((u) => Math.round(((u * mid) / unitScale) * 1000) / 1000).filter((f) => f >= 1 / MOST && f <= MOST).sort((a, b) => far(a) - far(b));
+  const of = (units: number[]) => units.map((u) => Math.round(((u * mid) / unitScale) * 1000) / 1000).sort((a, b) => far(a) - far(b));
+  const all = [...of(METRIC), ...of(IMPERIAL)];
+  // the unit as read is one the dimensions may be shown in: they say the drawing is at its size
+  const same = all.find((f) => near(f, 1));
+  if (same !== undefined) return [1];
+  if (!extent || !(extent > 0)) return all.filter((f) => f >= 1 / MOST && f <= MOST).sort((a, b) => far(a) - far(b));
+  // The size of what is drawn says which unit the numbers are in: a sheet of axes with no wall on it, read in mm from
+  // its header, is 45 mm across at a factor of a half and 45 m at five hundred (P-320). Metric before inches and feet.
+  const sized = (f: number) => { const mm = extent * unitScale * f; return mm >= EXTENT.min && mm <= EXTENT.max; };
+  const metric = of(METRIC).filter(sized);
+  return metric.length ? metric : of(IMPERIAL).filter(sized);
 }
 
 /** The size the drawing is drawn at, from all the file says of it. */
@@ -78,7 +92,9 @@ export function drawnScale(e: ScaleEvidence): DrawnScale {
   const leaf = (f: number) => (door !== null ? { door: Math.round(door * f) } : {});
   const said = (factor: number, from: NonNullable<DrawnScale["from"]>): DrawnScale => (near(factor, 1) ? { factor: 1, ...leaf(1) } : { factor, from, ...leaf(factor) });
   // 1. the dimensions placed on the drawing: the factor nearest 1 — with doors on the drawing, the nearest that leaves them door-sized
-  const byDims = factorsFromDimensions(e.dimRatios, e.unitScale);
+  const byDims = factorsFromDimensions(e.dimRatios, e.unitScale, e.extent);
+  // (they say it is at its size: the architect's word, and no door's size is asked against it — P-320)
+  if (byDims.length === 1 && byDims[0] === 1) return { factor: 1, ...leaf(1) };
   if (byDims.length) {
     const fit = door === null ? byDims[0] : byDims.find((f) => isDoor(door * f));
     if (fit !== undefined) return said(fit, "dimensions");

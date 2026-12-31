@@ -68,6 +68,35 @@ describe("the size the drawing is drawn at (P-319)", () => {
   });
 });
 
+describe("what 357 real drawings showed (P-320)", () => {
+  it("dimensions that say the drawing is at its size are believed over doors of 1.4 m: nothing is asked", () => {
+    // a real structural file: 3370 dimensions showing what they span, seven wide doors
+    expect(drawnScale({ unitScale: 1000, dimRatios: many(1, 50), dimFactor: 1, doors: many(1400, 7), extent: 664 })).toEqual({ factor: 1, door: 1400 });
+    // …and with no dimensions the same doors are still asked about
+    expect(drawnScale({ unitScale: 1000, dimRatios: [], dimFactor: 1, doors: many(1400, 7), extent: 664 }).doubt).toEqual({ door: 1400, factor: 0.5 });
+  });
+  it("a sheet of axes with no wall on it, read in mm from its header, is sized by what is drawn: 90 units are 45 m, not 45 mm", () => {
+    // its dimensions show half of what they span, as its sister plans' do (drawn at 2:1, in metres)
+    const r = drawnScale({ unitScale: 1, dimRatios: many(0.5, 60), dimFactor: 0.5, doors: [], extent: 90 });
+    // 1000 mm × 0.5 for a unit read as 1 mm: five hundred times
+    expect(r).toEqual({ factor: 500, from: "dimensions" });
+    // drawn in cm with a header that says mm: dimensions in mm show ten times the units, 300 units are 3 m
+    expect(drawnScale({ unitScale: 1, dimRatios: many(10, 30), dimFactor: 10, doors: [], extent: 300 })).toEqual({ factor: 10, from: "dimensions" });
+  });
+  it("a drawing in inches whose dimensions show inches is at its size, though a metric unit would fit its extent too", () => {
+    expect(drawnScale({ unitScale: 25.4, dimRatios: many(1, 20), dimFactor: 1, doors: many(900, 6), extent: 1200 })).toEqual({ factor: 1, door: 900 });
+  });
+  it("dimensions and doors that disagree are still put to the engineer, with the size the dimensions give", () => {
+    const r = drawnScale({ unitScale: 304.8, dimRatios: many(0.5, 80), dimFactor: 0.5, doors: many(914, 5), extent: 115 });
+    expect(r.factor).toBe(1);
+    expect(r.doubt).toEqual({ door: 914, factor: 1.64 });
+  });
+  it("dimensions that would make a sheet smaller than a detail or larger than a site say nothing", () => {
+    // five files of the folder keep a factor of a hundred-millionth: no unit makes 300 units of it a drawing
+    expect(drawnScale({ unitScale: 10, dimRatios: many(1e-8, 300), dimFactor: 1e-8, doors: [], extent: 300 })).toEqual({ factor: 1 });
+  });
+});
+
 /** a small DXF: four rooms' walls 0.25 units thick (read as metres), with dimensions that show `shown` × what they span */
 function dxf(shown: number | null, dimlfac = "1.0"): string {
   const out: string[] = ["0", "SECTION", "2", "HEADER", "9", "$DIMLFAC", "40", dimlfac, "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"];

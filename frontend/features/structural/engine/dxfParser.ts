@@ -464,6 +464,7 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean; factor?: n
           unitScale,
           dimRatios: dims.flatMap((m) => { const L = Math.abs((m.b.x - m.a.x) * m.dir.x + (m.b.y - m.a.y) * m.dir.y); return L > 1e-9 && Number.isFinite(m.shown) && m.shown > 0 ? [m.shown / L] : []; }),
           dimFactor: Number.isFinite(dimFactor) ? dimFactor : null,
+          extent: Math.max(maxX - minX, maxY - minY),
           // the doors as the plan's own reading finds them (a tap's arc and a basin's are none), at the unit alone
           doors: detectDoors({ segments: segments.map((s) => ({ a: { x: s.a.x * unitScale, y: s.a.y * unitScale }, b: { x: s.b.x * unitScale, y: s.b.y * unitScale }, layer: s.layer })), arcs: arcs.map((a) => ({ ...a, c: { x: a.c.x * unitScale, y: a.c.y * unitScale }, r: a.r * unitScale })), texts: [], layers: [], unitScale, unitSource, bounds: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } } } as ParsedDrawing).map((o) => o.r),
         });
