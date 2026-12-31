@@ -1180,6 +1180,14 @@ export function StructuralAssistantPage() {
       // (with the site's works it is the site's pool: one pool, in one place)
       setInputs((s) => (s.site ? { ...s, site: { ...s.site, pool } } : { ...s, pool }));
     }
+    // a grid no building has (a site plan, many drawings on one sheet, a wrong size): said with what was read
+    const tooLarge = test.warnings.find((w) => w.startsWith("grid-too-large:"));
+    if (tooLarge) {
+      const [, nx, ny, w, h] = tooLarge.split(":");
+      setError(t("st.err.gridTooLarge", { nx, ny, w, h }));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
     if (test.warnings.includes("no-grid") || test.slabs.length === 0) {
       setError(t("st.err.noGrid"));
       return;

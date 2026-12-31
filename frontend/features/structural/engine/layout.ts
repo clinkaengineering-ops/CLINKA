@@ -93,15 +93,41 @@ export function rayHits(p: Pt, dx: number, dy: number, s: Pick<Segment, "a" | "b
  * cut by windows that some architects draw as little ticks only, so each
  * direction looks along a few parallel rays: a wall on any of them closes it.
  */
-function enclosedByEdges(p: Pt, edges: Segment[]): boolean {
+/** the most cells a building's grid is laid on (200 × 200 axes): the largest plan designed here has under 160 columns */
+export const GRID_CELLS_MAX = 40_000;
+
+export function enclosedByEdges(p: Pt, edges: Segment[]): boolean {
   const offsets = [0, 600, -600, 1200, -1200, 1800, -1800];
+  // every cell of a row looks along the same lines: where the drawn lines cross one is found once, not once a cell.
+  // (A villa drawn with 30 000 lines on a fine grid asked 28 rays × every line × every cell, and never came back: P-321.)
+  let reach = REACH.get(edges);
+  if (!reach) REACH.set(edges, (reach = { across: new Map(), along: new Map() }));
+  const span = (at: number, across: boolean): [number, number] => {
+    const kept = across ? reach!.across : reach!.along;
+    let r = kept.get(at);
+    if (!r) {
+      let lo = Infinity, hi = -Infinity;
+      for (const s of edges) {
+        // the same crossing rayHits finds: the line's own two ends on either side of the ray, the line not lying along it
+        const a0 = across ? s.a.y : s.a.x, b0 = across ? s.b.y : s.b.x;
+        if ((a0 - at) * (b0 - at) > 0 || a0 === b0) continue;
+        const v = across ? s.a.x + ((at - s.a.y) * (s.b.x - s.a.x)) / (s.b.y - s.a.y) : s.a.y + ((at - s.a.x) * (s.b.y - s.a.y)) / (s.b.x - s.a.x);
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      kept.set(at, (r = [lo, hi]));
+    }
+    return r;
+  };
   const look = (dx: number, dy: number) =>
     offsets.some((o) => {
-      const q = dx !== 0 ? { x: p.x, y: p.y + o } : { x: p.x + o, y: p.y };
-      return edges.some((s) => rayHits(q, dx, dy, s));
+      const [lo, hi] = dx !== 0 ? span(p.y + o, true) : span(p.x + o, false);
+      const from = dx !== 0 ? p.x : p.y;
+      return dx > 0 || dy > 0 ? hi > from : lo < from;
     });
   return look(1, 0) && look(-1, 0) && look(0, 1) && look(0, -1);
 }
+const REACH = new WeakMap<Segment[], { across: Map<number, [number, number]>; along: Map<number, [number, number]> }>();
 
 /** the four sides a closed cell needs, by lines DRAWN along them near it (a balcony's rail): not a plot's boundary metres away */
 function outlined(x0: number, y0: number, x1: number, y1: number, edges: Segment[]): boolean {
@@ -543,6 +569,13 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   const ny = ys.length;
   if (nx < 2 || ny < 2) {
     return { grid, inside: [], columns: [], beams: [], slabs: [], warnings: ["no-grid"] };
+  }
+  // No building has this many axes: a site plan, a sheet of many drawings, or a drawing read at the wrong size — one villa came
+  // out 28 km wide on 3602 × 3555 axes, and the page worked on its twelve million cells without ever answering (P-321).
+  // Said at once, with what was read, before anything is asked of every cell.
+  if ((nx - 1) * (ny - 1) > GRID_CELLS_MAX) {
+    const m = (v: number) => Math.round(v / 1000);
+    return { grid: { x: [], y: [] }, inside: [], columns: [], beams: [], slabs: [], warnings: ["no-grid", `grid-too-large:${nx}:${ny}:${m(xs[nx - 1] - xs[0])}:${m(ys[ny - 1] - ys[0])}`] };
   }
 
   // Which grid cells are inside the building? Read on the building's own axes; a cell a guest axis cuts is what the

@@ -2777,6 +2777,7 @@
   "st.warn.pile-caps-overlap": "Most columns share pile caps: too many piles of this capacity — use a stronger pile, or a piled raft designed by the engineer",
   "st.warn.pile-cap-failed": "Some pile caps do not pass shear or bending even 3 m deep — check the number and diameter of the piles",
   "st.warn.3d-too-large": "The model is too large ({id} columns a floor): the building was not analysed in 3-D and the design is by the simplified calculations only. Check how the plan was read — it most likely holds more than one building",
+  "st.err.gridTooLarge": "The platform read this plan {w} × {h} m across, on {nx} × {ny} axes — that is not one building. The sheet most likely holds the site plan or many drawings far apart, or the drawing scale is wrong. Box the single building, or upload the floor plan alone.",
   "st.err.tooManyColumns": "The platform read {n} columns on this plan — far more than one building needs. The plan most likely holds several buildings or the site plan, or the drawing scale is wrong. Box the single building, or choose the right plan in the project sheets.",
   "st.fnd.title": "Foundations",
   "st.fnd.hint": "The foundation system the platform proposes for these loads and a soil pressure of {q} kg/cm², and why. You can set the system yourself.",
