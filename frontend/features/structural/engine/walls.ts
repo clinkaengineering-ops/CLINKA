@@ -15,6 +15,8 @@ const ANGLE_TOL = (3 * Math.PI) / 180;
 const MIN_WALL = 60; // mm
 const MAX_WALL = 450; // mm
 const MIN_OVERLAP = 300; // mm
+const EPS = 1e-6;
+const fine = (v: number) => Math.round(v * 1000) / 1000;
 
 type Axis = "H" | "V";
 interface AxSeg {
@@ -33,10 +35,10 @@ function classify(s: Segment): { axis: Axis; seg: AxSeg } | null {
   if (len < 150) return null;
   const ang = Math.atan2(Math.abs(dy), Math.abs(dx));
   if (ang < ANGLE_TOL) {
-    return { axis: "H", seg: { c: (s.a.y + s.b.y) / 2, lo: Math.min(s.a.x, s.b.x), hi: Math.max(s.a.x, s.b.x), s } };
+    return { axis: "H", seg: { c: fine((s.a.y + s.b.y) / 2), lo: fine(Math.min(s.a.x, s.b.x)), hi: fine(Math.max(s.a.x, s.b.x)), s } };
   }
   if (Math.PI / 2 - ang < ANGLE_TOL) {
-    return { axis: "V", seg: { c: (s.a.x + s.b.x) / 2, lo: Math.min(s.a.y, s.b.y), hi: Math.max(s.a.y, s.b.y), s } };
+    return { axis: "V", seg: { c: fine((s.a.x + s.b.x) / 2), lo: fine(Math.min(s.a.y, s.b.y)), hi: fine(Math.max(s.a.y, s.b.y)), s } };
   }
   return null;
 }
@@ -408,12 +410,12 @@ function pairUp(segs: AxSeg[], ok?: (a: AxSeg, b: AxSeg) => boolean): { c: numbe
     for (let j = i + 1; j < sorted.length; j++) {
       const b = sorted[j];
       const gap = b.c - a.c;
-      if (gap > MAX_WALL) break;
-      if (gap < MIN_WALL) continue;
+      if (gap > MAX_WALL + EPS) break;
+      if (gap < MIN_WALL - EPS) continue;
       const ov = Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo);
-      if (ov < MIN_OVERLAP) continue;
+      if (ov < MIN_OVERLAP - EPS) continue;
       if (ok && !ok(a, b)) continue;
-      if (!best || gap < best.gap) best = { j, gap };
+      if (!best || gap < best.gap - EPS) best = { j, gap };
     }
     if (best) {
       const b = sorted[best.j];
@@ -432,9 +434,9 @@ function pairUp(segs: AxSeg[], ok?: (a: AxSeg, b: AxSeg) => boolean): { c: numbe
     for (let j = 0; j < sorted.length; j++) {
       if (taken.has(j)) continue;
       const b = sorted[j];
-      for (let i = j - 1; i >= 0 && b.c - sorted[i].c <= MAX_WALL; i--) {
+      for (let i = j - 1; i >= 0 && b.c - sorted[i].c <= MAX_WALL + EPS; i--) {
         const a = sorted[i], gap = b.c - a.c;
-        if (gap < MIN_WALL || Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < MIN_OVERLAP || (ok && !ok(a, b))) continue;
+        if (gap < MIN_WALL - EPS || Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < MIN_OVERLAP - EPS || (ok && !ok(a, b))) continue;
         out.push({ c: (a.c + b.c) / 2, lo: Math.max(a.lo, b.lo), hi: Math.min(a.hi, b.hi), t: gap });
         break;
       }
