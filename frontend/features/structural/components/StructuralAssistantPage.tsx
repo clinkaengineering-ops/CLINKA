@@ -43,6 +43,8 @@ import { withSite, withoutSite } from "../engine/siteInputs";
 import { BuildingConfirmCard } from "./BuildingConfirmCard";
 import { DesigningOverlay } from "./DesigningOverlay";
 import { UnreadNotice } from "./UnreadNotice";
+import { UploadRequirements } from "./UploadRequirements";
+import { PreCheckCard } from "./PreCheckCard";
 import { ReadingReview, groupAsks, type ReviewFloor } from "./ReadingReview";
 import { PdfSize } from "./PdfSize";
 import { applyAnswers, reviewReading, type Answers } from "../engine/readingReview";
@@ -82,6 +84,7 @@ import { trySystem } from "../engine/systemCompare";
 import { designExtras, groundPlanOf, otherPlans, roomsCeiling, throughFloors, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
+import { factsOfPlan, preCheck } from "../engine/preCheck";
 import { classifySheets, columnsAgainstPlans, levelMarks, listFloors, planParts, storeyDoubt, storeyLevels, storeysUnderRoof, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
 import { floorSequence, shareFloorSlabs } from "../engine/floorDesign";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
@@ -1077,6 +1080,16 @@ export function StructuralAssistantPage() {
     return plansApart(base.whole).map((b, i) => sheetOfArea(base.whole, { min: b.lo, max: b.hi }, i));
   }, [raw, scan, base, loaded]);
   const plansAsk = apart.length > 1 && !oneBuilding ? apart.length : 0;
+  // the file check (preCheck.ts): every doubt the readers above already have, gathered into one card before the design
+  const fileCheck = useMemo(() => {
+    if (!loaded) return null;
+    const many = raw && raw.sheets.length > 1;
+    return preCheck(factsOfPlan(loaded, {
+      doubt, planConfirmed: planAck, scaleSaid, partsApart: apart.length, partsAnswered: oneBuilding, levelsKnown: !!levelsRead,
+      pick: many ? autoPick : null,
+      ...(many ? { sheets: { found: raw.sheets.length, plans: planSheets.length, unsure: sheetInfos.filter((x) => !x.sure && roleOverride[x.sheet] === undefined).length, unnamed: floors.filter((x) => x.kind === "unknown").length } } : {}),
+    }));
+  }, [loaded, raw, doubt, planAck, scaleSaid, apart, oneBuilding, levelsRead, autoPick, planSheets, sheetInfos, roleOverride, floors]);
   const answerPlans = (separate: boolean) => {
     if (!separate || !base) { setOneBuilding(true); return; }
     openProjectSheets(base.name, base.whole, apart);
@@ -1782,6 +1795,7 @@ export function StructuralAssistantPage() {
       {/* 1. upload */}
       {stage === "upload" && (
         <div className="grid gap-5 lg:grid-cols-3">
+          <div className="lg:col-span-3"><UploadRequirements /></div>
           <RecentProjects onOpen={(id) => void openSaved(id)} busy={busy || restoring} />
           <Card
             className={cn(
@@ -2127,6 +2141,12 @@ export function StructuralAssistantPage() {
               {loaded.drawing.unitSource === "guessed" && t("st.read.guessed")}
             </p>
           </div>
+
+          {fileCheck && (
+            <div className="mt-5">
+              <PreCheckCard check={fileCheck} onChangeSheet={reviewSheets} />
+            </div>
+          )}
 
           {floors.length >= 2 && (
             <div className="mt-5">
