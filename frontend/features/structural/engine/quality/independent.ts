@@ -54,7 +54,7 @@ export interface QualityContext {
 }
 
 export interface Finding { verdict: CheckVerdict; detail: string; elements?: string[]; at?: Pt[]; notNeeded?: boolean }
-interface Rule { id: string; gate: GateId; title: { en: string; ar: string }; run: (c: QualityContext) => Finding }
+interface Rule { id: string; gate: GateId; title: { en: string; ar: string }; run: (c: QualityContext) => Finding; /** left out of the list altogether for a building with nothing of the kind */ when?: (c: QualityContext) => boolean }
 interface AnyItem { k: string; en?: string; ar?: string }
 
 const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
@@ -193,6 +193,36 @@ function shareAt(b: number, t: number, bars: { count: number; area: number }, fc
   let lo = 0, hi = Math.PI / 2, r = holds(0);
   for (let k = 0; k < 14 && r; k++) { const th = (lo + hi) / 2; r = holds(th); if (r && Math.atan2(r.my, r.mx) < want) lo = th; else hi = th; }
   return r ? M / Math.hypot(r.mx, r.my) : Infinity;
+}
+
+/**
+ * Every element with a design of its own outside the grid's slabs, beams and columns (those are in the design's own two
+ * lists), and whether that design holds. Each of them said "not enough" in a warning only, which no stamp reads (DL-01).
+ */
+export function apartElements(d: DesignResult): { name: string; ok: boolean }[] {
+  const one = (name: string, x?: { ok: boolean } | null) => (x ? [{ name, ok: x.ok }] : []);
+  const drawn = (f: Pick<DesignResult, "slopedBeams">, tag = "") => (f.slopedBeams ?? []).flatMap((b) => one(tag + b.id, b));
+  const site = d.site, special = d.special;
+  return [
+    ...drawn(d), ...(d.otherFloors ?? []).flatMap((f, k) => (f.count > 0 ? drawn(f, `F${k + 1}-`) : [])),
+    ...(d.transfers ?? []).filter((t) => t.below > 0).flatMap((t) => one(`transfer ${t.id}`, t)),
+    ...(d.stairs ?? []).flatMap((s) => one(`stair ${s.id}`, s)), ...(d.floorStairs ?? []).flatMap((s) => one(`stair ${s.design.id}`, s.design)),
+    ...one("dome", special?.dome?.design), ...one("truss", special?.truss), ...one("minaret", special?.minaret),
+    ...(site?.walls ?? []).flatMap((w, k) => one(`boundary wall ${k + 1}`, w)), ...one("ramp", site?.ramp),
+    ...(site?.bridges ?? []).flatMap((b) => [...one(`entrance ${b.mark}`, b), ...one(`entrance beam ${b.beam?.mark}`, b.beam)]),
+    ...one("pool", site?.pool), ...(site?.pool?.beams ?? []).flatMap((b) => one(`pool beam ${b.mark}`, b)),
+  ];
+}
+
+/**
+ * The pressure under a square foundation when the soil cannot pull: past the middle third only a part of it touches,
+ * and that part carries everything. `max` and `min` are P/A ± 6M/B³, as the design gives them.
+ */
+export function pressureWithUplift(f: { B: number; qmax: number; qmin: number }): { q: number; touching: number } {
+  const mean = (f.qmax + f.qmin) / 2, e = mean > 0 ? (((f.qmax - f.qmin) / 2 / mean) * f.B) / 6 : Infinity;
+  if (e <= f.B / 6) return { q: f.qmax, touching: 1 };
+  const reach = 3 * (f.B / 2 - e);
+  return reach <= 0 ? { q: Infinity, touching: 0 } : { q: (2 * mean * f.B) / reach, touching: reach / f.B };
 }
 
 export const RULES: Rule[] = [
@@ -389,7 +419,31 @@ export const RULES: Rule[] = [
       return { verdict: over.length ? "fail" : "pass", detail: `${n} column storeys, both ways at once; worst ${name} ${worst === Infinity ? "beyond its axial strength" : pct(worst)}${over.length ? `; over: ${list(over)}` : ""}`, elements: over };
     },
   },
+  {
+    // the storey under the ground floor is not in columnCases: said, until it is designed for (AN-01)
+    id: "an-basement-columns", gate: "analysis", title: { en: "The basement's columns are held against the earthquake and the wind", ar: "أعمدة البدروم مفحوصة على الزلازل والرياح" },
+    when: (c) => !!c.design.basement && !!c.design.lateral,
+    run: () => ({ verdict: "review", detail: "the columns of the basement storey are designed for gravity only: the engineer checks them for the earthquake and the wind" }),
+  },
   // ── the design ──
+  {
+    id: "ds-apart", gate: "design", title: { en: "Every other element designed is strong enough (drawn beams, transfers, stairs, roof and site works)", ar: "كل عنصر آخر مصمَّم كافٍ (الكمرات المرسومة والناقلة والسلالم وأعمال السطح والموقع)" },
+    when: (c) => apartElements(c.design).some((x) => !x.ok),
+    run: (c) => {
+      const all = apartElements(c.design), bad = all.filter((x) => !x.ok).map((x) => x.name);
+      return { verdict: "fail", detail: `${bad.length} of ${all.length} not enough: ${list(bad)}`, elements: bad };
+    },
+  },
+  {
+    id: "ds-minaret-base", gate: "design", title: { en: "The minaret's foundation stays on the soil", ar: "قاعدة المئذنة مرتكزة على التربة" },
+    when: (c) => !!c.design.special?.minaret,
+    run: (c) => {
+      const f = c.design.special!.minaret!.foundation;
+      const { q, touching } = pressureWithUplift(f), limit = 1.33 * c.inputs.soilBearing; // the limit its own design uses
+      const detail = `${Math.round(touching * 100)}% of it touches the soil; ${q === Infinity ? "it overturns" : `${Math.round(q)} kN/m² of ${Math.round(limit)}`}`;
+      return { verdict: q > 1.02 * limit ? "fail" : touching < 1 ? "review" : "pass", detail };
+    },
+  },
   {
     id: "ds-column-moment", gate: "design", title: { en: "Columns carry their load with their moment (section cut into strips)", ar: "الأعمدة تتحمل حملها مع عزمها (بتقسيم القطاع إلى شرائح)" },
     run: (c) => {
@@ -594,7 +648,7 @@ export const RULES: Rule[] = [
 
 /** Each check by itself: one that breaks is a check not made, and says so. */
 export function independentChecks(c: QualityContext): QualityCheck[] {
-  return withCode(c.inputs.profile, () => RULES.map((r) => {
+  return withCode(c.inputs.profile, () => RULES.filter((r) => !r.when || r.when(c)).map((r) => {
     let f: Finding;
     try { f = r.run(c); } catch (e) { f = notRun(`the check stopped: ${(e as Error).message}`); }
     return { id: r.id, gate: r.gate, title: r.title, verdict: f.verdict, detail: f.detail, elements: f.elements ?? [], at: f.at ?? [], floor: 0, by: "independent" as const, ...(f.notNeeded ? { notNeeded: true } : {}) };
