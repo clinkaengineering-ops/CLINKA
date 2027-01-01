@@ -239,7 +239,7 @@ export async function updateAvatar(userId: string, avatarUrl: string) {
   });
 
   if (existing?.avatarUrl && existing.avatarUrl !== avatarUrl) {
-    await deleteUploadFile(existing.avatarUrl);
+    if (!(await isFileInUse(existing.avatarUrl))) await deleteUploadFile(existing.avatarUrl);
   }
 
   return stripPassword(user);
@@ -255,7 +255,7 @@ export async function updateCoverImage(userId: string, coverImageUrl: string) {
   });
 
   if (profile.coverImageUrl && profile.coverImageUrl !== coverImageUrl) {
-    await deleteUploadFile(profile.coverImageUrl);
+    if (!(await isFileInUse(profile.coverImageUrl))) await deleteUploadFile(profile.coverImageUrl);
   }
 
   return getMe(userId);

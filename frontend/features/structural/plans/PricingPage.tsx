@@ -6,9 +6,9 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
 import useAuthStore from "@/store/authStore";
 import { parseApiValidation } from "@/lib/validation";
-import { fetchManualPaymentSettings, type ManualPaymentSettings } from "@/features/escrow/api/payments.api";
+import type { ManualPaymentSettings } from "@/features/escrow/api/payments.api";
 import { PLANS, YEARLY_DISCOUNT_PCT, amountDue, monthlyShown, type Billing, type PlanDef, type PlanId } from "./plans";
-import { checkPromo, fetchEntitlement, requestPlan, type Entitlement } from "./plans.api";
+import { checkPromo, fetchEntitlement, fetchPlanPaymentAccounts, requestPlan, type Entitlement } from "./plans.api";
 
 const COPPER = "#c97a51";
 
@@ -37,7 +37,7 @@ export function PricingPage() {
   useEffect(() => {
     if (!user) return;
     fetchEntitlement().then(setEnt).catch(() => undefined);
-    fetchManualPaymentSettings().then(setPay).catch(() => undefined);
+    fetchPlanPaymentAccounts().then(setPay).catch(() => undefined);
   }, [user]);
 
   const pctOff = promo?.pct ?? 0;

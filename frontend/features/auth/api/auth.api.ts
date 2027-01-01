@@ -32,6 +32,9 @@ export const authApi = {
   verifyEmail: (token: string) =>
     api.get(`/auth/verify-email?token=${token}`),
 
+  resendVerification: (email: string) =>
+    api.post("/auth/resend-verification", { email }),
+
   forgotPassword: (email: string) =>
     api.post("/auth/forgot-password", { email }),
 

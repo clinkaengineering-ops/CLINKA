@@ -266,6 +266,17 @@ describe("Dispute Lifecycle - Client Refund & Withdrawal Guards", () => {
     
     const wt = await db.walletTransaction.findFirst({ where: { relatedPaymentId: paymentId } });
     assert.equal(wt?.status, "REJECTED");
+
+    // the money is owed back to the client, and the records say so
+    const pay = await db.payment.findUniqueOrThrow({ where: { id: paymentId } });
+    assert.equal(pay.status, "REFUNDED");
+    const p = await db.project.findUniqueOrThrow({ where: { id: projectId } });
+    assert.equal(p.status, "CANCELLED");
+    const back = await db.paymentLedgerEntry.findMany({ where: { paymentId, type: "REFUNDED" } });
+    assert.deepEqual(back.map((e) => e.amount.toNumber()), [1000]);
+
+    // and nothing is left to dispute
+    await assert.rejects(openDispute(clientId, projectId, "Again"), /no payment that can be disputed/);
   });
 });
 

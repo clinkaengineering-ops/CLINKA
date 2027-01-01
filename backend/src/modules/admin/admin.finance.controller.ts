@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import db from "../../config/db";
 import ApiError from "../../utils/ApiError";
 import ApiResponse from "../../utils/ApiResponse";
+import { netEngineerAmount } from "../../utils/paymentLedger";
 
 // ─── OVERVIEW METRICS ────────────────────────────────────────────────────────
 
@@ -11,35 +12,30 @@ export async function getFinanceOverviewController(req: Request, res: Response, 
       totalPaymentsResult,
       pendingManualPayments,
       pendingWithdrawals,
-      commissionResult,
-      engineerEarningsResult,
       failedTransactions
     ] = await Promise.all([
       db.payment.aggregate({
+        // Received and not given back. From the payments, not the ledger: the ledger writes the commission
+        // once when the escrow is funded and again when it is released, so its sum was double.
         _count: { id: true },
-        _sum: { amountUsd: true },
-        where: { status: "FUNDED" }
+        _sum: { amountUsd: true, commission: true },
+        where: { status: { in: ["FUNDED", "RELEASED"] } }
       }),
       db.manualPaymentSubmission.count({ where: { status: "PENDING" } }),
       db.withdrawalRequest.count({ where: { status: "PENDING_REVIEW" } }),
-      db.paymentLedgerEntry.aggregate({
-        _sum: { amount: true },
-        where: { type: "PLATFORM_COMMISSION" }
-      }),
-      db.paymentLedgerEntry.aggregate({
-        _sum: { amount: true },
-        where: { type: "ENGINEER_ESCROW" }
-      }),
       db.withdrawalRequest.count({ where: { status: { in: ["FAILED_NEEDS_MANUAL_REVIEW", "FAILED", "REJECTED"] } } })
     ]);
 
+    const received = Number(totalPaymentsResult._sum.amountUsd ?? 0);
+    const commission = Number(totalPaymentsResult._sum.commission ?? 0);
+
     res.json(ApiResponse(200, "Finance overview retrieved", {
       totalPayments: totalPaymentsResult._count.id,
-      totalMoneyReceived: totalPaymentsResult._sum.amountUsd || 0,
+      totalMoneyReceived: received,
       pendingManualPayments,
       pendingWithdrawals,
-      totalPlatformCommissions: commissionResult._sum.amount || 0,
-      totalEngineerEarnings: engineerEarningsResult._sum.amount || 0,
+      totalPlatformCommissions: commission,
+      totalEngineerEarnings: netEngineerAmount(received, commission),
       failedTransactions
     }));
   } catch (err) {

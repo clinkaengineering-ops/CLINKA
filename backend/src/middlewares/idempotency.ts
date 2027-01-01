@@ -28,6 +28,9 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
     if (!redisClient) return next();
     
     const cachedResponse = await redisClient.get(redisKey);
+    if (cachedResponse === "PROCESSING") {
+      return next(new ApiError(409, "A request with this idempotency key is currently processing."));
+    }
     if (cachedResponse) {
       const parsed = JSON.parse(cachedResponse);
       return res.status(parsed.statusCode).json(parsed.body);

@@ -568,12 +568,13 @@ export async function resetPassword(token: string, newPassword: string) {
   await revokeAllUserSessions(payload.userId);
 }
 
-export async function resendVerificationEmail(userId: string, email: string) {
-  const user = await db.user.findUnique({ where: { id: userId } });
-  if (!user) throw new ApiError(404, "User not found");
-  if (user.isVerified) throw new ApiError(400, "Email already verified");
-
-  await sendVerificationEmail(userId, email);
+/**
+ * To the address of the account itself, for someone who cannot sign in yet. The answer is the same whatever the address
+ * is, so that it tells nobody who has an account.
+ */
+export async function resendVerificationEmail(email: string) {
+  const user = await db.user.findUnique({ where: { email } });
+  if (user && !user.isVerified) await sendVerificationEmail(user.id, user.email);
 }
 
 export async function requestEmailChange(userId: string, newEmail: string) {

@@ -1,4 +1,5 @@
 import api from "@/lib/axios";
+import type { ManualPaymentSettings } from "@/features/escrow/api/payments.api";
 import type { Billing, PlanId } from "./plans";
 
 interface Envelope<T> {
@@ -55,6 +56,10 @@ export interface PromoCode {
 
 // `silent`: a 401 here means "not signed in", handled by the page (no redirect).
 const quiet = { silent: true, skipAuthRedirect: true } as object;
+
+/** Where to transfer the price of a plan: open to any signed-in user, unlike the escrow one. */
+export const fetchPlanPaymentAccounts = () =>
+  api.get<Envelope<ManualPaymentSettings>>("/structural/payment-accounts", quiet).then((r) => r.data.data);
 
 export const fetchEntitlement = () =>
   api.get<Envelope<Entitlement>>("/structural/entitlement", quiet).then((r) => r.data.data);

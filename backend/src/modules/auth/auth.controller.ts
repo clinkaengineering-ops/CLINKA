@@ -268,8 +268,9 @@ export async function resendVerificationController(
   next: NextFunction,
 ) {
   try {
-    await resendVerificationEmail(String(req.user!.userId), req.body.email);
-    res.status(200).json(ApiResponse(200, "Verification email resent"));
+    const { email } = forgotPasswordSchema.parse(req.body);
+    await resendVerificationEmail(email);
+    res.status(200).json(ApiResponse(200, "If this address is waiting to be verified, a new link was sent to it"));
   } catch (error) {
     next(error);
   }

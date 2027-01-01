@@ -1,3 +1,4 @@
+import { giveProjectChatTo } from "../messages/projectChat";
 import db from "../../config/db";
 import ApiError from "../../utils/ApiError";
 import { createNotification } from "../../utils/notifications";
@@ -241,17 +242,11 @@ export async function respondToInvitation(
       }
 
       // Create conversation
-      await tx.conversation.upsert({
-        where: { projectId: invitation.projectId },
-        create: {
-          projectId: invitation.projectId,
-          clientId: invitation.clientId,
-          engineerId: engineerUserId,
-          invitationId: invitation.id,
-        },
-        update: {
-          invitationId: invitation.id,
-        },
+      await giveProjectChatTo(tx, {
+        projectId: invitation.projectId,
+        clientId: invitation.clientId,
+        engineerId: engineerUserId,
+        invitationId: invitation.id,
       });
 
       return inv;

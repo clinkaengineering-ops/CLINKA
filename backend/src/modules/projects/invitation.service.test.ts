@@ -12,7 +12,7 @@ jest.mock("../../config/db", () => {
     engineerProfile: { findUnique: f() },
     bid: { findFirst: f(), create: f(), deleteMany: f() },
     payment: { findUnique: f() },
-    conversation: { upsert: f() },
+    conversation: { upsert: f(), findUnique: f(), create: f(), update: f() },
   };
   return { __esModule: true, default: { ...tx, $transaction: jest.fn(async (cb: (t: unknown) => unknown) => cb(tx)) } };
 });
