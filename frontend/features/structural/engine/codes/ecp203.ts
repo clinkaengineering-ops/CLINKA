@@ -394,7 +394,7 @@ export const slenderMoment = (pu: number, lambda: number, side: number, limit = 
 /** Approximate frame coefficients for the gravity moment a floor puts on a column. */
 export const GRAVITY_MOMENT = { exterior: 1 / 16, exteriorFlat: 0.3 / 8, interior: 0.07 } as const;
 /** Deflection under service loads: limit span/250, creep ×2 on the sustained load (D + 0.25 L), fctr = 0.6 √fcu. */
-export const DEFLECTION = { limit: 250, liveLimit: 360, creep: 2.0, sustainedLive: 0.25, ruptureFactor: 0.6 } as const;
+export const DEFLECTION = { /** cantilevers: Eq. 4-75, p. 4-63 */ cantilever: 450, limit: 250, liveLimit: 360, creep: 2.0, sustainedLive: 0.25, ruptureFactor: 0.6 } as const;
 /**
  * ACI 318 Table 9.3.1.1, beams and one-way joists: span / depth for fy = 420, × (0.4 + fy/700) for other steel. Used for
  * the ACI family only (a ribbed slab's depth, the count of beams past the ratio). It stood for the Egyptian code too,

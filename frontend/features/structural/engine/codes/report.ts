@@ -292,7 +292,7 @@ function specialSection(design: DesignResult, tr: (en: string, ar: string) => st
       ${row(tr("Design moment", "العزم التصميمي"), `${m.mu} kN·m (${m.governs})`)}
       ${row(tr("Vertical / hoop steel", "رأسي / حلقات"), `${m.bars} (${m.ratio} %) / ${m.hoop}`)}
       ${row(tr("Base stress", "إجهاد القاعدة"), `${m.stress} N/mm²`)}
-      ${row(tr("Raft", "اللبشة"), `${m.foundation.B} × ${m.foundation.B} × ${m.foundation.t / 1000} m, q = ${m.foundation.qmax} / ${m.foundation.qmin} kN/m²`)}
+      ${row(tr("Raft", "اللبشة"), `${m.foundation.B} × ${m.foundation.B} × ${m.foundation.t / 1000} m, ${m.foundation.bars}, q = ${m.foundation.qmax} / ${m.foundation.qmin} kN/m²`)}
     </tbody></table>`);
   }
   if (sp.truss) {

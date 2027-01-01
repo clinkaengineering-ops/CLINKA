@@ -2,7 +2,7 @@
 // them and for the moment of the earthquake or the wind (footingQuake.ts: the same checks as a column's footing).
 import { coreLoads, workingOf, type CoreLoad } from "./coreSupport";
 import { flexureSteel } from "./design";
-import { faceForces, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootAction } from "./footingQuake";
+import { faceForces, forStrength, quakeAxial, soilWithQuake, strengthPressure, strengthShare, QUAKE_WORKING, type FootAction } from "./footingQuake";
 import type { FootingDesign } from "./footings";
 import { shearQcu, slabMinSteel } from "./codes/active";
 import { storeyHeights } from "./storeys";
@@ -17,8 +17,8 @@ const LARGEST = 16_000;
 export const CASTABLE = 4900;
 
 /** the moment on a core's footing: none over a basement, as for the columns */
-export const coreAction = (k: CoreLoad, inputs: DesignInputs): FootAction | undefined =>
-  !inputs.basement && (k.mx > 0 || k.my > 0) ? { mL: k.mx, mB: k.my, n: 0, storey: storeyHeights(inputs)[0] / 1000 } : undefined;
+export const coreAction = (k: CoreLoad, inputs: DesignInputs, design?: Pick<DesignResult, "lateral">): FootAction | undefined =>
+  !inputs.basement && (k.mx > 0 || k.my > 0) ? { mL: k.mx, mB: k.my, n: 0, storey: storeyHeights(inputs)[0] / 1000, ...(design?.lateral ? { up: strengthShare(design.lateral) } : {}) } : undefined;
 
 /** the widest clear distance the footing spans between a core's walls, m: the shorter way where they close it both ways */
 export function clearInside(parts: { dx: number; dy: number; w: number; d: number }[]): number {
@@ -31,7 +31,7 @@ export function clearInside(parts: { dx: number; dy: number; w: number; d: numbe
 export function coreFootings(layout: Layout, design: DesignResult, inputs: DesignInputs, bars: (asPerM: number) => BarSet): FootingDesign[] {
   const q = Math.max(50, inputs.soilBearing);
   return coreLoads(layout, design, inputs).map((k, n) => {
-    const { min, max, legs } = k.core, pWork = workingOf(k.pu), act = coreAction(k, inputs);
+    const { min, max, legs } = k.core, pWork = workingOf(k.pu), act = coreAction(k, inputs, design), own = act && forStrength(act);
     let L = up(2 * (Math.max(k.at.x - min.x, max.x - k.at.x) + EDGE), 50), B = up(2 * (Math.max(k.at.y - min.y, max.y - k.at.y) + EDGE), 50);
     for (let i = 0; i < 400 && (L / 1000) * (B / 1000) < (1.1 * pWork) / q; i++) { L += 50; B += 50; }
     const fit = (h: number) => {
@@ -53,9 +53,9 @@ export function coreFootings(layout: Layout, design: DesignResult, inputs: Desig
     for (; h <= 2000; h += 50) {
       fit(h);
       const d = h - 70, A = (L / 1000) * (B / 1000), qu = k.pu / A, x = strip("X"), y = strip("Y");
-      const peak = act ? Math.max(qu, soilWithQuake({ L, B, h }, k.pu, pWork, act, q).q * QUAKE_WORKING) : qu;
-      const face = (m: number, l: number, b: number, reach: number) => (act ? faceForces(quakeAxial(k.pu, act), m, l, b, reach, d / 1000) : { m: 0, v: 0 });
-      const fx = face(k.mx, L / 1000, B / 1000, x.out), fy = face(k.my, B / 1000, L / 1000, y.out);
+      const peak = act ? Math.max(qu, soilWithQuake({ L, B, h }, k.pu, pWork, act, q).q * QUAKE_WORKING, strengthPressure({ L, B }, k.pu, act, q)) : qu;
+      const face = (m: number, l: number, b: number, reach: number) => (own ? faceForces(quakeAxial(k.pu, own), m, l, b, reach, d / 1000, q) : { m: 0, v: 0 });
+      const fx = face(own?.mL ?? 0, L / 1000, B / 1000, x.out), fy = face(own?.mB ?? 0, B / 1000, L / 1000, y.out);
       need = { x: Math.max((qu * x.out ** 2) / 2, fx.m), y: Math.max((qu * y.out ** 2) / 2, fy.m), top: Math.max((peak * x.span ** 2) / 10, (peak * y.span ** 2) / 10) };
       // where walls close it both ways it spans the shorter one
       if (x.span > 0 && y.span > 0) need.top = (peak * Math.min(x.span, y.span) ** 2) / 10;

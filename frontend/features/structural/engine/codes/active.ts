@@ -57,6 +57,8 @@ export const upliftSafety = () => (family === "ACI" ? ACI.UPLIFT_FS : ECP.UPLIFT
 /** span ÷ the deflection allowed: `after` — what is compared is only what comes after the partitions are built (ACI 318 Table 24.2.2), not the whole */
 export const deflectionLimits = (brittle: boolean) =>
   family === "ACI" ? { after: true, total: brittle ? ACI.DEFLECTION.brittle : ACI.DEFLECTION.other, live: ACI.DEFLECTION.live as number } : { after: false, total: ECP.DEFLECTION.limit as number, live: ECP.DEFLECTION.liveLimit as number };
+/** the same for a cantilever's tip */
+export const cantileverLimits = (brittle: boolean) => (family === "ECP" ? { ...deflectionLimits(brittle), total: ECP.DEFLECTION.cantilever as number } : deflectionLimits(brittle));
 /** effective inertia of a cracked section under a service moment: Branson, and in the American profile ACI 318-19's */
 export const effectiveInertia = (ig: number, icr: number, mcr: number, ma: number) =>
   profileId === "US" ? ACI.effectiveInertia19(ig, icr, mcr, ma) : Math.min(ig, icr + (ig - icr) * Math.min(1, (mcr / ma) ** 3));

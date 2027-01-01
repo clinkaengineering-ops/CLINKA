@@ -12,7 +12,7 @@
 //
 // Those are the Egyptian code's. A Saudi or American project is held to ACI 318 Table 24.2.2 instead (codes/aci318.ts):
 // what comes after the partitions are built ≤ L / 480 under walls and L / 240 elsewhere, the live load alone ≤ L / 360.
-import { DEFLECTION, RUPTURE_FACTOR, concreteE, deflectionLimits, effectiveInertia, family } from "./codes/active";
+import { DEFLECTION, RUPTURE_FACTOR, concreteE, cantileverLimits, deflectionLimits, effectiveInertia, family } from "./codes/active";
 
 export { DEFLECTION };
 
@@ -66,6 +66,21 @@ export function crackedInertia(b: number, d: number, as: number, n: number): num
   const A = b / 2, B = n * as, C = -n * as * d;
   const x = (-B + Math.sqrt(B * B - 4 * A * C)) / (2 * A);
   return (b * x ** 3) / 3 + n * as * (d - x) ** 2;
+}
+
+/**
+ * The tip of a cantilever strip: w L⁴/8EI + P L³/3EI, as cracked as its root (Branson), the long-term part as for beams.
+ * `w` dead and live kN/m, `p` dead load at the tip, kN. What its support turns is not in it.
+ */
+export function cantileverDeflection(c: { b: number; h: number; d: number; as: number; L: number; wd: number; wl: number; p: number; fcu: number; brittle: boolean }): { total: number; allowed: number; ok: boolean } {
+  const Ec = concreteE(c.fcu), Ig = (c.b * c.h ** 3) / 12, Icr = Math.min(Ig, crackedInertia(c.b, c.d, Math.max(c.as, 1), ES / Ec)), Mcr = (RUPTURE_FACTOR * Math.sqrt(c.fcu) * Ig) / (c.h / 2) / 1e6, L = c.L / 1000;
+  const tip = (w: number) => {
+    const EI = (Ec * effectiveInertia(Ig, Icr, Mcr, Math.max(1e-6, (w * L * L) / 2 + c.p * L))) / 1e9;
+    return ((w * L ** 4) / (8 * EI) + (c.p * L ** 3) / (3 * EI)) * 1000;
+  };
+  const all = tip(c.wd + c.wl), sustained = tip(c.wd + DEFLECTION.sustainedLive * c.wl), live = Math.max(0, all - tip(c.wd)), limits = cantileverLimits(c.brittle);
+  const total = (limits.after ? live : all) + DEFLECTION.creep * sustained, allowed = c.L / limits.total;
+  return { total, allowed, ok: total <= allowed + 1e-9 && live <= c.L / limits.live + 1e-9 };
 }
 
 export function beamDeflection(p: DeflectionInput): DeflectionResult {

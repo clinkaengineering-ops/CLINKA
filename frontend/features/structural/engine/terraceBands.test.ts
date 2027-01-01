@@ -91,7 +91,8 @@ describe("a post at a terrace's tip", () => {
   it("is read from its box, and weighs on the slab", () => {
     const posts = tipPosts(drawing([...wall(4600, 12800, 5000, 13200)]), k);
     expect(posts).toEqual([{ at: { x: 4800, y: 13000 }, w: 400, h: 400 }]);
-    const a = designCantilever(k, 150, INPUTS), b = designCantilever({ ...k, posts: posts.map((p) => ({ ...p, high: 3000 })) }, 150, INPUTS);
+    // (on a slab thick enough for the post's sag as well, so that only its weight differs)
+    const a = designCantilever(k, 200, INPUTS), b = designCantilever({ ...k, posts: posts.map((p) => ({ ...p, high: 3000 })) }, 200, INPUTS);
     // 1.4 × 0.4 × 0.4 × 3.0 × the wall's unit weight, at 1.0 m from the beam, on a strip 0.4 + 1.0 m wide
     const P = 1.4 * 0.48 * INPUTS.wallUnitWeight;
     expect(b.mu - a.mu).toBeCloseTo(P / 1.4, 0);

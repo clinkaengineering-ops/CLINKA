@@ -9,9 +9,12 @@
 //   · the whole moment one way with 30 % of the other way's;
 //   · working level: the earthquake's forces ÷ 1.4, against the allowable pressure raised by a third for a load that
 //     lasts seconds. Both are to be confirmed by the soil report;
-//   · at least half the footing stays pressed on the soil.
+//   · at least half the footing stays pressed on the soil;
+//   · the concrete and the steel (not the soil) by ECP 201 take the earthquake at 60 % of the building's R: its forces ÷ 0.6.
+import type { LateralResult } from "./lateral";
 import type { DesignInputs, DesignResult } from "./types";
-import { CONCRETE_UNIT, WORKING_DIVISOR, seismicAxial } from "./codes/active";
+import { CONCRETE_UNIT, WIND_FACTOR, WORKING_DIVISOR, family, seismicAxial } from "./codes/active";
+import { ECP201 } from "./codes/ecp201";
 import { storeyHeights } from "./storeys";
 
 /** the allowable soil pressure under a load that lasts seconds ÷ the one under permanent loads */
@@ -21,7 +24,31 @@ export const QUAKE_WORKING = 1.4;
 const CROSS = 0.3;
 
 /** What one column brings to its footing with the earthquake, ultimate: moments along the footing's L and B, kN·m */
-export interface FootAction { mL: number; mB: number; n: number; storey: number }
+export interface FootAction { mL: number; mB: number; n: number; storey: number; /** what the footing's own strength is designed for ÷ these (foundationShare); absent: 1 */ up?: number }
+
+/** the earthquake a foundation's strength is designed for ÷ the one the building is (ECP 201: R × 0.6) */
+export const foundationShare = () => (family === "ACI" ? 1 : 1 / ECP201.foundation);
+
+/** the same on a building's own moments, which are the larger of the earthquake's and the wind's: the wind is not raised */
+export function strengthShare(L: Partial<Pick<LateralResult, "baseShearSeismic" | "baseShearWind">>): number {
+  const wind = WIND_FACTOR * Math.max(L.baseShearWind?.x ?? 0, L.baseShearWind?.y ?? 0), quake = L.baseShearSeismic ?? 0;
+  return quake <= 0 ? 1 : quake >= wind ? foundationShare() : Math.max(1, (foundationShare() * quake) / wind);
+}
+
+/** an action as the footing's concrete and steel are designed for it */
+export const forStrength = (a: FootAction): FootAction => ({ ...a, mL: a.mL * (a.up ?? 1), mB: a.mB * (a.up ?? 1), n: a.n * (a.up ?? 1), up: 1 });
+
+/**
+ * The soil fails ÷ what is allowed on it (the safety factor behind the raft's springs too: raftSprings.ts). The footing's
+ * size is the soil check's; under the strength's larger moment it may rock on its edge, and no soil presses it harder.
+ */
+export const SOIL_FAILS = 3;
+
+/** the largest pressure under a footing (mm) for its strength: the gravity load present with the earthquake, and its raised moments; kN/m² */
+export function strengthPressure(f: { L: number; B: number }, pu: number, a: FootAction, allowable = Infinity): number {
+  const s = forStrength(a), L = f.L / 1000, B = f.B / 1000, N = quakeAxial(pu, s);
+  return Math.min(SOIL_FAILS * allowable, Math.max(pressure(N, s.mL, L, B).q + (6 * CROSS * s.mB) / (L * B * B), pressure(N, s.mB, B, L).q + (6 * CROSS * s.mL) / (B * L * L)));
+}
 
 /** the actions of every column; none without a lateral design, or over a basement (its walls take the shear) */
 export function footActions(design: DesignResult, inputs: DesignInputs): Map<string, FootAction> {
@@ -29,13 +56,13 @@ export function footActions(design: DesignResult, inputs: DesignInputs): Map<str
   const L = design.lateral;
   if (!L || inputs.basement) return out;
   const so = Math.max(1, L.secondOrder?.x ?? 1, L.secondOrder?.y ?? 1);
-  const by = new Map(design.columns.map((c) => [c.id, c]));
+  const by = new Map(design.columns.map((c) => [c.id, c])), up = strengthShare(L);
   for (const m of L.columnMoments) {
     const c = by.get(m.id);
     if (!c || (m.strong <= 0 && m.weak <= 0)) continue;
     // the footing's L runs along the column's side t: the strong way, unless b is the longer
     const [mL, mB] = c.t >= c.b ? [m.strong, m.weak] : [m.weak, m.strong];
-    out.set(m.id, { mL, mB, n: (c.quakeN ?? 0) * so, storey: storeyHeights(inputs)[0] / 1000 });
+    out.set(m.id, { mL, mB, n: (c.quakeN ?? 0) * so, storey: storeyHeights(inputs)[0] / 1000, up });
   }
   return out;
 }
@@ -83,8 +110,13 @@ export function soilWithQuake(f: { L: number; B: number; h: number }, pu: number
 }
 
 /** Ultimate moment and shear per metre at the column's face, the soil pressing hardest at the edge (kN·m/m, kN/m). */
-export function faceForces(N: number, M: number, L: number, B: number, reach: number, d: number): { m: number; v: number } {
-  const p = pressure(N, M, L, B);
+export function faceForces(N: number, M: number, L: number, B: number, reach: number, d: number, allowable = Infinity): { m: number; v: number } {
+  const p = pressure(N, M, L, B), most = SOIL_FAILS * allowable;
+  // rocking: the whole load on a strip at the edge, the soil under it at its strength
+  if (N > 0 && p.q > most) {
+    const strip = N / (B * most), a = Math.min(strip, reach);
+    return { m: most * a * (reach - a / 2), v: most * Math.min(strip, Math.max(0, reach - d)) };
+  }
   if (!Number.isFinite(p.q)) return { m: Infinity, v: Infinity };
   // the pressure falls from q at the edge: to its value at the far edge, or to nothing where the footing lifts
   const far = p.contact < 1 ? 0 : Math.max(0, (2 * N) / (L * B) - p.q);

@@ -260,14 +260,17 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   }
   const cm = area ? { x: ax / area, y: ay / area } : { x: 0, y: 0 };
   const diaphragms: Diaphragm[] = [];
+  // the ground floor's slab over a basement leans on the retaining walls all round it: it does not sway (AN-01)
+  const holdsFloor = (st: ModelStorey): Pick<ModelNode, "fix"> | undefined => (st.kind === "ground" && design.basement ? { fix: [true, true, false, false, false, true] } : undefined);
   storeys.forEach((st, si) => {
     const slaves: number[] = [];
+    const held = !!holdsFloor(st);
     for (const [k, p] of pts) {
-      const i = add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: st.z, plan: planLabel.get(k)!, storey: si });
+      const i = add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: st.z, plan: planLabel.get(k)!, storey: si, ...holdsFloor(st) });
       nodeAt.set(`${si}|${k}`, i);
       slaves.push(i);
     }
-    const master = add({ id: `N${nodes.length + 1}`, x: cm.x, y: cm.y, z: st.z, plan: "CM", storey: si, master: true, fix: [false, false, true, true, true, false] });
+    const master = add({ id: `N${nodes.length + 1}`, x: cm.x, y: cm.y, z: st.z, plan: "CM", storey: si, master: true, fix: [held, held, true, true, true, held] });
     diaphragms.push({ master, slaves });
   });
 
@@ -316,7 +319,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     joined = drawn;
     const plan3 = wallFramePlan(walls, drawn), at = plan3.legs.map((l) => add({ id: `N${nodes.length + 1}`, x: l.at.x / 1000, y: l.at.y / 1000, z: 0, plan: l.id, storey: -1, fix: [true, true, true, true, true, true] }));
     storeys.forEach((st, si) => {
-      const node = (p: { x: number; y: number }, label: string) => { const i = add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: st.z, plan: label, storey: si }); diaphragms[si].slaves.push(i); return i; };
+      const node = (p: { x: number; y: number }, label: string) => { const i = add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: st.z, plan: label, storey: si, ...holdsFloor(st) }); diaphragms[si].slaves.push(i); return i; };
       plan3.legs.forEach((l, k) => {
         const [dx, dy] = l.dir === "X" ? [l.length, l.t] : [l.t, l.length], j = node(l.at, l.id);
         members.push({ id: `${l.id}-${st.name}`, kind: "wall", ref: l.id, storey: si, b: dx, h: dy, section: `W${dx}X${dy}`, iMod: CRACKED.wall, i: at[k], j, E, G, ...cracked(rectSection(dy / 1000, dx / 1000), CRACKED.wall), wz: (CONCRETE_UNIT * dx * dy) / 1e6 });

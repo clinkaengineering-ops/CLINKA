@@ -80,6 +80,8 @@ export const ECP201 = {
   R: 5,
   /** share of R for frames without the details of limited ductility (ECP 203-2025, 6-8-2-1, p. 6-81): the platform draws none of them */
   undetailed: 0.85,
+  /** R of a shallow foundation's structural design ÷ the R of the building on it (ECP 201-2011, 8-8-2-6 item 2, p. 152); isolated footings no beams tie, and piles, take R = 1 */
+  foundation: 0.6,
   Ct: { frame: 0.075, walls: 0.05 },
   sdMinFactor: 0.2,
   /** share of the live load in the seismic weight, ECP 201-2012 Table 8-7: 0.25 housing, 0.5 public buildings (hospitals, offices, shops), 1.0 storage */

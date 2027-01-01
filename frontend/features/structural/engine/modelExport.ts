@@ -181,6 +181,8 @@ export function toE2k(model: BuildingModel, title: string, checks = ""): string 
     }
   });
   model.diaphragms.forEach((d, k) => d.slaves.forEach((s) => out.push(`  POINTASSIGN  "${model.nodes[s].plan}"  "${st[k].name}"  DIAPH "D${st[k].name}"`)));
+  // a slab the basement's walls hold: in plan, at its points
+  model.diaphragms.forEach((d, k) => { if (d.slaves.length && model.nodes[d.master].fix?.[0]) for (const s of d.slaves) out.push(`  POINTASSIGN  "${model.nodes[s].plan}"  "${st[k].name}"  RESTRAINT "UX UY"`); });
   out.push("");
   out.push("$ LINE ASSIGNS", ...model.members.map((m) => `  LINEASSIGN  "${lineName(m)}"  "${st[m.storey].name}"  SECTION "${m.section}"${m.angle ? `  ANG ${m.angle}` : ""}`), "");
   out.push("$ LOAD PATTERNS", ...PATTERNS.map((p) => `  LOADPATTERN "${p}"  TYPE  "${KIND[p].etabs}"  SELFWEIGHT  0`), "");

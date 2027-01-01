@@ -206,6 +206,7 @@ export function apartElements(d: DesignResult): { name: string; ok: boolean }[] 
   return [
     ...drawn(d), ...(d.otherFloors ?? []).flatMap((f, k) => (f.count > 0 ? drawn(f, `F${k + 1}-`) : [])),
     ...(d.transfers ?? []).filter((t) => t.below > 0).flatMap((t) => one(`transfer ${t.id}`, t)),
+    ...[...(d.cantilevers ?? []), ...(d.otherFloors ?? []).flatMap((f) => (f.count > 0 ? f.cantilevers ?? [] : []))].flatMap((x) => one(`balcony ${x.id}`, x)),
     ...(d.stairs ?? []).flatMap((s) => one(`stair ${s.id}`, s)), ...(d.floorStairs ?? []).flatMap((s) => one(`stair ${s.design.id}`, s.design)),
     ...one("dome", special?.dome?.design), ...one("truss", special?.truss), ...one("minaret", special?.minaret),
     ...(site?.walls ?? []).flatMap((w, k) => one(`boundary wall ${k + 1}`, w)), ...one("ramp", site?.ramp),
@@ -419,12 +420,6 @@ export const RULES: Rule[] = [
       return { verdict: over.length ? "fail" : "pass", detail: `${n} column storeys, both ways at once; worst ${name} ${worst === Infinity ? "beyond its axial strength" : pct(worst)}${over.length ? `; over: ${list(over)}` : ""}`, elements: over };
     },
   },
-  {
-    // the storey under the ground floor is not in columnCases: said, until it is designed for (AN-01)
-    id: "an-basement-columns", gate: "analysis", title: { en: "The basement's columns are held against the earthquake and the wind", ar: "أعمدة البدروم مفحوصة على الزلازل والرياح" },
-    when: (c) => !!c.design.basement && !!c.design.lateral,
-    run: () => ({ verdict: "review", detail: "the columns of the basement storey are designed for gravity only: the engineer checks them for the earthquake and the wind" }),
-  },
   // ── the design ──
   {
     id: "ds-apart", gate: "design", title: { en: "Every other element designed is strong enough (drawn beams, transfers, stairs, roof and site works)", ar: "كل عنصر آخر مصمَّم كافٍ (الكمرات المرسومة والناقلة والسلالم وأعمال السطح والموقع)" },
@@ -438,10 +433,11 @@ export const RULES: Rule[] = [
     id: "ds-minaret-base", gate: "design", title: { en: "The minaret's foundation stays on the soil", ar: "قاعدة المئذنة مرتكزة على التربة" },
     when: (c) => !!c.design.special?.minaret,
     run: (c) => {
-      const f = c.design.special!.minaret!.foundation;
-      const { q, touching } = pressureWithUplift(f), limit = 1.33 * c.inputs.soilBearing; // the limit its own design uses
+      const m = c.design.special!.minaret!, { B, t } = m.foundation;
+      const mean = m.weight / (B * B) + (t / 1000) * 25, bend = (6 * Math.max(m.wind.moment, m.quake.moment / 1.4)) / B ** 3;
+      const { q, touching } = pressureWithUplift({ B, qmax: mean + bend, qmin: mean - bend }), limit = 1.33 * c.inputs.soilBearing; // the limit its own design uses
       const detail = `${Math.round(touching * 100)}% of it touches the soil; ${q === Infinity ? "it overturns" : `${Math.round(q)} kN/m² of ${Math.round(limit)}`}`;
-      return { verdict: q > 1.02 * limit ? "fail" : touching < 1 ? "review" : "pass", detail };
+      return { verdict: q > 1.02 * limit || touching < 0.49 ? "fail" : "pass", detail };
     },
   },
   {

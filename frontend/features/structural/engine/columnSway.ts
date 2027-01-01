@@ -173,14 +173,18 @@ export function columnsFromModel(res: ModelResults, design: DesignResult): Later
   const columnCases: NonNullable<LateralResult["columnCases"]> = {};
   for (const c of design.columns) {
     const bent = bow(c);
-    columnCases[c.id] = floors.map((si) => {
-      const k = memberOf.get(`${c.id}|${si}`);
-      if (k === undefined) return [];
-      const add = model.members[k].b >= model.members[k].h ? { strong: bent.x, weak: bent.y } : { strong: bent.y, weak: bent.x };
-      const cases = all.flatMap((e) => [e[k].i, e[k].j].map((q) => {
-        const n = e[k].i[0], [strong, weak] = of(k, q), part = Math.max(0, n) / Math.max(1, c.pu);
-        return { n, strong: strong + part * add.strong, weak: weak + part * add.weak };
-      }));
+    columnCases[c.id] = floors.map((si, at) => {
+      // the column of the lowest floor goes down through the basement with the same section and bars: it carries both
+      const cases = (at === 0 ? [...Array(si).keys(), si] : [si]).flatMap((s) => {
+        const k = memberOf.get(`${c.id}|${s}`);
+        if (k === undefined) return [];
+        const add = model.members[k].b >= model.members[k].h ? { strong: bent.x, weak: bent.y } : { strong: bent.y, weak: bent.x };
+        return all.flatMap((e) => [e[k].i, e[k].j].map((q) => {
+          const n = e[k].i[0], [strong, weak] = of(k, q), part = Math.max(0, n) / Math.max(1, c.pu);
+          return { n, strong: strong + part * add.strong, weak: weak + part * add.weak };
+        }));
+      });
+      if (!cases.length) return [];
       return deciding(cases).map((q) => ({ n: Math.round(q.n * 10) / 10, strong: Math.ceil(q.strong * 10) / 10, weak: Math.ceil(q.weak * 10) / 10 }));
     });
   }

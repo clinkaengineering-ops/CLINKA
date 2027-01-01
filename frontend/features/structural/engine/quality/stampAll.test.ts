@@ -55,12 +55,8 @@ describe("a minaret's foundation the soil cannot hold is not called sound", () =
   it("a light one under a strong earthquake fails, whatever its own design says", () => {
     const inputs = { ...plain.inputs, soilBearing: 200 };
     const minaret = designMinaret({ height: 30, diameter: 3000, wall: 250, topWeight: 100, windSpeed: 30, cs: 0.3, soilBearing: 200, fcu: inputs.fcu, fy: inputs.fy });
-    const c = checkOf("ds-minaret-base", { special: { minaret } }, inputs);
+    expect(checkOf("ds-minaret-base", { special: { minaret } }, inputs).verdict).toBe("pass"); // as it is designed now
+    const c = checkOf("ds-minaret-base", { special: { minaret: { ...minaret, foundation: { ...minaret.foundation, B: 6.25, t: 800 } } } }, inputs); // the raft it was given
     expect(c.verdict, c.detail).toBe("fail");
   });
-});
-
-it("with a basement, the stamp is not 'passed' while its columns are not held against the earthquake", () => {
-  expect(checkOf("an-basement-columns", { basement: {} }).verdict).toBe("review");
-  expect(checkOf("an-basement-columns")).toBeUndefined();
 });

@@ -6,6 +6,7 @@
 // the U shape of a balcony on the plan. The slab cantilevers from the outer
 // beam, which carries it (and its moment goes into the floor slab behind).
 import type { BarSet, DesignInputs, Layout, ParsedDrawing, Pt, SlabDesign, Wall } from "./types";
+import { cantileverDeflection } from "./deflection";
 import { pointInPolygon } from "./polygon";
 import { CANTILEVER, CONCRETE_UNIT, balconyLive, balconySpanDepth, DEAD_FACTOR, gravityUltimate, slabMinSteel } from "./codes/active";
 import { flexureSteel, slabBars } from "./design";
@@ -52,6 +53,8 @@ export function bandLoadOn(layout: Pick<Layout, "cantilevers">, a: Pt, b: Pt, fl
 }
 
 export interface CantileverDesign {
+  /** the sag of its tip under service loads in the long run, mm, where it has to be worked out (a wall or a post on it, or past 2 m): its root taken as not turning */
+  deflection?: { total: number; allowed: number; ok: boolean };
   id: string;
   beamId: string;
   projection: number; // mm
@@ -288,8 +291,20 @@ export function balconyBacked(c: Cantilever, layout: Layout): boolean {
 }
 
 export function designCantilever(c: Cantilever, floorT: number, inputs: DesignInputs): CantileverDesign {
+  const first = cantileverOf(c, floorT, inputs, 0);
+  // the codes' thickness ratio leaves out the sag of an ordinary balcony, not of one with a wall or a post on it, nor of a long one
+  if (!c.wall && !c.posts?.length && c.projection <= 2000) return first;
+  let d = first;
+  for (let t = first.t + 10; d.ok && !d.deflection!.ok && t <= THICKEST; t += 10) d = cantileverOf(c, floorT, inputs, t);
+  return d.deflection!.ok ? d : { ...d, ok: false };
+}
+
+/** past this a balcony's slab is no slab: beams are the engineer's to draw, mm */
+const THICKEST = 400;
+
+function cantileverOf(c: Cantilever, floorT: number, inputs: DesignInputs, least: number): CantileverDesign {
   const L = c.projection / 1000;
-  const t = Math.max(floorT, CANTILEVER.minThickness, Math.ceil(c.projection / balconySpanDepth(inputs.fy) / 10) * 10);
+  const t = Math.max(floorT, least, CANTILEVER.minThickness, Math.ceil(c.projection / balconySpanDepth(inputs.fy) / 10) * 10);
   const wu = gravityUltimate((t / 1000) * CONCRETE_UNIT + inputs.floorCover, balconyLive(inputs.liveLoad));
   const onTip = c.wall ? (c.wall.t / 1000) * Math.max(CANTILEVER.parapetHeight, (c.wall.h - t) / 1000) : CANTILEVER.parapetThickness * CANTILEVER.parapetHeight;
   const parapet = DEAD_FACTOR * onTip * inputs.wallUnitWeight; // kN/m
@@ -301,9 +316,13 @@ export function designCantilever(c: Cantilever, floorT: number, inputs: DesignIn
   const as = flexureSteel(mu, 1000, d, inputs.fcu, inputs.fy);
   const top = slabBars(Math.max(as ?? asMin * 3, asMin));
   const bottom = slabBars(asMin);
+  // a post bears on the strip under it, as its moment does
+  const post = Math.max(0, ...posts.map((q) => q.m)) / DEAD_FACTOR / L;
+  const sag = cantileverDeflection({ b: 1000, h: t, d, as: top.area, L: c.projection, wd: (t / 1000) * CONCRETE_UNIT + inputs.floorCover, wl: balconyLive(inputs.liveLoad), p: parapet / DEAD_FACTOR + post, fcu: inputs.fcu, brittle: !!c.wall });
   return {
+    deflection: { total: Math.round(sag.total * 10) / 10, allowed: Math.round(sag.allowed * 10) / 10, ok: sag.ok },
     id: c.id, beamId: c.beamId, projection: c.projection, length: c.length, t,
-    wu: Math.round(wu * 100) / 100, parapet: Math.round(parapet * 100) / 100, mu: Math.round(mu * 10) / 10,
+    wu: Math.round(wu * 100) / 100, parapet: Math.round(parapet * 100) / 100, mu: Math.round(mu * 100) / 100,
     beamLoad: Math.round((wu * L + parapet + posts.reduce((s, q) => s + q.P, 0) / (c.length / 1000)) * 100) / 100,
     top, bottom, anchorBack: Math.round(Math.max(CANTILEVER.anchorBackRatio * c.projection, 1000)),
     ok: as !== null,

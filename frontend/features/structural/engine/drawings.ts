@@ -2847,7 +2847,7 @@ function specialSheet(meta: SheetMeta, design: DesignResult, no: string): Drawin
         [v("Vertical steel", "حديد رأسي"), `${m.bars} (${m.ratio}%)`],
         [v("Hoops", "حلقات"), m.hoop],
         [v("Base stress", "إجهاد القاعدة"), `${m.stress} N/mm²`],
-        [v("Raft", "اللبشة"), `${m.foundation.B}×${m.foundation.B}×${m.foundation.t / 1000} m`],
+        [v("Raft", "اللبشة"), `${m.foundation.B}×${m.foundation.B}×${m.foundation.t / 1000} m — ${m.foundation.bars}`],
       ], v("MINARET", "المئذنة"));
     } else {
       const tr = sp.truss!;

@@ -16,7 +16,9 @@
 // Minimum steel: vertical 0.5 % of the wall (two faces), horizontal 0.2 %
 // (ACI 307 orders of magnitude for chimneys); wall ≥ 15 cm.
 
-import { CONCRETE_UNIT, WIND_FACTOR, family, fyd } from "../codes/active";
+import { CONCRETE_UNIT, WIND_FACTOR, family, fyd, shearQcu, slabMinSteel } from "../codes/active";
+import { flexureSteel } from "../design";
+import { TEMPORARY_SOIL, foundationShare, pressure } from "../footingQuake";
 import { windExposure } from "../codes/ecp201";
 import { peakPressure } from "../codes/en1998";
 
@@ -53,7 +55,8 @@ export interface MinaretDesign {
   hoop: string;
   /** compressive stress at the base under P + M (service), N/mm² */
   stress: number;
-  foundation: { B: number; t: number; qmax: number; qmin: number };
+  /** the raft: side m, depth mm, the soil's largest and least pressure, the part of it that stays on the soil, and its bars both ways (bottom) */
+  foundation: { B: number; t: number; qmax: number; qmin: number; contact: number; bars: string };
   ok: boolean;
   notes: string[];
 }
@@ -116,15 +119,26 @@ export function designMinaret(i: MinaretInput): MinaretDesign {
   const stress = (weight / Ac + mServ / S) / 1000; // N/mm²
   if (stress > 0.35 * i.fcu) notes.push("minaret-stress");
 
-  // foundation: square raft, pressure ≤ 1.33 q_allow, no uplift beyond a third
-  let B = Math.max(up(D + 1.5, 0.25), 3);
-  const t = 0.8;
+  // foundation: a square raft. The soil only pushes: past the middle third a part of the raft lifts, and the rest carries
+  // it all. Pressure ≤ 1.33 q_allow with at least half of it on the soil (which is 1.5 against overturning), as the footings.
+  let B = Math.max(up(D + 1.5, 0.25), 3), t = 0.8, raft = { label: "", ok: false };
   const press = (b: number) => {
-    const P = weight + b * b * t * CONCRETE_UNIT;
-    return { max: P / (b * b) + (6 * mServ) / b ** 3, min: P / (b * b) - (6 * mServ) / b ** 3 };
+    const P = weight + b * b * t * CONCRETE_UNIT, p = pressure(P, mServ, b, b);
+    return { max: p.q, min: p.contact < 1 ? 0 : (2 * P) / (b * b) - p.q, contact: p.contact };
   };
-  while ((press(B).max > 1.33 * i.soilBearing || press(B).min < -0.5 * press(B).max) && B < 20) B += 0.25;
+  const holds = () => press(B).max <= TEMPORARY_SOIL * i.soilBearing && press(B).contact >= 0.5;
+  for (; t < 3; t += 0.1) {
+    while (!holds() && B < 20) B += 0.25;
+    // its steel and its depth: the part beyond the shaft, under the hardest pressure all over (safe side), ultimate
+    const d = t * 1000 - 80, reach = (B - D) / 2, qu = 1.4 * press(B).max * (governs === "earthquake" ? foundationShare() : 1);
+    const need = flexureSteel((qu * reach * reach) / 2, 1000, d, i.fcu, i.fy), least = slabMinSteel(i.fy, 1000, d, t * 1000, i.fcu), v = (qu * Math.max(0, reach - d / 1000)) / d;
+    const asRaft = Math.max(need ?? 0, least), size = [16, 18, 20, 22, 25].find((s) => asRaft / area(s) <= 8) ?? 25, n = Math.max(5, Math.ceil(asRaft / area(size)));
+    raft = { label: `${n}Φ${size}/m'`, ok: need !== null && n <= 10 && v <= shearQcu(i.fcu, d, asRaft / (1000 * d)) };
+    if (raft.ok && holds()) break;
+  }
+  t = Math.round(t * 10) / 10;
   const q = press(B);
+  if (!raft.ok || !holds()) notes.push("minaret-raft");
 
   return {
     weight: Math.round(weight),
@@ -132,8 +146,8 @@ export function designMinaret(i: MinaretInput): MinaretDesign {
     quake: { shear: Math.round(V * 10) / 10, moment: Math.round(mq) },
     mu: Math.round(mu), governs, as: Math.round(as), bars, ratio: Math.round(ratio * 100) / 100, hoop,
     stress: Math.round(stress * 100) / 100,
-    foundation: { B, t: t * 1000, qmax: Math.round(q.max), qmin: Math.round(q.min) },
-    ok: !notes.some((n) => n === "minaret-stress" || n === "minaret-steel-heavy") && B < 20,
+    foundation: { B, t: Math.round(t * 1000), qmax: Math.round(q.max), qmin: Math.round(q.min), contact: Math.round(q.contact * 100) / 100, bars: raft.label },
+    ok: !notes.some((n) => n === "minaret-stress" || n === "minaret-steel-heavy" || n === "minaret-raft"),
     notes,
   };
 }

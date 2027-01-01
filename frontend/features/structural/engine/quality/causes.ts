@@ -59,7 +59,6 @@ export const CHECK_CAUSES: Record<string, Cause> = {
   "an-sway": c("lateral", "B", STRENGTH, ["stiffen the building: shear walls or larger columns", "زيادة جساءة المبنى: حوائط قص أو أعمدة أكبر"]),
   "an-members": c("design", "B", STRENGTH, ["a larger section for the members named", "تكبير قطاع العناصر المذكورة"]),
   "an-column-sway": c("columnSway", "B", STRENGTH, ["more steel or a larger section for the columns named", "زيادة حديد الأعمدة المذكورة أو تكبير قطاعها"]),
-  "an-basement-columns": c("columnSway", "B", STRENGTH, ["check the basement's columns by hand for the earthquake", "مراجعة أعمدة البدروم يدوياً على الزلازل"]),
   "ds-apart": c("design", "B", STRENGTH, ["a larger section or another support for the elements named", "تكبير قطاع العناصر المذكورة أو إضافة ركيزة لها"]),
   "ds-minaret-base": c("special", "B", STRENGTH, ["a larger foundation under the minaret", "تكبير قاعدة المئذنة"]),
   "ds-notes": c("footings", "B", STRENGTH, ["read the notes of the foundation sheet", "مراجعة ملاحظات لوحة الأساسات"]),

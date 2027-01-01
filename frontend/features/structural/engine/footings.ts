@@ -5,7 +5,7 @@ import { punchAtEdge, raftReach } from "./raftPunching";
 import { standingPockets } from "./pocketCorner";
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
-import { faceForces, footActions, punchingWithMoment, quakeAxial, soilWithQuake, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
+import { faceForces, footActions, forStrength, punchingWithMoment, quakeAxial, soilWithQuake, strengthPressure, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
 import { DEAD_FACTOR, family, WORKING_DIVISOR, seismicAxial, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
 import { CRACK_LIMIT, crackWidth } from "./crackWidth";
 import { FOOTING_COVER } from "./foundationDetailing";
@@ -281,8 +281,9 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   const punchOf = (c: DesignResult["columns"][number], qu: number, d: number) => {
     const pa = (c.t + d) / 1000, pb = (c.b + d) / 1000;
     const round = ((load(c) - qu * pa * pb) * 1000) / (2 * (pa + pb) * 1000 * d), atEdge = edgePunch(c, qu, d);
-    const qc = punchingQcupFooting(inputs.fcu, c.b, c.t, d), still = { q: Math.max(round, atEdge), qc, edge: atEdge > round + 1e-9 }, act = quake.get(c.id);
-    if (!act) return still;
+    const qc = punchingQcupFooting(inputs.fcu, c.b, c.t, d), still = { q: Math.max(round, atEdge), qc, edge: atEdge > round + 1e-9 }, foot = quake.get(c.id);
+    if (!foot) return still;
+    const act = forStrength(foot);
     const p = quakeAxial(load(c), act), under = seismicAxial().high * qu, V = Math.max(0, p - under * pa * pb);
     const [strong, weak] = c.t >= c.b ? [act.mL, act.mB] : [act.mB, act.mL];
     const turned = Math.max(punchingWithMoment(V, act.mL, c.t, c.b, d), punchingWithMoment(V, act.mB, c.b, c.t, d)), turnedEdge = edgePunch(c, under, d, p, strong, weak), q = Math.max(turned, turnedEdge);
@@ -499,7 +500,8 @@ export function designFootings(
     // the engineer's own sizes for this footing, where they are more than it needs (never less: P-280)
     const mine = inputs.foundationMin?.footings?.[cd.id];
     if (mine) { L = Math.max(L, up(mine.L ?? 0, 50)); B = Math.max(B, up(mine.B ?? 0, 50)); }
-    const pE = act ? quakeAxial(pu, act) : 0;
+    // the soil under it takes `act`; its own concrete and steel the foundations' larger share of the earthquake
+    const own = act ? forStrength(act) : undefined, pE = own ? quakeAxial(pu, own) : 0;
     let qu = pu / ((L / 1000) * (B / 1000)); // kN/m²
 
     // punching shear at d/2 from the column faces, and one-way (wide beam)
@@ -519,10 +521,10 @@ export function designFootings(
       const rho = Math.max(flexureSteel((qu * Math.max(cL0, cB0) ** 2) / 2, 1000, d, inputs.fcu, inputs.fy) ?? asMin0, asMin0) / (1000 * d);
       const oneWay = shearQcu(inputs.fcu, d, rho);
       let withQuake = true;
-      if (act) {
+      if (act && own) {
         const Lm = L / 1000, Bm = B / 1000, V = pE * (1 - (pa * pb) / (Lm * Bm));
-        const tau = Math.max(punchingWithMoment(V, act.mL, cd.t, cd.b, d), punchingWithMoment(V, act.mB, cd.b, cd.t, d));
-        const vL = faceForces(pE, act.mL, Lm, Bm, cL0, d / 1000).v, vB = faceForces(pE, act.mB, Bm, Lm, cB0, d / 1000).v;
+        const tau = Math.max(punchingWithMoment(V, own.mL, cd.t, cd.b, d), punchingWithMoment(V, own.mB, cd.b, cd.t, d));
+        const vL = faceForces(pE, own.mL, Lm, Bm, cL0, d / 1000, q).v, vB = faceForces(pE, own.mB, Bm, Lm, cB0, d / 1000, q).v;
         withQuake = tau <= lim && Math.max(vL, vB) / d <= oneWay && (!soil || soilWithQuake({ L, B, h }, pu, pWork, act, 1.02 * q).ok);
       }
       if (qp <= lim && qL <= oneWay && qB <= oneWay && withQuake) return true;
@@ -549,7 +551,7 @@ export function designFootings(
     // each way: the slab minimum 0.6/fy·b·d (a Saudi office benchmark used
     // 0.18 % b·h; the old 0.075 % b·h gave 5Φ12/m in a 50 cm footing)
     const asMin = Math.max(slabMinSteel(inputs.fy, 1000, d, h, inputs.fcu), 0.0015 * 1000 * h * 0.5);
-    const eL = act ? faceForces(pE, act.mL, L / 1000, B / 1000, cL, d / 1000).m : 0, eB = act ? faceForces(pE, act.mB, B / 1000, L / 1000, cB, d / 1000).m : 0;
+    const eL = own ? faceForces(pE, own.mL, L / 1000, B / 1000, cL, d / 1000, q).m : 0, eB = own ? faceForces(pE, own.mB, B / 1000, L / 1000, cB, d / 1000, q).m : 0;
     const asL = Math.max(flexureSteel(Math.max((qu * cL * cL) / 2, eL), 1000, d, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
     const asB = Math.max(flexureSteel(Math.max((qu * cB * cB) / 2, eB), 1000, d - 15, inputs.fcu, inputs.fy) ?? asMin * 3, asMin);
     out.push({
@@ -614,7 +616,7 @@ export function designFootings(
 
   // the lifts' and stairs' concrete walls: a footing each, and from here on it is joined with those it runs into
   const cores = coreFootings(whole, wholeDesign, inputs, footingBars), byCore = new Map(coreLoads(whole, wholeDesign, inputs).map((k) => [k.id, k]));
-  for (const f of cores) { const a = coreAction(byCore.get(f.id)!, inputs); if (a) quake.set(f.id, a); }
+  for (const f of cores) { const a = coreAction(byCore.get(f.id)!, inputs, wholeDesign); if (a) quake.set(f.id, a); }
   const puOf = new Map(design.columns.map((c) => [c.id, load(c)]));
   for (const f of out) {
     const act = pairOf(f.id) ? undefined : quake.get(f.id);
@@ -693,7 +695,7 @@ export function designFootings(
     const acts = members.flatMap((f) => { const a = quake.get(f.id); return a ? [{ f, a }] : []; });
     return acts.length ? {
       mL: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mL : k.a.mB), 0), mB: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mB : k.a.mL), 0),
-      n: Math.max(...acts.map((k) => k.a.n)), storey: acts[0].a.storey,
+      n: Math.max(...acts.map((k) => k.a.n)), storey: acts[0].a.storey, up: acts[0].a.up,
     } : null;
   };
   /** the footing of such a pair: centred under its columns' loads (one carries far more), and wide enough for the earthquake */
@@ -774,7 +776,7 @@ export function designFootings(
     // (bent all over for the pressure of its harder side)
     const rest = (sumPu / ((L / 1000) * (B / 1000))) * harderSide(members, r);
     // with a lift's or a stair's walls on it their moment presses one side harder: bent for that pressure all over
-    const qu = (walls.length || big) && sum ? Math.max(rest, soilWithQuake({ L, B, h: Math.max(...members.map((f) => f.h)) }, sumPu, pW, sum, q).q * QUAKE_WORKING) : rest;
+    const qu = (walls.length || big) && sum ? Math.max(rest, soilWithQuake({ L, B, h: Math.max(...members.map((f) => f.h)) }, sumPu, pW, sum, q).q * QUAKE_WORKING, strengthPressure({ L, B }, sumPu, sum, q)) : rest;
     // between the columns the footing hogs (tension on top); beyond the outer
     // columns it cantilevers each way (tension at the bottom)
     let s = 0;
@@ -792,7 +794,7 @@ export function designFootings(
     // each way without compression steel, and for the shear of the cantilevers
     let h = Math.max(...members.map((f) => f.h));
     // a column's own moment from the earthquake, into the footing round it: its punching, and the bending over c + 3h
-    const turned = big ? members.flatMap((f) => { const a = quake.get(f.id), cd = design.columns.find((c) => c.id === f.id); return a && cd ? [{ f, a, cd }] : []; }) : [];
+    const turned = big ? members.flatMap((f) => { const a = quake.get(f.id), cd = design.columns.find((c) => c.id === f.id); return a && cd ? [{ f, a: forStrength(a), cd }] : []; }) : [];
     const holds = (d: number) => turned.every(({ f, a, cd }) => Math.max(punchingWithMoment(quakeAxial(f.pWork * WORKING_DIVISOR, a), a.mL, cd.t, cd.b, d), punchingWithMoment(quakeAxial(f.pWork * WORKING_DIVISOR, a), a.mB, cd.b, cd.t, d)) <= punchingQcupFooting(inputs.fcu, cd.b, cd.t, d));
     const local = (dir: "X" | "Y") => Math.max(0, ...turned.map(({ f, a, cd }) => { const alongL = (f.orient === "X") === (dir === "X"); return (alongL ? a.mL : a.mB) / (((alongL ? cd.b : cd.t) + 3 * h) / 1000); }));
     for (; h < 2000; h += 50) {
