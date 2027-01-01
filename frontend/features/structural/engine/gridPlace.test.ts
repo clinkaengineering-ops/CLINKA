@@ -49,6 +49,20 @@ describe("the grid is the same wherever the plan sits (P-328)", () => {
     }
   });
 
+  it("a wide bay with wall lines exactly 600 either side of its middle gets the same line at every place", () => {
+    // P-329: the filler line of a bay wider than the span goes to a wall line nearer than 600 to the ideal spot.
+    // Two wall lines at exactly 600 were near or not by the last digits: one drawing got three different grids at three places.
+    // (several wall faces on one line, as drawn: their weighted middle carries the last digits)
+    const faces: [number, number[]][] = [[0, [1620, 1620, 580, 580, 4560]], [1200, [1740]], [2400, [1620, 1620, 2940, 1500]], [3600, [1740]], [4800, [1620, 1620]], [6000, [2940, 1500]], [9600, [4800]]];
+    const base = faces.flatMap(([v, ws]) => ws.map((weight) => ({ pos: v - 148498.331, weight })));
+    const still = chooseLines(base, 2500, 5500);
+    expect(still.map((p) => Math.round(p + 148498.331) + 0)).toEqual([0, 3000, 6000, 9600]);
+    for (const d of [...MOVES, ...Array.from({ length: 400 }, (_, i) => i * 13.371 - 2000)]) {
+      const there = chooseLines(base.map((w) => ({ ...w, pos: w.pos + d })), 2500, 5500);
+      expect(there.map((p) => Math.round(p - d + 148498.331) + 0), `moved ${d}`).toEqual([0, 3000, 6000, 9600]);
+    }
+  });
+
   it("the architect's axes keep their distances from one another when the plan is moved", () => {
     const xs = [100.4, 4310.9, 8725.5, 13140.2], ys = [50.6, 5275.5, 9900.1];
     const plan = (dx: number, dy: number): ParsedDrawing => {

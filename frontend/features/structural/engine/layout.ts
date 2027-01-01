@@ -74,7 +74,8 @@ export function chooseLines(cands: Cand[], minSpan: number, maxSpan: number): nu
       const n = Math.ceil(gap / maxSpan - FINE);
       for (let k = 1; k < n; k++) {
         const ideal = a + (gap * k) / n;
-        const near = c.find((q) => Math.abs(q.pos - ideal) < 600 && q.pos > a + 1000 && q.pos < b - 1000);
+        // a wall line exactly 600 from the ideal spot is not near it, wherever the plan sits (P-329)
+        const near = c.find((q) => Math.abs(q.pos - ideal) < 600 - FINE && q.pos > a + 1000 + FINE && q.pos < b - 1000 - FINE);
         lines.push(near ? near.pos : ideal);
       }
     }
