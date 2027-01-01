@@ -205,7 +205,11 @@ async function run() {
         if (r.format === "dxf") writeFileSync(path.join(work, r.id + ".dxf"), readFileSync(full));
         else if (r.sizeKB > maxMB * 1000) state = `DWG over ${maxMB} MB: not sent to the converter`;
         else writeFileSync(path.join(work, r.id + ".dxf"), await convert(full, url));
-      } catch (e) { state = String(e?.message ?? e).replace(/[\t\r\n]+/g, " ").slice(0, 160); }
+      } catch (e) {
+        state = String(e?.message ?? e).replace(/[\t\r\n]+/g, " ").slice(0, 160);
+        // the converter not answering is the measurement failing, not the drawing: stop, and write no row for it
+        if (/fetch failed|ECONNREFUSED/i.test(state + String(e?.cause?.code ?? ""))) throw new Error(`the DWG converter does not answer at ${url}: start it and run again (the run goes on from where it stopped)`);
+      }
       pending.push([r.id, state, r.path]);
     }
     const seen = () => readRows(path.join(work, "walk.jsonl"));
