@@ -183,6 +183,20 @@ function withoutMarks(edges: Segment[], walls: { a: Pt; b: Pt; thickness: number
  * is one long chain: `reach` parts it at its widest gaps until no position is farther than that from its line —
  * a column farther from it than that was left out of the design, unsaid (P-162).
  */
+/** how far the end of a sloped wall may be from the wall it runs to, mm: its faces stop at the other's corner, or a door's width before it */
+const JOINS = 1200;
+/** The sloped and curved walls that are of the building: from a straight wall, one to the next, end to end. */
+export function joinedTo<T extends { a: Pt; b: Pt }>(walls: { a: Pt; b: Pt }[], sloped: T[]): T[] {
+  const away = (p: Pt, w: { a: Pt; b: Pt }) => {
+    const dx = w.b.x - w.a.x, dy = w.b.y - w.a.y, t = Math.max(0, Math.min(1, ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(p.x - w.a.x - t * dx, p.y - w.a.y - t * dy);
+  };
+  const meets = (p: { a: Pt; b: Pt }, q: { a: Pt; b: Pt }) => Math.min(away(p.a, q), away(p.b, q), away(q.a, p), away(q.b, p)) <= JOINS + FINE;
+  const on = new Set(sloped.filter((s) => walls.some((w) => meets(s, w)))), next = [...on];
+  while (next.length) { const w = next.pop()!; for (const s of sloped) if (!on.has(s) && meets(s, w)) { on.add(s); next.push(s); } }
+  return sloped.filter((s) => on.has(s));
+}
+
 export function clusterPositions(values: number[], tol: number, reach = Infinity): number[] {
   const s = [...values].sort((a, b) => a - b);
   if (reach < Infinity) {
@@ -604,7 +618,8 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   // A sloped or a curved wall closes a room as a straight one does. Left out of the lines a cell looks for on its four sides,
   // every room behind a curved façade was outside: a fan-shaped hall of 289 m² and two rooms behind an arc got no slab,
   // while the outline poured round the same walls (wallLines) said floor (P-332).
-  const closing = opts.oldSloped || !opts.offAxisWalls?.length ? ends : [...ends, ...opts.offAxisWalls.map((w): Segment => ({ a: w.a, b: w.b, layer: "" }))];
+  // (only one that joins the building's own walls: a kerb across the street closed the yard, and it got a slab)
+  const closing = opts.oldSloped || !opts.offAxisWalls?.length ? ends : [...ends, ...joinedTo(walls, opts.offAxisWalls).map((w): Segment => ({ a: w.a, b: w.b, layer: "" }))];
   let heard = false; // the outside was told from the inside
   const onHosts = new Map([...archByNode].flatMap(([key, c]): [string, ArchColumn][] => {
     const [i, j] = key.split(",").map(Number);

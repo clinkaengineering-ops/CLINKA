@@ -49,6 +49,7 @@ export const CHECK_CAUSES: Record<string, Cause> = {
   "columns-floors": c("layout", "B", LOAD, ["ask the architect which plan is right, then move, stop or add the column", "سؤال المعماري عن المسقط الصحيح، ثم نقل العمود أو إيقافه أو إضافته"]),
   "stair-well": c("solids", "B", PAPER, ["open the slab where the stair climbs, or put the stair in its place", "تفريغ البلاطة فوق السلم، أو ضبط مكان السلم"]),
   "floor-covered": c("layout", "C", LOAD, ["add the missing slab, or say that it is a yard or a fence", "إضافة البلاطة الناقصة، أو تأكيد أن المكان فناء أو سور"]),
+  "rooms-covered": c("layout", "C", LOAD, ["close the gap in the outer wall or draw the slab, or say that it is open", "إغلاق الفتحة في الحائط الخارجي أو رسم البلاطة، أو تأكيد أن المكان مكشوف"]),
   "in-plan": c("planCheck", "C", DATA, ["choose the floor plan's sheet", "اختيار لوحة المسقط الصحيحة"]),
   "in-scale": c("dxfParser", "C", DATA, ["give one known length", "إدخال طول معروف واحد"]),
   "rec-walls": c("walls", "B", DATA, ["look at the marked walls", "مراجعة الحوائط المحددة"]),

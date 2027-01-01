@@ -57,6 +57,8 @@ export interface ParsedDrawing {
   wallLayersSet?: boolean;
   /** the plan was drawn at this angle (degrees) and has been turned onto the axes (level.ts) */
   leveledBy?: number;
+  /** what the architect's own program does not show: the layers switched off or frozen, and how many entities are invisible or on a paper sheet. All of it is read */
+  hidden?: { layers: string[]; entities: number };
   /** filled shapes (SOLID, TRACE, HATCH): architects often draw columns this way */
   fills?: Fill[];
   /** the lengths the architect wrote (DIMENSION): his own word on how far things are apart */

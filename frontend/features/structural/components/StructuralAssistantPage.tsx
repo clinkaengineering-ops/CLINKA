@@ -87,7 +87,7 @@ import { designExtras, groundPlanOf, otherPlans, roomsCeiling, throughFloors, wi
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { factsOfPlan, preCheck } from "../engine/preCheck";
-import { classifySheets, columnsAgainstPlans, levelMarks, listFloors, planParts, storeyDoubt, storeyLevels, storeysUnderRoof, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
+import { classifySheets, columnsAgainstPlans, levelMarks, listFloors, openedFloor, planParts, repeatsThatDiffer, storeyDoubt, storeyLevels, storeysUnderRoof, titlesAgainstLevels, withoutRoofRooms, type SheetRole } from "../engine/buildingFloors";
 import { floorSequence, shareFloorSlabs } from "../engine/floorDesign";
 import { BuildingFloorsCard } from "./BuildingFloorsCard";
 import { FloorPlan, FloorsDesignCard, floorId } from "./FloorsDesignCard";
@@ -688,10 +688,10 @@ export function StructuralAssistantPage() {
   // from the same file: the sheet titled "ground" unless the engineer chose another
   const autoGround = useMemo(() => {
     if (!raw || !loaded) return null;
-    const typ = raw.sheets.find((s) => s.title === loaded.sheetTitle);
+    const typ = (plain && raw.sheets[Number(plain.key)]) || raw.sheets.find((s) => s.title === loaded.sheetTitle);
     const g = pickGroundFloor(raw.drawing, raw.sheets, typ);
     return g ? raw.sheets.indexOf(g) : null;
-  }, [raw, loaded]);
+  }, [raw, loaded, plain]);
   const groundIdx = groundSheet ?? autoGround;
   const ground = useMemo(() => {
     if (groundFile) return groundFile;
@@ -768,8 +768,9 @@ export function StructuralAssistantPage() {
   const floors = useMemo(() => (raw && raw.sheets.length > 1 ? listFloors(raw.drawing, raw.sheets, planSheets, refSheet) : []), [raw, planSheets, refSheet]);
   const loadedTitle = loaded?.sheetTitle ?? "";
   const designFloor = useMemo(
-    () => (raw && loaded ? floors.findIndex((f) => raw.sheets[f.sheet]?.title === loaded.sheetTitle) : -1),
-    [floors, raw, loaded],
+    // (by its sheet's number: two plans with one title, or with none, were taken for each other — RD-01)
+    () => (raw && loaded ? openedFloor(floors, plain?.key, loaded.sheetTitle) : -1),
+    [floors, raw, loaded, plain],
   );
   const plainOpts = useMemo(
     () =>
@@ -1102,10 +1103,11 @@ export function StructuralAssistantPage() {
     const many = raw && raw.sheets.length > 1;
     return preCheck(factsOfPlan(loaded, {
       doubt, planConfirmed: planAck, scaleSaid, partsApart: apart.length, partsAnswered: oneBuilding, levelsKnown: !!levelsRead,
-      pick: many ? autoPick : null,
+      pick: many ? autoPick : null, storeys: inputs.floors, stairsElsewhere: !!many && planSheets.some((i) => findStairs(cropToSheet(raw.drawing, raw.sheets[i])).length > 0),
+      ...(many ? { repeats: repeatsThatDiffer(raw.drawing, raw.sheets, floors) } : {}),
       ...(many ? { sheets: { found: raw.sheets.length, plans: planSheets.length, unsure: sheetInfos.filter((x) => !x.sure && roleOverride[x.sheet] === undefined).length, unnamed: floors.filter((x) => x.kind === "unknown").length } } : {}),
     }));
-  }, [loaded, raw, doubt, planAck, scaleSaid, apart, oneBuilding, levelsRead, autoPick, planSheets, sheetInfos, roleOverride, floors]);
+  }, [loaded, raw, doubt, planAck, scaleSaid, apart, oneBuilding, levelsRead, autoPick, planSheets, sheetInfos, roleOverride, floors, inputs.floors]);
   const answerPlans = (separate: boolean) => {
     if (!separate || !base) { setOneBuilding(true); return; }
     openProjectSheets(base.name, base.whole, apart);
@@ -1522,7 +1524,7 @@ export function StructuralAssistantPage() {
   useEffect(() => { forgetRef.current = () => { setAnomalyAck([]); setPlantedAck(false); setReviewedModel(null); setApprovedModel(null); setHeldFails(0); }; }, []);
   const qualityCtx = useMemo<QualityContext | null>(() => (layout && design && loaded ? {
     layout, design, inputs, set: drawingSet, bbs,
-    read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? drawnCols : [], traced: !!scan,
+    read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? drawnCols : [], rooms: loaded.rooms, traced: !!scan,
       ...(floors.length > 1 ? { file: { storeys: storeysDoubt, told: !!levelsRead || floors.some((f) => f.kind === "upper"), titles: titlesDoubt, columns: through ? columnsAgainstPlans(layout, through.floors) : [], compared: through?.floors.filter((f) => f.check?.method === "columns" && (f.check.drawn?.length ?? 0) >= 4).length ?? 0 } } : {}) },
     openAsks, openNotices, bareFloorMeant, doubt: doubt && !planAck ? "not like a floor plan" : null, stale: pending || redesigning, approved: approvedNow,
   } : null), [layout, design, inputs, drawingSet, bbs, loaded, architectCols, drawnCols, scan, openAsks, openNotices, bareFloorMeant, doubt, planAck, pending, redesigning, approvedNow]);

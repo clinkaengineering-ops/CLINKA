@@ -48,6 +48,7 @@ const inSet = (s: object): QualityContext => ({ ...sound, set: { ...set, ...s } 
 const bareFloor = (share: number): QualityContext => ({ ...sound, design: { ...design, geometry: { ...design.geometry!, items: design.geometry!.items.map((i) => (i.id === "slab-gaps" ? { ...i, share } : i)) } } });
 const BROKEN: Record<string, QualityContext> = {
   "floor-covered": bareFloor(0.4),
+  "rooms-covered": { ...sound, layout: { ...withColumns, slabs: withColumns.slabs.slice(1) }, read: { ...sound.read!, rooms: [{ at: { x: (layout.slabs[0].min.x + layout.slabs[0].max.x) / 2, y: (layout.slabs[0].min.y + layout.slabs[0].max.y) / 2 }, text: "مكتب" }] } },
   "storeys-file": { ...sound, read: { ...sound.read!, file: { ...sound.read!.file!, storeys: { from: "levels", storeys: 5, height: 3.2 } } } },
   "columns-floors": { ...sound, read: { ...sound.read!, file: { ...sound.read!.file!, columns: [{ title: "first", missing: [{ x: 0, y: 0 }], undrawn: ["C1"] }] } } },
   "plan-fit": { ...sound, layout: { ...withColumns, openings: [{ at: { x: (layout.beams[0].a.x + layout.beams[0].b.x) / 2, y: (layout.beams[0].a.y + layout.beams[0].b.y) / 2 }, w: 1500, h: 1500 }] } },

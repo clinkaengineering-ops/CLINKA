@@ -3,6 +3,7 @@
 import { Button, Card } from "@/components/UI";
 import { useI18n } from "@/i18n";
 import { cn } from "@/utils/cn";
+import { checkedFloorsOf } from "../engine/wholeBuilding";
 import { storeysShown, type ColumnsThroughFloors, type FloorPlan, type StoreyDoubt } from "../engine/buildingFloors";
 import type { OtherFloorDesign } from "../engine/types";
 
@@ -52,7 +53,8 @@ export function BuildingFloorsCard({
   const { t } = useI18n();
   if (floors.length < 2) return null;
   const designKind = designIndex >= 0 ? floors[designIndex].sameAs : -1;
-  const checkOf = (title: string) => through?.floors.find((f) => f.title === title);
+  // (by its place among the floors checked: two sheets may have one title, or none)
+  const checked = checkedFloorsOf(floors), checkOf = (f: FloorPlan) => { const i = checked.indexOf(f); return i >= 0 ? through?.floors[i] : undefined; };
   const distinct = new Set(floors.map((f) => f.sameAs)).size;
   // the storeys the file itself shows above the ground (an upper annex is a slab the columns carry too)
   const shown = storeysShown(floors);
@@ -107,7 +109,7 @@ export function BuildingFloorsCard({
               const k = floors.indexOf(f);
               const isDesign = k === designIndex;
               const sameAsDesign = designKind >= 0 && f.sameAs === designKind;
-              const c = checkOf(f.title);
+              const c = checkOf(f);
               const count = (issue: string) => c?.problems.filter((p) => p.issue === issue).length ?? 0;
               const bad = count("space") + count("door");
               return (

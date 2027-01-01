@@ -36,6 +36,8 @@ export interface QualityContext {
     walls: Wall[];
     doors: { r: number }[];
     archColumns: { at: Pt }[];
+    /** the rooms the architect named, where their names stand */
+    rooms?: { at: Pt; text: string }[];
     /** drawn by the engineer over a picture: there are no lines to hold it against */
     traced?: boolean;
     /** what the file's other sheets say of this building (buildingFloors.ts); absent for a file of one plan */
@@ -226,6 +228,19 @@ export function pressureWithUplift(f: { B: number; qmax: number; qmin: number })
   return reach <= 0 ? { q: Infinity, touching: 0 } : { q: (2 * mean * f.B) / reach, touching: reach / f.B };
 }
 
+/** names that are not of a room under a slab: outside the building, or open to the sky */
+const OPEN_AIR = /حديق|فناء|حوش|منور|مسبح|حمام سباح|سطح|شارع|موقف|مواقف|ممر خارج|ارتداد|جار|رصيف|سلم|درج|مصعد|فراغ|garden|yard|court|pool|roof|street|road|parking|setback|neighbou?r|void|stair|lift|elev|duct|shaft|open to/i;
+/** The rooms named on the plan that stand in no slab, no balcony and no opening, though within the building's own extent. */
+export function uncoveredRooms(c: QualityContext): { at: Pt; text: string }[] {
+  const { slabs, openings = [], stairs = [], cantilevers = [] } = c.layout, cols = c.layout.columns.map((k) => k.at);
+  if (!c.read?.rooms?.length || !slabs.length || !cols.length) return [];
+  const x0 = Math.min(...cols.map((p) => p.x)), x1 = Math.max(...cols.map((p) => p.x)), y0 = Math.min(...cols.map((p) => p.y)), y1 = Math.max(...cols.map((p) => p.y));
+  const inBox = (p: Pt, r: { min: Pt; max: Pt }, by = 0) => p.x >= r.min.x - by && p.x <= r.max.x + by && p.y >= r.min.y - by && p.y <= r.max.y + by;
+  return c.read.rooms.filter(({ at: p, text }) => !OPEN_AIR.test(text) && p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1
+    && !slabs.some((s) => inBox(p, s, 300)) && !cantilevers.some((s) => inBox(p, s, 300)) && !stairs.some((s) => inBox(p, s))
+    && !openings.some((o) => Math.abs(p.x - o.at.x) <= o.w / 2 && Math.abs(p.y - o.at.y) <= o.h / 2));
+}
+
 export const RULES: Rule[] = [
   // ── the floor ──
   {
@@ -239,6 +254,12 @@ export const RULES: Rule[] = [
       if (item.share <= ANOMALY.maxBareFloor) return { verdict: "pass", detail };
       return c.bareFloorMeant ? { verdict: "review", detail: `${detail}; the engineer said it is meant`, at: item.at } : { verdict: "fail", detail, at: item.at };
     },
+  },
+  {
+    // a wide gap in the outer wall lets the outside in, and the room behind it was no floor: the walls alone cannot tell (RD-05)
+    id: "rooms-covered", gate: "geometry", title: { en: "Every room the architect named has a slab", ar: "كل غرفة سمّاها المعماري فوقها بلاطة" },
+    when: (c) => uncoveredRooms(c).length > 0,
+    run: (c) => { const out = uncoveredRooms(c); return { verdict: "review", detail: `no slab over: ${list(out.map((r) => r.text))}; a gap in its outer wall, or a yard`, at: out.map((r) => r.at) }; },
   },
   // ── the file ──
   {

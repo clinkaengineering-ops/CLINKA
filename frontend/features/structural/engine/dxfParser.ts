@@ -295,7 +295,8 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean; factor?: n
 
   // the handle of the entity of the drawing a line came from (the block reference's, for a line inside a block):
   // what ties a wall, and whatever is built on it, back to the architect's file
-  let src = "";
+  let src = "", unseen = 0;
+  const off = new Set((secs.TABLES ? splitEntities(secs.TABLES) : []).filter((e) => e.type === "LAYER" && (num(e, 62, 7) < 0 || (num(e, 70) & 1) === 1)).map((e) => str(e, 2)));
   const addSeg = (t: Frame, a: Pt, b: Pt, layer: string) => {
     segments.push(src ? { a: apply(t, a), b: apply(t, b), layer, src } : { a: apply(t, a), b: apply(t, b), layer });
   };
@@ -323,7 +324,7 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean; factor?: n
   function walk(entities: RawEntity[], t: Frame, depth: number, parentLayer?: string) {
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
-      if (depth === 0) src = str(e, 5, "");
+      if (depth === 0) { src = str(e, 5, ""); if (num(e, 60) === 1 || num(e, 67) === 1) unseen++; }
       let layer = str(e, 8, parentLayer ?? "0");
       if (layer === "0" && parentLayer) layer = parentLayer; // block entities on layer 0 inherit
       layers.add(layer);
@@ -485,6 +486,7 @@ export function parseDxf(text: string, opts: { trustHeader?: boolean; factor?: n
     ...(dims.length ? { dims: dims.map((m) => ({ ...m, a: sc(m.a), b: sc(m.b) })) } : {}),
     ...(symbols.length ? { symbols: moveSymbols(symbols, sc) } : {}),
     layers: [...layers],
+    ...(unseen || [...layers].some((l) => off.has(l)) ? { hidden: { layers: [...layers].filter((l) => off.has(l)), entities: unseen } } : {}),
     unitScale: k,
     unitSource,
     ...(drawn.factor !== 1 ? { drawnScale: drawn.factor, scaleFrom: opts.factor ? ("engineer" as const) : drawn.from } : {}),

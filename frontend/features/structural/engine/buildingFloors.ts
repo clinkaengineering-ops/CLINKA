@@ -20,6 +20,8 @@ import { cropToSheet, type Sheet } from "./sheets";
 import { detectDoors, detectWalls, distToWall, doorArcs } from "./walls";
 import { alignByColumns, alignByWallLines, checkGroundFloor, type GroundCheck, type GroundStatus } from "./groundCheck";
 import { findArchColumns } from "./archColumns";
+import { findOpenings } from "./openings";
+import { findStairs } from "./stairs";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 import type { Layout, ParsedDrawing, Pt, Wall } from "./types";
 
@@ -431,6 +433,33 @@ export function listFloors(d: ParsedDrawing, sheets: Sheet[], planSheets?: numbe
     if (of >= 0) f.repeats = of;
   });
   return out;
+}
+
+/**
+ * The floor designed from: the one on the sheet that was opened, by the sheet's own number. Looked for by its title, two
+ * plans titled alike (or not at all) were taken for each other, and a storey was built on another's plan (RD-01).
+ * `key`: the number of the sheet opened (absent in projects saved before it was kept: its title then).
+ */
+export const openedFloor = (floors: FloorPlan[], key: string | undefined, title: string): number =>
+  floors.findIndex((f) => (key !== undefined ? String(f.sheet) === key : f.title === title));
+
+/**
+ * A storey taken for a repeat of another because its walls are the same, and what is not the same in it: a light well, a
+ * stair, the architect's columns. Only walls were compared, and the slab went over the well (RD-02). Said, not decided.
+ */
+export function repeatsThatDiffer(d: ParsedDrawing, sheets: Sheet[], floors: FloorPlan[]): { title: string; of: string; sheet: number; wells: [number, number]; stairs: [number, number]; columns: [number, number] }[] {
+  const seen = new Map<number, { wells: number; stairs: number; columns: number }>();
+  const inside = (i: number) => {
+    let v = seen.get(i);
+    if (!v) { const crop = cropToSheet(d, sheets[i]); seen.set(i, (v = { wells: findOpenings(crop).length, stairs: findStairs(crop).length, columns: findArchColumns(crop).length })); }
+    return v;
+  };
+  return floors.flatMap((f, k) => {
+    const of = floors[f.sameAs];
+    if (f.sameAs === k || !of || !sheets[f.sheet] || !sheets[of.sheet]) return [];
+    const a = inside(f.sheet), b = inside(of.sheet);
+    return a.wells === b.wells && a.stairs === b.stairs && a.columns === b.columns ? [] : [{ title: f.title, of: of.title, sheet: f.sheet, wells: [a.wells, b.wells], stairs: [a.stairs, b.stairs], columns: [a.columns, b.columns] }];
+  });
 }
 
 /**

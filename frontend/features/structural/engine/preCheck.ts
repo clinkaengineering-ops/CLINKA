@@ -31,7 +31,10 @@ export type PreCheckCode =
   | "sheets-unsure"
   | "floors-unnamed"
   | "no-axes-no-columns"
-  | "storeys-not-drawn";
+  | "storeys-not-drawn"
+  | "hidden-drawn"
+  | "repeats-differ"
+  | "no-stairs";
 
 export interface PreCheckFinding {
   level: PreCheckLevel;
@@ -94,6 +97,13 @@ export interface PreCheckFacts {
   partsApart?: number;
   /** the engineer has said those parts are one building */
   partsAnswered?: boolean;
+  /** lines of this plan on layers the architect's own program does not show, and those layers (RD-04) */
+  hidden?: { lines: number; layers: string[]; entities: number };
+  /** storeys taken for repeats of another by their walls, with other wells, stairs or columns (buildingFloors.ts) */
+  repeats?: { title: string; of: string }[];
+  /** storeys the engineer entered, and whether any sheet of the file shows a stair */
+  storeys?: number;
+  stairsElsewhere?: boolean;
   /** storey levels were read from an elevation, a section or level marks */
   levelsKnown?: boolean;
 }
@@ -122,6 +132,8 @@ export const MIN_SIZE_POINTS = 3;
 export const MAX_SIDE = 150_000;
 /** mm. Less than a room across (the smallest sheet drawingScale.ts takes for anything but a detail): a detail, or a unit read too small. */
 export const MIN_SIDE = 3000;
+/** lines on hidden layers from this many on are more than a forgotten mark: a room's walls */
+export const HIDDEN_LINES = 20;
 /** Parts of one sheet standing apart from this many: the question "one building or several?" is open. */
 export const PARTS_APART = 2;
 
@@ -152,8 +164,16 @@ const NOT_PLAN_EN: Record<keyof typeof NOT_PLAN_AR, string> = {
 const FROM_AR = { dimensions: "أبعاد الرسم نفسها", header: "رأس الملف", engineer: "ما حدده المهندس" } as const;
 const FROM_EN = { dimensions: "the drawing's own dimensions", header: "the file's header", engineer: "what the engineer gave" } as const;
 
+const hiddenIn = (d: ParsedDrawing): Pick<PreCheckFacts, "hidden"> => {
+  if (!d.hidden) return {};
+  const off = new Set(d.hidden.layers), on = new Map<string, number>();
+  for (const s of d.segments) if (off.has(s.layer)) on.set(s.layer, (on.get(s.layer) ?? 0) + 1);
+  const layers = [...on].sort((a, b) => b[1] - a[1]).map(([l]) => l);
+  return { hidden: { lines: [...on.values()].reduce((s, n) => s + n, 0), layers, entities: d.hidden.entities } };
+};
+
 /** The facts of one plan as it was read, with what the page knows around it. */
-export function factsOfPlan(loaded: Pick<Loaded, "sheetTitle" | "name" | "walls" | "doors" | "archColumns" | "axes" | "stairs" | "roundStairs" | "windows" | "drawing">, more: Pick<PreCheckFacts, "doubt" | "planConfirmed" | "scaleSaid" | "sheets" | "pick" | "partsApart" | "partsAnswered" | "levelsKnown">): PreCheckFacts {
+export function factsOfPlan(loaded: Pick<Loaded, "sheetTitle" | "name" | "walls" | "doors" | "archColumns" | "axes" | "stairs" | "roundStairs" | "windows" | "drawing">, more: Pick<PreCheckFacts, "doubt" | "planConfirmed" | "scaleSaid" | "sheets" | "pick" | "partsApart" | "partsAnswered" | "levelsKnown" | "repeats" | "storeys" | "stairsElsewhere">): PreCheckFacts {
   return {
     title: loaded.sheetTitle || loaded.name,
     walls: loaded.walls,
@@ -163,6 +183,7 @@ export function factsOfPlan(loaded: Pick<Loaded, "sheetTitle" | "name" | "walls"
     stairs: loaded.stairs.length + (loaded.roundStairs?.length ?? 0),
     windows: loaded.windows ?? 0,
     drawing: loaded.drawing,
+    ...hiddenIn(loaded.drawing),
     ...more,
   };
 }
@@ -227,6 +248,22 @@ export function preCheck(f: PreCheckFacts): PreCheckResult {
     if (f.pick && !f.pick.confident) say("warn", "design-floor-unsure", `في الملف ${sh.found} لوحة، منها ${sh.plans} مسقط. اختارت المنصة «${f.title}» لبدء التصميم لأن ${PICK_AR[f.pick.reason]}، ولا يوجد عنوان يحسم ذلك. تأكد أنها الدور المطلوب، أو غيّر اللوحة.`, `The file holds ${sh.found} sheets, ${sh.plans} of them plans. The platform picked "${f.title}" to design from because ${PICK_EN[f.pick.reason]}, and no title settles it. Make sure it is the floor you want, or change the sheet.`, { sheets: sh.found, plans: sh.plans, reason: f.pick.reason });
     if (sh.unsure > 0) say("warn", "sheets-unsure", `${sh.unsure} لوحة من ${sh.found} لم تتأكد المنصة من نوعها (مسقط أم واجهة أم قطاع أم غير ذلك). راجع نوع كل لوحة في خطوة اللوحات.`, `The platform is not sure what ${sh.unsure} of the ${sh.found} sheets are (plan, elevation, section or other). Review each sheet's kind on the sheets step.`, { unsure: sh.unsure, sheets: sh.found });
     if (sh.plans > 1 && sh.unnamed > 0) say("warn", "floors-unnamed", `${sh.unnamed} مسقط من ${sh.plans} بلا اسم دور واضح (أرضي، أول، متكرر، سطح…)، فترتيب الأدوار غير مؤكد. اكتب اسم كل دور تحت مسقطه في الرسم، أو راجع ترتيب الأدوار في هذه الصفحة.`, `${sh.unnamed} of the ${sh.plans} plans carry no clear floor name (ground, first, typical, roof…), so the order of the floors is not certain. Write each floor's name under its plan in the drawing, or review the floors' order on this page.`, { unnamed: sh.unnamed, plans: sh.plans });
+  }
+
+  // …and a storey taken for a repeat of another that is not one inside its walls
+  if (f.repeats?.length) {
+    const n = { floors: f.repeats.length, first: f.repeats[0].title, of: f.repeats[0].of };
+    say("warn", "repeats-differ", `حوائط «${n.first}» مطابقة لحوائط «${n.of}»، فاعتبرتهما المنصة دوراً متكرراً واحداً، لكن المناور أو السلالم أو الأعمدة المرسومة فيهما مختلفة${n.floors > 1 ? ` (وكذلك ${n.floors - 1} دور آخر)` : ""}. ستُصمَّم بلاطة «${n.first}» كبلاطة «${n.of}»: راجع الفتحات والأعمدة، وعدّل ذلك الدور وحده إن لزم.`, `The walls of "${n.first}" are those of "${n.of}", so the platform took the two for one repeated floor, but the light wells, stairs or columns drawn in them differ${n.floors > 1 ? ` (and in ${n.floors - 1} more)` : ""}. The slab of "${n.first}" will be designed as that of "${n.of}": review its openings and columns, and edit that floor by itself where needed.`, n);
+  }
+  // …what the architect's own program does not show is read all the same
+  if (f.hidden && f.hidden.lines >= HIDDEN_LINES) {
+    const n = { lines: f.hidden.lines, layers: f.hidden.layers.slice(0, 5).join("، ") };
+    say("warn", "hidden-drawn", `في هذا المسقط ${n.lines} خطاً على طبقات مخفية أو مجمّدة في ملف الأوتوكاد (${n.layers})، وقد قرأتها المنصة مع غيرها. إن لم تكن من المبنى فاجعل هذه الطبقات «تجاهل» في بطاقة الطبقات، ثم راجع الحوائط.`, `This plan has ${n.lines} lines on layers that are switched off or frozen in the CAD file (${n.layers}), and the platform read them with the rest. If they are not part of the building, set those layers to "ignore" in the layers card, then review the walls.`, n);
+  }
+  // …and a building of several storeys nobody can climb
+  if ((f.storeys ?? 1) > 1 && !f.stairs && !f.stairsElsewhere && f.walls.length >= MIN_WALLS) {
+    const n = { storeys: f.storeys! };
+    say("warn", "no-stairs", `المبنى ${n.storeys} أدوار ولم يُقرأ فيه أي سلم، فستُصمَّم البلاطة كاملة بلا بئر سلم ولا حمل سلم. إن كان في المبنى سلم فارسم فتحته على المسقط بعد التصميم، أو أضف خطوط درجاته على طبقة السلالم وارفع الملف من جديد.`, `The building has ${n.storeys} storeys and no stair was read in it: the slab will be designed whole, with no stair well and no stair load. If it has a stair, draw its opening on the plan after the design, or draw its steps on a stairs layer and upload the file again.`, n);
   }
 
   // 6. information: nothing is wrong, the engineer is told what the platform will do instead
