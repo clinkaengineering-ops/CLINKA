@@ -99,6 +99,34 @@ describe("slabs", () => {
     expect(of(strip, "slab-gaps").status).toBe("review");
   });
 
+  it("P-331: a closed shape apart from the building with no slab is not floor under no slab; it is named on its own", () => {
+    // a schedule's box drawn 8 m beside the plan: closed lines like any room's
+    const box = P(20, 0, 26, 0, 26, 4, 20, 4), both = [...ring(floor), ...ring(box)];
+    const alone = checkGeometry(model([slab("S1", A), slab("S2", B)], floor));
+    const r = checkGeometry(model([slab("S1", A), slab("S2", B)], floor, { floorLines: both }));
+    expect(of(r, "slab-gaps").status).toBe("pass");
+    expect(of(r, "slab-gaps").share).toBe(of(alone, "slab-gaps").share);
+    expect(of(r, "slab-gaps").detail).toBe(of(alone, "slab-gaps").detail);
+    // …and it is not hidden: its own item, for review, with where it is
+    expect(of(r, "floor-apart").status).toBe("review");
+    expect(of(r, "floor-apart").detail).toContain("in 1 places");
+    expect(of(r, "floor-apart").at).toHaveLength(1);
+    expect(of(r, "floor-apart").at[0].x).toBeGreaterThan(20000);
+    expect(of(r, "floor-apart").title.ar).toBe("لا توجد مساحة مغلقة منفصلة عن دور المبنى بلا بلاطة");
+    expect(of(r, "floor-apart").fix).toBeDefined();
+    expect(r.ok).toBe(true);
+    expect(of(alone, "floor-apart").status).toBe("pass");
+    // a part of the building's own floor with no slab stays the gap it was, box or no box
+    const half = checkGeometry(model([slab("S1", A)], floor)), halfBox = checkGeometry(model([slab("S1", A)], floor, { floorLines: both }));
+    expect(of(halfBox, "slab-gaps").share).toBe(of(half, "slab-gaps").share);
+    expect(of(halfBox, "slab-gaps").share).toBeGreaterThan(0.4);
+    expect(of(halfBox, "slab-gaps").at.every((p) => p.x > 6000 && p.x < 12000)).toBe(true);
+    // no part of the floor carries a slab: nothing tells the building, and all that is enclosed is measured
+    const none = checkGeometry(model([slab("S1", P(40, 0, 46, 0, 46, 6, 40, 6))], floor, { floorLines: both }));
+    expect(of(none, "slab-gaps").share).toBeGreaterThan(0.9);
+    expect(of(none, "floor-apart").status).toBe("pass");
+  });
+
   it("the same total area in the wrong place is caught: sums agree, coverage does not", () => {
     // 72 m² of floor, 72 m² of slabs — but one slab lies beside the building
     const r = checkGeometry(model([slab("S1", A), slab("S2", P(14, 0, 20, 0, 20, 6, 14, 6))], floor));

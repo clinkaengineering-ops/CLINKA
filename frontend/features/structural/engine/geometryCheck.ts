@@ -56,7 +56,7 @@ export interface GeometryItem {
   at: Pt[];
   /** what the engineer can do about it */
   fix?: { en: string; ar: string };
-  /** slab-gaps: the share of the floor under no slab, 0…1 */
+  /** slab-gaps: the share under no slab of the floor that carries the slabs (what stands apart with none is `floor-apart`), 0…1 */
   share?: number;
 }
 
@@ -185,11 +185,13 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
     // a slab the engineer drew is where he says floor is, whatever the walls say
     const drawn = (p: Pt) => (layout.freeSlabs ?? []).some((s) => pointInPolygon(p, s.poly));
     const cell = (step * step) / 1e6;
-    let floorIn = 0, gap = 0, out = 0, slabArea = 0, twice = 0;
-    const gapAt: Pt[] = [], outAt: Pt[] = [];
+    let out = 0, slabArea = 0, twice = 0;
+    const outAt: Pt[] = [];
     const far = (list: Pt[], p: Pt) => list.length < 6 && list.every((q) => dist(p, q) > 3000);
-    for (let y = y0 + step / 2; y < y1; y += step)
-      for (let x = x0 + step / 2; x < x1; x += step) {
+    // every sample of the floor, kept in its place: 1 under a slab, 2 rightly without one, 3 a gap
+    const W = Math.ceil((x1 - x0) / step) + 1, H = Math.ceil((y1 - y0) / step) + 1, kind = new Uint8Array(W * H), places: (Pt | undefined)[] = [];
+    for (let y = y0 + step / 2, j = 0; y < y1; y += step, j++)
+      for (let x = x0 + step / 2, i = 0; x < x1; x += step, i++) {
         const p = { x, y };
         let n = 0;
         for (let k = 0; k < slabs.length && n < 2; k++) {
@@ -200,11 +202,34 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
         if (n) slabArea += cell;
         if (n > 1) twice += cell;
         if (clear(p, true)) {
-          floorIn += cell;
-          if (!n && !noSlab(p)) { gap += cell; if (far(gapAt, p)) gapAt.push(p); }
+          kind[j * W + i] = n ? 1 : noSlab(p) ? 2 : 3;
+          places[j * W + i] = p;
         } else if (n && clear(p, false) && !drawn(p)) { out += cell; if (far(outAt, p)) outAt.push(p); }
       }
-    const gapShare = floorIn > 0 ? gap / floorIn : 0, outShare = slabArea > 0 ? out / slabArea : 0;
+    // The lines enclose more than the building: a schedule, a legend, a detail, another small drawing beside the plan are
+    // closed shapes too, metres away, and were counted as floor under no slab (on real sheets: 62 of 71 m² of "gap", 128 of
+    // 159). The floor the slabs are held against is the pieces of it that carry a slab; a piece standing apart with none is
+    // said on its own, below — never dropped. (No piece carries one: nothing tells the building, and all of it is measured.)
+    const pieces: { area: number; slab: boolean; gap: number; first: Pt; cells: number[] }[] = [], seen = new Uint8Array(W * H);
+    for (let s = 0; s < W * H; s++) {
+      if (!kind[s] || seen[s]) continue;
+      const piece = { area: 0, slab: false, gap: 0, first: places[s]!, cells: [s] };
+      seen[s] = 1;
+      for (let k = 0; k < piece.cells.length; k++) {
+        const q = piece.cells[k], i = q % W;
+        piece.area += cell;
+        if (kind[q] === 1) piece.slab = true;
+        if (kind[q] === 3) piece.gap += cell;
+        for (const t of [i > 0 ? q - 1 : -1, i < W - 1 ? q + 1 : -1, q - W, q + W]) if (t >= 0 && t < W * H && kind[t] && !seen[t]) { seen[t] = 1; piece.cells.push(t); }
+      }
+      pieces.push(piece);
+    }
+    const told = pieces.some((c) => c.slab), own = pieces.filter((c) => c.slab || !told), apart = pieces.filter((c) => !c.slab && told).sort((a, b) => b.area - a.area);
+    const floorIn = own.reduce((s, c) => s + c.area, 0), gap = own.reduce((s, c) => s + c.gap, 0), apartArea = apart.reduce((s, c) => s + c.area, 0);
+    const gapAt: Pt[] = [], mine = new Uint8Array(W * H);
+    for (const c of own) for (const q of c.cells) mine[q] = 1;
+    for (let s = 0; s < W * H; s++) if (mine[s] && kind[s] === 3 && far(gapAt, places[s]!)) gapAt.push(places[s]!);
+    const gapShare = floorIn > 0 ? gap / floorIn : 0, outShare = slabArea > 0 ? out / slabArea : 0, apartShare = floorIn > 0 ? apartArea / floorIn : 0;
     // Never a failure: the floor these are measured against is the inside of the WALLS, and a wall is not always
     // the building's — on the offices' projects a villa's fence closed the whole plot, and half of it was "floor
     // under no slab". The engineer is shown where; the analysis is not stopped on a reference that can be wrong.
@@ -223,6 +248,14 @@ export function checkGeometry(layout: Layout, ctx: GeometryContext = {}): Geomet
       `slabs ${Math.round(slabArea)} m²; clearly outside the walls ${r1(out)} m² = ${Math.round(outShare * 1000) / 10}% (pass to ${SHARE_PASS * 100}%); covered twice ${r1(twice)} m²`,
       [], outAt,
       { en: "Look at the marked places: the slab there is beyond the walls — remove the axis or the columns that reach out of the building", ar: "راجع الأماكن المحددة: البلاطة هناك خارج الحوائط — احذف المحور أو الأعمدة الخارجة عن المبنى" },
+    );
+    // what the lines enclose apart from the floor that carries the slabs: named, with where — the engineer says what it is
+    add(
+      "floor-apart", "Nothing enclosed stands apart from the building's floor without a slab", "لا توجد مساحة مغلقة منفصلة عن دور المبنى بلا بلاطة",
+      verdict(apartShare),
+      `enclosed apart from the floor that carries the slabs ${r1(apartArea)} m² in ${apart.length} places = ${Math.round(apartShare * 1000) / 10}% of that floor (pass to ${SHARE_PASS * 100}%); not counted as floor under no slab`,
+      [], apart.map((c) => c.first),
+      { en: "Look at the marked places: a schedule, a detail or another drawing on the sheet needs nothing; if it is a part of the building, add its axes so that it gets its slabs", ar: "راجع الأماكن المحددة: إن كانت جدولاً أو تفصيلة أو رسماً آخر في اللوحة فلا يلزم شيء، وإن كانت جزءاً من المبنى فأضف محاوره ليأخذ بلاطاته" },
     );
   }
 
