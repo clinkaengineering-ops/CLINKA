@@ -306,5 +306,12 @@
     "what": "B: the slab over a basement is not made from another floor's plan than the ground floor's",
     "reason": "The test held the gate that stopped the design when a basement was said and the columns started from another floor's plan, sending the engineer to start them from the ground floor's plan (P-316). P-317 designs the slab over the basement from the ground floor's own plan whatever plan the columns start from, so the gate asks nothing there; the test was rewritten to expect no question. That the slab is never made from another floor's plan is held by basementRoof.test.ts (five tests), and a ground plan that cannot be laid over the building is said with the design.",
     "approvedBy": "CLINKA, 2026-12-30 (told that the old test was taken away with the change, what it checked and what holds the protection now, and asked in plain words: agreed, record it and merge)"
+  },
+  {
+    "date": "2027-01-01",
+    "kind": "test-changed",
+    "what": "a post at the tip: is read from its box, and weighs on the slab",
+    "reason": "A balcony with a post or a wall on it is now made thick enough for the sag of its tip (P-338), so the two slabs compared were no longer of one thickness. Both are now compared on a 200 mm slab instead of 150: the same comparison, to the same tolerance.",
+    "approvedBy": "CLINKA, 2027-01-01 (told which test, what was changed in it and why, with the figures of the structural safety fixes before and after on sixteen buildings, and answered: agreed, accept)"
   }
 ]
