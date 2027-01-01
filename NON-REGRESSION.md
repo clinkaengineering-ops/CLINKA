@@ -46,6 +46,7 @@ node scripts/corpus/corpus.mjs compare --out "<corpus folder>" --name after-<wha
 - **A change** in what was read or designed is shown to the owner; the kept results move only with his approval: `accept --by "<his words>"`, written to `accepted.log`.
 - A drawing a defect was confirmed on becomes a permanent regression case: `regress --id F… --defect P-…`.
 - The split of a drawing (develop · validate · blind) is told by its own bytes and never changes. **The blind set is not opened while repairing**: it is walked only to judge readiness (`--split blind --blind`), and reported in totals.
+- Every walk kept in `runs/` is shown side by side by `node scripts/corpus/corpus.mjs dashboard --out "<corpus folder>"`: it walks nothing and writes `dashboard.html` (one file, in Arabic) there. Separate measurements, never one overall figure: each status counted on its own, how many drawings change when moved (walls, columns, beams, slabs), the latest walk against the kept results, failures split into software / asked of the engineer / not supported, the permanent regression cases, and how many drawings have confirmed ground truth. Walks of different sets of drawings are never put in one trend; a blind drawing is counted, never listed.
 - The kept results say what the platform did, not that it is right: they stop a change going unseen. Whether a design is right is told by ground truth an engineer confirmed (`truth` in the register), never assumed.
 
 ## Merging

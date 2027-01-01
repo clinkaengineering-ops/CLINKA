@@ -9,6 +9,7 @@
 //   node scripts/corpus/corpus.mjs accept   --out <folder> --name after-x --by "<who approved, in his words>"
 //   node scripts/corpus/corpus.mjs regress  --out <folder> --id F123 --defect P-321
 //   node scripts/corpus/corpus.mjs report   --out <folder> [--name after-x]
+//   node scripts/corpus/corpus.mjs dashboard --out <folder>                       every walk side by side: dashboard.html
 //
 // The split of a drawing is told by its own bytes and never changes: half to DEVELOP on, a part to VALIDATE every
 // change on, and a BLIND part never opened while repairing — walked only to judge readiness, and reported in totals.
@@ -231,7 +232,7 @@ async function run() {
 
 async function main() {
   const cmd = process.argv[2], out = arg("out");
-  if (!cmd || !out) { console.log("usage: node scripts/corpus/corpus.mjs <registry|run|compare|accept|regress|report> --out <folder> …  (see the head of this file)"); process.exit(2); }
+  if (!cmd || !out) { console.log("usage: node scripts/corpus/corpus.mjs <registry|run|compare|accept|regress|report|dashboard> --out <folder> …  (see the head of this file)"); process.exit(2); }
   mkdirSync(out, { recursive: true });
   const regFile = path.join(out, "registry.json"), keptFile = path.join(out, "kept.jsonl"), runFile = (n) => path.join(out, "runs", n + ".jsonl");
   if (process.argv.includes("--move")) process.env.CORPUS_MOVE = "1";
@@ -253,6 +254,15 @@ async function main() {
     const registry = readJson(regFile, []); for (const r of registry) if (r.id === id) r.regression = all[id];
     writeFileSync(regFile, JSON.stringify(registry, null, 1));
     console.log(`${id} is a permanent regression case of ${all[id].join(", ")}`);
+  } else if (cmd === "dashboard") {
+    // every walk kept in runs/, side by side: read only, nothing is walked
+    const { dashboardData, dashboardHtml, parseAccepted } = await import("./dashboard.mjs");
+    const dir = path.join(out, "runs"), logFile = path.join(out, "accepted.log");
+    const runs = !existsSync(dir) ? [] : readdirSync(dir).filter((n) => n.endsWith(".jsonl")).map((n) => ({ name: n.slice(0, -6), at: statSync(path.join(dir, n)).mtime.toISOString(), rows: readRows(path.join(dir, n)) })).filter((r) => r.rows.size);
+    const data = dashboardData({ registry: readJson(regFile, []), kept: readRows(keptFile), runs, cases: readJson(path.join(out, "regression-cases.json"), {}), accepted: existsSync(logFile) ? parseAccepted(readFileSync(logFile, "utf8")) : [] });
+    writeFileSync(path.join(out, "dashboard.html"), dashboardHtml(data, new Date().toISOString()));
+    console.log(`dashboard: ${runs.length} walks in ${data.groups.length} sets of drawings; ${data.registry.truth} drawings with confirmed ground truth`);
+    console.log("dashboard: " + path.join(out, "dashboard.html"));
   } else if (cmd === "compare" || cmd === "report" || cmd === "accept") {
     const registry = readJson(regFile, []), name = arg("name"), kept = readRows(keptFile), now = name && name !== true ? readRows(runFile(String(name))) : kept;
     const cmp = name && name !== true && kept.size ? compareRuns(new Map([...kept].filter(([id]) => now.has(id))), now) : null;

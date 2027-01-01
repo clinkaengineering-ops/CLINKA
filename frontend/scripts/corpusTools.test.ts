@@ -2,6 +2,7 @@
 // blind drawing is never listed, and a change for the worse is called a regression whatever else got better.
 import { describe, expect, it } from "vitest";
 import { bucket, buildRegistry, compareRuns, complexityOf, parseCsv, projectOf, report, splitOf } from "./corpus/corpus.mjs";
+import { dashboardData, dashboardHtml, failuresOf, groupRuns, movedParts, parseAccepted, runSummary, whatAr } from "./corpus/dashboard.mjs";
 
 const sha = (n: number) => (n * 2654435761 >>> 0).toString(16).padStart(8, "0").toUpperCase() + "0".repeat(32);
 const inv = (n: number, more: Record<string, string> = {}) => ({ id: `F${n}`, kind: "cad", ext: ".dwg", sizeKB: "400", sha1: sha(n), copyOf: "", path: `project ${n % 7}\\ART\\plan ${n}.dwg`, ...more });
@@ -120,5 +121,123 @@ describe("the report", () => {
     expect(md).toContain("- A: checks now failing: issue-beamEnd");
     expect(md).not.toContain("- S:");
     expect(md).not.toContain("| S |");
+  });
+});
+
+describe("the dashboard of every walk", () => {
+  const registry = [
+    ...["A", "B", "C", "D"].map((id) => ({ id, split: "val", format: "dwg", sizeKB: 100, project: "p", regression: id === "A" ? ["P-321"] : [], truth: null })),
+    ...["M", "N"].map((id) => ({ id, split: "dev", format: "dwg", sizeKB: 100, project: "q", regression: [], truth: null })),
+    { id: "S", split: "blind", format: "dwg", sizeKB: 100, project: "secret project", regression: [], truth: null },
+  ];
+  const row = (id: string, more: Record<string, unknown> = {}) => ({ id, name: `folder\\${id}.dwg`, status: "PASS", stage: "done", walls: 100, columns: 30, beams: 50, slabs: 20, fail: "", category: "", nature: "", moved: "", ...more });
+  const map = (rows: ReturnType<typeof row>[]) => new Map(rows.map((r) => [r.id, r]));
+  const soft = { status: "FAIL", stage: "layout", category: "geometry-extraction", nature: "software", moved: undefined };
+  const kept = map([row("A", { moved: "1km: walls 100>104 columns 30>28" }), row("B", { status: "REVIEW", fail: "issue-beamEnd", category: "connectivity", nature: "engineering", moved: "137mm: slabArea 300>301" }), row("C"), row("D", { status: "UNSUPPORTED", stage: "plan", category: "semantic-interpretation", nature: "not-supported", moved: undefined }), row("S")]);
+  const runs = [
+    { name: "val-2", at: "2027-01-01T10:00:00.000Z", rows: map([row("A"), row("B"), row("C", soft), row("D", { status: "UNSUPPORTED", stage: "plan", category: "semantic-interpretation", nature: "not-supported", moved: undefined }), row("S", soft)]) },
+    { name: "dev-1", at: "2027-01-01T09:00:00.000Z", rows: map([row("M", { moved: "1km: beams 50>49 | 137mm: slabs 20>19" }), row("N")]) },
+    { name: "val-1", at: "2026-12-31T10:00:00.000Z", rows: new Map(kept) },
+  ];
+  const data = dashboardData({ registry, kept, runs, cases: { A: ["P-321"] }, accepted: parseAccepted("2026-12-31T19:36:30.071Z\tval-1\t5 drawings\tfirst kept results\tthe owner\n") });
+  const html = dashboardHtml(data, "2027-01-01T12:00:00.000Z");
+  const text = html.replace(/<style>[\s\S]*?<\/style>/, "");
+
+  it("tells which elements changed when a drawing was moved; the area of slabs is not the slabs", () => {
+    expect([...movedParts("1km: walls 273>277 columns 49>44 | 137mm: slabArea 1146>1147")]).toEqual(["walls", "columns", "slabArea"]);
+    expect(movedParts("").size).toBe(0);
+    expect(movedParts(undefined).size).toBe(0);
+  });
+
+  it("walks of the same drawings are one trend in the order of time; walks of other drawings are never mixed in", () => {
+    const groups = groupRuns(runs);
+    expect(groups.map((g) => g.runs.map((r) => r.name))).toEqual([["val-1", "val-2"], ["dev-1"]]);
+    expect(data.groups.map((g) => g.runs.map((r) => r.name))).toEqual([["val-1", "val-2"], ["dev-1"]]);
+    // one drawing more or less in ten is still the same set; a half is not
+    const many = (n: number, from = 0) => map(Array.from({ length: n }, (_, k) => row(`X${from + k}`)));
+    expect(groupRuns([{ name: "a", at: "1", rows: many(20) }, { name: "b", at: "2", rows: many(19) }, { name: "c", at: "3", rows: many(20, 10) }]).map((g) => g.runs.length)).toEqual([2, 1]);
+  });
+
+  it("counts each status on its own, and the blind drawings apart as totals", () => {
+    const [v1, v2] = data.groups[0].runs;
+    expect(v1.status).toEqual({ PASS: 2, REVIEW: 1, FAIL: 0, BLOCKED: 0, UNSUPPORTED: 1 });
+    expect(v2.status).toEqual({ PASS: 2, REVIEW: 0, FAIL: 1, BLOCKED: 0, UNSUPPORTED: 1 });
+    expect(v2.open).toBe(4);
+    expect(v2.blind).toEqual({ drawings: 1, status: { PASS: 0, REVIEW: 0, FAIL: 1, BLOCKED: 0, UNSUPPORTED: 0 } });
+    expect(data.groups[0].splits).toEqual({ dev: 0, val: 4, blind: 1 });
+  });
+
+  it("counts what changes when moved only on drawings whose design finished, element by element", () => {
+    const [v1, v2] = data.groups[0].runs, d1 = data.groups[1].runs[0];
+    expect([v1.tried, v1.moved, v1.parts, v1.movedOther]).toEqual([3, 2, { walls: 1, columns: 1, beams: 0, slabs: 0 }, 1]);
+    expect([v2.tried, v2.moved, v2.movedOther]).toEqual([2, 0, 0]);
+    expect([d1.tried, d1.moved, d1.parts]).toEqual([2, 1, { walls: 0, columns: 0, beams: 1, slabs: 1 }]);
+    // a drawing that stopped before design is not among those tried, even if it carries the text
+    expect(runSummary(new Map(), new Map(), { name: "x", at: "", rows: map([row("Q", { stage: "layout", moved: "1km: walls 1>2" })]) }).tried).toBe(0);
+  });
+
+  it("sets the latest walk against the kept results with the comparison the tool already has; a blind drawing is counted, never listed", () => {
+    const c = data.groups[0].cmp!;
+    expect([c.run, c.compared, c.same]).toEqual(["val-2", 5, 2]);
+    expect(c.regressions.map((r) => r.id)).toEqual(["C"]);
+    expect(c.regressions[0].what).toContain("status PASS -> FAIL");
+    expect(c.regressions[0].name).toBe("C.dwg");
+    expect(c.improvements.map((r) => r.id)).toEqual(["B"]);
+    expect(c.blind).toEqual({ regressions: 1, improvements: 0, changes: 0 });
+    expect(data.groups[0].runs[1].against).toMatchObject({ regressions: 2, improvements: 1 });
+    expect(data.groups[0].runs[0].against).toMatchObject({ same: 5, regressions: 0, improvements: 0 });
+    // no drawing of the dev walk is in the kept results: nothing to compare, and it is said
+    expect(data.groups[1].cmp).toBeNull();
+    expect(text).toContain("لا توجد رسومات مشتركة");
+  });
+
+  it("splits the failures into software, asked of the engineer and not supported, without the blind ones", () => {
+    const f = data.groups[0].failures;
+    expect(f.rows).toEqual([{ category: "geometry-extraction", software: 1, engineering: 0, "not-supported": 0 }, { category: "semantic-interpretation", software: 0, engineering: 0, "not-supported": 1 }]);
+    expect(f.total).toMatchObject({ software: 1, engineering: 0, "not-supported": 1 });
+    expect(failuresOf([]).rows).toEqual([]);
+  });
+
+  it("gives each permanent regression case its status in the latest walk that holds it", () => {
+    expect(data.cases).toEqual([{ id: "A", defects: ["P-321"], kept: "PASS", run: "val-2", status: "PASS", stage: "done", fail: "", moved: "" }]);
+    expect(dashboardData({ registry, kept, runs: [], cases: { N: ["P-9"] } }).cases.find((c) => c.id === "N")).toMatchObject({ id: "N", run: null, status: null, moved: null });
+  });
+
+  it("the register: the blind part is a count, and no drawing has confirmed ground truth", () => {
+    expect(data.registry).toEqual({ drawings: 7, splits: { dev: 2, val: 4, blind: 1 }, projects: 2, truth: 0, cases: 1 });
+    expect(data.accepted).toEqual([{ at: "2026-12-31T19:36:30.071Z", name: "val-1", drawings: "5 drawings", summary: "first kept results", by: "the owner" }]);
+  });
+
+  it("puts a comparison line in Arabic and leaves the names of checks and the figures as they are", () => {
+    expect(whatAr("status PASS -> FAIL")).toBe('الحالة: <bdi dir="ltr">PASS → FAIL</bdi>');
+    expect(whatAr("columns 30 -> 28")).toBe('الأعمدة: <bdi dir="ltr">30 → 28</bdi>');
+    expect(whatAr("checks now failing: floor-covered,val-slabs")).toContain("floor-covered, val-slabs");
+    expect(whatAr("now a software failure (geometry-extraction)")).toContain("عطلًا برمجيًا");
+    expect(whatAr("<b>odd</b>")).not.toContain("<b>");
+  });
+
+  it("the page is one file: right to left, nothing fetched, nothing run, and no single overall figure", () => {
+    expect(html).toContain('<html lang="ar" dir="rtl">');
+    expect(html).not.toMatch(/<script|<link|<img|https?:\/\/|url\(|@import/i);
+    expect(html).toContain("<svg");
+    expect(text).not.toMatch(/\d\s?%/);
+    expect(text).not.toMatch(/نسبة (النجاح|الدقة)|accuracy/i);
+    expect(text).toContain("ولا تقيس صحة التصميم الهندسي");
+    expect(text).toContain("<b>0</b> من 7");
+    expect(text).toContain("عطل برمجي");
+    expect(text).toContain("P-321");
+  });
+
+  it("never lists a blind drawing, its file or its project", () => {
+    expect(text).not.toMatch(/>S</);
+    expect(text).not.toContain("S.dwg");
+    expect(text).not.toContain("secret project");
+    expect(text).toContain("C.dwg");
+  });
+
+  it("a text read from a walk cannot break the page", () => {
+    const odd = dashboardHtml(dashboardData({ registry, kept, runs: [{ name: "<i>x</i>", at: "2027", rows: map([row("A", { status: "REVIEW", fail: "<script>alert(1)</script>" })]) }], cases: {} }));
+    expect(odd).not.toContain("<script>");
+    expect(odd).not.toContain("<i>x</i>");
   });
 });
