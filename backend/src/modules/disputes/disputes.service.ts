@@ -5,6 +5,17 @@ import { ensureWallet } from "../../utils/wallet";
 import { netEngineerAmount, recordPaymentLedger } from "../../utils/paymentLedger";
 import { notifyAdminsDisputeEscalated } from "../../utils/adminNotifications";
 
+/**
+ * Is there money that a dispute on this project can hold (or is holding)?
+ * Yes while the payment is in escrow, or released with its wallet entry still alive.
+ * No once it was refunded, or a dispute was already decided for the client (entry REJECTED).
+ */
+function hasDisputableMoney(payment: { status: string } | null, entry: { status: string } | null) {
+  if (!payment) return false;
+  if (payment.status === "FUNDED") return true;
+  return payment.status === "RELEASED" && !!entry && entry.status !== "REJECTED";
+}
+
 export async function openDispute(clientId: string, projectId: string, reason: string) {
   const project = await db.project.findUnique({
     where: { id: projectId },
@@ -37,6 +48,17 @@ export async function openDispute(clientId: string, projectId: string, reason: s
     });
     if (active > 0) throw new ApiError(409, "An active dispute already exists for this project");
 
+    // A dispute with no money behind it can never be settled and blocks every withdrawal of the engineer
+    const payment = project.payment
+      ? await tx.payment.findUnique({ where: { id: project.payment.id } })
+      : null;
+    const heldEntry = payment
+      ? await tx.walletTransaction.findFirst({ where: { relatedPaymentId: payment.id } })
+      : null;
+    if (project.status === "CANCELLED" || !hasDisputableMoney(payment, heldEntry)) {
+      throw new ApiError(409, "This project has no payment that can be disputed");
+    }
+
     // 1. Create the dispute
     const dispute = await tx.dispute.create({
       data: {
@@ -54,9 +76,6 @@ export async function openDispute(clientId: string, projectId: string, reason: s
     });
 
     // 3. Move funds to heldByDispute
-    const payment = project.payment
-      ? await tx.payment.findUnique({ where: { id: project.payment.id } })
-      : null;
     if (payment) {
       const netAmount = netEngineerAmount(payment.amountUsd, payment.commission);
       const profile = await tx.engineerProfile.findUnique({ where: { id: payment.engineerId } });
@@ -93,9 +112,7 @@ export async function openDispute(clientId: string, projectId: string, reason: s
         });
       } else {
         // Funds are already released, so they are either in PENDING or AVAILABLE
-        const wt = await tx.walletTransaction.findFirst({
-          where: { relatedPaymentId: payment.id }
-        });
+        const wt = heldEntry;
         
         if (wt) {
           if (wt.status === "PENDING") {
@@ -161,12 +178,15 @@ export async function resolveDispute(adminId: string, projectId: string, resolut
   if (!activeDispute) throw new ApiError(400, "No active dispute for this project");
 
   return db.$transaction(async (tx) => {
-    const payment = project.payment;
-    if (!payment) throw new ApiError(500, "No payment record found");
+    if (!project.payment) throw new ApiError(500, "No payment record found");
 
     if (typeof tx.$executeRaw === "function") {
-      await tx.$executeRaw`SELECT id FROM "Payment" WHERE id = ${payment.id} FOR UPDATE`;
+      await tx.$executeRaw`SELECT id FROM "Payment" WHERE id = ${project.payment.id} FOR UPDATE`;
     }
+    const payment = await tx.payment.findUniqueOrThrow({ where: { id: project.payment.id } });
+    const wt = await tx.walletTransaction.findFirst({ where: { relatedPaymentId: payment.id } });
+    // opening a dispute releases the escrow into the held balance, so held money is always RELEASED here
+    const holdsMoney = payment.status === "RELEASED" && hasDisputableMoney(payment, wt);
 
     const netAmount = netEngineerAmount(payment.amountUsd, payment.commission);
     const profile = await tx.engineerProfile.findUnique({ where: { id: payment.engineerId } });
@@ -195,8 +215,9 @@ export async function resolveDispute(adminId: string, projectId: string, resolut
       : new Date();
     const isAvailable = new Date() >= availableAt;
 
-    // Decrement heldByDispute safely (enforcing non-negative balance)
-    const walletUpdate = await tx.wallet.updateMany({
+    // Decrement heldByDispute safely (enforcing non-negative balance).
+    // An old dispute opened with no money behind it is only closed: no balance moves.
+    const walletUpdate = !holdsMoney ? { count: 1 } : await tx.wallet.updateMany({
       where: {
         id: wallet.id,
         heldByDispute: { gte: netAmount },
@@ -215,8 +236,15 @@ export async function resolveDispute(adminId: string, projectId: string, resolut
       throw new ApiError(409, "Conflict: insufficient heldByDispute balance to resolve dispute");
     }
 
-    if (resolution === "ENGINEER") {
-      const wt = await tx.walletTransaction.findFirst({ where: { relatedPaymentId: payment.id } });
+    if (!holdsMoney) {
+      if (payment.status === "REFUNDED" || wt?.status === "REJECTED") {
+        // opening it had brought a cancelled project back to "revision requested"
+        await tx.project.update({
+          where: { id: projectId },
+          data: { status: "CANCELLED", disputePausedAt: null },
+        });
+      }
+    } else if (resolution === "ENGINEER") {
       if (wt) {
         await tx.walletTransaction.update({
           where: { id: wt.id },
@@ -229,13 +257,25 @@ export async function resolveDispute(adminId: string, projectId: string, resolut
         data: { status: "COMPLETED" },
       });
     } else {
-      const wt = await tx.walletTransaction.findFirst({ where: { relatedPaymentId: payment.id } });
       if (wt) {
         await tx.walletTransaction.update({
           where: { id: wt.id },
           data: { status: "REJECTED" },
         });
       }
+      // The client won: the money is owed back to them, so the payment and the project must say so
+      const refunded = await tx.payment.updateMany({
+        where: { id: payment.id, status: "RELEASED" },
+        data: { status: "REFUNDED" },
+      });
+      if (refunded.count === 0) throw new ApiError(409, "Payment was already refunded concurrently");
+      await recordPaymentLedger(tx, payment.id, [
+        { type: "REFUNDED", amount: payment.amountUsd, note: "Dispute resolved for the client — full amount owed back" },
+      ]);
+      await tx.project.update({
+        where: { id: projectId },
+        data: { status: "CANCELLED", disputePausedAt: null },
+      });
     }
 
     await logSystemEvent({
@@ -244,7 +284,13 @@ export async function resolveDispute(adminId: string, projectId: string, resolut
       action: "disputes.resolve",
       targetType: "Project",
       targetId: projectId.toString(),
-      afterState: { resolution, reason, disputeId: activeDispute.id }
+      afterState: {
+        resolution,
+        reason,
+        disputeId: activeDispute.id,
+        heldAmount: holdsMoney ? netAmount : 0,
+        refundOwedUsd: holdsMoney && resolution === "CLIENT" ? Number(payment.amountUsd) : 0,
+      }
     } as any);
 
     // Notify Client and Engineer

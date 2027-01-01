@@ -753,6 +753,11 @@ export async function getManualPaymentSettingsForClient(userId: string) {
     throw new ApiError(403, "You do not have any pending payments");
   }
 
+  return getReceivingAccounts();
+}
+
+/** The accounts the admin set to receive transfers, enabled ones only. The caller decides who may see them. */
+export async function getReceivingAccounts() {
   const settings = await db.platformSettings.findFirst();
   if (!settings || !settings.manualPaymentSettings) {
     return { bankAccounts: [], instapayAccounts: [], walletAccounts: [] };

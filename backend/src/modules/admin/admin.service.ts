@@ -88,10 +88,10 @@ export async function getAdminStats() {
   const inEscrow = payments
     .filter((p) => p.status === "FUNDED")
     .reduce((sum, p) => sum + toNumber(p.amountUsd), 0);
-  const totalCommission = payments.reduce(
-    (sum, p) => sum + toNumber(p.commission),
-    0,
-  );
+  // a refunded payment earns no commission
+  const totalCommission = payments
+    .filter((p) => p.status === "FUNDED" || p.status === "RELEASED")
+    .reduce((sum, p) => sum + toNumber(p.commission), 0);
 
   return {
     totalUsers,

@@ -15,6 +15,7 @@ import {
   listPromos,
   setPromoActive,
 } from "./structural.service";
+import { getReceivingAccounts } from "../payments/manual-payment.service";
 import { STRUCTURAL_PLANS, YEARLY_DISCOUNT_PCT } from "./structural.plans";
 import { AiReadingRequest, aiReadingConfigured, readDrawingWithAi } from "./aiReading.service";
 import { createUserIdRateLimit } from "../../middlewares/rateLimit";
@@ -62,6 +63,11 @@ router.post("/usage", authenticate, t4AccountRateLimit, wrap(async (req, res) =>
 router.post("/promo/check", t3IpRateLimiter, wrap(async (req, res) => {
   const data = await checkPromo(req.body?.code);
   res.status(200).json(ApiResponse(200, data.valid ? "Valid code" : "Invalid code", data));
+}));
+
+// Where to transfer the price of a plan. Any signed-in user may buy one, with or without a project.
+router.get("/payment-accounts", authenticate, t4AccountRateLimit, wrap(async (_req, res) => {
+  res.status(200).json(ApiResponse(200, "Payment accounts", await getReceivingAccounts()));
 }));
 
 router.post("/subscribe", authenticate, ...t2Limiters, wrap(async (req, res) => {
