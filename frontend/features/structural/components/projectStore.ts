@@ -90,6 +90,16 @@ export async function saveState(meta: ProjectMeta, data: unknown, seen: number |
   });
   if (late) throw new Error(NEWER);
 }
+/** a project brought from the account: the three records, in the place of what this browser had of it */
+export async function putProject(meta: ProjectMeta, drawing: unknown, state: unknown): Promise<void> {
+  for (const p of beyondKept(await listProjects(), meta.id, KEEP - 1)) await deleteProject(p.id);
+  await run(["meta", "drawing", "state"], "readwrite", (t) => {
+    t.objectStore("drawing").put({ id: meta.id, v: SCHEMA, data: drawing } satisfies Row);
+    t.objectStore("state").put({ id: meta.id, v: SCHEMA, data: state } satisfies Row);
+    t.objectStore("meta").put(meta);
+  });
+  stampSave(meta.id, meta.savedAt);
+}
 /** both records, or null when one is missing or was written by another version of the platform */
 export async function loadProject<D, S>(id: string): Promise<{ drawing: D; state: S; savedAt: number | null } | null> {
   const get = (s: string) => run<Row | undefined>([s], "readonly", (t) => t.objectStore(s).get(id) as IDBRequest<Row | undefined>);

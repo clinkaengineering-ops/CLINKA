@@ -195,6 +195,7 @@ model User {
   notifications         Notification[]
   clientConversations   Conversation[]      @relation("ClientConversations")
   engineerConversations Conversation[]      @relation("EngineerConversations")
+  structuralProjects    StructuralProject[]
   receivedInvitations   ProjectInvitation[] @relation("EngineerInvitations")
   sentInvitations       ProjectInvitation[] @relation("ClientInvitations")
   ban                   Ban?
@@ -957,6 +958,27 @@ model StructuralSubscription {
   decidedBy   String?
 
   @@index([userId, status])
+}
+
+/// The copy of a structural project an engineer chose to keep on the account (projects.service.ts): two packed parts.
+model StructuralProject {
+  id          Int      @id @default(autoincrement())
+  userId      String
+  key         String
+  name        String
+  sheet       String   @default("")
+  project     String   @default("")
+  savedAt     DateTime
+  drawing     Bytes?
+  drawingMark String?
+  state       Bytes?
+  bytes       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
 }
 
 /// One project counted against an engineer's plan (the first final download of a drawing).

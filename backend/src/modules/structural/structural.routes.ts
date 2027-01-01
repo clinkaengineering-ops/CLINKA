@@ -16,6 +16,7 @@ import {
   setPromoActive,
 } from "./structural.service";
 import { getReceivingAccounts } from "../payments/manual-payment.service";
+import { getPart, listProjects, MAX_PART_BYTES, openPlace, partOf, putPart, removeProject } from "./projects.service";
 import { STRUCTURAL_PLANS, YEARLY_DISCOUNT_PCT } from "./structural.plans";
 import { AiReadingRequest, aiReadingConfigured, readDrawingWithAi } from "./aiReading.service";
 import { createUserIdRateLimit } from "../../middlewares/rateLimit";
@@ -73,6 +74,31 @@ router.get("/payment-accounts", authenticate, t4AccountRateLimit, wrap(async (_r
 router.post("/subscribe", authenticate, ...t2Limiters, wrap(async (req, res) => {
   const sub = await requestSubscription(String(req.user!.userId), req.body ?? {});
   res.status(201).json(ApiResponse(201, "Request received", { ...sub, amountUsd: Number(sub.amountUsd) }));
+}));
+
+// ─── The projects an engineer keeps on the account ─────────────────────────
+
+const me = (req: AuthRequest) => String(req.user!.userId);
+
+router.get("/projects", authenticate, t4AccountRateLimit, wrap(async (req, res) => {
+  res.status(200).json(ApiResponse(200, "Projects", await listProjects(me(req))));
+}));
+router.post("/projects", authenticate, t4AccountRateLimit, wrap(async (req, res) => {
+  res.status(200).json(ApiResponse(200, "Project", await openPlace(me(req), req.body ?? {})));
+}));
+router.put("/projects/:id/:part", authenticate, t4AccountRateLimit, express.raw({ type: "application/octet-stream", limit: MAX_PART_BYTES }), wrap(async (req, res) => {
+  const data = await putPart(me(req), Number(req.params.id), partOf(req.params.part), req.body, { mark: req.query.mark, savedAt: req.query.savedAt });
+  res.status(200).json(ApiResponse(200, "Kept", data));
+}));
+router.get("/projects/:id/:part", authenticate, t4AccountRateLimit, wrap(async (req, res) => {
+  const data = await getPart(me(req), Number(req.params.id), partOf(req.params.part));
+  res.setHeader("Content-Type", "application/octet-stream");
+  res.setHeader("Cache-Control", "no-store, private");
+  res.status(200).send(data);
+}));
+router.delete("/projects/:id", authenticate, t4AccountRateLimit, wrap(async (req, res) => {
+  await removeProject(me(req), Number(req.params.id));
+  res.status(200).json(ApiResponse(200, "Deleted"));
 }));
 
 // ─── Admin ─────────────────────────────────────────────────────────────────

@@ -64,6 +64,8 @@ import { useDownloadGate, GateDialog } from "../plans/useDownloadGate";
 import { newUid, type FreeBeam, type FreeColumn } from "../engine/freeElements";
 import { EditorWorkspace, type EditorFloor, type EditorStart } from "./EditorWorkspace";
 import { RecentProjects } from "./RecentProjects";
+import { copyToAccount, copyWanted, type CopyResult } from "./accountProjects";
+import useAuthStore from "@/store/authStore";
 import { loadProject, NEWER, projectId, sizeMark, projectToRestore, saveDrawing, saveState, stampSave, laterSave, setOpenProject, setRestoring } from "./projectStore";
 import { ReviewStrip, type ReviewState } from "./ReviewStrip";
 import { QualityPanel } from "./QualityPanel";
@@ -1347,7 +1349,18 @@ export function StructuralAssistantPage() {
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [raw, base, scan, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, onePlanSet, autoPick, groundSheet, reviewTab, sampleLoaded, figures, cameTo]);
-  const openSaved = async (id: string) => {
+  // …and on the account, a little after the last change, for who asked for it (accountProjects.ts)
+  const [accountCopy, setAccountCopy] = useState<CopyResult | null>(null);
+  const copyUser = useAuthStore((s) => s.user?.id ?? null);
+  useEffect(() => {
+    if (typeof stateSaved !== "number" || drawingLost || !copyUser || !copyWanted(copyUser)) return;
+    const id = seenRef.current?.id;
+    if (!id) return;
+    let live = true;
+    const timer = window.setTimeout(() => void copyToAccount(id).then((r) => { if (live) setAccountCopy(r); }), 5000);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [stateSaved, drawingLost, copyUser]);
+  const openSaved = async (id: string, brought = false) => {
     setRestoringState(true);
     setRestoring(true);
     setError(null);
@@ -1376,7 +1389,8 @@ export function StructuralAssistantPage() {
     setLoaded(d.loaded && rings ? { ...d.loaded, drawing: { ...d.loaded.drawing, ceilingRings: rings } } : d.loaded);
     setGroundFile(d.groundFile); setFiles(d.files); setPdf(d.pdf); setPendingPick(d.pendingPick); setScan(d.scan ?? null); setScanPdf(null);
     // the edits are also written at once, on every edit: the later of the two
-    const again = d.loaded ? savedEdits(editsKey(id, d.plain?.key ?? "0")) ?? v.edits : NO_EDITS;
+    // (not those of a project just brought from the account: it is later than all this browser has of it)
+    const again = d.loaded ? (brought ? null : savedEdits(editsKey(id, d.plain?.key ?? "0"))) ?? v.edits : NO_EDITS;
     setEditsRaw(again); setHistory([]); setFuture([]);
     setInputs(v.inputs); setRoleOverride(v.roleOverride); setRefPick(v.refPick); setAnswers(v.answers); setLayerRoles(v.layerRoles); setHallSlab(v.hallSlab); setFloorCounts(v.floorCounts); setPlanFloor(v.planFloor);
     setUseArch(v.useArch); setColMode(v.colMode); setFillHoles(v.fillHoles); setProject(v.project); setEngineer(v.engineer); setPlanAck(v.planAck); setOneBuilding(v.oneBuilding ?? false); setSetAside([]);
@@ -1401,7 +1415,7 @@ export function StructuralAssistantPage() {
     if (id) void openSavedRef.current(id);
   }, []);
   /** back to the upload step: the project stays in the list there, and a refresh does not come back to it */
-  const leaveProject = () => { seenRef.current = null; resultRef.current = null; wasRef.current = null; setCameTo(null); setDrawingLost(false); setOpenProject(null); setSavedAt(null); setStage("upload"); setLoaded(null); setRaw(null); setBase(null); setScan(null); setScanPdf(null); };
+  const leaveProject = () => { seenRef.current = null; resultRef.current = null; wasRef.current = null; setCameTo(null); setDrawingLost(false); setAccountCopy(null); setOpenProject(null); setSavedAt(null); setStage("upload"); setLoaded(null); setRaw(null); setBase(null); setScan(null); setScanPdf(null); };
   // Ctrl+Z undoes the last edit
   useEffect(() => {
     if (stage !== "result") return;
@@ -1833,6 +1847,7 @@ export function StructuralAssistantPage() {
       {stage !== "upload" && savedAt !== null && (
         <p role="status" className={cn("text-xs", savedAt === "failed" || savedAt === "newer" ? "font-semibold text-rose-700 dark:text-rose-300" : "text-slate-500")}>
           {savedAt === "newer" ? <>{t("st.recent.newer")} <button type="button" className="underline" onClick={() => { const id = seenRef.current?.id; if (id) void openSaved(id); }}>{t("st.recent.newer.open")}</button></> : savedAt === "failed" ? t("st.recent.failed") : t("st.recent.saved", { at: new Date(savedAt).toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB") })}
+          {accountCopy && <span data-testid="account-copy" className={accountCopy === "kept" ? undefined : "font-semibold text-rose-700 dark:text-rose-300"}> · {t(`st.acc.state.${accountCopy}`)}</span>}
         </p>
       )}
 
@@ -1847,7 +1862,7 @@ export function StructuralAssistantPage() {
       {stage === "upload" && (
         <div className="grid gap-5 lg:grid-cols-3">
           <div className="lg:col-span-3"><UploadRequirements /></div>
-          <RecentProjects onOpen={(id) => void openSaved(id)} busy={busy || restoring} />
+          <RecentProjects onOpen={(id, brought) => void openSaved(id, brought)} busy={busy || restoring} />
           <Card
             className={cn(
               "flex flex-col items-center justify-center gap-4 border-2 border-dashed p-10 text-center lg:col-span-2",
