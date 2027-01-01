@@ -258,7 +258,7 @@ export function StructuralAssistantPage() {
   const assumptions = useMemo(() => checkDesignInputs(inputs).assumptions, [inputs]);
   const [edits, setEditsRaw] = useState<Edits>(NO_EDITS);
   // a project edited before the bent concrete walls were read keeps the openings and columns it was edited on (P-169)
-  const oldFloor = onOldPlacing(edits, 7);
+  const oldFloor = onOldPlacing(edits, 7), oldSloped = onOldPlacing(edits, 8);
   const oldCores = onOldPlacing(edits, 6), loaded = useMemo(() => (asLoaded?.cores && oldCores ? withoutCores(asLoaded) : asLoaded), [asLoaded, oldCores]);
   /** the automatic proposal of the moment, for the edits made on it */
   const autoRef = useRef<Layout | null>(null);
@@ -716,8 +716,8 @@ export function StructuralAssistantPage() {
   const keptAxes = !!loaded?.axes?.names && onOldPlacing(edits, 4), archAxes = keptAxes ? undefined : loaded?.axes ?? undefined;
   // straight axes that leave a column in a corridor or a slab past the façade: those columns go into the walls (planFit.ts)
   const canSettle = useMemo(
-    () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes, ...(oldFloor ? { oldFloor } : {}) }, loaded.openings) : null),
-    [loaded, stage, architectCols, colMode, inputs, archAxes, oldFloor],
+    () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes, ...(oldFloor ? { oldFloor } : {}), ...(oldSloped ? { oldSloped } : {}) }, loaded.openings) : null),
+    [loaded, stage, architectCols, colMode, inputs, archAxes, oldFloor, oldSloped],
   );
   // a project the engineer had edited before that was done keeps its columns, and is told (P-140)
   const oldPlacing = onOldPlacing(edits, canSettle?.settled.since);
@@ -768,10 +768,10 @@ export function StructuralAssistantPage() {
             ...(settled ? { settled: settled.settled } : {}), ...(keptPlaces ? { keptPlaces } : {}),
             edges: loaded.edges,
             offAxisWalls: loaded.offAxis, steps: loaded.steps,
-            archAxes, ...(keptAxes && !architectCols ? { keptAxes } : {}), ...(oldAxes ? { oldAxes } : {}), ...(oldFloor ? { oldFloor } : {}),
+            archAxes, ...(keptAxes && !architectCols ? { keptAxes } : {}), ...(oldAxes ? { oldAxes } : {}), ...(oldFloor ? { oldFloor } : {}), ...(oldSloped ? { oldSloped } : {}),
           }
         : {},
-    [loaded, architectCols, drawnCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces, archAxes, keptAxes, oldAxes, oldFloor],
+    [loaded, architectCols, drawnCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces, archAxes, keptAxes, oldAxes, oldFloor, oldSloped],
   );
   // …with the balcony set into a corner of the floors above, when they all have one plan (pocketCorner.ts)
   const baseOpts = useMemo<LayoutOptions>(() => withFloorPockets({ raw, loaded, floors, designFloor, answers }, plainOpts, inputs), [raw, loaded, floors, designFloor, answers, inputs, plainOpts]);
@@ -966,7 +966,7 @@ export function StructuralAssistantPage() {
   }, [layout, inputs, editedFloors, through, groundOwn]);
   const trySlabSystem = (system: SlabSystem) => {
     const i = { ...inputs, system };
-    const again = settled && loaded ? settledColumns(loaded.walls, loaded.doors, i, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes, ...(oldFloor ? { oldFloor } : {}) }, loaded.openings) : null;
+    const again = settled && loaded ? settledColumns(loaded.walls, loaded.doors, i, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes, ...(oldFloor ? { oldFloor } : {}), ...(oldSloped ? { oldSloped } : {}) }, loaded.openings) : null;
     return trySystem(plans!, deferredEdits, settled && loaded ? withFloorPockets({ raw, loaded, floors, designFloor, answers }, { ...plainOpts, archColumns: again?.archColumns, settled: again?.settled }, i) : baseOpts, i, system);
   };
   /** what the comparison was made of: all but the system itself — another building, other answers or edits, and it is made again */

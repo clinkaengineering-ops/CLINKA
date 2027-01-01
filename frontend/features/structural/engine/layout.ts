@@ -244,6 +244,8 @@ export interface LayoutOptions {
   oldAxes?: boolean;
   /** the floor as it was read before P-172: the project's edits were made on that */
   oldFloor?: boolean;
+  /** the floor as it was read before P-332, when a sloped or curved wall closed no room: the project's edits were made on that */
+  oldSloped?: boolean;
   /** engineer toggled columns: key "xi,yi" → present? */
   columnOverrides?: Record<string, boolean>;
   /**
@@ -599,6 +601,10 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   const floorLines = opts.edges?.length ? wallLines(walls, opts.offAxisWalls, opts.edges) : null;
   const om = floorLines ? outsideMap(floorLines) : null;
   const ends = opts.edges?.length ? (opts.oldFloor ? opts.edges : withoutMarks(opts.edges, [...walls, ...(opts.offAxisWalls ?? [])])) : [];
+  // A sloped or a curved wall closes a room as a straight one does. Left out of the lines a cell looks for on its four sides,
+  // every room behind a curved façade was outside: a fan-shaped hall of 289 m² and two rooms behind an arc got no slab,
+  // while the outline poured round the same walls (wallLines) said floor (P-332).
+  const closing = opts.oldSloped || !opts.offAxisWalls?.length ? ends : [...ends, ...opts.offAxisWalls.map((w): Segment => ({ a: w.a, b: w.b, layer: "" }))];
   let heard = false; // the outside was told from the inside
   const onHosts = new Map([...archByNode].flatMap(([key, c]): [string, ArchColumn][] => {
     const [i, j] = key.split(",").map(Number);
@@ -614,7 +620,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     inside[i] = [];
     for (let j = 0; j < ny - 1; j++) {
       const c = { x: (xs[i] + xs[i + 1]) / 2, y: (ys[j] + ys[j + 1]) / 2 };
-      inside[i][j] = opts.edges?.length ? enclosedByEdges(c, ends) : enclosed(c, walls);
+      inside[i][j] = opts.edges?.length ? enclosedByEdges(c, closing) : enclosed(c, walls);
     }
   }
   // A terrace with the architect's columns along its front is closed by nothing but such marks, and is floor: what the
