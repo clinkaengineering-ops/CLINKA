@@ -14,6 +14,16 @@ import type { ArchColumn } from "./archColumns";
 
 const CLUSTER_TOL = 350; // mm: wall faces closer than this share a grid line
 
+/** Grid lines sit on a 5 mm module. */
+const MODULE = 5;
+/** Slack for the last binary digits of a coordinate, mm: a wall exactly one span from the next is one span from it wherever the plan sits. */
+const FINE = 1e-6;
+/**
+ * p on the module counted from rom — a drawn line of the building itself — and not from the drawing's zero:
+ * where the building sits on the sheet is the draughtsman's choice, and the count of columns must not hang on it (P-328).
+ */
+const onModule = (p: number, from: number) => from + Math.round((p - from) / MODULE + 1e-7) * MODULE;
+
 interface Cand {
   pos: number;
   weight: number;
@@ -24,7 +34,7 @@ function cluster(values: Cand[]): Cand[] {
   const out: Cand[] = [];
   for (const v of sorted) {
     const last = out[out.length - 1];
-    if (last && v.pos - last.pos <= CLUSTER_TOL) {
+    if (last && v.pos - last.pos <= CLUSTER_TOL + FINE) {
       const w = last.weight + v.weight;
       last.pos = (last.pos * last.weight + v.pos * v.weight) / w;
       last.weight = w;
@@ -44,14 +54,14 @@ export function chooseLines(cands: Cand[], minSpan: number, maxSpan: number): nu
   const kept: Cand[] = [first];
   for (const v of c.slice(1, -1)) {
     const prev = kept[kept.length - 1];
-    if (v.pos - prev.pos >= minSpan) {
+    if (v.pos - prev.pos >= minSpan - FINE) {
       kept.push(v);
-    } else if (kept.length > 1 && v.weight > prev.weight && v.pos - kept[kept.length - 2].pos >= minSpan) {
+    } else if (kept.length > 1 && v.weight > prev.weight + FINE && v.pos - kept[kept.length - 2].pos >= minSpan - FINE) {
       kept[kept.length - 1] = v; // a stronger wall line nearby wins
     }
   }
   if (last !== first) {
-    while (kept.length > 1 && last.pos - kept[kept.length - 1].pos < minSpan * 0.6) kept.pop();
+    while (kept.length > 1 && last.pos - kept[kept.length - 1].pos < minSpan * 0.6 - FINE) kept.pop();
     kept.push(last);
   }
   // Fill gaps that are too wide, preferring real wall lines near the ideal spot.
@@ -60,8 +70,8 @@ export function chooseLines(cands: Cand[], minSpan: number, maxSpan: number): nu
     const a = kept[i - 1].pos;
     const b = kept[i].pos;
     const gap = b - a;
-    if (gap > maxSpan) {
-      const n = Math.ceil(gap / maxSpan);
+    if (gap > maxSpan + FINE) {
+      const n = Math.ceil(gap / maxSpan - FINE);
       for (let k = 1; k < n; k++) {
         const ideal = a + (gap * k) / n;
         const near = c.find((q) => Math.abs(q.pos - ideal) < 600 && q.pos > a + 1000 && q.pos < b - 1000);
@@ -70,7 +80,8 @@ export function chooseLines(cands: Cand[], minSpan: number, maxSpan: number): nu
     }
     lines.push(b);
   }
-  return lines.map((p) => Math.round(p / 5) * 5);
+  const from = Math.min(...cands.map((q) => q.pos));
+  return lines.map((p) => onModule(p, from));
 }
 
 const letters = (i: number): string =>
@@ -177,7 +188,7 @@ function clusterPositions(values: number[], tol: number, reach = Infinity): numb
     const chains: number[][] = [];
     s.forEach((v, k) => { if (k && v - s[k - 1] <= tol) chains[chains.length - 1].push(v); else chains.push([v]); });
     const part = (c: number[]): number[] => {
-      const at = Math.round(c.reduce((n, v) => n + v, 0) / c.length / 5) * 5;
+      const at = onModule(c.reduce((n, v) => n + v, 0) / c.length, s[0]);
       if (at - c[0] <= reach && c[c.length - 1] - at <= reach) return [at];
       // the widest gap; of equal ones the one nearest the chain's middle
       const mid = (c[0] + c[c.length - 1]) / 2, off = (k: number) => Math.abs((c[k] + c[k - 1]) / 2 - mid);
@@ -196,7 +207,7 @@ function clusterPositions(values: number[], tol: number, reach = Infinity): numb
       g.last = v;
     } else out.push({ sum: v, n: 1, last: v });
   }
-  return out.map((g) => Math.round(g.sum / g.n / 5) * 5);
+  return out.map((g) => onModule(g.sum / g.n, s[0]));
 }
 
 /** Is the point enclosed by walls in all four directions? */
@@ -534,8 +545,9 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
       if (!long.length || !lines.length) return;
       const lo = Math.min(...long.map((w) => Math.min(...end(w)))), hi = Math.max(...long.map((w) => Math.max(...end(w))));
       const gap = Math.max(600, inputs.minSpan * 0.25);
-      if (lines[0] - lo > gap) lines.unshift(Math.round(lo / 5) * 5);
-      if (hi - lines[lines.length - 1] > gap) lines.push(Math.round(hi / 5) * 5);
+      const from = lines[0];
+      if (lines[0] - lo > gap) lines.unshift(onModule(lo, from));
+      if (hi - lines[lines.length - 1] > gap) lines.push(onModule(hi, from));
     };
     reach(ys, vWalls, (w) => [w.a.y, w.b.y]);
     reach(xs, hWalls, (w) => [w.a.x, w.b.x]);

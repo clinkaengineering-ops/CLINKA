@@ -34,13 +34,15 @@ function axesByBubble(d: ParsedDrawing): FoundAxes | null {
   const labels = d.texts.filter((t) => AXIS_NAME.test(t.text.trim()));
   const circles = d.arcs.filter((a) => Math.abs(a.end - a.start) >= 359 && a.r >= 80 && a.r <= 1500);
   const found = { x: [] as { pos: number; name: string }[], y: [] as { pos: number; name: string }[] };
+  const first = [...lines][0];
   for (const s of lines) {
+    if (!first) break;
     const dx = Math.abs(s.b.x - s.a.x), dy = Math.abs(s.b.y - s.a.y), len = Math.hypot(dx, dy);
     const axis = dx <= len * 0.01 ? "x" : dy <= len * 0.01 ? "y" : null;
     if (!axis) continue;
     const ring = circles.find((c) => [s.a, s.b].some((p) => Math.abs(Math.hypot(c.c.x - p.x, c.c.y - p.y) - c.r) <= 0.1 * c.r + 5));
     const name = ring && labels.find((t) => Math.abs(t.at.x - ring.c.x) <= 1.1 * ring.r && Math.abs(t.at.y - ring.c.y) <= 1.1 * ring.r)?.text.trim();
-    const pos = Math.round((s.a[axis] + s.b[axis]) / 2);
+    const pos = wholeFrom((s.a[axis] + s.b[axis]) / 2, first.a[axis]);
     if (name && !found[axis].some((o) => Math.abs(o.pos - pos) <= 150)) found[axis].push({ pos, name });
   }
   const x = found.x.sort((p, q) => p.pos - q.pos), y = found.y.sort((p, q) => p.pos - q.pos);
@@ -48,6 +50,12 @@ function axesByBubble(d: ParsedDrawing): FoundAxes | null {
   const coded = fileUsesKeyCodedArabic(d.texts), said = (l: { name: string }[]) => (coded && l.some((o) => /[A-Z]/i.test(o.name)) ? [] : l.map((o) => o.name));
   return { x: x.map((o) => o.pos), y: y.map((o) => o.pos), names: { x: said(x), y: said(y) } };
 }
+
+/**
+ * p to the whole millimetre counted from rom, a drawn line of the plan, and not from the drawing's zero: an axis
+ * must come out the same distance from its neighbours wherever the plan sits on the sheet (P-328).
+ */
+const wholeFrom = (p: number, from: number) => from + Math.round(p - from + 1e-7);
 
 function axesByLayer(d: ParsedDrawing): FoundAxes | null {
   const layers = new Set(axisLayers(d));
@@ -74,7 +82,7 @@ function axesByLayer(d: ParsedDrawing): FoundAxes | null {
     }
     // axes cross most of the plan: drop short stray centre lines (doors, stairs)
     const longest = Math.max(0, ...out.map((o) => o.len));
-    return out.filter((o) => o.len >= 0.35 * longest).map((o) => Math.round(o.pos));
+    return out.filter((o) => o.len >= 0.35 * longest).map((o) => wholeFrom(o.pos, sorted[0].pos));
   };
   const x = cluster(vs), y = cluster(hs);
   return x.length >= 2 && y.length >= 2 ? { x, y } : null;

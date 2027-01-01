@@ -1,0 +1,70 @@
+// P-328: the grid of a plan is the same grid wherever the plan sits on the sheet.
+// Grid lines were rounded to 5 mm, and the architect's axes to 1 mm, counted from the drawing's zero: a plan moved
+// by 137 mm had every line up to 2.5 mm elsewhere relative to its walls, and a wall exactly one span from the next
+// was one span from it or a hair less by the last digits. Real drawings came out with one column more or less.
+import { describe, expect, it } from "vitest";
+import { chooseLines } from "./layout";
+import { findAxes } from "./axes";
+import type { ParsedDrawing, Segment } from "./types";
+
+const MOVES = [0, 1_000_000, 137.3, -61.7, -2_500_000.4, 55555.5, 2.5, 1.2];
+
+/** wall lines of a plan at positions off every round number, with their lengths as weights */
+const WALLS = [0.3, 412.8, 3712.3, 3961.1, 7424.9, 9003.2, 12850.7, 16001.4, 19333.6, 19700.2, 24111.9].map((pos, i) => ({ pos, weight: 3000 + 700 * (i % 4) }));
+
+describe("the grid is the same wherever the plan sits (P-328)", () => {
+  it("the lines chosen keep their distances from the walls when the plan is moved", () => {
+    const still = chooseLines(WALLS, 2500, 6000);
+    expect(still.length).toBeGreaterThan(3);
+    for (const d of MOVES) {
+      const there = chooseLines(WALLS.map((w) => ({ ...w, pos: w.pos + d })), 2500, 6000);
+      expect(there.length, `moved ${d}`).toBe(still.length);
+      there.forEach((p, i) => expect(p - d, `line ${i} moved ${d}`).toBeCloseTo(still[i], 4));
+    }
+  });
+
+  it("the lines are on the 5 mm module counted from a wall of the plan", () => {
+    const lines = chooseLines(WALLS.map((w) => ({ ...w, pos: w.pos + 137.3 })), 2500, 6000);
+    for (const p of lines) {
+      const steps = (p - (0.3 + 137.3)) / 5;
+      expect(Math.abs(steps - Math.round(steps))).toBeLessThan(1e-6);
+    }
+  });
+
+  it("a plan drawn on whole numbers keeps the grid it had", () => {
+    // (walls on multiples of 5: the module counted from a wall is the module counted from zero)
+    const on = [0, 250, 4000, 4250, 8000, 12000, 12250, 16500].map((pos, i) => ({ pos, weight: 4000 + 500 * (i % 3) }));
+    const lines = chooseLines(on, 2500, 6000);
+    for (const p of lines) expect(p % 5).toBe(0);
+    expect(lines[0]).toBe(130); // the two faces at 0 and 250, weighed by their lengths, to the module: as before
+  });
+
+  it("walls exactly one span apart, as a file drawn in metres gives them, make the same grid at every place", () => {
+    const m = (mm: number) => Number((mm / 1000).toFixed(5)) * 1000; // 2.5 m read as 2500.0000000000005 and the like
+    const base = [0, 2500, 5000, 7500, 13500, 16000].map((v) => m(v + 40942.37));
+    const still = chooseLines(base.map((pos) => ({ pos, weight: 5000 })), 2500, 6000);
+    for (const d of MOVES) {
+      const there = chooseLines(base.map((pos) => ({ pos: pos + d, weight: 5000 })), 2500, 6000);
+      expect(there.map((p) => Math.round((p - d) * 100) / 100), `moved ${d}`).toEqual(still.map((p) => Math.round(p * 100) / 100));
+    }
+  });
+
+  it("the architect's axes keep their distances from one another when the plan is moved", () => {
+    const xs = [100.4, 4310.9, 8725.5, 13140.2], ys = [50.6, 5275.5, 9900.1];
+    const plan = (dx: number, dy: number): ParsedDrawing => {
+      const segments: Segment[] = [
+        ...xs.map((x) => ({ a: { x: x + dx, y: -2000 + dy }, b: { x: x + dx, y: 12000 + dy }, layer: "AXIS" })),
+        ...ys.map((y) => ({ a: { x: -2000 + dx, y: y + dy }, b: { x: 15000 + dx, y: y + dy }, layer: "AXIS" })),
+      ];
+      return { segments, arcs: [], texts: [], layers: ["AXIS"], unitScale: 1, unitSource: "header", bounds: { min: { x: -2000 + dx, y: -2000 + dy }, max: { x: 15000 + dx, y: 12000 + dy } } };
+    };
+    const still = findAxes(plan(0, 0))!;
+    expect(still.x.length).toBe(4);
+    expect(still.y.length).toBe(3);
+    for (const d of MOVES) {
+      const there = findAxes(plan(d, -d))!;
+      there.x.forEach((p, i) => expect(p - d, `x axis ${i} moved ${d}`).toBeCloseTo(still.x[i], 4));
+      there.y.forEach((p, i) => expect(p + d, `y axis ${i} moved ${d}`).toBeCloseTo(still.y[i], 4));
+    }
+  });
+});
