@@ -1,3 +1,4 @@
+import { giveProjectChatTo } from "../messages/projectChat";
 import db from "../../config/db";
 import ApiError from "../../utils/ApiError";
 import { createNotification } from "../../utils/notifications";
@@ -179,17 +180,9 @@ export async function approveBid(clientId: string, bidId: number) {
   });
 
   if (engineerUser) {
-    await db.conversation.upsert({
-      where: { projectId: project.id },
-      create: {
-        projectId: project.id,
-        clientId: project.clientId,
-        engineerId: engineerUser.id,
-      },
-      update: {
-        engineerId: engineerUser.id,
-      },
-    });
+    await db.$transaction((tx) =>
+      giveProjectChatTo(tx, { projectId: project.id, clientId: project.clientId, engineerId: engineerUser.id }),
+    );
   }
 
   if (engineerUser) {

@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Card, Button } from "@/components/UI";
 import { IconMail } from "@/components/Icons";
 import { useI18n } from "@/i18n";
+import { ResendVerification } from "./ResendVerification";
 
 export function CheckEmailForm() {
   const { t } = useI18n();
@@ -29,6 +30,7 @@ export function CheckEmailForm() {
           </p>
         )}
         <p className="text-sm text-slate-500">{t("auth.checkEmail.hint")}</p>
+        {email && <ResendVerification email={email} />}
         <Link href="/login" className="block pt-2">
           <Button variant="secondary" className="w-full">
             {t("auth.signInLink")}

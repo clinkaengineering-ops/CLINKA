@@ -4,6 +4,7 @@ type MemoryEntry = { value: string; expiresAt?: number };
 const memoryStore = new Map<string, MemoryEntry>();
 
 let redisClient: Redis | null = null;
+/** the connection is down: kept in memory until it is back (it was one error, and never Redis again until a restart) */
 let redisUnavailable = false;
 
 function memoryGet(key: string): string | null {
@@ -28,26 +29,24 @@ function memoryDel(key: string) {
 }
 
 export function getRedisClient(): Redis | null {
-  if (
-    redisUnavailable ||
-    !process.env.REDIS_URL?.trim() ||
-    process.env.DISABLE_REDIS === "true"
-  ) {
-    return null;
-  }
+  if (!process.env.REDIS_URL?.trim() || process.env.DISABLE_REDIS === "true") return null;
   if (!redisClient) {
     redisClient = new Redis(process.env.REDIS_URL, {
       maxRetriesPerRequest: 1,
-      lazyConnect: true,
-      enableOfflineQueue: false,
+      // the first command waits for the connection: refused at once, it turned Redis off for the life of the process
+      enableOfflineQueue: true,
+      connectTimeout: 5000,
     });
-    redisClient.on("connect", () => console.log("✅ Redis connected"));
+    redisClient.on("ready", () => {
+      redisUnavailable = false;
+      console.log("✅ Redis connected");
+    });
     redisClient.on("error", (err) => {
       console.warn("Redis unavailable, using in-memory OTP store:", err.message);
       redisUnavailable = true;
     });
   }
-  return redisClient;
+  return redisUnavailable ? null : redisClient;
 }
 
 export async function cacheSet(
@@ -61,7 +60,7 @@ export async function cacheSet(
       await redis.set(key, value, "EX", ttlSec);
       return;
     } catch {
-      redisUnavailable = true;
+      /* away: kept in memory, and Redis is used again when it is back */
     }
   }
   memorySet(key, value, ttlSec);
@@ -74,21 +73,20 @@ export async function cacheGet(key: string): Promise<string | null> {
       const value = await redis.get(key);
       if (value !== null) return value;
     } catch {
-      redisUnavailable = true;
+      /* away: what is in memory */
     }
   }
   return memoryGet(key);
 }
 
 export async function cacheDel(key: string): Promise<void> {
+  memoryDel(key); // (it may have been kept here while Redis was away)
   const redis = getRedisClient();
-  if (redis && !redisUnavailable) {
+  if (redis) {
     try {
       await redis.del(key);
-      return;
     } catch {
-      redisUnavailable = true;
+      /* away: it comes back by itself */
     }
   }
-  memoryDel(key);
 }

@@ -4,6 +4,7 @@ import { createNotification } from "../../utils/notifications";
 import { SendMessageInput } from "./messages.validation";
 import { scanMessageContent } from "./content.scanner";
 import { assertUserNotBanned, banUserFor30Days } from "./ban.service";
+import { hiddenUpTo } from "./projectChat";
 import { BanReason } from "../../generated/prisma/enums";
 
 export function formatDuration(seconds?: number | null): string | null {
@@ -77,13 +78,15 @@ export async function getMyConversations(userId: string) {
     orderBy: { createdAt: "desc" },
   });
 
+  const hidden = await Promise.all(conversations.map((conv) => hiddenUpTo(db, conv, userId)));
   const unreadCounts = await Promise.all(
-    conversations.map((conv) => {
+    conversations.map((conv, idx) => {
       const isClient = conv.clientId === userId;
       const lastRead = isClient ? conv.clientLastReadAt : conv.engineerLastReadAt;
       return db.message.count({
         where: {
           conversationId: conv.id,
+          id: { gt: hidden[idx] },
           senderId: { not: userId },
           ...(lastRead ? { createdAt: { gt: lastRead } } : {}),
         },
@@ -94,7 +97,7 @@ export async function getMyConversations(userId: string) {
   return conversations.map((conv, idx) => {
     const isClient = conv.clientId === userId;
     const other = isClient ? conv.engineer : conv.client;
-    const lastMessage = conv.messages[0] ?? null;
+    const newest = conv.messages[0] ?? null, lastMessage = newest && newest.id > hidden[idx] ? newest : null;
 
     return {
       id: conv.id,
@@ -191,12 +194,13 @@ export async function getMessages(
   }
 
   await markConversationRead(conversationId, userId);
+  const where = { conversationId: Number(conversationId), id: { gt: await hiddenUpTo(db, conv, userId) } };
 
   // Page 1 = the NEWEST `limit` messages. We query newest-first (stable order by
   // the auto-increment id), then reverse so the client receives oldest -> newest.
   const [newestFirst, total] = await Promise.all([
     db.message.findMany({
-      where: { conversationId: Number(conversationId) },
+      where,
       include: {
         sender: { select: { id: true, name: true, role: true } },
       },
@@ -204,7 +208,7 @@ export async function getMessages(
       skip: (page - 1) * limit,
       take: limit,
     }),
-    db.message.count({ where: { conversationId: Number(conversationId) } }),
+    db.message.count({ where }),
   ]);
 
   const messages = newestFirst.reverse();

@@ -65,7 +65,7 @@ router.post("/logout", authenticate, logoutController);
 router.get("/verify-email", verifyEmailController);
 router.post("/forgot-password", ...t1OtpLimiters, forgotPasswordController);
 router.post("/reset-password", ...t1RegisterLimiters, resetPasswordController);
-router.post("/resend-verification", authenticate, ...t1OtpLimiters, resendVerificationController);
+router.post("/resend-verification", ...t1OtpLimiters, resendVerificationController);
 router.post("/change-password", authenticate, ...t3Limiters, changePasswordController);
 router.post("/request-email-change", authenticate, ...t1OtpLimiters, requestEmailChangeController);
 router.post("/confirm-email-change", authenticate, ...t1OtpLimiters, confirmEmailChangeController);

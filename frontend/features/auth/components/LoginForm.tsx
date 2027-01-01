@@ -11,6 +11,7 @@ import {
 } from "@/lib/validation";
 import { Button, Card, Divider, Field, Input } from "@/components/UI";
 import { PasswordInput } from "@/components/PasswordInput";
+import { ResendVerification } from "./ResendVerification";
 import { IconArrow, IconLock, IconMail, IconEye } from "@/components/Icons";
 import { useI18n } from "@/i18n";
 
@@ -39,7 +40,7 @@ function GoogleIcon() {
 
 export function LoginForm() {
   const { t } = useI18n();
-  const { login, loading, error } = useLogin();
+  const { login, loading, error, unverified } = useLogin();
   const searchParams = useSearchParams();
   const [form, setForm] = useState({ email: "", password: "" });
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -69,6 +70,7 @@ export function LoginForm() {
 
       <div className="mt-6 space-y-4">
         {error && <p className="text-sm text-rose-500">{error}</p>}
+        {unverified && <ResendVerification key={unverified} email={unverified} />}
         {fieldErrors._form && (
           <p className="text-sm text-rose-500">{fieldErrors._form}</p>
         )}

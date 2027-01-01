@@ -5,11 +5,10 @@ import { optionalStoredMediaPathSchema, storedMediaPathSchema } from "../../util
 export const updateProfileSchema = z.object({
   name: nameField.optional(),
   bio: optionalBioField,
-  coverImageUrl: optionalStoredMediaPathSchema,
+  // (the cover is not here: it is set by uploading one. Given as an address it could name another's file, which the next upload deleted)
   nationality: z.string().optional().nullable(),
   
   // New Professional Profile fields
-  coverBannerUrl: optionalStoredMediaPathSchema,
   professionalHeadline: z.string().max(100).optional().nullable(),
   currentPosition: z.string().max(100).optional().nullable(),
   currentCompany: z.string().max(100).optional().nullable(),
