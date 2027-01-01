@@ -110,7 +110,7 @@ import { autoColumns, axisColumns, completeArchitectColumns } from "../engine/au
 import { settledColumns } from "../engine/planFit";
 import type { LayoutOptions } from "../engine/layout";
 import { lessFence } from "../engine/fence";
-import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid } from "../engine/floorEdits";
+import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, onStoreys } from "../engine/floorEdits";
 import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setLiftCore, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
 import { finishLayout, layoutWithEdits, optionsWithPockets, readPlan, withoutCores, type Loaded } from "../engine/planLayout";
 
@@ -195,10 +195,15 @@ interface DrawingRecord {
   /** (a project saved before scans were taken has none) */
   scan?: ScanSource | null;
 }
+interface DesignFigures { revision: string; concrete: number; steel: number }
+/** the design data of a building nothing was said of yet: the essential part (code, zone, soil, materials) is empty, and asked */
+const newInputs = (): DesignInputs => ({ ...DEFAULT_INPUTS, ...PRESETS.villa, buildingType: "villa", system: suggestedSystem("villa") });
 interface SourcePdf { name: string; pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user"; sure: boolean; title: number | null }
 interface SourceFile { name: string; pdf?: { pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user" | "siblings"; sure: boolean }; drawing: ParsedDrawing }
 /** …and what the engineer said and did */
 interface StateRecord {
+  /** what the design came to when this was saved: another result when it is opened again is said (absent in older projects) */
+  result?: DesignFigures;
   stage: Stage;
   edits: Edits;
   inputs: DesignInputs;
@@ -248,13 +253,7 @@ export function StructuralAssistantPage() {
   // the design keeps the page busy for a few seconds: an overlay says so (first design, and every re-design)
   const [designing, setDesigning] = useState(false);
   const [dragOver, setDragOver] = useState(false);
-  const [inputs, setInputs] = useState<DesignInputs>({
-    ...DEFAULT_INPUTS,
-    ...PRESETS.villa,
-    buildingType: "villa",
-    system: suggestedSystem("villa"),
-    // essential data (code, seismic zone, soil, materials) starts empty: the engineer chooses it
-  });
+  const [inputs, setInputs] = useState<DesignInputs>(newInputs);
   const [missing, setMissing] = useState<MissingItem[]>([]);
   // once the engineer pressed "design", the list follows what is still missing
   const stillMissing = missing.length ? checkDesignInputs(inputs).missing : missing;
@@ -352,6 +351,9 @@ export function StructuralAssistantPage() {
   const [aiLayers, setAiLayers] = useState<AiState>({ status: "idle" });
   const [aiSheetsApplied, setAiSheetsApplied] = useState(false);
   const [aiLayersApplied, setAiLayersApplied] = useState(false);
+  /** the engineer's word on the building before: the notices he answered, his review and approval (set where they are kept, below) */
+  const forgetRef = useRef<() => void>(() => undefined);
+  const forgetAnswers = () => forgetRef.current();
   const forgetLayerRoles = () => {
     rolesRef.current = {};
     setLayerRoles({});
@@ -619,8 +621,18 @@ export function StructuralAssistantPage() {
     const name = list.map((x) => x.name).join(" + ");
     openProjectSheets(name, drawing, sheets);
   };
+  /**
+   * Another building: nothing said of the one before is true of it. Its soil report, its footing sizes and the answers to
+   * its notices used to come along, and the questions about them were not asked (MS-05, MS-06).
+   */
+  const startNew = () => {
+    setInputs(newInputs()); setMissing([]); setProject("");
+    setRoleOverride({}); setRefPick(null); setFloorCounts({}); setHallSlab({}); setPlanFloor("");
+    setColMode("axes"); setFillHoles(false);
+    forgetAnswers();
+  };
   const onFiles = async (list: File[]) => {
-    if (list.length) askRatingIfDone();
+    if (list.length) { askRatingIfDone(); startNew(); }
     if (list.length <= 1) {
       setFiles(null);
       return onFile(list[0]);
@@ -801,6 +813,8 @@ export function StructuralAssistantPage() {
   }, [appliedState, loaded, autoOn, edits]);
   const designEdits = autoOn ? edits : applied;
   const deferredEdits = useDeferredValue(designEdits);
+  // the edits of single floors are keyed by the slab's number: with another number of storeys they are keyed again
+  useEffect(() => { const again = onStoreys(edits, inputs.floors); if (again !== edits) setEditsRaw(again); }, [edits, inputs.floors]);
   const redesigning = deferredEdits !== designEdits;
   /** edits made that the design has not been done for */
   const pending = !autoOn && edits !== applied;
@@ -1278,37 +1292,61 @@ export function StructuralAssistantPage() {
   }, [edits, stage, loaded, plain]);
 
   // ── the whole project in the browser (projectStore.ts): a refresh comes back to where the engineer was ──
-  const [savedAt, setSavedAt] = useState<number | "failed" | "newer" | null>(null);
+  const [stateSaved, setSavedAt] = useState<number | "failed" | "newer" | null>(null);
+  /** the drawing's own record could not be written: without it the rest opens nothing. Tried again after a while */
+  const [drawingLost, setDrawingLost] = useState(false);
+  const [drawingTry, setDrawingTry] = useState(0);
+  const savedAt = drawingLost && stateSaved !== "newer" ? "failed" : stateSaved;
+  useEffect(() => {
+    if (!drawingLost) return;
+    const id = window.setTimeout(() => setDrawingTry((n) => n + 1), 20_000);
+    return () => window.clearTimeout(id);
+  }, [drawingLost, drawingTry]);
+  /** what the design of the opened project had come to when it was saved, until it is compared with what it comes to now */
+  const wasRef = useRef<DesignFigures | null>(null);
+  const [cameTo, setCameTo] = useState<{ was: DesignFigures; now: DesignFigures } | null>(null);
   /** what is in that save: a tab where nothing was changed since writes nothing (opening a project is not a change of it) */
   const keptRef = useRef<string | null>(null);
+  /** the result last written with the project; null when it was just opened: nothing in it was changed yet */
+  const resultRef = useRef<string | null>(null);
   const [restoring, setRestoringState] = useState(false);
   // the drawing: written when it is read again (it is large)
   useEffect(() => {
     if (stage === "upload" || sampleLoaded || (!raw && !base && !scan)) return;
     const id = window.setTimeout(() => {
-      saveDrawing(fileId(), { raw, base, loaded: asLoaded, plain, rawOrig: raw ? rawOrigRef.current : null, groundFile, files, pdf, pendingPick, scan } satisfies DrawingRecord).catch(() => setSavedAt("failed"));
+      saveDrawing(fileId(), { raw, base, loaded: asLoaded, plain, rawOrig: raw ? rawOrigRef.current : null, groundFile, files, pdf, pendingPick, scan } satisfies DrawingRecord).then(() => setDrawingLost(false), () => setDrawingLost(true));
     }, 1200);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw, base, asLoaded, plain, groundFile, files, pdf, pendingPick, scan, stage === "upload", sampleLoaded]);
+  }, [raw, base, asLoaded, plain, groundFile, files, pdf, pendingPick, scan, stage === "upload", sampleLoaded, drawingTry]);
+  const figures = useMemo<DesignFigures | undefined>(() => (revision && design && !pending && !redesigning ? { revision, concrete: design.quantities.concrete, steel: design.quantities.steel } : undefined), [revision, design, pending, redesigning]);
+  // the first design of a project just opened, before anything is changed in it
+  useEffect(() => {
+    const was = wasRef.current;
+    if (!was || !figures || restoring) return;
+    wasRef.current = null;
+    if (was.revision !== figures.revision) setCameTo({ was, now: figures });
+  }, [figures, restoring]);
   // everything else: written after every change (it is small)
   useEffect(() => {
     if (stage === "upload" || sampleLoaded || (!raw && !base && !scan)) return;
     const timer = window.setTimeout(() => {
       const id = fileId(), now = Date.now(), seen = seenRef.current?.id === id ? seenRef.current.at : null;
       const record = { stage, edits, inputs, roleOverride, refPick, answers, answersKey: answersOf.current, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, onePlanSet, autoPick, groundSheet, reviewTab } satisfies StateRecord, sheet = loaded?.sheetTitle ?? "", content = JSON.stringify([id, sheet, record]), kept = keptRef.current;
-      if (content === kept) return;
+      // (the result goes with a change of the project; by itself — another version of the platform — it is no change of it)
+      if (content === kept && (!figures || resultRef.current === null || resultRef.current === figures.revision)) return;
+      resultRef.current = figures?.revision ?? "";
       keptRef.current = content;
       seenRef.current = { id, at: now }; // (the next save may be asked for before this one is done)
       saveState(
         { id, name: raw?.name ?? base?.name ?? scan!.name, sheet, project: project.trim(), savedAt: now },
-        record,
+        figures ? { ...record, result: figures } : record,
         seen,
       ).then(() => { stampSave(id, now); setOpenProject(id); setSavedAt(now); }, (e) => { keptRef.current = kept; seenRef.current = seen === null ? null : { id, at: seen }; setSavedAt(e instanceof Error && e.message === NEWER ? "newer" : "failed"); });
     }, 400);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw, base, scan, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, onePlanSet, autoPick, groundSheet, reviewTab, sampleLoaded]);
+  }, [raw, base, scan, loaded, stage, edits, inputs, roleOverride, refPick, answers, layerRoles, hallSlab, floorCounts, planFloor, useArch, colMode, fillHoles, project, engineer, planAck, oneBuilding, onePlanSet, autoPick, groundSheet, reviewTab, sampleLoaded, figures, cameTo]);
   const openSaved = async (id: string) => {
     setRestoringState(true);
     setRestoring(true);
@@ -1323,8 +1361,10 @@ export function StructuralAssistantPage() {
     }
     const d = p.drawing, v = p.state;
     seenRef.current = p.savedAt === null ? null : { id, at: p.savedAt };
-    keptRef.current = JSON.stringify([id, d.loaded?.sheetTitle ?? "", v]);
-    setSavedAt(null);
+    const { result: cameToThen, ...said } = v;
+    keptRef.current = JSON.stringify([id, d.loaded?.sheetTitle ?? "", said]);
+    resultRef.current = null; wasRef.current = v.stage === "result" ? cameToThen ?? null : null; setCameTo(null);
+    setSavedAt(null); setDrawingLost(false); forgetAnswers();
     rawOrigRef.current = d.rawOrig;
     rolesRef.current = v.layerRoles;
     answersOf.current = v.answersKey;
@@ -1361,7 +1401,7 @@ export function StructuralAssistantPage() {
     if (id) void openSavedRef.current(id);
   }, []);
   /** back to the upload step: the project stays in the list there, and a refresh does not come back to it */
-  const leaveProject = () => { seenRef.current = null; setOpenProject(null); setSavedAt(null); setStage("upload"); setLoaded(null); setRaw(null); setBase(null); setScan(null); setScanPdf(null); };
+  const leaveProject = () => { seenRef.current = null; resultRef.current = null; wasRef.current = null; setCameTo(null); setDrawingLost(false); setOpenProject(null); setSavedAt(null); setStage("upload"); setLoaded(null); setRaw(null); setBase(null); setScan(null); setScanPdf(null); };
   // Ctrl+Z undoes the last edit
   useEffect(() => {
     if (stage !== "result") return;
@@ -1429,7 +1469,8 @@ export function StructuralAssistantPage() {
   const notices: Notice[] = [
     ...anomalies.map((a): Notice => {
       // (a floor that loses much more of its slab is a new question)
-      const key = `${a.kind}:${a.kind === "floor-bare" ? Math.floor(a.value / 10) : a.ids.join(",")}`;
+      // (and so is the same element with another figure)
+      const key = `${a.kind}:${a.kind === "floor-bare" ? Math.floor(a.value / 10) : `${a.ids.join(",")}:${Math.round(a.value)}`}`;
       return {
         key,
         title: t(`st.nt.${a.kind}`, { v: a.kind === "column-huge" ? columnSizeOf(a.value) : String(a.value) }),
@@ -1451,7 +1492,8 @@ export function StructuralAssistantPage() {
   const bareFloorMeant = notices.some((n) => n.key.startsWith("floor-bare:") && n.acked);
   // The review states (ReviewStrip.tsx). "Reviewed" and "approved" are the engineer's word about the model AS IT IS:
   // this token changes with every edit, every change of the design data and every new drawing, and his word with it.
-  const modelNow = useMemo(() => ({}), [loaded, edits, inputs]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (the revision too: columns placed another way, holes filled, a hall's slab change the building and none of the three: MS-02)
+  const modelNow = useMemo(() => ({}), [loaded, edits, inputs, revision]); // eslint-disable-line react-hooks/exhaustive-deps
   const [reviewedModel, setReviewedModel] = useState<object | null>(null);
   const [approvedModel, setApprovedModel] = useState<object | null>(null);
   // the quality system's own failed checks, once it has looked at the design (QualityPanel.tsx)
@@ -1461,7 +1503,9 @@ export function StructuralAssistantPage() {
   // how many questions on the reading were open when the design was asked for (they are only counted on that step)
   const [openAsks, setOpenAsks] = useState<number | undefined>(undefined);
   useEffect(() => { if (stage === "inputs" && plain) setOpenAsks(readingOpen); }, [stage, plain, readingOpen]);
-  const approvedNow = approvedModel === modelNow;
+  /** …and only while every check holds and every notice is answered */
+  const approvedNow = approvedModel === modelNow && checkFails === 0 && openNotices === 0;
+  useEffect(() => { forgetRef.current = () => { setAnomalyAck([]); setPlantedAck(false); setReviewedModel(null); setApprovedModel(null); setHeldFails(0); }; }, []);
   const qualityCtx = useMemo<QualityContext | null>(() => (layout && design && loaded ? {
     layout, design, inputs, set: drawingSet, bbs,
     read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? drawnCols : [], traced: !!scan,
@@ -1480,7 +1524,7 @@ export function StructuralAssistantPage() {
   const settleStamp = () => { if (qualityCtx && stampedCtx.current !== qualityCtx) stampWith(qualityCtx, runQuality(qualityCtx)); };
   const review: ReviewState = {
     done: reviewedModel === modelNow,
-    approved: approvedModel === modelNow,
+    approved: approvedNow,
     validated: !!design && checkFails === 0,
     fails: checkFails,
     redesigning: redesigning || pending,
@@ -1792,6 +1836,13 @@ export function StructuralAssistantPage() {
         </p>
       )}
 
+      {cameTo && stage === "result" && (
+        <div role="status" data-testid="came-to-another" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+          <span>{t("st.recent.changed", { was: cameTo.was.revision, now: cameTo.now.revision, c0: cameTo.was.concrete, c1: cameTo.now.concrete, s0: cameTo.was.steel, s1: cameTo.now.steel })}</span>
+          <Button size="sm" variant="secondary" onClick={() => { resultRef.current = ""; setCameTo(null); /* read: this result is the project's from now on */ }}>{t("st.recent.changed.ok")}</Button>
+        </div>
+      )}
+
       {/* 1. upload */}
       {stage === "upload" && (
         <div className="grid gap-5 lg:grid-cols-3">
@@ -1835,7 +1886,7 @@ export function StructuralAssistantPage() {
               <Button size="lg" onClick={() => fileRef.current?.click()} disabled={busy} icon={<IconFile width={18} height={18} />}>
                 {busy ? t("st.upload.reading") : t("st.upload.choose")}
               </Button>
-              <Button size="lg" variant="outline" onClick={() => { sampleRef.current = true; setSampleLoaded(true); load("sample-villa.dxf", sampleVillaDxf()); }} icon={<IconLayers width={18} height={18} />}>
+              <Button size="lg" variant="outline" onClick={() => { startNew(); sampleRef.current = true; setSampleLoaded(true); load("sample-villa.dxf", sampleVillaDxf()); }} icon={<IconLayers width={18} height={18} />}>
                 {t("st.upload.sample")}
               </Button>
             </div>

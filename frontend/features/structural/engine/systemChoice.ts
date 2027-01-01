@@ -44,7 +44,25 @@ export const panelKey = (p: { min: { x: number; y: number }; max: { x: number; y
 /** The engineer's choices of slab systems, on top of what the platform chose. */
 export function applySystemChoices(layout: Layout, choices: Record<string, PanelSystem> | undefined): Layout {
   if (!choices || !Object.keys(choices).length) return layout;
-  return { ...layout, slabs: layout.slabs.map((p) => (choices[panelKey(p)] ? { ...p, system: choices[panelKey(p)] } : p)) };
+  const key = choiceOf(layout.slabs, choices);
+  return { ...layout, slabs: layout.slabs.map((p) => { const k = key.get(p); return k ? { ...p, system: choices[k] } : p; }) };
+}
+
+/**
+ * Which choice each slab has. With its own centre moved a little (an axis beside it moved 10 cm) a slab is the one whose
+ * middle the choice still points at: within a quarter of its sides, and only when no other choice is its own.
+ */
+export function choiceOf(slabs: SlabPanel[], choices: Record<string, PanelSystem>): Map<SlabPanel, string> {
+  const out = new Map<SlabPanel, string>(), used = new Set<string>();
+  for (const p of slabs) { const k = panelKey(p); if (choices[k]) { out.set(p, k); used.add(k); } }
+  for (const k of Object.keys(choices)) {
+    if (used.has(k)) continue;
+    const [x, y] = k.split(",").map(Number);
+    const off = (p: SlabPanel) => Math.max(Math.abs(x - (p.min.x + p.max.x) / 2) / (p.max.x - p.min.x), Math.abs(y - (p.min.y + p.max.y) / 2) / (p.max.y - p.min.y));
+    const near = slabs.filter((p) => !out.has(p) && off(p) <= 0.25).sort((a, b) => off(a) - off(b))[0];
+    if (near) out.set(near, k);
+  }
+  return out;
 }
 
 /** Every panel gets its system: chosen per panel ("auto") or the floor's. */

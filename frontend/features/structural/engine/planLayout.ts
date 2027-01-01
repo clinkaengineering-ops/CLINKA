@@ -30,10 +30,10 @@ import { withLiftCores } from "./liftCore";
 import { applyFreeOpenings, bakeFreeAxes, openingKey, resolveFreeColumns, slopedKey, type FreeElements } from "./freeElements";
 import { applySlabCuts } from "./slabCuts";
 import { isEdited, type LayoutEdits } from "./edits";
-import { applySystemChoices, proposeWithSystems } from "./systemChoice";
+import { applySystemChoices, choiceOf, proposeWithSystems } from "./systemChoice";
 import { columnsOfPartOnly } from "./autoColumns";
 import { lessFence, withoutFenceLayer, withoutOuterRing } from "./fence";
-import { gridOfLayout, mergeEdits, onGrid } from "./floorEdits";
+import { gridOfLayout, mergeEdits, onGrid, staleFloorEdits } from "./floorEdits";
 import { storeyHeights } from "./storeys";
 import type { LayoutOptions } from "./layout";
 import type { DesignInputs, Layout, ParsedDrawing, Wall } from "./types";
@@ -173,7 +173,10 @@ export function bakedOn(e: LayoutEdits, auto: Layout): LayoutEdits {
 
 /** The plan with the engineer's edits on the automatic proposal `auto`; `floor`: one floor's own edits on top, keyed on the edited plan's axes. */
 export function layoutWithEdits(loaded: Loaded, auto: Layout, given: LayoutEdits, inputs: DesignInputs, baseOpts: LayoutOptions, floor?: LayoutEdits): Layout {
-  if (!isEdited({ ...given, floors: undefined, columnTops: undefined }) && !floor) return auto;
+  if (!isEdited({ ...given, floors: undefined, columnTops: undefined }) && !floor) {
+    const gone = staleFloorEdits(given, gridOfLayout(auto), new Set());
+    return gone ? { ...auto, warnings: [...auto.warnings, `edits-stale:${gone}`] } : auto;
+  }
   const grid = gridOfLayout(auto);
   const moved = onGrid(given, grid);
   let edits = moved.edits;
@@ -214,6 +217,7 @@ export function layoutWithEdits(loaded: Loaded, auto: Layout, given: LayoutEdits
   // the slabs whose system the engineer set (not under a flat slab: it is the whole floor)
   const out = inputs.system === "flat" ? editedLayout : applySystemChoices(editedLayout, edits.systems);
   // saved edits that point at nothing on the drawing as it is read now: said, not passed over
-  const stale = staleEdits(drawn.edits, out.grid.x.length, out.grid.y.length, new Set(beamRuns(out, loaded.offAxis).map((r) => slopedKey(r))), new Set(loaded.openings.map((o) => openingKey(o)))).total + moved.lost;
+  const stale = staleEdits(drawn.edits, out.grid.x.length, out.grid.y.length, new Set(beamRuns(out, loaded.offAxis).map((r) => slopedKey(r))), new Set(loaded.openings.map((o) => openingKey(o)))).total + moved.lost
+    + (floor ? 0 : staleFloorEdits(inputs.system === "flat" ? { ...edits, systems: undefined } : edits, gridOfLayout(out), new Set(choiceOf(editedLayout.slabs, edits.systems ?? {}).values())));
   return stale ? { ...out, warnings: [...out.warnings, `edits-stale:${stale}`] } : out;
 }

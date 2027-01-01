@@ -3725,6 +3725,8 @@
   "st.recent.delete": "Delete",
   "st.recent.sure": "Delete for good?",
   "st.recent.gone": "The saved project could not be opened (deleted, or saved by an older version). Upload the file again: your edits of it come back.",
+  "st.recent.changed": "This project was calculated again when it was opened, and came to another result than the one saved with it (the platform has changed since): revision {was} is now {now}; a floor's concrete {c0} → {c1} m³, its steel {s0} → {s1} t. Sheets handed over before were made from the first one.",
+  "st.recent.changed.ok": "Understood",
   "st.recent.opening": "Opening your project as you left it…",
   "st.recent.saved": "Saved on this device at {at}",
   "st.rev.now": "Design revision now: {id} — printed on every sheet, report and file taken down. A file with another number was made from an earlier design.",

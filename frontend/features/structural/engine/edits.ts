@@ -31,6 +31,8 @@ export interface LayoutEdits {
   placing?: 2 | 3 | 4 | 5 | 6 | 7 | 8;
   /** edits of one slab only: "1" = the ceiling of the ground floor … n = the roof; "*" = every slab with a plan of its own */
   floors?: Record<string, LayoutEdits>;
+  /** how many storeys the building had when `floors` was last keyed: its roof is the last of them (floorEdits.ts: onStoreys) */
+  storeys?: number;
   /** the highest slab a column carries, by the column's place "x,y": it stops there */
   columnTops?: Record<string, number>;
 }

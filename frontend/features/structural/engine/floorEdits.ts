@@ -48,6 +48,44 @@ export function onGrid(e: LayoutEdits, base: Grid): { edits: LayoutEdits; lost: 
   return { edits: { ...e, columns: kept.columns, ...(e.beams ? { beams: kept.beams } : {}), on: base }, lost };
 }
 
+/** the key of an edited slab the building no longer has: kept, in case its storey comes back */
+const PARKED = "was:";
+/**
+ * The floors' edits for a building of `n` storeys. A slab is known by its number and the roof is the last one: with a
+ * storey added the roof's edits landed on the slab under it, and with one taken away they vanished (MS-03). The roof's
+ * stay the roof's; those of a slab that is no longer there are put by, counted as lost, and come back with it.
+ */
+export function onStoreys(e: LayoutEdits, n: number): LayoutEdits {
+  if (!e.floors || !Object.keys(e.floors).length || e.storeys === n) return e;
+  const was = e.storeys;
+  if (was === undefined) return { ...e, storeys: n };
+  const floors: Record<string, LayoutEdits> = {}, roof = e.floors[String(was)];
+  for (const [k, v] of Object.entries(e.floors)) {
+    if (k === String(was)) continue;
+    const num = Number(k.startsWith(PARKED) ? k.slice(PARKED.length) : k);
+    if (Number.isNaN(num)) floors[k] = v; // every other plan's
+    else floors[num < n ? String(num) : `${PARKED}${num}`] = v;
+  }
+  if (roof) floors[String(n)] = roof;
+  return { ...e, floors, storeys: n };
+}
+
+/**
+ * What the engineer said of single floors and slabs that finds nothing on this plan now, and is done nowhere: changed
+ * keys whose axis is gone, slabs of a storey taken away, a column stopped where no crossing is, a slab's system with no
+ * slab there. `systems`: the keys found (systemChoice.ts).
+ */
+export function staleFloorEdits(e: LayoutEdits, grid: Grid, systems: Set<string>): number {
+  let n = 0;
+  for (const [k, f] of Object.entries(e.floors ?? {})) if (touched(f)) n += k.startsWith(PARKED) ? 1 : onGrid(f, grid).lost;
+  for (const k of Object.keys(e.columnTops ?? {})) {
+    const [x, y] = k.split(",").map(Number), on = (g: number[], v: number) => g.some((q) => Math.abs(q - v) < SAME_AXIS);
+    if (!on(grid.x, x) || !on(grid.y, y)) n++;
+  }
+  for (const k of Object.keys(e.systems ?? {})) if (!systems.has(k)) n++;
+  return n;
+}
+
 const byUid = <T extends { uid: string }>(a: T[] | undefined, b: T[] | undefined, gone: Set<string>): T[] => {
   const own = new Set((b ?? []).map((x) => x.uid));
   return [...(a ?? []).filter((x) => !own.has(x.uid) && !gone.has(x.uid)), ...(b ?? [])];
