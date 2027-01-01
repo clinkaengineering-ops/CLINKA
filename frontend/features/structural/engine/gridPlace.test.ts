@@ -3,7 +3,7 @@
 // by 137 mm had every line up to 2.5 mm elsewhere relative to its walls, and a wall exactly one span from the next
 // was one span from it or a hair less by the last digits. Real drawings came out with one column more or less.
 import { describe, expect, it } from "vitest";
-import { chooseLines } from "./layout";
+import { chooseLines, clusterPositions } from "./layout";
 import { findAxes } from "./axes";
 import type { ParsedDrawing, Segment } from "./types";
 
@@ -63,6 +63,19 @@ describe("the grid is the same wherever the plan sits (P-328)", () => {
     }
   });
 
+  it("columns exactly one grouping distance apart share a line at every place", () => {
+    // P-330: the architect's columns within 450 mm of one another share a grid line. Two rows exactly 450 apart
+    // were one line or two by the last digits: real drawings got a grid line, a beam and a slab more at one place than at another.
+    const rows = [57503.337, 57953.337, 61878.337, 66120.337, 66570.337, 71004.337];
+    for (const reach of [Infinity, 1000]) {
+      const still = clusterPositions(rows, 450, reach);
+      expect(still.length, `reach ${reach}`).toBe(4);
+      for (const d of [...MOVES, ...Array.from({ length: 400 }, (_, i) => i * 13.371 - 2000)]) {
+        const there = clusterPositions(rows.map((v) => v + d), 450, reach);
+        expect(there.map((p) => Math.round(p - d)), `moved ${d} reach ${reach}`).toEqual(still.map((p) => Math.round(p)));
+      }
+    }
+  });
   it("the architect's axes keep their distances from one another when the plan is moved", () => {
     const xs = [100.4, 4310.9, 8725.5, 13140.2], ys = [50.6, 5275.5, 9900.1];
     const plan = (dx: number, dy: number): ParsedDrawing => {

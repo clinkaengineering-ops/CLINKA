@@ -183,18 +183,18 @@ function withoutMarks(edges: Segment[], walls: { a: Pt; b: Pt; thickness: number
  * is one long chain: `reach` parts it at its widest gaps until no position is farther than that from its line —
  * a column farther from it than that was left out of the design, unsaid (P-162).
  */
-function clusterPositions(values: number[], tol: number, reach = Infinity): number[] {
+export function clusterPositions(values: number[], tol: number, reach = Infinity): number[] {
   const s = [...values].sort((a, b) => a - b);
   if (reach < Infinity) {
     const chains: number[][] = [];
-    s.forEach((v, k) => { if (k && v - s[k - 1] <= tol) chains[chains.length - 1].push(v); else chains.push([v]); });
+    s.forEach((v, k) => { if (k && v - s[k - 1] <= tol + FINE) chains[chains.length - 1].push(v); else chains.push([v]); });
     const part = (c: number[]): number[] => {
       const at = onModule(c.reduce((n, v) => n + v, 0) / c.length, s[0]);
-      if (at - c[0] <= reach && c[c.length - 1] - at <= reach) return [at];
+      if (at - c[0] <= reach + FINE && c[c.length - 1] - at <= reach + FINE) return [at];
       // the widest gap; of equal ones the one nearest the chain's middle
       const mid = (c[0] + c[c.length - 1]) / 2, off = (k: number) => Math.abs((c[k] + c[k - 1]) / 2 - mid);
       let g = 1;
-      for (let k = 2; k < c.length; k++) { const d = c[k] - c[k - 1] - (c[g] - c[g - 1]); if (d > 1 || (d >= -1 && off(k) < off(g))) g = k; }
+      for (let k = 2; k < c.length; k++) { const d = c[k] - c[k - 1] - (c[g] - c[g - 1]); if (d > 1 + FINE || (d >= -1 - FINE && off(k) < off(g) - FINE)) g = k; }
       return [...part(c.slice(0, g)), ...part(c.slice(g))];
     };
     return chains.flatMap(part);
@@ -202,7 +202,7 @@ function clusterPositions(values: number[], tol: number, reach = Infinity): numb
   const out: { sum: number; n: number; last: number }[] = [];
   for (const v of s) {
     const g = out[out.length - 1];
-    if (g && v - g.last <= tol) {
+    if (g && v - g.last <= tol + FINE) {
       g.sum += v;
       g.n++;
       g.last = v;
