@@ -3,7 +3,8 @@
 // it can move and one it can turn. The stiffness is the 3-D frame's own, found by pushing and turning each floor in turn,
 // so a force in any member follows from the floors' forces by adding those same unit cases.
 //
-// It is a calculation beside the design: nothing is designed from it yet.
+// The signs are lost where the modes are combined, so a member keeps the sign the simple method gives it and the greater of
+// the two figures (dynamicEnds): the design is never less than it was.
 import type { BuildingModel } from "./buildingModel";
 import { SpaceFrame, type Ends3, type Frame3Result } from "./frame3d";
 
@@ -68,10 +69,10 @@ export function cqcFactor(Ti: number, Tj: number, z = DAMPING): number {
 }
 
 /** `sd`: the design spectrum, as a part of g, at a period; `statics`: the simple method's base shear each way, kN */
-export function modalSpectrum(model: BuildingModel, floors: FloorMass[], sd: (T: number) => number, statics: { x: number; y: number }): ModalResult | null {
+export function modalSpectrum(model: BuildingModel, floors: FloorMass[], sd: (T: number) => number, statics: { x: number; y: number }, solver?: SpaceFrame): ModalResult | null {
   const moving = floors.filter((f) => f.w > 0 && model.diaphragms[f.storey]?.slaves.length), n = 3 * moving.length;
   if (!n) return null;
-  const frame = new SpaceFrame(model.nodes, model.members, model.diaphragms);
+  const frame = solver ?? new SpaceFrame(model.nodes, model.members, model.diaphragms);
   const master = moving.map((f) => model.diaphragms[f.storey].master), DOF = [0, 1, 5];
   // each floor pushed by 1 kN along X, along Y, and turned by 1 kN·m
   const unit: Frame3Result[] = Array.from({ length: n }, (_, k) => { const load = [0, 0, 0, 0, 0, 0]; load[DOF[k % 3]] = 1; return frame.solve({ nodal: new Map([[master[Math.floor(k / 3)], load]]) }); });
@@ -96,12 +97,36 @@ export function modalSpectrum(model: BuildingModel, floors: FloorMass[], sd: (T:
   const base = { x: shearOf(0, 0), y: shearOf(1, 0) };
   const up = (b: number, v: number) => (b > 0 ? Math.max(1, (LEAST_OF_STATIC * v) / b) : 1), scale = { x: up(base.x, statics.x), y: up(base.y, statics.y) };
   const k0 = (dir: "x" | "y") => (dir === "x" ? 0 : 1);
+  // the combination written once for the floors' forces: a response r to the unit cases is √(rᵀ·Q·r)
+  const quad = [0, 1].map((d) => { const f = forces[d], half = rho.map((row) => unit.map((_, k) => row.reduce((s, p, j) => s + p * f[j][k], 0))); return unit.map((_, a) => unit.map((__, b) => f.reduce((s, q, i) => s + q[a] * half[i][b], 0))); });
   /** a response read off the unit cases, combined over the modes */
-  const respond = (dir: "x" | "y", read: (u: Frame3Result) => number) => { const r = unit.map(read); return scale[dir] * cqc(forces[k0(dir)].map((f) => f.reduce((s, v, k) => s + v * r[k], 0))); };
+  const respond = (dir: "x" | "y", read: (u: Frame3Result) => number) => {
+    const r = unit.map(read), q = quad[k0(dir)];
+    let s = 0;
+    for (let a = 0; a < n; a++) { let t = 0; const row = q[a]; for (let b = 0; b < n; b++) t += row[b] * r[b]; s += r[a] * t; }
+    return scale[dir] * Math.sqrt(Math.max(0, s));
+  };
   const storeyShears = (dir: "x" | "y") => moving.map((_, k) => scale[dir] * shearOf(k0(dir), k));
   const drifts = (dir: "x" | "y") => moving.map((f) => { const d = k0(dir), up1 = model.diaphragms[f.storey].master, low = f.storey > 0 ? model.diaphragms[f.storey - 1] : null; return respond(dir, (u) => u.disp[up1][d] - (low?.slaves.length ? u.disp[low.master][d] : 0)) / model.storeys[f.storey].height; });
   return {
     modes, needed, base, scale, shears: { x: storeyShears("x"), y: storeyShears("y") }, drift: { x: drifts("x"), y: drifts("y") },
     ends: (member, dir) => { const at = (e: "i" | "j") => [0, 1, 2, 3, 4, 5].map((d) => respond(dir, (u) => (u.ends[member] as Ends3)[e][d])); return { i: at("i"), j: at("j"), L: unit[0].ends[member].L }; },
   };
+}
+
+/** what a building outside the simple method's limits is analysed with (buildModel) */
+export interface DynamicAsked { floors: FloorMass[]; sd: (T: number) => number; statics: { x: number; y: number } }
+/** what came of it: the periods, the modes the code asks for, the base shears, and each storey's drift by its index */
+export interface DynamicFound { periods: number[]; needed: number; base: { x: number; y: number }; scale: { x: number; y: number }; drift: { x: Map<number, number>; y: Map<number, number> } }
+
+/** The simple method's member forces raised to the modes' where those are greater, signs kept. */
+export function dynamicEnds(model: BuildingModel, asked: DynamicAsked, solver: SpaceFrame, simple: { x: Ends3[]; y: Ends3[] }): { found: DynamicFound; ends: { x: Ends3[]; y: Ends3[] } } | null {
+  const r = modalSpectrum(model, asked.floors, asked.sd, asked.statics, solver);
+  if (!r) return null;
+  const more = (dir: "x" | "y") => simple[dir].map((e, k) => {
+    const m = r.ends(k, dir), up = (v: number, by: number) => (Math.abs(v) >= by ? v : (v < 0 ? -1 : 1) * by);
+    return { ...e, i: e.i.map((v, d) => up(v, m.i[d])) as Ends3["i"], j: e.j.map((v, d) => up(v, m.j[d])) as Ends3["j"] };
+  });
+  const moving = asked.floors.filter((f) => f.w > 0 && model.diaphragms[f.storey]?.slaves.length), by = (v: number[]) => new Map(moving.map((f, k) => [f.storey, v[k]]));
+  return { found: { periods: r.modes.map((m) => m.T), needed: r.needed, base: r.base, scale: r.scale, drift: { x: by(r.drift.x), y: by(r.drift.y) } }, ends: { x: more("x"), y: more("y") } };
 }

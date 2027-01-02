@@ -13,6 +13,8 @@
 //
 // The same model is analysed here (frame3d) and written to the ETABS / SAP2000
 // files, so the engineer can run it in his program and compare.
+import { ecpSpectrum } from "./lateral";
+import { dynamicEnds, type DynamicAsked, type DynamicFound } from "./modal";
 import { carriedWall } from "./beamWall";
 import { noSlabBeside, beamOwn, webDepth } from "./beamSelf";
 import * as EC8 from "./codes/en1998";
@@ -94,6 +96,10 @@ export interface BuildingModel {
   twistUp?: TwistUp;
   /** the walls drawn as one piece of concrete, by their marks: joined round their corners */
   joined?: Set<string>;
+  /** the building is outside the simple earthquake method's limits: its modes are worked out too (modal.ts, AN-04) */
+  dynamicAsked?: DynamicAsked;
+  /** …and what they gave, after the analysis */
+  dynamic?: DynamicFound;
   /** E, G (kN/m²), concrete strength (MPa) and unit weight (kN/m³) */
   material: { E: number; G: number; fc: number; unit: number; name: string };
   loads: Record<Pattern, { strips: Map<number, Strip[]>; nodal: Map<number, number[]> }>;
@@ -687,6 +693,17 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     });
   }
 
+  // not regular, or past the simple method's limits: ECP 201 §8-7-3-3 (the other codes' rules are not written yet)
+  const spectrum = L && family === "ECP" && L.baseShearSeismic > 0 && L.reasons.some((w) => w !== "inadequate") ? ecpSpectrum(L, inputs) : null;
+  const dynamicAsked: DynamicAsked | undefined = L && spectrum ? {
+    sd: spectrum, statics: { x: L.baseShearSeismic, y: L.baseShearSeismic },
+    floors: storeys.map((s, i) => ({ s, i })).filter((q) => q.s.kind !== "ground").slice(0, L.storeys.length).map(({ s, i }, k) => {
+      const m = nodes[diaphragms[i].master], own = variant(s).lay.slabs, slabs = own.length ? own : layout.slabs;
+      let area = 0, polar = 0;
+      for (const p of slabs) { const lx = (p.max.x - p.min.x) / 1000, ly = (p.max.y - p.min.y) / 1000, a = lx * ly; area += a; polar += a * ((lx * lx + ly * ly) / 12 + ((p.max.x + p.min.x) / 2000 - m.x) ** 2 + ((p.max.y + p.min.y) / 2000 - m.y) ** 2); }
+      return { storey: i, w: L.storeys[k].w, r: area > 0 ? Math.sqrt(polar / area) : 1 };
+    }),
+  } : undefined;
   const combos: BuildingModel["combos"] = [{ name: "ULS1", factors: { DEAD: DEAD_FACTOR, SDL: DEAD_FACTOR, LIVE: LIVE_FACTOR } }];
   if (family === "ACI") combos.push({ name: "ULS2", factors: { DEAD: 1.4, SDL: 1.4 } });
   return {
@@ -695,6 +712,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     members,
     diaphragms,
     ...(walls.length ? { walled: true, joined } : {}),
+    ...(dynamicAsked ? { dynamicAsked } : {}),
     ...(family === "ACI" && L && L.baseShearSeismic > 0 && ["C", "D"].includes(L.sbc?.sdc ?? "") ? { twistAsked: true } : {}),
     material: { E, G, fc: inputs.fcu, unit: CONCRETE_UNIT, name: `CONC${inputs.fcu}` },
     loads,
@@ -724,6 +742,10 @@ export function analyzeModel(model: BuildingModel): ModelResults {
     model.twistUp = twistOf({ model, byPattern });
     raiseTwist(model, model.twistUp);
     for (const [way, p] of [["X", "TQX"], ["Y", "TQY"]] as const) if (model.twistUp[way]) byPattern[p] = frame.solve({ strips: model.loads[p].strips, nodal: model.loads[p].nodal });
+  }
+  if (model.dynamicAsked) {
+    const d = dynamicEnds(model, model.dynamicAsked, frame, { x: byPattern.EQX.ends, y: byPattern.EQY.ends });
+    if (d) { model.dynamic = d.found; byPattern.EQX = { ...byPattern.EQX, ends: d.ends.x }; byPattern.EQY = { ...byPattern.EQY, ends: d.ends.y }; }
   }
   const combine = (factors: Partial<Record<Pattern, number>>) => {
     const fs = (Object.entries(factors) as [Pattern, number][]).filter(([, f]) => f);

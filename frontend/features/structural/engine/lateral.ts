@@ -156,6 +156,10 @@ export interface LateralResult {
   warnings: string[];
 }
 
+/** ECP 201: the design spectrum the building was given, at any period (the larger of the two where the site's is not said) */
+export const ecpSpectrum = (L: Pick<LateralResult, "ag" | "importance" | "R" | "soil">, inputs: Pick<DesignInputs, "spectrum">) => (T: number): number =>
+  Math.max(...(inputs.spectrum ? [inputs.spectrum] : ([1, 2] as const)).map((k) => designSpectrum(T, L.ag, L.importance, L.R, ECP201.spectrum[k][L.soil])));
+
 /** Soil class from what the engineer told us about the ground. */
 export function soilClassFor(source: DesignInputs["soilSource"]): SoilClass {
   if (source === "rock") return "A";

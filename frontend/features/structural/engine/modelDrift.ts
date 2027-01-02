@@ -17,7 +17,7 @@ export interface StoreyDrift { storey: number; way: Way; drift: number }
 /** every storey's drift under the earthquake, over its height, as the code asks for it (with the code's factors) */
 export function storeyDrifts(res: ModelResults, amp: number): StoreyDrift[] {
   const { model } = res;
-  return (["X", "Y"] as const).flatMap((way) => model.diaphragms.map((_, s) => ({ storey: s, way, drift: storeySway(res, way, s) * amp })));
+  return (["X", "Y"] as const).flatMap((way) => model.diaphragms.map((_, s) => ({ storey: s, way, drift: Math.max(storeySway(res, way, s), model.dynamic?.drift[way === "X" ? "x" : "y"].get(s) ?? 0) * amp })));
 }
 
 /** the lateral design with the drift the analysis found in place of the simple method's */
