@@ -270,7 +270,9 @@ export async function getProjectsController(
       typeof req.query.serviceType === "string"
         ? req.query.serviceType
         : undefined;
-    const projects = await getProjects({ q, serviceType });
+    const asked = Number(req.query.page);
+    const page = Number.isInteger(asked) && asked >= 1 && asked <= 10_000 ? asked : 1;
+    const projects = await getProjects({ q, serviceType, page });
 
     res
       .status(200)

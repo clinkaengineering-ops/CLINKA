@@ -3,7 +3,7 @@ import type { User } from "@/types";
 
 export type RegistrationStatus =
   | { status: "available" }
-  | { status: "exists"; role?: string }
+  | { status: "exists" }
   | { status: "resume_engineer"; portfolioCount: number };
 
 export const authApi = {

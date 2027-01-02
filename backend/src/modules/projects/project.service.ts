@@ -76,7 +76,10 @@ async function notifyEngineersAboutNewProject(project: { id: string; title: stri
   }
 }
 
-export async function getProjects(query?: { q?: string; serviceType?: string }) {
+/** the open projects one request answers with: anyone may ask, so the answer has an end */
+export const PROJECTS_PER_PAGE = 100;
+
+export async function getProjects(query?: { q?: string; serviceType?: string; page?: number }) {
   const q = query?.q?.trim();
   const projects = await db.project.findMany({
     where: {
@@ -101,7 +104,10 @@ export async function getProjects(query?: { q?: string; serviceType?: string }) 
         select: { bids: true },
       },
     },
-    orderBy: { createdAt: "desc" },
+    // (the id settles projects of one moment: none is on two pages or on none)
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    skip: ((query?.page ?? 1) - 1) * PROJECTS_PER_PAGE,
+    take: PROJECTS_PER_PAGE,
   });
   return projects;
 }

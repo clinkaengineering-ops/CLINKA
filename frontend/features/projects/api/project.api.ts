@@ -109,14 +109,26 @@ export interface UpdateProjectPayload {
 
 // ─── Endpoints ────────────────────────────────────────────────────────────────
 
-/** GET /projects — public OPEN projects */
-export const fetchProjects = (params?: {
+/** the server answers with this many at a time (PROJECTS_PER_PAGE there) */
+const PER_PAGE = 100;
+
+/** GET /projects — public OPEN projects: every page of them, since the page filters and counts them itself */
+export const fetchProjects = async (params?: {
   q?: string;
   serviceType?: string;
-}): Promise<Project[]> =>
-  unwrap(api.get<ApiResponse<Project[]>>("/projects", { params })).then(
-    (d) => d ?? [],
-  );
+}): Promise<Project[]> => {
+  const all = new Map<string, Project>();
+  for (let page = 1; ; page++) {
+    const got =
+      (await unwrap(
+        api.get<ApiResponse<Project[]>>("/projects", { params: { ...params, page } }),
+      )) ?? [];
+    const before = all.size;
+    for (const p of got) if (!all.has(p.id)) all.set(p.id, p);
+    // (a server that does not know of pages sends the same ones again)
+    if (got.length < PER_PAGE || all.size === before) return [...all.values()];
+  }
+};
 
 /** GET /projects/:id — public, includes bids */
 export const fetchProjectById = (id: string): Promise<Project> =>

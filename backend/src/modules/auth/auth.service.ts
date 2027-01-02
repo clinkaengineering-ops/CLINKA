@@ -71,7 +71,8 @@ export async function checkRegistrationEmail(email: string) {
     };
   }
 
-  return { status: "exists" as const, role: user.role };
+  // (not whose account it is: anyone may ask this)
+  return { status: "exists" as const };
 }
 
 export async function registerClient(data: clientRegisterInput) {
