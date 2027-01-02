@@ -32,10 +32,13 @@ import { FOOT_ON } from "./stairSupports";
 import { groundRise } from "./stairs";
 import { crossTieAt, tieZones, extraBars } from "./columnDetailing";
 import { storeyHeights as storeyHeightsOf } from "./storeys";
+import { undesigned } from "./slopedBeams";
+import { beamsOverSupports, endTop, slabPairTop } from "./supportTops";
+import { wallDetailSheets } from "./wallSheets";
 import { barSchedule } from "./bbs";
 import { EM_PER_CAP, estimateWidth } from "./cadArabic";
 import { END_ZONE, middleStirrups, stirrupsShown } from "./stirrupZones";
-import { BAR_MARK_HEAD, BAR_TAG_NOTE, barMarks, barTag, floorBarMarks, floorBarTag, onFloor, withBarSchedule, withMarks } from "./barMarks";
+import { BAR_MARK_HEAD, BAR_TAG_NOTE, barMarks, barTag, floorBarMarks, floorBarTag, floorPrefix, onFloor, withBarSchedule, withMarks } from "./barMarks";
 import { buildingQuantities, type BuildingQuantities } from "./quantities";
 import { siteDatum, slabLevels, storeyHeights } from "./storeys";
 import { columnPlans, columnsStanding, realFloors, storeyRange, type RealFloor } from "./floorSet";
@@ -255,6 +258,14 @@ export function wrapNotes(pen: Pen, x: number, yTop: number, w: number, notes: {
     y -= lines * size * 1.45 + 0.8;
   });
   return y;
+}
+
+/** In red over the sheet: the elements on it that do not carry their loads, by name (DL-03). Nothing when all do. */
+export function markWeak(sheet: DrawingSheet, names: { en: string; ar: string }[]): DrawingSheet {
+  if (!names.length) return sheet;
+  const few = names.slice(0, 8), more = names.length - few.length;
+  const en = `NOT ADEQUATE, NOT FOR CONSTRUCTION: ${few.map((q) => q.en).join(", ")}${more ? ` + ${more}` : ""}`, ar = `غير كافٍ ولا يصلح للتنفيذ: ${few.map((q) => q.ar).join("، ")}${more ? ` + ${more}` : ""}`;
+  return { ...sheet, items: [...sheet.items, { k: "text", at: { x: AREA.x0 + 2, y: AREA.y1 + 1.4 }, h: 3.4, en, ar, layer: "STEEL", align: "l", bold: true }] };
 }
 
 export function frame(pen: Pen, meta: SheetMeta, no: string, title: { en: string; ar: string }, scaleNote: string) {
@@ -1112,8 +1123,7 @@ function slabSheet(
     if (!s1 || !s2) continue;
     // ribs carry their own bent-up bars; flat slabs use strips
     if (s1.kind !== "solid" || s2.kind !== "solid") continue;
-    const top = s1.top.area >= s2.top.area ? s1.top : s2.top;
-    const reach = 0.25 * Math.max(s1.la, s2.la); // L/4 into each slab
+    const { bars: top, reach } = slabPairTop(s1, s2); // L/4 into each slab, as the bar schedule cuts it
     const mid = bm.axis === "X"
       ? { x: (xs[k] + xs[k + 1]) / 2 + (xs[k + 1] - xs[k]) * 0.18, y: bm.a.y }
       : { x: bm.a.x, y: (ys[k] + ys[k + 1]) / 2 + (ys[k + 1] - ys[k]) * 0.18 };
@@ -3040,6 +3050,7 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
   const lap = lapDiameters(inputs);
   /** the scales of the elevations on this sheet: the sheet is laid out in the CAD file at the largest, so no detail grows over its neighbour */
   const scalesUsed: number[] = [25];
+  const overs = layout ? beamsOverSupports(layout, design.beams, design.columns) : [];
   const secW = 70;
   const rowH = (y - 6 - AREA.y0) / Math.max(1, Math.min(types.length, 4));
   const elevW = W - secW * 2 - 12;
@@ -3079,7 +3090,10 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     // runs on, the top bars reach a quarter of the span and carry on over the support into the next span; at an
     // outer end they reach a fifth and are hooked down into the column (the bar schedule cuts them the same)
     const [cs0, ce0] = contOf(b);
-    const qs = len * (cs0 ? 0.25 : 0.2), qe = len * (ce0 ? 0.25 : 0.2), q = Math.min(qs, qe);
+    // (one bar over an inner support, from the one span into the other: supportTops.ts, as the schedule cuts it)
+    const drawn = design.beams.find((t) => t.type === b.type && t.length === b.maxLength), atStart = overs.find((o) => o.next === drawn?.id), atEnd = overs.find((o) => o.prev === drawn?.id);
+    const own = (cont: boolean) => ({ bars: b.top, ...endTop(b.maxLength, cont, b.top.dia, lap) }), topS = atStart ?? own(cs0), topE = atEnd ?? own(ce0);
+    const qs = Math.min(len, topS.reach / ds), qe = Math.min(len, topE.reach / ds), q = Math.min(qs, qe);
     pen.line({ x: cs0 ? ex + 0.4 : xa, y: yt - 1.2 }, { x: ex + sw + qs, y: yt - 1.2 }, "STEEL");
     pen.line({ x: ex + sw + len - qe, y: yt - 1.2 }, { x: ce0 ? ex + 2 * sw + len - 0.4 : xz, y: yt - 1.2 }, "STEEL");
     if (!cs0) pen.line({ x: xa, y: yt - 1.2 }, { x: xa, y: yt - 4 }, "STEEL");
@@ -3096,11 +3110,11 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
       zone(ex + sw, z0, b.stirrups); zone(z0, z1, midSt); zone(z1, ex + sw + len, b.stirrups);
     }
     // curtailment dimensions
-    const cutTxt = (cont: boolean) => `${cont ? "L/4" : "L/5"} = ${(b.maxLength / (cont ? 4000 : 5000)).toFixed(2)}`;
+    const cutTxt = (cont: boolean, t: { reach: number }) => `${cont ? "L/4" : "L/5"} = ${(t.reach / 1000).toFixed(2)}`;
     pen.line({ x: ex + sw, y: ey + 3 }, { x: ex + sw + qs, y: ey + 3 }, "DIM");
     pen.line({ x: ex + sw + len - qe, y: ey + 3 }, { x: ex + sw + len, y: ey + 3 }, "DIM");
-    pen.text({ x: ex + sw + qs / 2, y: ey + 4.5 }, 2.2, cutTxt(cs0), cutTxt(cs0), "DIM", { ltr: true });
-    pen.text({ x: ex + sw + len - qe / 2, y: ey + 4.5 }, 2.2, cutTxt(ce0), cutTxt(ce0), "DIM", { ltr: true });
+    pen.text({ x: ex + sw + qs / 2, y: ey + 4.5 }, 2.2, cutTxt(cs0, topS), cutTxt(cs0, topS), "DIM", { ltr: true });
+    pen.text({ x: ex + sw + len - qe / 2, y: ey + 4.5 }, 2.2, cutTxt(ce0, topE), cutTxt(ce0, topE), "DIM", { ltr: true });
     // where the bars may be lapped: the bottom bars at the supports, the hangers in the middle of the span
     pen.text({ x: ex + sw + len / 2, y: yt - 6.4 }, 1.9, `hangers lapped here, ${lap}Φ`, `وصلة العلاقات هنا ${lap}Φ`, "DIM");
     pen.text({ x: ex + sw + Math.max(qs, 10) * 0.5, y: yb + 4 }, 1.9, cs0 ? `bottom bars lapped over the support, ${lap}Φ` : "bottom bars hooked into the column", cs0 ? `وصلة السفلي فوق الركيزة ${lap}Φ` : "السفلي بجنش داخل العمود", "DIM");
@@ -3110,10 +3124,12 @@ function beamSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs, 
     pen.text({ x: ex + sw + len / 2, y: ey - hh - 7.5 }, 2.4, `L = ${(b.maxLength / 1000).toFixed(2)} m`, `البحر ${(b.maxLength / 1000).toFixed(2)} م`, "DIM");
     // bar labels, each with its number in the bar schedule
     // (a type has a row for every length of it: the numbers are those of the beam drawn, its longest)
-    const no = (bar: string) => floorBarTag("beam", b.type, bar, (r) => !!r.run && Math.round(r.run.L * 20) === Math.round(b.maxLength / 50) && r.run.cs === cs0 && r.run.ce === ce0), noBot = no("bottom"), noUp = no("top"), noHang = no("hanger"), noSide = no("side"), noSt = no("stirrup");
+    const no = (bar: string) => floorBarTag("beam", b.type, bar, (r) => !!r.run && Math.round(r.run.L * 20) === Math.round(b.maxLength / 50) && r.run.cs === cs0 && r.run.ce === ce0), noBot = no("bottom"), noUp = floorBarTag("beam", b.type, "top", (r) => !!r.run && Math.round(r.run.L * 20) === Math.round(b.maxLength / 50) && r.run.cs === cs0 && r.run.ce === ce0 && r.dia === b.top.dia && r.perMember === b.top.count), noHang = no("hanger"), noSide = no("side"), noSt = no("stirrup");
     pen.label({ x: ex + sw + len / 2, y: yb + 1 }, 2.4, `${b.bottom.label}${noBot}`, "STEEL", { bold: true });
-    pen.label({ x: ex + sw + qs / 2, y: yt - 4.5 }, 2.2, `${b.top.label}${noUp}`, "STEEL");
-    pen.label({ x: ex + sw + len - qe / 2, y: yt - 4.5 }, 2.2, `${b.top.label}${noUp}`, "STEEL");
+    // the top bars at each end with their whole length and their number: the schedule's own row
+    const endLabel = (t: typeof topS, o: typeof atStart) => `${t.bars.label} L=${(t.length / 1000).toFixed(2)}${barTag((r) => r.element === "beam" && r.bar === "top" && (o ? r.mark === floorPrefix() + design.beams.find((t) => t.id === o.prev)?.type && !!r.over?.some(([p, n]) => p === o.prev && n === o.next) : !r.over && r.mark === floorPrefix() + b.type && Math.round((r.run?.L ?? 0) * 20) === Math.round(b.maxLength / 50) && r.run?.cs === cs0 && r.run.ce === ce0 && Math.abs(r.length * 1000 - t.length) < 6))}`;
+    pen.label({ x: ex + sw + qs / 2, y: yt - 4.5 }, 2.2, endLabel(topS, atStart), "STEEL");
+    pen.label({ x: ex + sw + len - qe / 2, y: yt - 4.5 }, 2.2, endLabel(topE, atEnd), "STEEL");
     pen.label({ x: ex + sw + len / 2, y: yt - 3.2 }, 2.2, `${BEAM_HANGERS.label}${noHang}`, "STEEL");
     pen.text({ x: ex + sw + len / 2, y: ey - hh - 12 }, 2.2, `stirrups ${midSt ? `${b.stirrups} in the end quarters of the span, ${midSt} in its middle half` : `${b.stirrups}, the same spacing along the span`}${sideBarsOf(b.h, b.side) ? ` — side bars ${sideBarsOf(b.h, b.side)!.label}` : ""} — laps ${lap}Φ`, `كانات ${midSt ? `${arLabel(b.stirrups)} في ربعي البحر عند الركيزتين، و${arLabel(midSt)} في نصفه الأوسط` : `${arLabel(b.stirrups)} بتقسيط واحد على طول البحر`}${sideBarsOf(b.h, b.side) ? ` — برندات ${sideBarsOf(b.h, b.side)!.label}` : ""} — وصلات ${lap}Φ`, "TEXT");
     pen.tag((noSt && `stirrups${noSt}`) + (noSide && `, side bars${noSide}`), (noSt && `كانات${noSt}`) + (noSide && `، برندات${noSide}`));
@@ -3557,7 +3573,9 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   };
   y -= pen.table(x, y, ...withMarks([panelW * 0.08, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.1, panelW * 0.08, panelW * 0.1, panelW * 0.34],
     [w("BEAM", "الكمرة"), w("LENGTH m", "الطول م"), w("SIZE cm", "القطاع سم"), w("BOTTOM", "سفلي"), w("TOP", "علوي"), w("SIDE", "جانبي"), w("STIRRUPS", "كانات"), w("RESTS ON", "الارتكاز")],
-    beams.map((b) => [b.id, b.spans > 1 ? `${(b.length / 1000).toFixed(2)} / ${b.spans}` : (b.length / 1000).toFixed(2), `${b.b0 / 10}×${b.h / 10}`, b.bottom.label, b.top.label, sideBarsOf(b.h)?.label ?? "—", b.stirrups, rest(b)]),
+    beams.map((b) => [`${b.id}${b.ok ? "" : " !"}`, b.spans > 1 ? `${(b.length / 1000).toFixed(2)} / ${b.spans}` : (b.length / 1000).toFixed(2), `${b.b0 / 10}×${b.h / 10}`,
+      // (a section that carries its moments with no bars at all has none to show: what stands in the design is a place holder)
+      ...(undesigned(b) ? [w("NOT ADEQUATE", "غير كافية"), "—", "—"] : [b.bottom.label, b.top.label, sideBarsOf(b.h)?.label ?? "—"]), b.stirrups, rest(b)]),
     beams.map((b) => floorBarMarks("beam", b.id, (m) => m.startsWith(`${b.id}→`)))),
     w("SCHEDULE OF BEAMS UNDER SLOPED WALLS", "جدول كمرات الحوائط المائلة"));
   const notes = [
@@ -3567,8 +3585,8 @@ function slopedBeamSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
     w("NEW COL.: no column or beam under this support — a column and its footing are to be added by the engineer (dashed square on the plan).", "عمود جديد: لا يوجد عمود ولا كمرة تحت هذه الركيزة — يضيف المهندس عموداً وقاعدته (المربع المتقطع على المسقط)."),
   ];
   y = wrapNotes(pen, x, y - 3, panelW, notes, 2.6);
-  offAxisSections(pen, x, Number.isFinite(y) ? y : AREA.y0, panelW, beams);
-  return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
+  offAxisSections(pen, x, Number.isFinite(y) ? y : AREA.y0, panelW, beams.filter((b) => !undesigned(b)));
+  return markWeak({ no, title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) }, beams.filter((b) => !b.ok).map((b) => ({ en: b.id, ar: arLabel(b.id) })));
 }
 
 /** The section of every different beam of the schedule with its bars, 1:20, under it: as many rows as the sheet has room for (P-276). */
@@ -3771,8 +3789,13 @@ function buildDrawingSetImpl(layout: Layout, design: DesignResult, walls: Wall[]
   if (section) sheets.push(section);
   const quantities = buildingQuantities(layout, design, inputs, { levels, footings, raft, ties }, bbs);
   sheets.push(quantitiesSheet(meta, quantities, next()));
-  if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`));
+  if (design.special && (design.special.dome || design.special.minaret || design.special.truss)) sheets.push(markWeak(specialSheet(meta, design, `S-${String(sheets.length + 1).padStart(2, "0")}`), [
+    ...(design.special.dome && !design.special.dome.design.ok ? [{ en: "DOME", ar: "القبة" }] : []),
+    ...(design.special.minaret && !design.special.minaret.ok ? [{ en: "MINARET", ar: "المئذنة" }] : []),
+    ...(design.special.truss && !design.special.truss.ok ? [{ en: "TRUSS", ar: "الجمالون" }] : []),
+  ]));
   if (design.lateral) sheets.push(lateralSheet(meta, layout, design, walls, `S-${String(sheets.length + 1).padStart(2, "0")}`, !piles));
+  { const at = sheets.length; sheets.push(...wallDetailSheets(meta, design, inputs, (made) => `S-${String(at + made + 1).padStart(2, "0")}`)); }
   sheets.push(notesSheet(meta, design, inputs, `S-${String(sheets.length + 1).padStart(2, "0")}`));
   const set: DrawingSet = { sheets, levels, footings, raft, ties, warnings, piles, foundation: piles ? "piles" : raft ? "raft" : "isolated", quantities };
   // the foundations, the steel and the sheets are checked here, on what was just made: the stamp must know of them

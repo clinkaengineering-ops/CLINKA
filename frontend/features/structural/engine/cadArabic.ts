@@ -104,16 +104,26 @@ export function layoutLine(s: string, h: number, dir: "rtl" | "ltr", measure: Me
     });
     return { runs, width };
   }
+  // the number of a mark belongs to its letter (ك١): it does not join the numbers after it
+  const stuck = toks.map((t, i) => t.kind === "num" && i > 0 && toks[i - 1].kind === "ar");
+  // a bracket round Arabic words, and a wide space, part what stands on their two sides
+  const parts = (i: number) => {
+    const c = toks[i].text;
+    if (toks[i].kind === "space") return c.length > 1;
+    const step = c === "(" || c === "[" ? 1 : c === ")" || c === "]" ? -1 : 0;
+    for (let k = i + step; step && k >= 0 && k < toks.length && !/[()[\]]/.test(toks[k].text); k += step) if (toks[k].kind === "ar") return true;
+    return false;
+  };
   const strong = (i: number, step: 1 | -1) => {
     for (let k = i + step; k >= 0 && k < toks.length; k += step) {
       const kd = toks[k].kind;
-      if (kd === "ar") return "r";
+      if (kd === "ar" || stuck[k]) return "r";
       if (kd === "num" || kd === "lat") return "l";
     }
     return null;
   };
   const level = toks.map((t, i) =>
-    t.kind === "ar" ? "r" : t.kind === "num" || t.kind === "lat" ? "l" : strong(i, -1) === "l" && strong(i, 1) === "l" ? "l" : "r",
+    t.kind === "ar" || stuck[i] || parts(i) ? "r" : t.kind === "num" || t.kind === "lat" ? "l" : strong(i, -1) === "l" && strong(i, 1) === "l" ? "l" : "r",
   );
   let x = 0; // from the right end
   for (let i = 0; i < toks.length; i++) {
