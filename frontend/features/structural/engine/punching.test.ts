@@ -145,6 +145,13 @@ describe("P-293: stirrups carry the punching where the slab and its drop panel d
     expect(r.warnings).toContain("flat-punching-stirrups");
   });
 
+  it("DL-12: the cage at a column has its bars' numbers on the slab sheet", () => {
+    const set = buildDrawingSet(lay, r, [], two, { project: "t", date: "-" }), rows = barSchedule(lay, r, two, set.levels, { footings: set.raft ? [] : set.footings, ties: set.ties, raft: set.raft }).rows.filter((q) => q.mark === "PS-C11");
+    const said = set.sheets.flatMap((q) => { const t = q.items.filter((i) => i.k === "text"); return t.flatMap((i, k) => (i.k === "text" && i.en.startsWith("PS-C11:") ? [t[k + 1]] : [])); });
+    expect(rows.length).toBeGreaterThan(0);
+    expect(said.map((i) => (i.k === "text" ? i.en : ""))).toContain(`[${rows[0].no}–${rows[rows.length - 1].no}]`);
+  });
+
   it("the strength by hand: 0.12 of the concrete and the legs that cross, never over 0.45", () => {
     const b0 = 4 * 670, k = withCode("EG", () => punchingStirrups(ask()))!;
     const legs = k.arms.reduce((n, a) => n + a.legs, 0), qs = (legs * area(k.dia) * (240 / 1.15)) / (k.s * b0);

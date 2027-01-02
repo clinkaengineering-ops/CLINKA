@@ -992,8 +992,8 @@ function slabSheet(
   // each bar's number in the schedule beside its label (DL-12): a bar over a beam belongs to two panels, and the panel's
   // mark alone left two rows to choose from
   let tagged = false;
-  const slabTag = (ids: string[], bar: string, also: (r: BbsRow) => boolean = () => true) => {
-    const no = barTag((r) => r.element === "slab" && r.bar === bar && ids.some((id) => r.mark === floorPrefix() + id) && also(r));
+  const slabTag = (ids: string[], bar: string, also: (r: BbsRow) => boolean = () => true, element: BbsRow["element"] = "slab") => {
+    const no = barTag((r) => r.element === element && r.bar === bar && ids.some((id) => r.mark === floorPrefix() + id) && also(r));
     if (no) { tagged = true; pen.tag(no, no, 1); }
   };
   for (const p of layout.slabs) {
@@ -1009,7 +1009,7 @@ function slabSheet(
     }));
     if (stairCover > 0.5) continue;
     if (s.kind === "ribbed") {
-      drawRibbedPanel(pen, m, p, s, [...(layout.openings ?? []), ...(layout.stairs ?? []).map(boxOpening)], beamHalves(layout, design, p));
+      drawRibbedPanel(pen, m, p, s, [...(layout.openings ?? []), ...(layout.stairs ?? []).map(boxOpening)], beamHalves(layout, design, p), (bar) => slabTag([p.id], bar, () => true, "rib"));
       continue;
     }
     if (s.notes.includes("wet-lowered") && p.wetPart) {
@@ -1030,10 +1030,19 @@ function slabSheet(
       const fs0 = Math.min(2, wy / 9);
       const ex = { x: cx, y: a.y + wy * 0.22 };
       pen.text({ x: ex.x, y: ex.y + fs0 * 0.8 }, fs0, `COLUMN STRIP extra top ${s.strips.csTop.label}`, `شريحة الأعمدة: علوي ${arLabel(s.strips.csTop.label)}`, "SLAB-TOP");
+      slabTag([p.id], "strip-top");
       pen.text({ x: ex.x, y: ex.y - fs0 * 1.2 }, fs0, `bottom ${s.strips.csBot.label}`, `سفلي ${arLabel(s.strips.csBot.label)}`, "SLAB-BOT");
+      slabTag([p.id], "strip-bottom");
       const fst = flatStrips(p, layout.slabs), mt = (v: number) => (v / 1000).toFixed(2);
       pen.text({ x: ex.x, y: ex.y - fs0 * 2.7 }, fs0 * 0.85, `strip ${mt(fst.width)} m; top L = ${mt(fst.reach.x)} (X), ${mt(fst.reach.y)} (Y) m each side of the axis`, `عرض الشريحة ${mt(fst.width)} م؛ طول العلوي من المحور ${mt(fst.reach.x)} (X) و${mt(fst.reach.y)} (Y) م لكل ناحية`, "TEXT");
       pen.label({ x: a.x + wx * 0.15, y: b.y - Math.min(4, wy * 0.2) }, Math.min(2.4, wy / 7), p.id, "TEXT");
+      // the meshes have one symbol for all the panels of one steel: each panel's own numbers stand under its name
+      for (const [k, face, bars] of [[1, "top", ["top-x", "top-y"]], [2, "bottom", ["bottom-x", "bottom-y"]]] as const) {
+        const mesh = barTag((r) => r.element === "slab" && r.mark === floorPrefix() + p.id && (bars as readonly string[]).includes(r.bar)), h = Math.min(1.8, wy / 9);
+        if (!mesh) continue;
+        tagged = true;
+        pen.text({ x: a.x + wx * 0.3, y: b.y - Math.min(4, wy * 0.2) - k * h * 1.35 }, h, `${face} mesh${mesh}`, `${face === "top" ? "الشبكة العلوية" : "الشبكة السفلية"}${mesh}`, face === "top" ? "SLAB-TOP" : "SLAB-BOT");
+      }
       // one symbol per mesh, as the engineers draw it, in a panel clear of openings
       const meshKey = `${s.strips.msTop.label}|${s.strips.msBot.label}|${s.thickness}`;
       const clearPanel = !openingRects.some((r) => r.x1 > a.x && r.x0 < b.x && r.y1 > a.y && r.y0 < b.y);
@@ -1194,7 +1203,6 @@ function slabSheet(
       slabTag([p.id], "top-outer", (r) => r.slabTop === e.side);
     }
   }
-  if (tagged) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.2, BAR_TAG_NOTE.en, BAR_TAG_NOTE.ar, "TEXT", { align: "l" });
   // the drop panels of a flat slab: their outline under the slab (dashed), their size and what they add to its thickness
   for (const p of design.punching ?? []) {
     if (!p.panel) continue;
@@ -1205,6 +1213,7 @@ function slabSheet(
     pen.line({ x: a.x, y: b.y }, { x: a.x, y: a.y }, "BEAM", true);
     const size = `${((q.max.x - q.min.x) / 1000).toFixed(2)}×${((q.max.y - q.min.y) / 1000).toFixed(2)}`;
     pen.text({ x: (a.x + b.x) / 2, y: a.y - 2.2 }, 1.6, `DROP ${size} +${q.extra / 10} cm`, `سقوط ${size} +${q.extra / 10} سم`, "BEAM");
+    { const no = barTag((r) => r.element === "slab" && r.mark === `${floorPrefix()}DP-${p.id}`); if (no) { tagged = true; pen.tag(no, no, 1); } }
   }
   // the solid part round a column inside a hollow-block panel: its outline (dashed) and its size
   for (const p of design.punching ?? []) {
@@ -1221,6 +1230,7 @@ function slabSheet(
       pen.line(u, v, "SLAB-TOP");
       for (const e of [u, v]) pen.line(e, X ? { x: e.x, y: e.y - 1.2 } : { x: e.x + 1.2, y: e.y }, "SLAB-TOP");
       pen.text(X ? { x: (u.x + v.x) / 2, y: u.y + 0.7 } : { x: u.x - 0.7, y: (u.y + v.y) / 2 }, 1.7, `TOP ${s.bars.label} L=${L}`, `علوي ${arLabel(s.bars.label)} ل=${L}`, "SLAB-TOP", X ? {} : { rot: 90 });
+      slabTag([`TH-${p.id}`], `top-${way}`);
     }
   }
   // the stirrups that carry punching at a column: every row of every cage, and what they are
@@ -1237,6 +1247,7 @@ function slabSheet(
     }
     const low = Math.max(p.panel ? s.at.y - p.panel.min.y : 0, ...s.arms.map((a) => (a.side === "down" ? a.reach : a.width / 2))), t = m.P({ x: s.at.x, y: s.at.y - low }); // (under the drop's own label)
     pen.text({ x: t.x, y: t.y - 4.8 }, 1.6, `PS-${p.id}: Φ${s.dia}@${s.s} mm`, `كانات اختراق PS-${p.id}: Φ${s.dia} كل ${s.s} مم`, "STEEL");
+    { const no = barTag((r) => r.element === "slab" && r.mark === `${floorPrefix()}PS-${p.id}`); if (no) { tagged = true; pen.tag(no, no, 1); } }
   }
   // light wells / shafts: an opening with an X, and trimmer bars ("فواتير") on every
   // side no beam runs along — they carry the slab bars the opening cuts: half the cut
@@ -1290,6 +1301,7 @@ function slabSheet(
       const bars = `${s.count}Φ${s.dia}`;
       const at = s.horizontal ? { x: (p.x + q.x) / 2, y: p.y + s.out * -1.4 } : { x: p.x + s.out * 1.4, y: (p.y + q.y) / 2 };
       pen.text(at, 1.9, `${bars} TRIMMER`, `${bars} فواتير`, "SLAB-BOT", s.horizontal ? {} : { rot: 90 });
+      slabTag([`OP${oi + 1}`], "trimmer", (r) => r.dia === s.dia);
     }
   }
   // ---- balconies (cantilever slabs): the outline, the main TOP bars from the tip back into the floor slab by their
@@ -1297,6 +1309,7 @@ function slabSheet(
   // in the bar schedule; a sheet without them left the most dangerous steel of the building undrawn.
   {
     const cd = new Map((design.cantilevers ?? []).map((c) => [c.id, c]));
+    const noOf = (id: string, top: boolean) => { const no = barTag((r) => r.element === "cantilever" && r.mark === floorPrefix() + id && (r.bar === "top") === top); if (no) tagged = true; return no; };
     for (const c of layout.cantilevers ?? []) {
       const d = cd.get(c.id);
       const a = m.P(c.min), b = m.P(c.max);
@@ -1312,9 +1325,9 @@ function slabSheet(
         const back = Math.min(d.anchorBack, 2500);
         pen.line(on(0.5, c.projection - 80), on(0.5, -back), "SLAB-TOP");
         const len = ((c.projection + d.anchorBack) / 1000).toFixed(2);
-        pen.text(on(0.46, -back / 2), 2, `${d.top.label} TOP L=${len}`, `${arLabel(d.top.label)} علوي ط=${len}`, "SLAB-TOP", { bold: true, rot: Math.round(turn), ltr: true });
+        pen.text(on(0.46, -back / 2), 2, `${d.top.label} TOP L=${len}${noOf(c.id, true)}`, `${arLabel(d.top.label)} علوي ط=${len}${noOf(c.id, true)}`, "SLAB-TOP", { bold: true, rot: Math.round(turn), ltr: true });
         pen.line(on(0.1, c.projection * 0.55), on(0.9, c.projection * 0.55), "SLAB-BOT");
-        pen.label(on(0.28, c.projection * 0.7), 1.8, d.bottom.label, "SLAB-BOT", { rot: Math.round(along) });
+        pen.label(on(0.28, c.projection * 0.7), 1.8, d.bottom.label + noOf(c.id, false), "SLAB-BOT", { rot: Math.round(along) });
         pen.text(on(0.8, c.projection * 0.3), 1.9, `${c.id} t=${d.t / 10}${d.ok ? "" : " !"}`, `${c.id} ت=${d.t / 10}${d.ok ? "" : " !"}`, "TEXT", { bold: true, rot: Math.round(along), ltr: true });
         if (d.solidBehind) {
           pen.line(on(0.02, -d.solidBehind), on(0.98, -d.solidBehind), "SLAB-TOP", true);
@@ -1342,6 +1355,7 @@ function slabSheet(
       const labAr = `${arLabel(d.top.label)} علوي ط=${L}`;
       if (alongX) pen.text({ x: lm.x, y: lm.y + 0.8 }, 2, lab, labAr, "SLAB-TOP", { bold: true, ltr: true });
       else pen.text({ x: lm.x + 2.6, y: lm.y }, 2, lab, labAr, "SLAB-TOP", { bold: true, rot: 90, ltr: true });
+      pen.tag(noOf(c.id, true), undefined, 1);
       // distribution bars along the beam, at mid-projection
       const dAlong = beamAt + sign * c.projection * 0.55;
       const lo = alongX ? c.min.y : c.min.x, hi = alongX ? c.max.y : c.max.x;
@@ -1350,6 +1364,7 @@ function slabSheet(
       const dm = q(dAlong, lo + (hi - lo) * 0.28);
       if (alongX) pen.label({ x: dm.x + 2.4, y: dm.y }, 1.8, d.bottom.label, "SLAB-BOT", { rot: 90 });
       else pen.label({ x: dm.x, y: dm.y + 0.7 }, 1.8, d.bottom.label, "SLAB-BOT");
+      pen.tag(noOf(c.id, false), undefined, 1);
       const tag = q(beamAt + sign * c.projection * 0.25, lo + (hi - lo) * 0.82);
       pen.text(tag, 1.9, `${c.id} t=${d.t / 10}${d.ok ? "" : " !"}`, `${c.id} ت=${d.t / 10}${d.ok ? "" : " !"}`, "TEXT", { bold: true, ltr: true });
       // how far it stands out, for the carpenter
@@ -1487,6 +1502,7 @@ function slabSheet(
   pen.text({ x: (planArea.x0 + planArea.x1) / 2, y: AREA.y0 + 10.5 }, 5, `${title.en}  1:${m.scale} — ${sysNote.en}`, `${title.ar}  1:${m.scale} — ${sysNote.ar}`, "TEXT", { bold: true });
   pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.4, "Blue: bottom bars — orange: top bars over beams and balcony top bars, with their length L (m) — dashed double line off the axes: a beam under a sloped wall or drawn by the engineer", "الأزرق: تسليح سفلي — البرتقالي: تسليح علوي فوق الكمرات وتسليح البلكونات العلوي بطوله ط (م) — الخط المزدوج المتقطع خارج المحاور: كمرة تحت حائط مائل أو مرسومة", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   if (o.extraNote) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 5.5 }, 2.4, o.extraNote.en, o.extraNote.ar, "TEXT", { align: "l", arRight: AREA.x1 - 2 });
+  if (tagged) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.2, BAR_TAG_NOTE.en, BAR_TAG_NOTE.ar, "TEXT", { align: "l" });
   return { no, title, scale: m.scale, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
 
@@ -2507,8 +2523,10 @@ export function beamHalves(layout: Layout, design: DesignResult, p: Layout["slab
  * blocks in rows for one-way ribs, square blocks for two-way ribs. Blocks stop
  * short of the beams (solid zone). Rib bars and the panel tag in the middle.
  */
-function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout["slabs"][number], s: SlabDesign, openings: NonNullable<Layout["openings"]>, halves: Record<Side, number>) {
+function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout["slabs"][number], s: SlabDesign, openings: NonNullable<Layout["openings"]>, halves: Record<Side, number>, tag: (bar: "rib" | "top" | "top-edges") => void = () => {}) {
   const rib = s.rib!;
+  /** the mesh in the topping has no mark of its own on the panel: its name, with its bars' numbers */
+  const mesh = (at: Pt, h: number) => { pen.text(at, h, `MESH ${s.top.label}`, `شبكة ${arLabel(s.top.label)}`, "SLAB-TOP"); tag("top-edges"); };
   // solid zone from the beams' axes (mm): 30 cm, or the design's wider one at that side — and never inside a beam's own width
   const solid = Math.max(SOLID_FROM_AXIS, rib.solidStrip ?? 0), zone = { left: solidFrom(rib, "left"), right: solidFrom(rib, "right"), bottom: solidFrom(rib, "bottom"), top: solidFrom(rib, "top") };
   const from = (k: Side) => blocksFrom(zone[k], halves[k]);
@@ -2525,7 +2543,9 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
     const c = m.P({ x: (p.min.x + p.max.x) / 2, y: (p.min.y + p.max.y) / 2 });
     pen.text(c, 1.9, `${p.id} SOLID t=${s.thickness / 10}`, `${p.id} مصمتة ت=${s.thickness / 10}`, "SLAB-BOT", { bold: true });
     pen.label({ x: c.x, y: c.y - 3 }, 1.7, rib.bars, "SLAB-TOP");
-    if (rib.top) pen.label({ x: c.x, y: c.y - 5.6 }, 1.7, rib.top, "SLAB-TOP");
+    tag("rib");
+    if (rib.top) { pen.label({ x: c.x, y: c.y - 5.6 }, 1.7, rib.top, "SLAB-TOP"); tag("top"); }
+    mesh({ x: c.x, y: c.y - (rib.top ? 8.2 : 5.6) }, 1.7);
     return;
   }
   const pitch = rib.spacing, blockW = rib.spacing - rib.width;
@@ -2599,7 +2619,9 @@ function drawRibbedPanel(pen: Pen, m: ReturnType<typeof planMapping>, p: Layout[
   const mid = { x: (p.min.x + p.max.x) / 2, y: (p.min.y + p.max.y) / 2 }, over = rib.heads?.find((h) => mid.x > h.x0 - 500 && mid.x < h.x1 + 500 && mid.y > h.y0 - 300 && mid.y < h.y1 + 300);
   const cy = over ? m.P({ x: mid.x, y: Math.max((p.min.y + over.y0) / 2, over.y0 - 600) }).y : (a.y + b.y) / 2;
   pen.label({ x: cx, y: cy + 0.5 }, fs, rib.bars, "SLAB-TOP", { bold: true });
-  if (rib.top) pen.label({ x: cx, y: cy + 0.5 + fs * 1.4 }, fs * 0.85, rib.top, "SLAB-TOP");
+  tag("rib");
+  if (rib.top) { pen.label({ x: cx, y: cy + 0.5 + fs * 1.4 }, fs * 0.85, rib.top, "SLAB-TOP"); tag("top"); }
+  mesh({ x: cx, y: cy - fs * 2.9 }, fs * 0.8);
   pen.label({ x: cx, y: cy - fs * 1.6 }, fs * 0.85, `${p.id} t=${s.thickness / 10} (${rib.blockH / 10}+5)${rib.dir === "both" ? " 2-way" : ""}`, "TEXT");
 }
 
