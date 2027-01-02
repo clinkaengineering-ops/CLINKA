@@ -446,7 +446,7 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
   // what goes up through the slab is read on the plan that stands on it
   const on = more.standing?.drawing ?? d;
   // read the way the design floor was: its bent concrete walls are walls here too
-  const own = design.cores && !design.coresUnread ? readCores(on, [...findStairs(on), ...findRoundStairs(on)]) : { openings: findShafts(on), cores: undefined };
+  const own = design.cores && !design.coresUnread ? readCores(on, [...findStairs(on), ...findRoundStairs(on)], undefined, design.assumedShafts) : { openings: findShafts(on, design.assumedShafts), cores: undefined };
   const shafts = design.assumedShafts ? own.openings : askedLifts(own.openings, own.cores);
   const climbs = more.only ? [] : climbingStairs(findStairs(on), Math.min(...storeyHeights(inputs))).stairs, from = more.below && climbs.length ? [...findStairs(more.below), ...findSteps(more.below), ...findUnreadStairs(more.below, [])] : null;
   const ownStairs = from ? climbs.filter((s) => from.some((q) => q.min.x < s.max.x && q.max.x > s.min.x && q.min.y < s.max.y && q.max.y > s.min.y)) : climbs;

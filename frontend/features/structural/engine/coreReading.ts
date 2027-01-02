@@ -13,8 +13,8 @@ export interface CoreReading {
 }
 
 /** `stairs`: the stairs found, whose room is a stair's well already, not a lift's shaft */
-export function readCores(d: ParsedDrawing, stairs: { min: Pt; max: Pt }[], archColumns: ArchColumn[] = findArchColumns(d)): CoreReading {
-  const shafts = findShafts(d), cores = findCores(d, columnLayers(d), archColumns);
+export function readCores(d: ParsedDrawing, stairs: { min: Pt; max: Pt }[], archColumns: ArchColumn[] = findArchColumns(d), asBefore = false): CoreReading {
+  const shafts = findShafts(d, asBefore), cores = findCores(d, columnLayers(d), archColumns);
   if (!cores.length) return { cores, openings: shafts, archColumns };
   const holds = (o: { at: Pt; w: number; h: number }, p: Pt, by = 0) => Math.abs(p.x - o.at.x) <= o.w / 2 + by && Math.abs(p.y - o.at.y) <= o.h / 2 + by;
   const over = (o: { at: Pt; w: number; h: number }, c: CoreShape) => o.at.x - o.w / 2 < c.max.x && o.at.x + o.w / 2 > c.min.x && o.at.y - o.h / 2 < c.max.y && o.at.y + o.h / 2 > c.min.y;

@@ -64,7 +64,7 @@ export interface Loaded {
   cores?: CoreShape[];
   /** the openings and columns as read without them, for a project edited on that reading; absent when nothing differs */
   beforeCores?: Pick<Loaded, "openings" | "archColumns">;
-  /** the openings as read while a lift's name was taken as proof of concrete walls; absent when nothing differs */
+  /** the openings as read while a lift's name was taken as proof of concrete walls, and any cross as a hole; absent when nothing differs */
   beforeAsked?: Loaded["openings"];
   /** set by withAssumedShafts */
   assumedShafts?: boolean;
@@ -96,7 +96,7 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
   // the architect's stairs layer that is none of them
   const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
   const allColumns = findArchColumns(drawing), before = findArchColumns(drawing, true);
-  const core = readCores(drawing, [...stairs, ...roundStairs], allColumns), archColumns = core.archColumns;
+  const core = readCores(drawing, [...stairs, ...roundStairs], allColumns), archColumns = core.archColumns, older = readCores(drawing, [...stairs, ...roundStairs], allColumns, true).openings;
   // none of them was read before P-166: found in one corner of the sheet (what was read then may have been the seats of a table)
   const onlyNow = archColumns.every((c) => !before.some((o) => Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
   const house = withoutFenceLayer(drawing);
@@ -111,9 +111,9 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
     ...(before.length !== archColumns.length || (before.length && onlyNow) ? { archBefore: before } : {}),
     partColumns: onlyPart(archColumns, plot?.walls ?? read.walls) || (onlyNow && inOneCorner(archColumns, plot?.walls ?? read.walls)),
     openings: askedLifts(core.openings, core.cores),
-    ...(core.openings.some((o) => o.kind === "shaft") ? { beforeAsked: core.openings } : {}),
+    ...(core.openings.some((o) => o.kind === "shaft") || older.length !== core.openings.length ? { beforeAsked: older } : {}),
     cores: core.cores,
-    ...(core.cores.length ? { beforeCores: { openings: findShafts(drawing), archColumns: allColumns } } : {}),
+    ...(core.cores.length ? { beforeCores: { openings: findShafts(drawing, true), archColumns: allColumns } } : {}),
     stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),
     rooms: roomNames(drawing),
     axes: findAxes(drawing),
