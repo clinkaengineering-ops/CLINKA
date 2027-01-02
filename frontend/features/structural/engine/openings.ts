@@ -180,7 +180,7 @@ export function removeVoidPanels(l: Layout): Layout {
   const LEDGE = 2000;
   const tower = (p: Layout["slabs"][number]) => (l.minarets ?? []).some((m) => {
     if (m.c.x < p.min.x || m.c.x > p.max.x || m.c.y < p.min.y || m.c.y > p.max.y) return false;
-    const box = openings.find((o) => o.kind !== "well" && Math.abs(m.c.x - o.at.x) < o.w / 2 && Math.abs(m.c.y - o.at.y) < o.h / 2 && o.w < 6000 && o.h < 6000);
+    const box = openings.find((o) => (o.kind !== "well" || o.marked) && Math.abs(m.c.x - o.at.x) < o.w / 2 && Math.abs(m.c.y - o.at.y) < o.h / 2 && o.w < 6000 && o.h < 6000);
     if (!box) return false;
     return Math.max(box.at.x - box.w / 2 - p.min.x, p.max.x - box.at.x - box.w / 2, box.at.y - box.h / 2 - p.min.y, p.max.y - box.at.y - box.h / 2) < LEDGE;
   });

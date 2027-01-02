@@ -37,9 +37,20 @@ export const answerFor = (o: { at: Pt }, answers: LiftCore[] | undefined): LiftC
 export const isLift = (o: Opening, layout: Pick<Layout, "cores">): boolean =>
   !o.uid && (!!o.lift || o.kind === "shaft") && !(layout.cores ?? []).some((c) => !c.asked && within(o.at, c));
 
-/** the lifts nobody has answered for, in a building that has no concrete core and is tall enough to want one (as lateral.ts: more than 4 floors) */
+/**
+ * A lift the architect named, or drew as a box on his columns' layer, with no concrete wall round it: a word is no proof
+ * of concrete, and four walls taken from it made every column of the building smaller. It is a hole in the floor like a
+ * lift read from its car, until the engineer answers. One inside drawn concrete walls stays a shaft.
+ */
+export const askedLifts = <T extends Opening>(openings: T[], cores?: CoreShape[]): T[] =>
+  openings.map((o) => (o.kind === "shaft" && !(cores ?? []).some((c) => within(o.at, c)) ? { ...o, kind: "well" as const, lift: true, marked: true } : o));
+
+/**
+ * The lifts nobody has answered for: one read from its car, in a building that has no concrete core and is tall enough to
+ * want one (as lateral.ts: more than 4 floors); one the architect marked, in any building.
+ */
 export const liftsToAsk = (layout: Layout, answers: LiftCore[] | undefined, floors: number): Opening[] =>
-  floors <= 4 || layout.cores?.length ? [] : (layout.openings ?? []).filter((o) => o.lift && o.kind !== "shaft" && isLift(o, layout) && !answerFor(o, answers));
+  (layout.openings ?? []).filter((o) => o.lift && o.kind !== "shaft" && (o.marked || (floors > 4 && !layout.cores?.length)) && isLift(o, layout) && !answerFor(o, answers));
 
 /** The side the door is on: the one whose wall is drawn over the least of its length. Null when the walls do not tell. */
 export function doorSide(o: { at: Pt; w: number; h: number }, walls: Pick<Wall, "a" | "b" | "thickness">[]): LiftSide | null {
