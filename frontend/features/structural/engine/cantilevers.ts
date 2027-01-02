@@ -151,8 +151,29 @@ export function findCantilevers(d: ParsedDrawing, layout: Layout): Cantilever[] 
   return out.map((c, k) => ({ ...c, id: `K${k + 1}` }));
 }
 
+/** a wall this thick on the tip is a room's: a balcony's parapet is half a brick, mm */
+const ROOM_WALL = 200;
+/**
+ * What stands out from a floor's outer beams: its balconies and its rooms. A room's outer wall with its two sides is the
+ * same shape as a parapet with its returns, and was taken for one: a metre of parapet on the tip where a wall of the
+ * storey's height stands (RD-13). `balconies`: as they were found.
+ */
+export function standingOut(walls: Wall[], layout: Layout, storey: number, balconies: Cantilever[]): { balconies: Cantilever[]; rooms: Cantilever[] } {
+  const thick = findProjections(walls, layout, storey, [], true).filter((c) => (c.wall?.t ?? 0) >= ROOM_WALL);
+  const along = (c: Cantilever): [number, number] => (c.side.endsWith("Y") ? [c.min.x, c.max.x] : [c.min.y, c.max.y]);
+  const isRoom = (b: Cantilever) => thick.some((c) => {
+    if (c.beamId !== b.beamId || c.side !== b.side || Math.abs(c.projection - b.projection) > 300) return false;
+    const [p, q] = [along(c), along(b)];
+    return Math.min(p[1], q[1]) - Math.max(p[0], q[0]) >= 0.8 * (q[1] - q[0]);
+  });
+  const kept = balconies.filter((b) => !isRoom(b));
+  return { balconies: kept, rooms: findProjections(walls, layout, storey, kept, true) };
+}
+
 /** the walls of one line of a façade, with its windows and doors between them, mm */
 const RUN_GAP = 3000;
+/** a window or a cut corner between a bay's side and its outer wall, mm */
+const CORNER_WINDOW = 800;
 /** a floor standing out less than this is a wall drawn off its line, mm */
 const MIN_STAND_OUT = 400;
 /** a strip beside a balcony narrower than this is the wall between the two, mm */
@@ -162,9 +183,10 @@ const MIN_BESIDE = 300;
  * building's axes are the lower floor's, so all that lay beyond the last one was cut away (P-132). Read from the
  * floor's own walls: a run of them parallel to an outer beam and outside it, closed at both ends by walls that come
  * back to the beam. The slab is carried from the beam, with that wall on its tip taken at its full height (a balcony's
- * parapet is drawn the same way, and is lighter).
+ * parapet is drawn the same way, and is lighter). `windowed`: a bay whose corner is a window or cut off is a bay too: its
+ * side may stop short of the outer wall, or at one end be a turn of that wall alone.
  */
-export function findProjections(walls: Wall[], layout: Layout, storey: number, known: Cantilever[] = []): Cantilever[] {
+export function findProjections(walls: Wall[], layout: Layout, storey: number, known: Cantilever[] = [], windowed = false): Cantilever[] {
   const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
   const out: Cantilever[] = [];
   for (const bm of layout.beams) {
@@ -194,10 +216,24 @@ export function findProjections(walls: Wall[], layout: Layout, storey: number, k
       const o = [w.a, w.b].map((p) => (across(p) - line) * sign);
       return Math.min(...o) <= 400 && Math.max(...o) >= r.off - 300;
     });
+    /** where the side near an end stands, and whether it leaves the building; null: there is none */
+    const sideNear = (r: { off: number }, at: number): { at: number; joined: boolean } | null => {
+      if (closed(r, at)) return { at, joined: true };
+      if (!windowed) return null;
+      let turn = false;
+      for (const w of returns) {
+        const o = [w.a, w.b].map((p) => (across(p) - line) * sign), away = Math.abs(along(w.a) - at);
+        if (away <= CORNER_WINDOW && Math.min(...o) <= 400 && Math.max(...o) >= 0.5 * r.off) return { at: along(w.a), joined: true };
+        if (away <= 300 && Math.max(...o) >= r.off - 300 && Math.max(...o) <= r.off + 300) turn = true;
+      }
+      return turn ? { at, joined: false } : null;
+    };
     let best: Cantilever | null = null;
     for (const r of runs) {
-      const lo = Math.max(r.a, from), hi = Math.min(r.b, to);
-      if (hi - lo < 1000 || !closed(r, r.a) || !closed(r, r.b) || (best && best.projection >= r.off)) continue;
+      const s0 = sideNear(r, r.a), s1 = sideNear(r, r.b);
+      if (!s0 || !s1 || !(s0.joined || s1.joined)) continue;
+      const lo = Math.max(Math.min(r.a, s0.at), from), hi = Math.min(Math.max(r.b, s1.at), to);
+      if (hi - lo < 1000 || (best && best.projection >= r.off)) continue;
       const tip = line + sign * r.off, l = Math.min(line, tip), h = Math.max(line, tip);
       best = {
         id: "", beamId: bm.id, side: X ? (sign > 0 ? "+Y" : "-Y") : sign > 0 ? "+X" : "-X",

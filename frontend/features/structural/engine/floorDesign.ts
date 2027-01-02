@@ -36,7 +36,7 @@ import { ROOF } from "./codes/active";
 import { boxOpening, openCorners, yardNames } from "./planFit";
 import { storeyHeights } from "./storeys";
 import { findRoundStairs, roundStairOpenings } from "./specialElements";
-import { findCantilevers, findProjections } from "./cantilevers";
+import { findCantilevers, findProjections, standingOut } from "./cantilevers";
 import { bareTerraces, findTerraceBands, tipPosts } from "./terraceBands";
 import { decodeArabic, fileUsesKeyCodedArabic } from "./arabicText";
 
@@ -457,8 +457,8 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
   const openings = more.only ? [] : asShafts(applyFreeOpenings([...shafts, ...roundStairOpenings(findRoundStairs(on)), ...corners, ...(more.voids ?? [])].filter((o) => !more.noHalls || !(o.w > MAX_WELL && o.h > MAX_WELL)), free), design.cores);
   // its balconies, and where it stands out past the building's last axis: a slab carried beyond the façade beam
   const pockets = pocket && !more.only ? pocketBalconies(design, base, inputs.floorHeight) : [];
-  const balconies = more.only ? [] : [...pockets, ...findCantilevers(d, base).filter((c) => !pockets.some((p) => p.beamId === c.beamId && p.side === c.side))];
-  const projections = more.only ? [] : findProjections(check.walls, base, inputs.floorHeight, balconies);
+  const found = more.only ? [] : [...pockets, ...findCantilevers(d, base).filter((c) => !pockets.some((p) => p.beamId === c.beamId && p.side === c.side))];
+  const { balconies, rooms: projections } = more.only ? { balconies: [], rooms: [] } : design.assumedShafts ? { balconies: found, rooms: findProjections(check.walls, base, inputs.floorHeight, found) } : standingOut(check.walls, base, inputs.floorHeight, found);
   // …and what the engineer said is a slab standing out (standOut.ts)
   const cantilevers = more.only ? [] : [...balconies, ...projections, ...standSlabs(base, free?.stands, [...balconies, ...projections])].map((c, k) => ({ ...c, id: `K${k + 1}` }));
   const edged = applySlabEdges(

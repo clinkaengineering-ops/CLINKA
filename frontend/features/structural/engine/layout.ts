@@ -1,4 +1,6 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
+import { CANTILEVER } from "./codes/active";
+import { linesBeyond } from "./gridReach";
 import { gridNames } from "./axisNames";
 import { wallPart } from "./beamWall";
 import { holdBeamEnds, type Corner } from "./beamEnds";
@@ -284,6 +286,8 @@ export interface LayoutOptions {
   offAxisWalls?: { a: Pt; b: Pt; thickness: number }[];
   /** crossings ("X:i,j": the beam along X at axes i, j) where a beam was already decided to rest on the one crossing it: kept from an earlier round of the layout */
   restsDecided?: string[];
+  /** rooms standing past the last of the architect's columns get a line of their own (gridReach.ts); left out for a project edited before they did */
+  reachWalls?: boolean;
   /** steps up to an entrance (stairs.ts): the landing in front of a door is no floor of the building */
   steps?: { min: Pt; max: Pt }[];
   /** the axes among gridX / gridY that are there only for a column the engineer drew (guestAxes.ts) */
@@ -569,6 +573,14 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     };
     reach(ys, vWalls, (w) => [w.a.y, w.b.y]);
     reach(xs, hWalls, (w) => [w.a.x, w.b.x]);
+  }
+
+  // rooms past the last of the architect's columns, farther than a slab is carried out (RD-13)
+  if (arch && opts.reachWalls && !opts.settled) {
+    const beyond = linesBeyond(walls, clusterPositions(arch.map((c) => c.at.x), 450, columnReach), clusterPositions(arch.map((c) => c.at.y), 450, columnReach), CANTILEVER.maxProjection, inputs.maxSpan * 1.35);
+    const put = (lines: number[], more: number[], given?: number[]) => { if (!(given && given.length >= 2)) { lines.push(...more); lines.sort((a, b) => a - b); } return more.filter((v) => lines.some((p) => Math.abs(p - v) < 1)).length; };
+    const n = put(xs, beyond.x, opts.gridX) + put(ys, beyond.y, opts.gridY);
+    if (n) warnings.push(`grid-reached-walls:${n}`);
   }
 
   // the building's own axes, and those that are there only for a column the engineer drew
