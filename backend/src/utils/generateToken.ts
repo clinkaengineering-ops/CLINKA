@@ -1,6 +1,7 @@
 import jwt from "jsonwebtoken";
 
-function generateToken(userId: string, role: string, expiresIn?: string | number) {
+/** `claims.actingAdminId`: an administrator inside this user's account; such a session is never renewed and moves no money. */
+function generateToken(userId: string, role: string, expiresIn?: string | number, claims?: { actingAdminId: string }) {
   const secret = process.env.JWT_SECRET;
 
   if (!secret) {
@@ -8,7 +9,7 @@ function generateToken(userId: string, role: string, expiresIn?: string | number
   }
 
   return jwt.sign(
-    { userId, role },
+    { ...claims, userId, role },
     secret,
     {
       expiresIn: (expiresIn || process.env.JWT_EXPIRES_IN || "30d") as any,

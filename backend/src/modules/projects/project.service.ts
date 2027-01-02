@@ -218,7 +218,12 @@ export async function getProjectById(
   const isAuthorizedParticipant = isClient || isAcceptedEngineer || isAdmin;
 
   // Filter sensitive fields for unauthorized or unauthenticated viewers
-  const sanitizedPayment = isAuthorizedParticipant ? project.payment : null;
+  // the engineer is told where the transfer stands; the receipt, its reference and the accounts are the client's
+  const sanitizedPayment = !isAuthorizedParticipant
+    ? null
+    : project.payment && !isClient && !isAdmin
+      ? { ...project.payment, manualSubmissions: (project.payment.manualSubmissions ?? []).map((s) => ({ status: s.status })) }
+      : project.payment;
   const sanitizedSubmissions = isAuthorizedParticipant ? project.submissions : [];
 
   // Clients (owner), admins and engineers see every bid on the project, so
@@ -236,6 +241,7 @@ export async function getProjectById(
 
   return {
     ...project,
+    progressNote: isAuthorizedParticipant ? project.progressNote : null,
     // Hide any contact details left in older bids from before the filter existed.
     bids: filteredBids.map((b) => ({
       ...b,
@@ -344,7 +350,15 @@ export async function deleteProject(clientId: string, projectId: string) {
     select: { url: true },
   });
 
-  await db.project.delete({ where: { id: projectId } });
+  try {
+    await db.project.delete({ where: { id: projectId } });
+  } catch (error) {
+    // the database keeps the engineers' offers, and the project with them: it is closed, not deleted
+    if (["P2003", "P2014"].includes((error as { code?: string })?.code ?? "")) {
+      throw new ApiError(409, "This project has offers and cannot be deleted. Close it instead.");
+    }
+    throw error;
+  }
 
   if (deliverables.length > 0) {
     const urls = deliverables.map((d) => d.url).filter(Boolean);

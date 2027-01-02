@@ -407,7 +407,9 @@ export function getAuthenticatedCloudinaryDownloadUrl(storedUrl: string): string
     throw new ApiError(400, `Unsupported Cloudinary delivery type: '${deliveryType}'; expected 'authenticated'`);
   }
 
-  const remainingSegments = segments.slice(3);
+  // the address saved is the one Cloudinary answered with, and for a private file that one is signed
+  const signature = segments.length > 4 && /^s--.*--$/.test(segments[3]) ? segments[3] : null;
+  const remainingSegments = segments.slice(signature ? 4 : 3);
   if (remainingSegments.length === 0) {
     throw new ApiError(400, "Invalid Cloudinary URL: missing public ID");
   }
@@ -470,6 +472,11 @@ export function getAuthenticatedCloudinaryDownloadUrl(storedUrl: string): string
       throw new ApiError(500, "Cloudinary failed to generate a signed authenticated URL");
     }
 
+    // it must be our own signature of this very file; any other is refused
+    if (signature && !signedUrl.includes(`/${signature}/`)) {
+      throw new ApiError(400, "Unexpected signature segment in stored Cloudinary URL");
+    }
+
     return signedUrl;
   } catch (err: any) {
     if (err instanceof ApiError) throw err;
@@ -486,7 +493,8 @@ export async function deleteUploadFile(storedPath: string | null | undefined): P
     if (storedPath.includes("cloudinary.com")) {
       // URL format: https://res.cloudinary.com/<cloud>/[image|raw|video]/[upload|authenticated]/v<version>/<folder>/<public_id>
       const url = new URL(storedPath);
-      const segments = url.pathname.split("/");
+      // a private file's address is signed: the signature is no part of its name
+      const segments = url.pathname.split("/").filter((s) => !/^s--.*--$/.test(s));
       let typeIdx = segments.indexOf("upload");
       let deliveryType: "upload" | "authenticated" = "upload";
       if (typeIdx === -1) {

@@ -3,7 +3,7 @@
 // gets DXF bytes back and reads them itself. Nothing is stored: the file
 // lives in a private temp folder only while it is converted.
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import ApiError from "../../utils/ApiError";
@@ -21,24 +21,44 @@ export function dwgVersion(buf: Buffer): string | null {
 
 // A tiny queue so a burst of uploads cannot run many converters at once.
 let running = 0;
-const waiting: (() => void)[] = [];
-async function slot(): Promise<() => void> {
+const waiting: { go: () => void; member: boolean }[] = [];
+/** `member`: someone signed in. He is served before the visitors who wait, and two places in the queue are kept for him. */
+async function slot(member: boolean): Promise<() => void> {
   if (running >= MAX_RUNNING) {
-    if (waiting.length >= MAX_WAITING) throw new ApiError(503, "The converter is busy. Please try again in a minute.");
-    await new Promise<void>((resolve) => waiting.push(resolve));
+    if (waiting.length >= (member ? MAX_WAITING : MAX_WAITING - 2)) throw new ApiError(503, "The converter is busy. Please try again in a minute.");
+    await new Promise<void>((resolve) => {
+      const first = member ? waiting.findIndex((w) => !w.member) : -1;
+      waiting.splice(first < 0 ? waiting.length : first, 0, { go: resolve, member });
+    });
   }
   running++;
   return () => {
     running--;
-    waiting.shift()?.();
+    waiting.shift()?.go();
   };
+}
+
+/**
+ * What the converter is given of the server's environment: where programs and temporary files are, and nothing else. It
+ * reads files of unknown origin, and the database's address and the keys are none of its business.
+ */
+export function converterEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const kept = /^(path|pathext|systemroot|windir|comspec|temp|tmp|tmpdir|home|lang|lc_all|ld_library_path)$/i;
+  return Object.fromEntries(Object.entries(env).filter(([k]) => kept.test(k))) as NodeJS.ProcessEnv;
+}
+
+/** the largest file the converter may hand back: the text of a 40 MB drawing, with room */
+const OUTPUT_MAX_BYTES = 600 * 1024 * 1024;
+async function readOutput(file: string): Promise<Buffer> {
+  if ((await stat(file)).size > OUTPUT_MAX_BYTES) throw new ApiError(413, "The drawing is too large once converted.");
+  return readFile(file);
 }
 
 function run(bin: string, args: string[], cwd: string): Promise<{ code: number | null; stderr: string }> {
   return new Promise((resolve, reject) => {
     // Runs inside the temp folder with plain file names: the converter cannot
     // open paths with non-ASCII folder names on Windows.
-    execFile(bin, args, { cwd, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, _stdout, stderr) => {
+    execFile(bin, args, { cwd, env: converterEnv(), timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, _stdout, stderr) => {
       if (err && (err as NodeJS.ErrnoException).code === "ENOENT") return reject(new ApiError(503, "DWG conversion is not available on this server yet."));
       if (err && err.killed) return reject(new ApiError(504, "The drawing took too long to convert."));
       // dwg2dxf returns non-zero for warnings too; the output file decides.
@@ -70,7 +90,7 @@ function isTooOld(bin: string): Promise<boolean> {
   let p = tooOld.get(bin);
   if (!p) {
     p = new Promise<boolean>((resolve) => {
-      execFile(bin, ["--version"], { timeout: 15_000, windowsHide: true }, (_err, stdout, stderr) => resolve(converterTooOld(`${stdout ?? ""} ${stderr ?? ""}`)));
+      execFile(bin, ["--version"], { env: converterEnv(), timeout: 15_000, windowsHide: true }, (_err, stdout, stderr) => resolve(converterTooOld(`${stdout ?? ""} ${stderr ?? ""}`)));
     });
     tooOld.set(bin, p);
   }
@@ -89,11 +109,11 @@ export function looksLikeDxf(buf: Buffer): boolean {
  * to be a DWG before it is sent, and when the program is missing or fails the caller is told so (the DXF it already
  * has opens in every CAD program).
  */
-export async function convertDxfToDwg(buf: Buffer, bin = process.env.DXF2DWG_PATH || "dxf2dwg"): Promise<Buffer> {
+export async function convertDxfToDwg(buf: Buffer, bin = process.env.DXF2DWG_PATH || "dxf2dwg", member = false): Promise<Buffer> {
   if (!buf?.length) throw new ApiError(400, "No file received.");
   if (buf.length > DXF_MAX_BYTES) throw new ApiError(413, "The drawing is larger than 40 MB.");
   if (!looksLikeDxf(buf)) throw new ApiError(400, "This is not a DXF file.");
-  const release = await slot();
+  const release = await slot(member);
   let dir: string | null = null;
   try {
     dir = await mkdtemp(path.join(tmpdir(), "clinka-dxf-"));
@@ -105,8 +125,9 @@ export async function convertDxfToDwg(buf: Buffer, bin = process.env.DXF2DWG_PAT
     await run(bin, ["-y", "-o", "out.dwg", "in.dxf"], dir);
     let dwg: Buffer;
     try {
-      dwg = await readFile(path.join(dir, "out.dwg"));
-    } catch {
+      dwg = await readOutput(path.join(dir, "out.dwg"));
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
       throw new ApiError(422, "The drawing could not be written as DWG. Use the DXF file: it opens in AutoCAD.");
     }
     if (dwg.length < 1000 || !dwgVersion(dwg)) throw new ApiError(422, "The drawing could not be written as DWG. Use the DXF file: it opens in AutoCAD.");
@@ -117,14 +138,14 @@ export async function convertDxfToDwg(buf: Buffer, bin = process.env.DXF2DWG_PAT
   }
 }
 
-export async function convertDwgToDxf(buf: Buffer, bin = process.env.DWG2DXF_PATH || "dwg2dxf"): Promise<Buffer> {
+export async function convertDwgToDxf(buf: Buffer, bin = process.env.DWG2DXF_PATH || "dwg2dxf", member = false): Promise<Buffer> {
   if (!buf?.length) throw new ApiError(400, "No file received.");
   if (buf.length > DWG_MAX_BYTES) throw new ApiError(413, "The drawing is larger than 40 MB.");
   if (!dwgVersion(buf)) throw new ApiError(400, "This is not an AutoCAD DWG file (or its version is not supported).");
   // an old converter reads real drawings in part: the same answer as no converter at all
   if (await isTooOld(bin)) throw new ApiError(503, "DWG conversion is not available on this server yet.");
 
-  const release = await slot();
+  const release = await slot(member);
   let dir: string | null = null;
   try {
     dir = await mkdtemp(path.join(tmpdir(), "clinka-dwg-"));
@@ -138,8 +159,9 @@ export async function convertDwgToDxf(buf: Buffer, bin = process.env.DWG2DXF_PAT
     await run(bin, ["-y", "-o", "out.dxf", "in.dwg"], dir);
     let dxf: Buffer;
     try {
-      dxf = await readFile(output);
-    } catch {
+      dxf = await readOutput(output);
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
       throw new ApiError(422, "The drawing could not be converted. Save it as DXF from AutoCAD and upload that.");
     }
     if (dxf.length < 200) throw new ApiError(422, "The drawing could not be converted. Save it as DXF from AutoCAD and upload that.");

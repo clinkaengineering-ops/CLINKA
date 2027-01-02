@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { t3IpRateLimiter } from "../../middlewares/rateLimit";
 import { convertDwgToDxf, convertDxfToDwg, DWG_MAX_BYTES, DXF_MAX_BYTES } from "./cad.service";
 import db from "../../config/db";
-import { authenticate, authorize } from "../../middlewares/auth.middleware";
+import { authenticate, authorize, optionalAuthenticate, type AuthRequest } from "../../middlewares/auth.middleware";
 
 const gz = promisify(gzip);
 const router = Router();
@@ -15,11 +15,12 @@ const router = Router();
  */
 router.post(
   "/dwg-to-dxf",
+  optionalAuthenticate,
   t3IpRateLimiter,
   express.raw({ type: "application/octet-stream", limit: DWG_MAX_BYTES }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const dxf = await convertDwgToDxf(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+      const dxf = await convertDwgToDxf(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), undefined, Boolean((req as AuthRequest).user));
       // DXF is ~5× the DWG; text compresses well.
       const body = await gz(dxf);
       res.setHeader("Content-Type", "application/dxf");
@@ -38,11 +39,12 @@ router.post(
  */
 router.post(
   "/dxf-to-dwg",
+  optionalAuthenticate,
   t3IpRateLimiter,
   express.raw({ type: "application/octet-stream", limit: DXF_MAX_BYTES }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const dwg = await convertDxfToDwg(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+      const dwg = await convertDxfToDwg(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), undefined, Boolean((req as AuthRequest).user));
       res.setHeader("Content-Type", "application/acad");
       res.setHeader("Cache-Control", "no-store");
       res.status(200).send(dwg);

@@ -1,3 +1,4 @@
+import { trail } from "../../utils/adminTrail";
 import express, { Router, Response, NextFunction, Request } from "express";
 import { authenticate, authorize, AuthRequest } from "../../middlewares/auth.middleware";
 import { adminRateLimit, adminReadRateLimit } from "../../middlewares/adminRateLimit";
@@ -109,11 +110,13 @@ router.get("/admin/requests", authenticate, authorize("ADMIN"), adminReadRateLim
 
 router.post("/admin/requests/:id/activate", authenticate, authorize("ADMIN"), adminRateLimit, wrap(async (req, res) => {
   const sub = await activateRequest(Number(req.params.id), String(req.user!.userId));
+  await trail(req, "structural.plan_activated", "StructuralSubscription", sub.id, { status: "PENDING" }, { status: sub.status, periodEnd: sub.periodEnd });
   res.status(200).json(ApiResponse(200, "Plan activated", { ...sub, amountUsd: Number(sub.amountUsd) }));
 }));
 
 router.post("/admin/requests/:id/reject", authenticate, authorize("ADMIN"), adminRateLimit, wrap(async (req, res) => {
   const sub = await rejectRequest(Number(req.params.id), String(req.user!.userId), req.body?.note);
+  await trail(req, "structural.plan_rejected", "StructuralSubscription", sub.id, { status: "PENDING" }, { status: sub.status, note: sub.note });
   res.status(200).json(ApiResponse(200, "Request rejected", { ...sub, amountUsd: Number(sub.amountUsd) }));
 }));
 
@@ -122,11 +125,15 @@ router.get("/admin/promos", authenticate, authorize("ADMIN"), adminReadRateLimit
 }));
 
 router.post("/admin/promos", authenticate, authorize("ADMIN"), adminRateLimit, wrap(async (req, res) => {
-  res.status(201).json(ApiResponse(201, "Promo code created", await createPromo(req.body ?? {})));
+  const promo = await createPromo(req.body ?? {});
+  await trail(req, "structural.promo_created", "StructuralPromoCode", promo.code, undefined, promo);
+  res.status(201).json(ApiResponse(201, "Promo code created", promo));
 }));
 
 router.patch("/admin/promos/:code", authenticate, authorize("ADMIN"), adminRateLimit, wrap(async (req, res) => {
-  res.status(200).json(ApiResponse(200, "Promo code updated", await setPromoActive(req.params.code, !!req.body?.active)));
+  const promo = await setPromoActive(req.params.code, !!req.body?.active);
+  await trail(req, "structural.promo_updated", "StructuralPromoCode", promo.code, undefined, { active: promo.active });
+  res.status(200).json(ApiResponse(200, "Promo code updated", promo));
 }));
 
 /**

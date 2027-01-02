@@ -235,15 +235,16 @@ export async function rejectRequest(id: number, adminId: string, note?: unknown)
   const sub = await db.structuralSubscription.findUnique({ where: { id } });
   if (!sub) throw new ApiError(404, "Request not found");
   if (sub.status !== "PENDING") throw new ApiError(409, "Request is not pending");
-  return db.structuralSubscription.update({
-    where: { id },
-    data: {
-      status: "REJECTED",
-      decidedAt: new Date(),
-      decidedBy: adminId,
-      note: note == null ? null : String(note).slice(0, 500),
-    },
-  });
+  const data = {
+    status: "REJECTED" as const,
+    decidedAt: new Date(),
+    decidedBy: adminId,
+    note: note == null ? null : String(note).slice(0, 500),
+  };
+  // only a still-pending one: a request activated a moment ago stays active
+  const res = await db.structuralSubscription.updateMany({ where: { id, status: "PENDING" }, data });
+  if (res.count !== 1) throw new ApiError(409, "Request is not pending");
+  return { ...sub, ...data };
 }
 
 export async function createPromo(input: { code: unknown; percentOff: unknown; expiresAt?: unknown; maxUses?: unknown }) {
