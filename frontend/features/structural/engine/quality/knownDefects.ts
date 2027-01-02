@@ -298,4 +298,5 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   fixed("P-379", "pdfReader", "13281ed", "a PDF printed on another paper was read at the scale written in its title block, and called sure", "the written scale was not compared with the doors", "readingAsks.test.ts", "doors of 1:100 under a title of 1:50 are asked about"),
   fixed("P-380", "archColumns", "13281ed", "an unclosed outline or an L on the columns' layer became a whole rectangular column, in silence", "only the box round the lines was taken", "readingAsks.test.ts", "an L taken as its whole box"),
   fixed("P-381", "archColumns", "13281ed", "a round column wider than 1.0 m was left out, in silence", "larger circles were refused and nobody was asked", "readingAsks.test.ts", "a circle of 1.2 m is read and asked about; one of 60 cm is a column"),
+  fixed("P-382", "drawings", "69a32af", "a slab bar over a beam could not be told from its neighbour in the bar schedule: the sheet gave only the panels", "the slab sheet wrote no bar numbers", "slabBarNumbers.test.ts", "a bar over a beam has one number: its own row, as long as the label says"),
 ];
