@@ -356,11 +356,15 @@ export interface Layout {
   slabs: SlabPanel[];
   warnings: string[];
   /** elevator shafts / light wells: openings in the slab ("shaft": an elevator with core walls; "well": a light well or service opening) */
-  openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well"; /** a lift read from its car alone (liftCar.ts) */ lift?: boolean; /** a small duct for pipes */ duct?: boolean; /** drawn by the engineer (freeElements.ts) */ uid?: string }[];
+  openings?: { at: Pt; w: number; h: number; kind?: "shaft" | "well"; /** a lift read from its car alone (liftCar.ts) */ lift?: boolean; /** a lift known by its name, or by a box on the columns' layer, with no wall drawn (liftCore.ts) */ marked?: boolean; /** a small duct for pipes */ duct?: boolean; /** drawn by the engineer (freeElements.ts) */ uid?: string }[];
   /** the bent concrete walls of the lifts and stairs, as drawn (coreShapes.ts); absent on a plan read before they were */
   cores?: import("./coreShapes").CoreShape[];
   /** the cores are the engineer's word alone, on a plan whose bent walls were not read: its other floors are not read for them either */
   coresUnread?: boolean;
+  /** a project edited while a lift's name was taken as proof of concrete walls: its floors are still read so */
+  assumedShafts?: boolean;
+  /** the architect's names of his axes, for the floors to carry too (axisNames.ts) */
+  axisNames?: import("./axisNames").AxisNames;
   /** the columns were moved off the straight axes into the walls (planFit.ts) */
   settled?: import("./planFit").Settled;
   /** stairs found on the architect's plan */

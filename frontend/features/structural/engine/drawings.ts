@@ -3,6 +3,7 @@
 // foundations (+ footing schedule), slab reinforcement, beam details
 // (+ beam schedule), general notes. Everything is built in paper millimetres
 // once, then rendered to SVG (preview / PDF) and DXF (AutoCAD).
+import { arAxis } from "./axisNames";
 import { beamName, columnName } from "./elementNames";
 import { poolAloneSheet, siteSheets } from "./siteSheets";
 import { LEAST_BLOCKS, SOLID_FROM_AXIS, blocksFrom, solidFrom, type Side } from "./hourdi";
@@ -45,6 +46,7 @@ import { siteDatum, slabLevels, storeyHeights } from "./storeys";
 import { columnPlans, columnsStanding, realFloors, storeyRange, type RealFloor } from "./floorSet";
 import { parseStirrups } from "./stirrups";
 import { beamsOnWalls, beamsThroughShafts, heldCores, type BeamOnWall } from "./coreSupport";
+export { arAxis };
 
 export type Layer =
   | "FRAME" | "TITLE" | "GRID" | "DIM" | "COLUMN" | "BEAM" | "SLAB-BOT" | "SLAB-TOP"
@@ -122,14 +124,6 @@ export function lapDiameters(inputs: DesignInputs): number {
 // ---------------------------------------------------------------- helpers
 
 /** Axis letters used on Egyptian drawings for the lettered direction. */
-const AR_AXES = ["أ", "ب", "ج", "د", "هـ", "و", "ز", "ح", "ط", "ي", "ك", "ل", "م", "ن", "س", "ع", "ف", "ص", "ق", "ر", "ش", "ت", "ث", "خ", "ذ", "ض", "ظ", "غ"];
-export const arAxis = (id: string) => {
-  // A, B … Z, AA … → أ، ب …، then أأ …
-  let n = 0;
-  for (const ch of id) n = n * 26 + (ch.charCodeAt(0) - 64);
-  n -= 1;
-  return n < AR_AXES.length ? AR_AXES[n] : AR_AXES[Math.floor(n / AR_AXES.length) - 1] + AR_AXES[n % AR_AXES.length];
-};
 
 /**
  * Engineering codes in Arabic, as Egyptian offices write them: C3 → ع3
@@ -376,7 +370,7 @@ function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
     pen.line({ x: rt - r, y }, { x: l + r, y }, "GRID", true);
     for (const bx of [l, rt]) {
       pen.circle({ x: bx, y }, r, "GRID");
-      pen.text({ x: bx, y: y - 1.5 }, 4, g.id, g.id, "GRID", { bold: true });
+      pen.text({ x: bx, y: y - 1.5 }, 4, g.id, arAxis(g.id), "GRID", { bold: true });
     }
   });
   // Chain dimensions between axes (m) on all four sides, then the overall
@@ -1858,7 +1852,7 @@ function sectionSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
   if (cols.length < 2) return null;
   const pen = new Pen();
   const axis = layout.grid.y[line].id;
-  const title = { en: `STRUCTURAL SECTION ALONG AXIS ${axis}`, ar: `قطاع إنشائي على المحور ${axis}` };
+  const title = { en: `STRUCTURAL SECTION ALONG AXIS ${axis}`, ar: `قطاع إنشائي على المحور ${arAxis(axis)}` };
   // measured from the foundation: a basement storey first, when there is one
   const bh = inputs.basement?.height ?? 0, first = bh ? 0 : 1;
   const hs = [...(bh ? [bh] : []), ...storeyHeightsOf(inputs)], lv = [...(bh ? [bh / 1000] : []), ...slabLevels(inputs).map((v) => v + bh / 1000)];

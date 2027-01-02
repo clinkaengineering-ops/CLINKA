@@ -1,7 +1,8 @@
 // How a sheet names what a beam rests on. Each floor numbers its own columns and beams, and those numbers are on no plan:
 // "C9" on an upper floor is the building's C13, and a beam's number is not the mark drawn on it (P-260). A column is named
 // by its two axes, which are the same on every sheet; a beam by the mark the plan carries and the axis it runs on.
-import { arAxis, arLabel } from "./drawings";
+import { arAxis } from "./axisNames";
+import { arLabel } from "./drawings";
 import { realFloors } from "./floorSet";
 import type { DesignInputs, DesignResult, Layout } from "./types";
 
@@ -11,14 +12,14 @@ type Name = { en: string; ar: string };
 export function columnName(layout: Layout, id: string | null | undefined): Name {
   const c = layout.columns.find((q) => q.id === id), x = c && layout.grid.x[c.xi], y = c && layout.grid.y[c.yi];
   if (!x || !y) return { en: `column ${id ?? "-"}`, ar: `عمود ${arLabel(id ?? "-")}` };
-  return { en: `column ${x.id}-${y.id}`, ar: `عمود ${arAxis(x.id)}-${y.id}` };
+  return { en: `column ${x.id}-${y.id}`, ar: `عمود ${arAxis(x.id)}-${arAxis(y.id)}` };
 }
 
 /** "beam B7 on axis 3" */
 export function beamName(layout: Layout, design: Pick<DesignResult, "beams">, id: string): Name {
   const mark = design.beams.find((q) => q.id === id)?.type ?? id, b = layout.beams.find((q) => q.id === id), g = b && (b.axis === "X" ? layout.grid.y : layout.grid.x)[b.line];
   if (!g) return { en: mark, ar: arLabel(mark) };
-  return { en: `${mark} on axis ${g.id}`, ar: `${arLabel(mark)} على محور ${b!.axis === "X" ? g.id : arAxis(g.id)}` };
+  return { en: `${mark} on axis ${g.id}`, ar: `${arLabel(mark)} على محور ${arAxis(g.id)}` };
 }
 
 /** where a beam stands: "axis 3, A to B" — several beams carry one mark, and this says which */
@@ -27,7 +28,7 @@ function beamPlace(layout: Layout, id: string): Name | null {
   if (!b || !on || !over.length) return null;
   const near = (v: number) => over.reduce((m, g) => (Math.abs(g.pos - v) < Math.abs(m.pos - v) ? g : m)).id, k = x ? "x" : "y";
   const from = near(Math.min(b.a[k], b.b[k])), to = near(Math.max(b.a[k], b.b[k]));
-  return { en: `axis ${on.id}, ${from} to ${to}`, ar: `محور ${x ? on.id : arAxis(on.id)}، من ${x ? arAxis(from) : from} إلى ${x ? arAxis(to) : to}` };
+  return { en: `axis ${on.id}, ${from} to ${to}`, ar: `محور ${arAxis(on.id)}، من ${arAxis(from)} إلى ${arAxis(to)}` };
 }
 
 /** the names of a building's columns and beams for its calculation report (DL-15) */
@@ -48,7 +49,7 @@ export function reportNames(layout: Layout, design: DesignResult, inputs: Design
   const place = (lay: Layout, id: string): Name | null => {
     if (id.startsWith("B")) return beamPlace(lay, id);
     const c = lay.columns.find((q) => q.id === id), x = c && lay.grid.x[c.xi], y = c && lay.grid.y[c.yi];
-    return x && y ? { en: `${x.id}-${y.id}`, ar: `${arAxis(x.id)}-${y.id}` } : null;
+    return x && y ? { en: `${x.id}-${y.id}`, ar: `${arAxis(x.id)}-${arAxis(y.id)}` } : null;
   };
   const write = (s: string, lay: Layout, l: "en" | "ar") => s
     .replace(/\(([CB]\d+\w*)\)/g, (all, id: string) => { const n = place(lay, id); return n ? `(${n[l]})` : all; })

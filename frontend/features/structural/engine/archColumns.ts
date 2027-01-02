@@ -297,13 +297,13 @@ function columnsOn(d: ParsedDrawing, layers: Set<string>, asBefore = false): Arc
  * every rectangle the architect crossed with its two diagonals (light wells,
  * shafts — the "X" of every plan, dashed or solid).
  */
-export function findShafts(d: ParsedDrawing): { at: Pt; w: number; h: number; kind: "shaft" | "well"; lift?: boolean; duct?: boolean }[] {
+export function findShafts(d: ParsedDrawing, asBefore = false): { at: Pt; w: number; h: number; kind: "shaft" | "well"; lift?: boolean; duct?: boolean }[] {
   // drawn on the column layer: an elevator shaft (its core walls carry the earthquake)
   const out: { at: Pt; w: number; h: number; kind: "shaft" | "well"; lift?: boolean; duct?: boolean }[] = findColumnLayerShafts(d).map((o) => ({ ...o, kind: "shaft" }));
   // crossed with an X: a light well, unless the architect wrote "elevator" in it
   const kc = fileUsesKeyCodedArabic(d.texts);
   const lift = /أسانسير|اسانسير|مصعد|elevator|lift/i;
-  for (const o of findOpenings(d)) {
+  for (const o of findOpenings(d, asBefore)) {
     if (out.some((p) => Math.hypot(p.at.x - o.at.x, p.at.y - o.at.y) < 500)) continue;
     const named = d.texts.some((t) => Math.abs(t.at.x - o.at.x) < o.w / 2 + 300 && Math.abs(t.at.y - o.at.y) < o.h / 2 + 300 && lift.test(decodeArabic(t.text, kc)));
     out.push({ ...o, kind: named ? "shaft" : "well" });

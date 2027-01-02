@@ -23,7 +23,7 @@ import { applySlabEdges } from "./slabEdges";
 import { applySystemChoices, proposeWithSystems } from "./systemChoice";
 import type { LayoutEdits } from "./edits";
 import { applyFreeOpenings } from "./freeElements";
-import { asShafts } from "./liftCore";
+import { asShafts, askedLifts } from "./liftCore";
 import { applySlabCuts } from "./slabCuts";
 import { markBareSides } from "./bareSides";
 import { isPerimeterBeam, markWetPanels } from "./systems";
@@ -435,7 +435,7 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
     walls = [...walls, ...more.under.walls.filter((w) => at(mid(w)) && !walls.some((v) => v.orientation === w.orientation && Math.hypot(mid(v).x - mid(w).x, mid(v).y - mid(w).y) < 300))];
   }
   const free = more.edits?.free;
-  const base0 = proposeWithSystems(more.standing?.walls ?? check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), ...(design.settled ? { settled: design.settled } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also, ...(pocket && !more.only ? { notInside: pocket } : {}), ...(more.only ?? more.cells ? { cells: more.only ?? more.cells } : {}),
+  const base0 = proposeWithSystems(more.standing?.walls ?? check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), ...(design.settled ? { settled: design.settled } : {}), ...(design.axisNames ? { axisNames: design.axisNames } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also, ...(pocket && !more.only ? { notInside: pocket } : {}), ...(more.only ?? more.cells ? { cells: more.only ?? more.cells } : {}),
     // the engineer's edits of this floor (floorEdits.ts)
     ...(more.edits?.beams && Object.keys(more.edits.beams).length ? { beamOverrides: more.edits.beams } : {}),
     ...(free?.beams?.length ? { freeBeams: free.beams } : {}),
@@ -447,7 +447,8 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
   // what goes up through the slab is read on the plan that stands on it
   const on = more.standing?.drawing ?? d;
   // read the way the design floor was: its bent concrete walls are walls here too
-  const shafts = design.cores && !design.coresUnread ? readCores(on, [...findStairs(on), ...findRoundStairs(on)]).openings : findShafts(on);
+  const own = design.cores && !design.coresUnread ? readCores(on, [...findStairs(on), ...findRoundStairs(on)], undefined, design.assumedShafts) : { openings: findShafts(on, design.assumedShafts), cores: undefined };
+  const shafts = design.assumedShafts ? own.openings : askedLifts(own.openings, own.cores);
   const climbs = more.only ? [] : climbingStairs(findStairs(on), Math.min(...storeyHeights(inputs))).stairs, from = more.below && climbs.length ? [...findStairs(more.below), ...findSteps(more.below), ...findUnreadStairs(more.below, [])] : null;
   const ownStairs = from ? climbs.filter((s) => from.some((q) => q.min.x < s.max.x && q.max.x > s.min.x && q.min.y < s.max.y && q.max.y > s.min.y)) : climbs;
   const yards = more.only ? [] : openCorners(base, check.walls, d.segments, [...shafts, ...ownStairs.map(boxOpening)], yardNames(on));

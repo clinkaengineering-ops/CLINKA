@@ -26,7 +26,8 @@ import { sayArchApart } from "./edgeLines";
 import { withStands } from "./standOut";
 import { staleEdits } from "./editIdentity";
 import { beamRuns } from "./slopedBeams";
-import { withLiftCores } from "./liftCore";
+import { readAxisNames, type AxisNames } from "./axisNames";
+import { askedLifts, withLiftCores } from "./liftCore";
 import { applyFreeOpenings, bakeFreeAxes, openingKey, resolveFreeColumns, slopedKey, type FreeElements } from "./freeElements";
 import { applySlabCuts } from "./slabCuts";
 import { markBareSides } from "./bareSides";
@@ -64,6 +65,10 @@ export interface Loaded {
   cores?: CoreShape[];
   /** the openings and columns as read without them, for a project edited on that reading; absent when nothing differs */
   beforeCores?: Pick<Loaded, "openings" | "archColumns">;
+  /** the openings as read while a lift's name was taken as proof of concrete walls, and any cross as a hole; absent when nothing differs */
+  beforeAsked?: Loaded["openings"];
+  /** set by withAssumedShafts */
+  assumedShafts?: boolean;
   /** stairs found from their tread lines */
   stairs: Stair[];
   /** round stairs: treads fanning out of one centre */
@@ -74,6 +79,8 @@ export interface Loaded {
   rooms: { at: { x: number; y: number }; text: string }[];
   /** the architect's axes: on a layer named for them, or known by their bubbles (then with their names) */
   axes: FoundAxes | null;
+  /** what he calls them, whichever way they were found (axisNames.ts); absent when nothing is written */
+  axisNames?: AxisNames;
   /** how many windows the architect placed as blocks he named so (symbols.ts); absent when none */
   windows?: number;
 }
@@ -90,12 +97,12 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
   // the architect's stairs layer that is none of them
   const stairs = findStairs(drawing), roundStairs = findRoundStairs(drawing), steps = findSteps(drawing);
   const allColumns = findArchColumns(drawing), before = findArchColumns(drawing, true);
-  const core = readCores(drawing, [...stairs, ...roundStairs], allColumns), archColumns = core.archColumns;
+  const core = readCores(drawing, [...stairs, ...roundStairs], allColumns), archColumns = core.archColumns, older = readCores(drawing, [...stairs, ...roundStairs], allColumns, true).openings;
   // none of them was read before P-166: found in one corner of the sheet (what was read then may have been the seats of a table)
   const onlyNow = archColumns.every((c) => !before.some((o) => Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
   const house = withoutFenceLayer(drawing);
   const walls = detectWalls(house), at = archColumns.map((c) => c.at), sloped = withoutOuterRing(offAxisWalls(house), walls, at), read = { walls, edges: outlineEdges(house), offAxis: [...sloped, ...glazedFacades(house, at, walls, sloped)] };
-  const plot = lessFence(read, archColumns.map((c) => c.at)), windows = namedWindows(drawing).length;
+  const plot = lessFence(read, archColumns.map((c) => c.at)), windows = namedWindows(drawing).length, axisNames = readAxisNames(drawing);
   return {
     name, sheetTitle, drawing,
     ...read,
@@ -104,18 +111,24 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
     archColumns,
     ...(before.length !== archColumns.length || (before.length && onlyNow) ? { archBefore: before } : {}),
     partColumns: onlyPart(archColumns, plot?.walls ?? read.walls) || (onlyNow && inOneCorner(archColumns, plot?.walls ?? read.walls)),
-    openings: core.openings,
+    openings: askedLifts(core.openings, core.cores),
+    ...(core.openings.some((o) => o.kind === "shaft") || older.length !== core.openings.length ? { beforeAsked: older } : {}),
     cores: core.cores,
-    ...(core.cores.length ? { beforeCores: { openings: findShafts(drawing), archColumns: allColumns } } : {}),
+    ...(core.cores.length ? { beforeCores: { openings: findShafts(drawing, true), archColumns: allColumns } } : {}),
     stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),
     rooms: roomNames(drawing),
     axes: findAxes(drawing),
+    ...(axisNames ? { axisNames } : {}),
     ...(windows ? { windows } : {}),
   };
 }
 /** The plan as it was read before the bent concrete walls were: for a project edited on that reading (P-169). */
 export function withoutCores(l: Loaded): Loaded {
   return { ...l, ...l.beforeCores, cores: undefined };
+}
+/** …and as it was read while a lift's name was taken as proof of concrete walls. */
+export function withAssumedShafts(l: Loaded): Loaded {
+  return { ...l, openings: l.beforeAsked ?? l.openings, assumedShafts: true };
 }
 /** Room names from the plan, decoded from old Arabic CAD fonts. */
 function roomNames(drawing: ParsedDrawing) {
@@ -147,7 +160,7 @@ export function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?:
   const warnings = [...l.warnings, ...(apart ? [apart] : []), ...(raised ? [`ground-raised:${(raised.rise / 1000).toFixed(2)}`] : []), ...(corners.length ? [`open-corner:${corners.length}`] : []), ...(round.length ? [`round-stairs:${round.length}`] : []), ...(minarets.length ? [`minarets:${minarets.length}`] : []), ...(domes.length ? [`domes:${domes.length}`] : []), ...(st.outside.length ? [`stairs-outside:${st.outside.length}`] : []), ...(steps.length ? [`steps-found:${steps.length}`] : []), ...(ld.unreadStairs?.length ? [`stairs-unread:${ld.unreadStairs.length}`] : []), ...(st.inside.some((s) => s.angle !== undefined) ? [`stair-at-angle:${st.inside.filter((s) => s.angle !== undefined).map((s) => s.id).join(",")}`] : []), ...(ld.drawing.leveledBy !== undefined ? [`plan-leveled:${ld.drawing.leveledBy}`] : [])];
   const lift = withLiftCores(applyFreeOpenings([...ld.openings, ...roundStairOpenings(round), ...corners], free), ld.cores, free?.cores);
   if (lift.lost) warnings.push("lift-core-lost");
-  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: lift.openings, roundStairs: round, minarets, ...(lift.cores ? { cores: lift.cores } : {}), ...(lift.coresUnread ? { coresUnread: true } : {}), ...(domes.length ? { domes } : {}), stairs: stairsWithin(st.inside, l), steps, unreadStairs: ld.unreadStairs, cantilevers: withStands(l, findCantilevers(ld.drawing, l), free?.stands) }, ld.rooms));
+  const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: lift.openings, roundStairs: round, minarets, ...(lift.cores ? { cores: lift.cores } : {}), ...(lift.coresUnread ? { coresUnread: true } : {}), ...(ld.assumedShafts ? { assumedShafts: true } : {}), ...(domes.length ? { domes } : {}), stairs: stairsWithin(st.inside, l), steps, unreadStairs: ld.unreadStairs, cantilevers: withStands(l, findCantilevers(ld.drawing, l), free?.stands) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
   return { ...markBareSides(withStairTrimmers(withFaces(standAlong(applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), ld.walls), ld.walls, inputs, windowsOf(ld)), inputs.system), inputs.system), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };

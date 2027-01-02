@@ -85,7 +85,26 @@ export function diagonalLines(d: ParsedDrawing): Line[] {
  */
 /** a well or a shaft is no larger than this a side, mm; a hall's void no larger than MAX_VOID */
 export const MAX_WELL = 8000, MAX_VOID = 30000;
-export function findOpenings(d: ParsedDrawing): Opening[] {
+/** layers of things that stand on a floor or pattern it: a cross on them is a cupboard, a tree, a revolving door or an ornament (RD-07) */
+const NOT_A_HOLE = /furn|(^|[-_ .$])(fern|tree|trees|plant|plants|planting|garden|landscape|door|doors|pattern|tiles?|paving|flooring)([-_ .\d]|$)|أثاث|اثاث|عفش|فرش|شجر|نبات|حديقة|(^|[-_ ])(باب|أبواب|ابواب)|بلاط( |$)/i;
+/** more lines than an opening's two cross at its middle: the boughs of a tree, the wings of a door, a star in the floor */
+function starred(o: Opening, lines: Line[]): boolean {
+  const slope = Math.atan2(o.h, o.w), reach = 0.25 * Math.hypot(o.w, o.h);
+  return lines.some((l) => {
+    const p = place(l, o.at), turn = Math.abs(Math.abs(angleOf(l)) - slope);
+    return p.off <= OFFSET_TOL && p.t >= reach && p.len - p.t >= reach && turn > 2 * ANGLE_TOL;
+  });
+}
+/** `asBefore`: as they were read while any cross was a hole, for a project edited then */
+export function findOpenings(whole: ParsedDrawing, asBefore = false): Opening[] {
+  if (asBefore) return crossings(whole);
+  const odd = new Set(whole.segments.map((s) => s.layer).filter((l) => NOT_A_HOLE.test(l)));
+  const d = odd.size ? { ...whole, segments: whole.segments.filter((s) => !odd.has(s.layer)) } : whole, found = crossings(d);
+  if (!found.length) return found;
+  const lines = diagonalLines(d).filter((l) => lengthOf(l) > 300);
+  return found.filter((o) => !starred(o, lines));
+}
+function crossings(d: ParsedDrawing): Opening[] {
   // the joined dashed lines, and the solid diagonals as drawn (a well's X can lie on
   // the same line as a stair's diagonals, and joining would run it past its box)
   const solid: Line[] = d.segments
@@ -180,7 +199,7 @@ export function removeVoidPanels(l: Layout): Layout {
   const LEDGE = 2000;
   const tower = (p: Layout["slabs"][number]) => (l.minarets ?? []).some((m) => {
     if (m.c.x < p.min.x || m.c.x > p.max.x || m.c.y < p.min.y || m.c.y > p.max.y) return false;
-    const box = openings.find((o) => o.kind !== "well" && Math.abs(m.c.x - o.at.x) < o.w / 2 && Math.abs(m.c.y - o.at.y) < o.h / 2 && o.w < 6000 && o.h < 6000);
+    const box = openings.find((o) => (o.kind !== "well" || o.marked) && Math.abs(m.c.x - o.at.x) < o.w / 2 && Math.abs(m.c.y - o.at.y) < o.h / 2 && o.w < 6000 && o.h < 6000);
     if (!box) return false;
     return Math.max(box.at.x - box.w / 2 - p.min.x, p.max.x - box.at.x - box.w / 2, box.at.y - box.h / 2 - p.min.y, p.max.y - box.at.y - box.h / 2) < LEDGE;
   });

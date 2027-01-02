@@ -1,4 +1,5 @@
 // Proposes a structural grid, columns, beams and slab panels from the walls.
+import { gridNames } from "./axisNames";
 import { wallPart } from "./beamWall";
 import { holdBeamEnds, type Corner } from "./beamEnds";
 import { applySlabEdges } from "./slabEdges";
@@ -85,8 +86,6 @@ export function chooseLines(cands: Cand[], minSpan: number, maxSpan: number): nu
   return lines.map((p) => onModule(p, from));
 }
 
-const letters = (i: number): string =>
-  i < 26 ? String.fromCharCode(65 + i) : letters(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26));
 
 /** Does a ray from p (direction dx,dy — axis aligned) cross segment s? */
 export function rayHits(p: Pt, dx: number, dy: number, s: Pick<Segment, "a" | "b">): boolean {
@@ -277,6 +276,8 @@ export interface LayoutOptions {
   keptPlaces?: number;
   /** the architect's axes (mm): grid lines start from them when there are no columns */
   archAxes?: { x: number[]; y: number[]; names?: { x: string[]; y: string[] } };
+  /** what the architect calls his axes: the grid's lines on them take his names (axisNames.ts) */
+  axisNames?: import("./axisNames").AxisNames;
   /** the architect's axes were read by their bubbles, and left out: the project was edited before they were (P-154) */
   keptAxes?: boolean;
   /** sloped and curved walls (centre lines, mm): they get no axis, their weight goes on the slab under them */
@@ -573,7 +574,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   // the building's own axes, and those that are there only for a column the engineer drew
   const gx = hostLines(xs, opts.guests?.x), gy = hostLines(ys, opts.guests?.y);
   // Each architect's column sits on exactly one (its nearest) intersection.
-  const archByNode = new Map<string, ArchColumn>();
+  const archByNode = new Map<string, ArchColumn>(), names = gridNames(xs, ys, opts.axisNames);
   const nearest = (h: HostLines, arr: number[], v: number) => {
     const own = arr.findIndex((p, k) => h.guest(k) && Math.abs(p - v) < 1);
     return own >= 0 ? own : h.at.reduce((b, k) => (Math.abs(arr[k] - v) < Math.abs(arr[b] - v) ? k : b), h.at[0] ?? 0);
@@ -585,7 +586,7 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     if (Math.abs(xs[i] - c.at.x) > ARCH_SNAP || Math.abs(ys[j] - c.at.y) > ARCH_SNAP) { left++; continue; }
     // two drawn so near each other that one crossing takes both (each side of a joint): designed as one, and said
     const other = archByNode.get(`${i},${j}`);
-    if (other && Math.hypot(other.at.x - c.at.x, other.at.y - c.at.y) >= TWIN) joined.add(`${letters(i)}${j + 1}`);
+    if (other && Math.hypot(other.at.x - c.at.x, other.at.y - c.at.y) >= TWIN) joined.add(`${names.x[i]}${names.y[j]}`);
     archByNode.set(`${i},${j}`, c);
   }
   if (!opts.settled && left) warnings.push(`arch-columns-left:${left}`);
@@ -593,8 +594,8 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
   const archAt = (x: number, y: number) => archByNode.get(`${xs.indexOf(x)},${ys.indexOf(y)}`);
 
   const grid = {
-    x: xs.map((pos, i): GridLine => ({ id: letters(i), axis: "X", pos })),
-    y: ys.map((pos, i): GridLine => ({ id: String(i + 1), axis: "Y", pos })),
+    x: xs.map((pos, i): GridLine => ({ id: names.x[i], axis: "X", pos })),
+    y: ys.map((pos, i): GridLine => ({ id: names.y[i], axis: "Y", pos })),
   };
   const nx = xs.length;
   const ny = ys.length;
@@ -1425,5 +1426,5 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
 
   // the floor area inside the walls within the grid's extent, by the raster: what the panels' areas are checked against
   const insideArea = om && heard ? Math.round(om.insideShare({ x: xs[0], y: ys[0] }, { x: xs[nx - 1], y: ys[ny - 1] }) * (xs[nx - 1] - xs[0]) * (ys[ny - 1] - ys[0]) / 1e4) / 100 : undefined;
-  return { grid, inside, columns, beams, slabs, warnings, ...(opts.settled ? { settled: opts.settled } : {}), ...(opts.guests?.x.length || opts.guests?.y.length ? { guests: opts.guests } : {}), ...(opts.pockets?.length ? { pockets: opts.pockets } : {}), ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(opts.freeSlabs?.length ? { freeSlabs: opts.freeSlabs, forcedCells } : {}), ...(strips.length ? { outsideStrips: strips } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
+  return { grid, inside, columns, beams, slabs, warnings, ...(names.named ? { axisNames: opts.axisNames } : {}), ...(opts.settled ? { settled: opts.settled } : {}), ...(opts.guests?.x.length || opts.guests?.y.length ? { guests: opts.guests } : {}), ...(opts.pockets?.length ? { pockets: opts.pockets } : {}), ...(opts.freeBeams?.length ? { freeBeams: opts.freeBeams } : {}), ...(opts.skipSloped?.length ? { skipSloped: opts.skipSloped } : {}), ...(opts.freeSlabs?.length ? { freeSlabs: opts.freeSlabs, forcedCells } : {}), ...(strips.length ? { outsideStrips: strips } : {}), ...(insideArea !== undefined ? { insideArea } : {}), ...(floorLines && heard ? { floorLines } : {}), ...(opts.offAxisWalls?.length ? { slopedWalls: opts.offAxisWalls } : {}) };
 }

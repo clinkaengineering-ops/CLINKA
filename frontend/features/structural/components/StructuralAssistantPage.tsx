@@ -115,7 +115,7 @@ import type { LayoutOptions } from "../engine/layout";
 import { lessFence } from "../engine/fence";
 import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, onStoreys } from "../engine/floorEdits";
 import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setLiftCore, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
-import { finishLayout, layoutWithEdits, readPlan, withoutCores, type Loaded } from "../engine/planLayout";
+import { finishLayout, layoutWithEdits, readPlan, withAssumedShafts, withoutCores, type Loaded } from "../engine/planLayout";
 
 type Stage = "upload" | "scan" | "sheet" | "inputs" | "result";
 /** the parts of the result under the plan */
@@ -257,7 +257,8 @@ export function StructuralAssistantPage() {
   const [edits, setEditsRaw] = useState<Edits>(NO_EDITS);
   // a project edited before the bent concrete walls were read keeps the openings and columns it was edited on (P-169)
   const oldFloor = onOldPlacing(edits, 7), oldSloped = onOldPlacing(edits, 8);
-  const oldCores = onOldPlacing(edits, 6), loaded = useMemo(() => (asLoaded?.cores && oldCores ? withoutCores(asLoaded) : asLoaded), [asLoaded, oldCores]);
+  const oldCores = onOldPlacing(edits, 6), oldShafts = onOldPlacing(edits, 9);
+  const loaded = useMemo(() => { const l = asLoaded && oldShafts ? withAssumedShafts(asLoaded) : asLoaded; return l?.cores && oldCores ? withoutCores(l) : l; }, [asLoaded, oldCores, oldShafts]);
   /** the automatic proposal of the moment, for the edits made on it */
   const autoRef = useRef<Layout | null>(null);
   // "help the platform learn": off unless the engineer ticks it (remembered on this device)
