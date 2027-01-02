@@ -1,3 +1,4 @@
+import { trail } from "../../utils/adminTrail";
 import { Response, NextFunction, Request } from "express";
 import { AuthRequest } from "../../middlewares/auth.middleware";
 import ApiResponse from "../../utils/ApiResponse";
@@ -264,6 +265,7 @@ export async function releaseEscrowController(
     const paymentId = Number(req.params.paymentId);
     const isAdmin = req.user?.role === "ADMIN";
     const payment = await releaseEscrowPayment(req.user!.userId, paymentId, isAdmin);
+    await trail(req, "payment.released", "Payment", paymentId, undefined, { status: "RELEASED" });
     res
       .status(200)
       .json(ApiResponse(200, "Escrow released successfully", payment));
@@ -297,6 +299,7 @@ export async function refundEscrowController(
     const paymentId = Number(req.params.paymentId);
     const isAdmin = req.user?.role === "ADMIN";
     const payment = await refundEscrowPayment(req.user!.userId, paymentId, isAdmin);
+    await trail(req, "payment.refunded", "Payment", paymentId, { status: "FUNDED" }, { status: "REFUNDED" });
     res
       .status(200)
       .json(ApiResponse(200, "Escrow refunded successfully", payment));

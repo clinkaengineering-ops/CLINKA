@@ -8,6 +8,7 @@ import { validateProductionEnv } from "./config/env";
 import { initSocket } from "./socket";
 import { startPayoutReconciliationScheduler } from "./modules/payouts/payout.scheduler";
 import { startInvitationScheduler } from "./modules/projects/invitation.scheduler";
+import { startDisputeScheduler } from "./modules/disputes/dispute.scheduler";
 import { initializeExchangeRateScheduler } from "./modules/exchange-rate/exchange-rate.scheduler";
 
 validateProductionEnv();
@@ -26,6 +27,7 @@ httpServer.listen(PORT, async () => {
   startPayoutReconciliationScheduler();
   startInvitationScheduler();
   initializeExchangeRateScheduler();
+  startDisputeScheduler();
 
   try {
     await transporter.verify();

@@ -516,7 +516,8 @@ export async function verifyEmail(token: string) {
 
 export async function forgotPassword(email: string) {
   const user = await db.user.findUnique({ where: { email } });
-  if (!user) throw new ApiError(404, "No account found with this email");
+  // the same answer whether or not the address has an account: this form must not tell who is registered here
+  if (!user) return;
 
   const token = signPurposeToken(
     "password-reset",
@@ -526,22 +527,19 @@ export async function forgotPassword(email: string) {
 
   const resetUrl = `${getPublicClientUrl()}/reset-password?token=${token}`;
 
-  try {
-    const info = await transporter.sendMail({
+  // not waited for: an answer that takes as long as a mail does would tell as much as the words
+  void transporter
+    .sendMail({
       from: getEmailFrom(),
       to: email,
       subject: "Reset your CLINKA password",
       html: passwordResetEmailHtml(resetUrl),
+    })
+    .then((info) => console.log("Reset email sent:", info.messageId, info.accepted))
+    .catch((error: unknown) => {
+      console.warn("Failed to send password reset email:", error instanceof Error ? error.message : "Unknown error");
+      if (process.env.NODE_ENV !== "production") console.warn(`Password reset link: ${resetUrl}`);
     });
-    console.log("Reset email sent:", info.messageId, info.accepted);
-  } catch (error) {
-    // Log email error but don't fail the request
-    console.warn(
-      "Failed to send password reset email:",
-      error instanceof Error ? error.message : "Unknown error",
-    );
-    if (process.env.NODE_ENV !== "production") console.warn(`Password reset link: ${resetUrl}`);
-  }
 }
 
 export async function resetPassword(token: string, newPassword: string) {

@@ -1,3 +1,5 @@
+import { trail } from "../../utils/adminTrail";
+import db from "../../config/db";
 import { Request, Response, NextFunction } from "express";
 import { logSystemEvent } from "../../utils/auditLogger";
 import ApiResponse from "../../utils/ApiResponse";
@@ -214,7 +216,7 @@ export async function impersonateUserController(
 ) {
   try {
     const targetUserId = (req.params.userId as string);
-    const { user, token } = await impersonateUser(targetUserId);
+    const { user, token } = await impersonateUser(targetUserId, req.user!.userId);
     const { logSystemEvent } = await import("../../utils/auditLogger");
     await logSystemEvent({
       actorId: req.user!.userId,
@@ -275,7 +277,9 @@ export async function updateProjectStatusController(
   try {
     const input = updateProjectSchema.parse(req.body);
     const projectId = (req.params.projectId as string);
+    const before = await db.project.findUnique({ where: { id: projectId }, select: { status: true, isFlagged: true } });
     const project = await updateProjectByAdmin(projectId, input);
+    await trail(req, "admin.project_updated", "Project", projectId, before, input);
     res.status(200).json(ApiResponse(200, "Project updated", project));
   } catch (error) {
     next(error);
@@ -331,7 +335,9 @@ export async function updateSettingsController(
 ) {
   try {
     const input = updateSettingsSchema.parse(req.body);
+    const before = await getPlatformSettings();
     const data = await updatePlatformSettings(input);
+    await trail(req, "admin.settings_updated", "PlatformSettings", "1", before, input);
     res.status(200).json(ApiResponse(200, "Settings updated", data));
   } catch (error) {
     next(error);
@@ -361,7 +367,9 @@ export async function overridePaymentController(
   try {
     const input = updatePaymentOverrideSchema.parse(req.body);
     const paymentId = Number(req.params.paymentId);
+    const before = await db.payment.findUnique({ where: { id: paymentId }, select: { status: true } });
     const data = await overridePaymentStatus(paymentId, input.status, req.user!.userId);
+    await trail(req, "admin.payment_overridden", "Payment", paymentId, before, { status: input.status });
     res.status(200).json(ApiResponse(200, "Payment overridden", data));
   } catch (error) {
     next(error);

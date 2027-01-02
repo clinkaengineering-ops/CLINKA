@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
+import db from "../config/db";
 import ApiError from "../utils/ApiError";
 import {
   bannedUserMessage,
@@ -11,8 +12,17 @@ import generateToken from "../utils/generateToken";
 import { isSessionPayload } from "../utils/purposeToken";
 import { authCookieOptions } from "../config/cookies";
 
+interface SessionPayload {
+  userId: string;
+  role: string;
+  iat?: number;
+  exp?: number;
+  /** the administrator who is inside this user's account */
+  actingAdminId?: string;
+}
+
 export interface AuthRequest extends Request {
-  user?: { userId: string; role: string; iat?: number; exp?: number };
+  user?: SessionPayload;
 }
 
 function extractToken(req: Request): string | undefined {
@@ -27,8 +37,10 @@ function extractToken(req: Request): string | undefined {
 function renewCookieSessionIfDue(
   req: Request,
   res: Response,
-  payload: { userId: string; role: string; iat?: number; exp?: number },
+  payload: SessionPayload,
 ) {
+  // an administrator inside a user's account stays for the time he was given, no longer
+  if (payload.actingAdminId) return;
   if (req.cookies?.token && payload.exp && payload.iat && payload.userId && payload.role) {
     const nowSec = Math.floor(Date.now() / 1000);
     const totalLife = payload.exp - payload.iat;
@@ -45,17 +57,21 @@ function renewCookieSessionIfDue(
   }
 }
 
+/** What moves money or settles a project, by address: not for an administrator inside a user's account. */
+const MONEY = /^\/api\/(payments|disputes)(\/|$)|^\/api\/projects\/[^/]+\/(approve|finish)(\/|$)/;
+const movesMoney = (req: Request) => req.method !== "GET" && MONEY.test((req.originalUrl ?? "").split("?")[0]);
+
+/** An administrator's role is read from the account each time: the session alone would keep it after it was taken away. */
+async function isStillAdmin(userId: string): Promise<boolean> {
+  return (await db.user.findUnique({ where: { id: userId }, select: { role: true } }))?.role === "ADMIN";
+}
+
 export async function authenticate(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const token = extractToken(req);
     if (!token) throw new ApiError(401, "Not authenticated");
 
-    const payload = jwt.verify(token, process.env.JWT_SECRET as string) as {
-      userId: string;
-      role: string;
-      iat?: number;
-      exp?: number;
-    };
+    const payload = jwt.verify(token, process.env.JWT_SECRET as string) as SessionPayload;
 
     if (!isSessionPayload(payload)) throw new ApiError(401, "Invalid or expired token");
 
@@ -65,6 +81,13 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
 
     if (payload.userId && payload.iat && await isUserSessionRevoked(payload.userId, payload.iat)) {
       throw new ApiError(401, "Session expired due to password change");
+    }
+
+    if (payload.role === "ADMIN" && !(await isStillAdmin(payload.userId))) {
+      throw new ApiError(401, "Your permissions have changed. Please sign in again.");
+    }
+    if (payload.actingAdminId && movesMoney(req)) {
+      throw new ApiError(403, "An administrator signed in as a user cannot move money or settle a project.");
     }
 
     req.user = payload;
@@ -101,12 +124,7 @@ export async function optionalAuthenticate(
     return;
   }
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET as string) as {
-      userId: string;
-      role: string;
-      iat?: number;
-      exp?: number;
-    };
+    const payload = jwt.verify(token, process.env.JWT_SECRET as string) as SessionPayload;
 
     if (!isSessionPayload(payload) || await isTokenRevoked(token)) {
       next();
@@ -114,6 +132,11 @@ export async function optionalAuthenticate(
     }
 
     if (payload.userId && payload.iat && await isUserSessionRevoked(payload.userId, payload.iat)) {
+      next();
+      return;
+    }
+
+    if (payload.role === "ADMIN" && !(await isStillAdmin(payload.userId))) {
       next();
       return;
     }

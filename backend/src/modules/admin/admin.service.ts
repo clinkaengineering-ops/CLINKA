@@ -365,7 +365,7 @@ export async function lookupUser(identifier: string) {
   return users;
 }
 
-export async function impersonateUser(targetUserId: string) {
+export async function impersonateUser(targetUserId: string, adminId: string) {
   const target = await db.user.findUnique({ where: { id: targetUserId } });
   if (!target) throw new ApiError(404, "User not found");
   if (target.role === "ADMIN") {
@@ -373,7 +373,7 @@ export async function impersonateUser(targetUserId: string) {
   }
 
   // Admin impersonation session is bounded to 24 hours (matching cookie maxAge)
-  const token = generateToken(target.id, target.role, "24h");
+  const token = generateToken(target.id, target.role, "24h", { actingAdminId: adminId });
   return { user: stripPassword(target), token };
 }
 
@@ -731,7 +731,7 @@ export async function updateWithdrawalRequestStatus(
         item.user.id,
         "FUNDS_RELEASED",
         "Withdrawal cancelled",
-        `Your withdrawal of \${item.amount} was cancelled.${input.adminNotes ? ` ${input.adminNotes}` : ""}`,
+        `Your withdrawal of $${item.amount} was cancelled.${input.adminNotes ? ` ${input.adminNotes}` : ""}`,
         "/balance",
       );
       return { ...updated, user: item.user };
@@ -747,7 +747,7 @@ export async function updateWithdrawalRequestStatus(
         item.user.id,
         "FUNDS_RELEASED",
         "Withdrawal completed",
-        `Your withdrawal of \${item.amount} has been confirmed.`,
+        `Your withdrawal of $${item.amount} has been confirmed.`,
         "/balance",
       );
       return { ...updated, user: item.user };
@@ -830,7 +830,7 @@ export async function updateWithdrawalRequestStatus(
       updated.user.id,
       "FUNDS_RELEASED",
       "Withdrawal completed",
-      `Your withdrawal request for \${updated.amount} has been marked completed by the admin.`,
+      `Your withdrawal request for $${updated.amount} has been marked completed by the admin.`,
       "/balance",
     );
   } else if (updated.status === "REJECTED") {
@@ -838,7 +838,7 @@ export async function updateWithdrawalRequestStatus(
       updated.user.id,
       "FUNDS_RELEASED",
       "Withdrawal rejected",
-      `Your withdrawal request for \${updated.amount} was rejected.${updated.adminNotes ? ` Note: ${updated.adminNotes}` : ""}`,
+      `Your withdrawal request for $${updated.amount} was rejected.${updated.adminNotes ? ` Note: ${updated.adminNotes}` : ""}`,
       "/balance",
     );
   } else if (updated.status === "PROCESSING") {
@@ -846,7 +846,7 @@ export async function updateWithdrawalRequestStatus(
       updated.user.id,
       "FUNDS_RELEASED",
       "Withdrawal is processing",
-      `Your withdrawal request for \${updated.amount} is being processed by the admin.`,
+      `Your withdrawal request for $${updated.amount} is being processed by the admin.`,
       "/balance",
     );
   }
@@ -879,7 +879,7 @@ export async function adminCancelWithdrawal(
     item.user.id,
     "FUNDS_RELEASED",
     "Withdrawal cancelled",
-    `Your withdrawal of \${item.amount} was cancelled.${reason ? ` ${reason}` : ""}`,
+    `Your withdrawal of $${item.amount} was cancelled.${reason ? ` ${reason}` : ""}`,
     "/balance",
   );
   return { ...updated, user: item.user };
@@ -910,8 +910,8 @@ export async function adminResolveWithdrawal(
       : "Withdrawal resolved";
   const body =
     action === "mark_completed"
-      ? `Your withdrawal of \${item.amount} has been confirmed after manual review.`
-      : `Your withdrawal of \${item.amount} was resolved after manual review.${reason ? ` ${reason}` : ""}`;
+      ? `Your withdrawal of $${item.amount} has been confirmed after manual review.`
+      : `Your withdrawal of $${item.amount} was resolved after manual review.${reason ? ` ${reason}` : ""}`;
 
   await createNotification(
     item.user.id,

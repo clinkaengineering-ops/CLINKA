@@ -1,65 +1,52 @@
+// Runs before every start. A migration that stopped half way leaves the database between two shapes. It used to be
+// erased from the record here and run again by itself, on customers' money and data. Now the start stops and says what
+// to do: a person looks, and there is a backup to go back to (DEPLOY.md, "Backups").
 const { Client } = require("pg");
 
-async function resolveFailedMigrations() {
-  const dbUrl = process.env.DATABASE_URL;
-  if (!dbUrl) {
-    console.log("[Migration Fix] DATABASE_URL not set; skipping failed migration check.");
-    return;
-  }
+/** What to print when migrations are unfinished; null when there are none. */
+function unfinishedMessage(rows) {
+  if (!rows.length) return null;
+  return [
+    `[Migrations] ${rows.length} migration(s) did not finish. The server is not started:`,
+    ...rows.map((r) => `  - ${r.migration_name} (started ${r.started_at})`),
+    "[Migrations] Take a backup, look at what the migration did, then mark it with ONE of:",
+    "  npx prisma migrate resolve --rolled-back <name>   (nothing of it is left: it will run again)",
+    "  npx prisma migrate resolve --applied <name>       (all of it is there)",
+  ].join("\n");
+}
 
-  const clientConfig = { connectionString: dbUrl };
-  if (dbUrl.includes("sslmode=") || dbUrl.includes("supabase") || dbUrl.includes("rds")) {
-    clientConfig.ssl = { rejectUnauthorized: false };
-  }
+async function checkMigrations(client) {
+  const table = await client.query(
+    `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '_prisma_migrations'`,
+  );
+  if (table.rowCount === 0) return null;
+  const { rows } = await client.query(
+    `SELECT migration_name, started_at FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL`,
+  );
+  return unfinishedMessage(rows);
+}
 
-  const client = new Client(clientConfig);
-
+async function main() {
+  const url = process.env.DATABASE_URL;
+  if (!url) return console.log("[Migrations] DATABASE_URL not set; check skipped.");
+  const config = { connectionString: url };
+  if (url.includes("sslmode=") || url.includes("supabase") || url.includes("rds")) config.ssl = { rejectUnauthorized: false };
+  const client = new Client(config);
+  let stop = null;
   try {
     await client.connect();
-
-    // Check if _prisma_migrations table exists
-    const checkTable = await client.query(`
-      SELECT 1 FROM information_schema.tables 
-      WHERE table_schema = 'public' AND table_name = '_prisma_migrations';
-    `);
-
-    if (checkTable.rowCount === 0) {
-      console.log("[Migration Fix] _prisma_migrations table does not exist yet.");
-      await client.end();
-      return;
-    }
-
-    // Check for failed migrations (finished_at IS NULL)
-    const failedMigrations = await client.query(`
-      SELECT id, migration_name, started_at 
-      FROM _prisma_migrations 
-      WHERE finished_at IS NULL;
-    `);
-
-    if (failedMigrations.rows.length > 0) {
-      console.warn(`[Migration Fix] Found ${failedMigrations.rows.length} failed migration(s) in _prisma_migrations:`);
-      for (const row of failedMigrations.rows) {
-        console.warn(`[Migration Fix] - ${row.migration_name} (started at ${row.started_at})`);
-      }
-
-      const deleteRes = await client.query(`
-        DELETE FROM _prisma_migrations 
-        WHERE finished_at IS NULL;
-      `);
-      console.log(`[Migration Fix] Successfully cleared ${deleteRes.rowCount} failed migration record(s). Prisma will re-apply.`);
-    } else {
-      console.log("[Migration Fix] No failed migrations in _prisma_migrations.");
-    }
-
-    await client.end();
+    stop = await checkMigrations(client);
   } catch (error) {
-    console.warn("[Migration Fix] Non-fatal check completed:", error.message);
-    try {
-      await client.end();
-    } catch (_) {}
+    // the check itself failed: `prisma migrate deploy` comes next, and refuses an unfinished migration too
+    console.warn("[Migrations] Could not check:", error.message);
+  } finally {
+    await client.end().catch(() => {});
+  }
+  if (stop) {
+    console.error(stop);
+    process.exit(1);
   }
 }
 
-resolveFailedMigrations().catch((err) => {
-  console.warn("[Migration Fix] Unhandled error:", err.message);
-});
+if (require.main === module) main();
+module.exports = { checkMigrations, unfinishedMessage };

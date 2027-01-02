@@ -1,8 +1,12 @@
 import { Request, Response, NextFunction } from "express";
+import { z } from "zod";
 import db from "../../config/db";
 import ApiError from "../../utils/ApiError";
 import ApiResponse from "../../utils/ApiResponse";
 import { netEngineerAmount } from "../../utils/paymentLedger";
+import { trail } from "../../utils/adminTrail";
+import { getAdminEmailRecipients } from "../../utils/adminNotifications";
+import { sendBrandedEmail } from "../../utils/sendEmail";
 
 // ─── OVERVIEW METRICS ────────────────────────────────────────────────────────
 
@@ -143,10 +147,29 @@ export async function getManualPaymentSettingsController(req: Request, res: Resp
   }
 }
 
+/** The accounts clients transfer to: lists of accounts, and switches. Anything else in the body is refused. */
+export const receivingAccountsSchema = z
+  .record(z.string(), z.unknown())
+  .refine((v) => ["bankAccounts", "instapayAccounts", "walletAccounts"].every((k) => v[k] === undefined || (Array.isArray(v[k]) && (v[k] as unknown[]).every((a) => a !== null && typeof a === "object" && !Array.isArray(a)))), "Accounts must be lists")
+  .refine((v) => JSON.stringify(v).length <= 50_000, "Too large");
+
+/** A stolen admin session could turn every payment elsewhere: the administrators hear of the change at once. No account number is in it. */
+async function tellReceivingAccountsChanged() {
+  try {
+    const to = await getAdminEmailRecipients();
+    if (!to.length) return;
+    const text = "The accounts clients transfer money to were changed on the admin page. If none of you did this, sign every administrator out and change the passwords now.";
+    await sendBrandedEmail({ to, subject: "CLINKA: the receiving accounts were changed", html: `<p>${text}</p>`, text });
+  } catch (error) {
+    console.warn("Failed to send the receiving accounts e-mail:", error instanceof Error ? error.message : "Unknown error");
+  }
+}
+
 export async function updateManualPaymentSettingsController(req: Request, res: Response, next: NextFunction) {
   try {
-    const { manualPaymentSettings } = req.body;
+    const manualPaymentSettings = receivingAccountsSchema.parse(req.body?.manualPaymentSettings) as object;
     let settings = await db.platformSettings.findFirst();
+    const before = settings?.manualPaymentSettings ?? null;
     
     if (!settings) {
       settings = await db.platformSettings.create({ 
@@ -159,6 +182,12 @@ export async function updateManualPaymentSettingsController(req: Request, res: R
       });
     }
     
+    // where clients send their money: the log keeps both, and every administrator is told
+    if (JSON.stringify(before) !== JSON.stringify(settings.manualPaymentSettings)) {
+      await trail(req, "admin.receiving_accounts_changed", "PlatformSettings", settings.id, before, settings.manualPaymentSettings);
+      await tellReceivingAccountsChanged();
+    }
+
     res.json(ApiResponse(200, "Manual payment settings updated", settings.manualPaymentSettings));
   } catch (err) {
     next(err);

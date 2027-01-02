@@ -73,8 +73,14 @@ const CHECKOUT_VERIFY_POLL_ATTEMPTS = 6;
 const CHECKOUT_VERIFY_POLL_INTERVAL_MS = 1500;
 
 
-function formatUsd(amount: number) {
-  return `\${Math.round(amount * 100) / 100}`;
+/** The last four characters of an account: enough to recognise it in an e-mail, not to use it. */
+export function maskAccount(account: unknown): string {
+  const s = String(account ?? "").replace(/\s+/g, "");
+  return s.length > 4 ? `•••• ${s.slice(-4)}` : s ? "••••" : "N/A";
+}
+
+export function formatUsd(amount: number) {
+  return `$${Math.round(amount * 100) / 100}`;
 }
 
 async function sendWithdrawalRequestEmailToAdmins(input: {
@@ -1107,13 +1113,14 @@ export async function createWithdrawalRequest(
 
   const user = await db.user.findUnique({ where: { id: engineerUserId }, select: { name: true, email: true } });
   if (user) {
-    const accountNumber = input.iban || input.instapayNumber || input.account || input.walletNumber || "N/A";
+    const accountNumber = input.iban || input.instapayNumber || input.account || input.walletNumber;
     await sendWithdrawalRequestEmailToAdmins({
       engineerName: user.name,
       engineerEmail: user.email,
       amount: Number(input.amount),
       method: payoutMethod,
-      accountNumber,
+      // kept encrypted in the database: the full number is on the admin page only
+      accountNumber: maskAccount(accountNumber),
       requestDate: new Date(),
     });
   }
