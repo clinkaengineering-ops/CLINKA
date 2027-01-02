@@ -95,6 +95,14 @@ export const unbanUserAdmin = (userId: number) =>
 export const manualFreeze = (engineerId: number, amount: number, reason: string) =>
   unwrap(api.post<ApiResponse<any>>("/disputes/manual-freeze", { engineerId, amount, reason }));
 
+export interface ActiveFreeze { id: number; at: string; amount: number; reason: string; engineer: string; email: string; releasable: boolean }
+
+export const fetchActiveFreezes = (): Promise<ActiveFreeze[]> =>
+  unwrap(api.get<ApiResponse<ActiveFreeze[]>>("/disputes/freezes")).then((d) => d ?? []);
+
+export const releaseFreeze = (freezeId: number, reason: string) =>
+  unwrap(api.post<ApiResponse<any>>("/disputes/release-freeze", { freezeId, reason }));
+
 export const resolveDisputeAdmin = (projectId: number, resolution: "ENGINEER" | "CLIENT", reason: string) =>
   unwrap(api.post<ApiResponse<any>>("/disputes/resolve", { projectId, resolution, reason }));
 

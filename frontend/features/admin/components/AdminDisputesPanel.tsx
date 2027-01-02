@@ -7,7 +7,10 @@ import {
   resolveDispute,
   manualFreeze,
   lookupAdminUser,
+  fetchActiveFreezes,
+  releaseFreeze,
   type ActiveDispute,
+  type ActiveFreeze,
 } from "../api/admin.api";
 import { useI18n } from "@/i18n";
 
@@ -38,6 +41,11 @@ export function AdminDisputesPanel() {
   const [lookupResult, setLookupResult] = useState<{ name: string; email: string } | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [isLookingUp, setIsLookingUp] = useState(false);
+
+  const [freezes, setFreezes] = useState<ActiveFreeze[]>([]);
+  const [releasing, setReleasing] = useState<{ id: number; reason: string } | null>(null);
+  const [releaseBusy, setReleaseBusy] = useState(false);
+  const [freezeError, setFreezeError] = useState<string | null>(null);
 
   const [lookupIdentifier, setLookupIdentifier] = useState("");
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -79,9 +87,34 @@ export function AdminDisputesPanel() {
     }
   }, []);
 
+  const loadFreezes = useCallback(async () => {
+    try {
+      setFreezes(await fetchActiveFreezes());
+      setFreezeError(null);
+    } catch (err) {
+      setFreezeError(axiosMessage(err));
+    }
+  }, []);
+
+  const handleRelease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!releasing?.reason.trim()) return;
+    setReleaseBusy(true);
+    try {
+      await releaseFreeze(releasing.id, releasing.reason.trim());
+      setReleasing(null);
+      await loadFreezes();
+    } catch (err) {
+      setFreezeError(axiosMessage(err));
+    } finally {
+      setReleaseBusy(false);
+    }
+  };
+
   useEffect(() => {
     load();
-  }, [load]);
+    loadFreezes();
+  }, [load, loadFreezes]);
 
   const handleResolve = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,6 +144,7 @@ export function AdminDisputesPanel() {
       setLookupResult(null);
       setLookupError(null);
       alert("Funds frozen successfully");
+      loadFreezes();
     } catch (err) {
       alert(axiosMessage(err));
     } finally {
@@ -188,6 +222,44 @@ export function AdminDisputesPanel() {
           </div>
         )}
       </Card>
+
+      {/* Money frozen by hand, until it is released */}
+      {(freezes.length > 0 || freezeError) && (
+        <Card>
+          <div className="p-4 space-y-3">
+            <h3 className="font-bold text-sm text-slate-800 dark:text-slate-200">{t("adx.dp.frozenTitle")}</h3>
+            {freezeError && <div className="rounded-md bg-rose-50 dark:bg-rose-900/10 p-2 text-sm text-rose-600">{freezeError}</div>}
+            {freezes.map((f) => (
+              <div key={f.id} className="border-t border-slate-100 dark:border-slate-800 pt-3 flex items-center justify-between gap-4 flex-wrap">
+                <div className="text-sm">
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    <bdi>{f.engineer || f.email}</bdi> <bdi className="font-mono text-rose-600">${f.amount.toFixed(2)}</bdi>
+                  </p>
+                  <p className="text-xs text-slate-500">{f.reason}</p>
+                </div>
+                {!f.releasable ? (
+                  <p className="text-xs text-slate-500">{t("adx.dp.releaseManual")}</p>
+                ) : releasing?.id === f.id ? (
+                  <form onSubmit={handleRelease} className="flex items-center gap-2">
+                    <input
+                      aria-label={t("adx.dp.releaseReason")}
+                      placeholder={t("adx.dp.releaseReason")}
+                      className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm text-slate-900 dark:text-white"
+                      value={releasing.reason}
+                      onChange={(e) => setReleasing({ id: f.id, reason: e.target.value })}
+                      required
+                    />
+                    <Button type="submit" size="sm" disabled={releaseBusy || !releasing.reason.trim()}>{t("adx.dp.releaseConfirm")}</Button>
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setReleasing(null)}>{t("common.cancel")}</Button>
+                  </form>
+                ) : (
+                  <Button size="sm" variant="secondary" onClick={() => setReleasing({ id: f.id, reason: "" })}>{t("adx.dp.release")}</Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* Resolve Modal */}
       {resolveModal.open && (

@@ -5,7 +5,9 @@ import {
   openDisputeController, 
   resolveDisputeController, 
   escalateDisputeController,
-  manualFreezeController
+  manualFreezeController,
+  activeFreezesController,
+  releaseFreezeController
 } from "./disputes.controller";
 import { idempotency } from "../../middlewares/idempotency";
 import { adminRateLimit } from "../../middlewares/adminRateLimit";
@@ -18,5 +20,7 @@ router.post("/escalate", authenticate, rejectIfBanned(), ...t2Limiters, idempote
 // Admin only routes
 router.post("/resolve", authenticate, authorize("ADMIN"), adminRateLimit, ...t2Limiters, idempotency, resolveDisputeController);
 router.post("/manual-freeze", authenticate, authorize("ADMIN"), adminRateLimit, ...t2Limiters, idempotency, manualFreezeController);
+router.get("/freezes", authenticate, authorize("ADMIN"), adminRateLimit, activeFreezesController);
+router.post("/release-freeze", authenticate, authorize("ADMIN"), adminRateLimit, ...t2Limiters, idempotency, releaseFreezeController);
 
 export default router;

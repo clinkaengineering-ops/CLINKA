@@ -4,8 +4,11 @@ import { netEngineerAmount, recordPaymentLedger } from "../utils/paymentLedger";
 import { ensureWallet, walletHoldReleaseDate } from "../utils/wallet";
 import { createNotification } from "../utils/notifications";
 
+const ACTIVE_DISPUTE = ["OPEN", "AWAITING_ENGINEER_FIX", "ESCALATED_TO_ADMIN"] as const;
+
 /**
- * Auto-approve projects whose 6-day dispute window has closed with no client action.
+ * Auto-approve projects whose 6-day dispute window has closed with no client action. A dispute IS an action: a project
+ * with one waits for its decision, whatever its window says.
  */
 export async function autoApproveProjects() {
   const now = new Date();
@@ -16,22 +19,15 @@ export async function autoApproveProjects() {
     where: {
       status: "SUBMITTED_FOR_REVIEW",
       disputeWindowClosesAt: { lt: now },
-      deliveredAt: { not: null }
+      deliveredAt: { not: null },
+      disputes: { none: { status: { in: [...ACTIVE_DISPUTE] } } }
     },
-    include: {
-      payment: true,
-      disputes: {
-        where: {
-          status: { in: ["OPEN", "AWAITING_ENGINEER_FIX", "ESCALATED_TO_ADMIN"] }
-        }
-      }
-    }
+    include: { payment: true }
   });
 
   for (const project of projects) {
     try {
       const payment = project.payment;
-      const activeDispute = project.disputes?.[0];
       const projectTitle = project.title;
 
       let engineerUserId: string | null = null;
@@ -48,90 +44,30 @@ export async function autoApproveProjects() {
       const holdReleaseDate = walletHoldReleaseDate(project.deliveredAt ?? now);
       const isMatured = now >= holdReleaseDate;
 
-      await db.$transaction(async (tx) => {
+      const approved = await db.$transaction(async (tx) => {
         if (payment && typeof tx.$executeRaw === "function") {
           await tx.$executeRaw`SELECT id FROM "Payment" WHERE id = ${payment.id} FOR UPDATE`;
         }
+        // asked again under the lock: one may have been opened since the list was read
+        if (await tx.dispute.count({ where: { projectId: project.id, status: { in: [...ACTIVE_DISPUTE] } } })) return false;
 
         if (payment) {
           const isFunded = payment.status === "FUNDED";
-          const isHeldByDispute = activeDispute && payment.status === "RELEASED";
 
-          if (isFunded || isHeldByDispute) {
+          if (isFunded) {
             const netAmount = netEngineerAmount(
               payment.amountUsd,
               payment.commission
             );
 
-            if (activeDispute) {
-              const disputeClaim = await tx.dispute.updateMany({
-                where: {
-                  id: activeDispute.id,
-                  status: { in: ["OPEN", "AWAITING_ENGINEER_FIX", "ESCALATED_TO_ADMIN"] },
-                },
-                data: {
-                  status: "RESOLVED_ENGINEER",
-                  resolvedAt: now,
-                  resolutionNote: "Auto-approved: dispute window closed with no client action.",
-                },
-              });
-
-              if (disputeClaim.count === 0) {
-                return;
-              }
-
-              if (engineerUserId) {
-                const wallet = await ensureWallet(tx, engineerUserId);
-
-                const walletUpdate = await tx.wallet.updateMany({
-                  where: {
-                    id: wallet.id,
-                    heldByDispute: { gte: netAmount },
-                  },
-                  data: {
-                    heldByDispute: { decrement: netAmount },
-                    ...(isMatured
-                      ? { availableBalance: { increment: netAmount } }
-                      : { pendingBalance: { increment: netAmount } }),
-                  },
-                });
-
-                if (walletUpdate.count === 0) return;
-
-                const existingTx = await tx.walletTransaction.findFirst({
-                  where: { relatedPaymentId: payment.id },
-                });
-                if (existingTx) {
-                  await tx.walletTransaction.update({
-                    where: { id: existingTx.id },
-                    data: {
-                      status: isMatured ? "AVAILABLE" : "PENDING",
-                      availableAt: holdReleaseDate,
-                      description: `Payment for "${projectTitle}". Available 7 days after delivery.`,
-                    },
-                  });
-                } else {
-                  await tx.walletTransaction.create({
-                    data: {
-                      walletId: wallet.id,
-                      amount: netAmount,
-                      type: "RELEASED",
-                      status: isMatured ? "AVAILABLE" : "PENDING",
-                      description: `Payment for "${projectTitle}". Available 7 days after delivery.`,
-                      availableAt: holdReleaseDate,
-                      relatedPaymentId: payment.id,
-                    },
-                  });
-                }
-              }
-            } else {
+            {
               const paymentClaim = await tx.payment.updateMany({
                 where: { id: payment.id, status: "FUNDED" },
                 data: { status: "RELEASED" },
               });
 
               if (paymentClaim.count === 0) {
-                return;
+                return false;
               }
 
               if (engineerUserId) {
@@ -203,7 +139,9 @@ export async function autoApproveProjects() {
         });
         
         console.log(`Auto-approved project ${project.id}`);
+        return true;
       });
+      if (!approved) continue;
 
       // Send appropriate notifications to both the client and the engineer
       try {

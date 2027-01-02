@@ -22,6 +22,19 @@ cd backend
 DATABASE_URL="postgresql://..." npm run db:migrate
 ```
 
+### Backups
+
+The database holds customers' money and projects. Without a copy kept somewhere else there is nothing to go back to.
+
+1. Schedule a **daily** PostgreSQL backup in the platform that runs the database (Coolify: the database's **Backups** tab; a managed database: its own backups), and keep at least 14 days.
+2. Keep the copies **off the server** (S3-compatible storage). A copy on the same disk is lost with it.
+3. **Restore one** into an empty database before the first paying customer, and every few months after. A backup nobody has restored is not known to work.
+4. Take a backup **before every deploy** that carries a migration.
+
+By hand: `pg_dump "$DATABASE_URL" --format=custom --file=clinka.dump`, and into an empty database: `pg_restore --no-owner --dbname "$EMPTY_DATABASE_URL" clinka.dump`.
+
+If a migration stops half way, the API does not start and prints the migration's name and what to do. It is never erased and run again by itself.
+
 ## 2. Backend API (Coolify or Dokploy)
 
 Both platforms deploy Node.js apps on your VPS **without you writing a Dockerfile**. They handle builds internally (Nixpacks/buildpacks).
@@ -78,6 +91,10 @@ Both platforms deploy Node.js apps on your VPS **without you writing a Dockerfil
 5. **Port:** `5000`
 6. Add the same environment variables as above, including `UPLOAD_DIR` and a persistent volume on `/app/uploads`.
 7. Ensure the reverse proxy forwards WebSocket upgrades.
+
+### Work the client does not answer
+
+Every hour the API sends disputes older than three days to the admin. It approves delivered work whose review days have passed with no answer, and pays its engineer, only when `AUTO_APPROVE_UNANSWERED_WORK=true` is set. The first run also takes the projects already waiting: look at them before turning it on.
 
 ### Health check
 
