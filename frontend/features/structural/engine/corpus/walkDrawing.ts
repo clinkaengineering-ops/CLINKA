@@ -7,12 +7,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { parseDxf } from "../dxfParser";
 import { cropToSheet, findSheets } from "../sheets";
-import { classifySheets } from "../buildingFloors";
+import { classifySheets, listFloors, openedFloor } from "../buildingFloors";
 import { pickDesignFloor } from "../groundFirst";
-import { finishLayout, readPlan } from "../planLayout";
+import { finishLayout } from "../planLayout";
+import { firstOptions, openPlan, usesArchitectsColumns } from "../planOptions";
 import { proposeWithSystems } from "../systemChoice";
-import { designStructure } from "../design";
-import { buildDrawingSet } from "../drawings";
+import { NO_EDITS } from "../edits";
+import { designWhole, withFloorPockets, type BuildingPlans } from "../wholeBuilding";
 import { drawingSetDxf } from "../sheetRender";
 import { buildModel } from "../buildingModel";
 import { runQuality } from "../quality/run";
@@ -57,12 +58,16 @@ export function walkDrawing(text: string, name: string, opts: { move?: { x: numb
     Object.assign(row, { sheets: sheets.length, plans: infos.filter((s) => s.role === "plan").length, unsure: infos.filter((s) => !s.sure).length });
     at("plan");
     const pick = sheets.length > 1 ? pickDesignFloor(d, sheets) : null, title = pick?.sheet.title ?? sheets[0]?.title ?? "";
-    const loaded: any = readPlan(name, title, pick ? cropToSheet(d, pick.sheet) : d);
+    const loaded = openPlan(name, title, pick ? cropToSheet(d, pick.sheet) : d);
     Object.assign(row, { title: clean(title), walls: loaded.walls.length, doors: loaded.doors.length, archCols: loaded.archColumns.length, stairs: loaded.stairs.length, offAxis: loaded.offAxis.length });
     if (loaded.walls.length < 10) { row.stage = stage; return end("UNSUPPORTED", "no floor plan found: fewer than ten walls read"); }
     at("layout");
-    const layoutOpts: any = { archColumns: loaded.archColumns, edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes: loaded.axes ?? undefined };
-    const layout = finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, layoutOpts), loaded, inputs);
+    // the file's other floors, as the page lists them: each is designed from its own plan
+    const ref = pick ? sheets.indexOf(pick.sheet) : -1, floors = sheets.length > 1 ? listFloors(d, sheets, infos.filter((s) => s.role === "plan").map((s) => s.sheet), ref) : [];
+    const plans: BuildingPlans = { loaded, raw: sheets.length > 1 ? { drawing: d, sheets } : null, floors, designFloor: openedFloor(floors, String(ref), title), answers: {}, floorCounts: {}, hallSlab: {} };
+    row.floorsRead = floors.length;
+    const options = withFloorPockets(plans, firstOptions(loaded, inputs), inputs);
+    const layout = finishLayout(proposeWithSystems(loaded.walls, loaded.doors, inputs, options), loaded, inputs);
     const slabArea = Math.round(layout.slabs.reduce((s, p) => s + (p.max.x - p.min.x) * (p.max.y - p.min.y), 0) / 1e6);
     Object.assign(row, { columns: layout.columns.length, beams: layout.beams.length, slabs: layout.slabs.length, slabArea, layoutWarn: layout.warnings.length });
     const tooLarge = layout.warnings.find((w) => w.startsWith("grid-too-large:"));
@@ -71,20 +76,21 @@ export function walkDrawing(text: string, name: string, opts: { move?: { x: numb
     if (layout.columns.length > MAX_COLUMNS) { row.stage = stage; return end("REVIEW", `too many columns for one building (${layout.columns.length}): several buildings or a site plan read as one`); }
     if (opts.only === "layout") { row.stage = "layout-only"; return end("PASS"); }
     at("design");
-    const design = designStructure(layout, inputs);
+    const whole = designWhole(plans, NO_EDITS, options, inputs);
+    if (!whole) { row.stage = stage; return end("FAIL", "no structural layout: the whole building could not be laid out"); }
+    const { design, set, bbs } = whole;
     Object.assign(row, { rc: design.quantities.concrete, steel: (design.quantities as any).steel ?? null, badColumns: design.columns.filter((c) => !c.ok).length, badBeams: design.beams.filter((b) => !b.ok).length, warnings: design.warnings.length, biggest: Math.max(...design.columns.map((c) => Math.max(c.b, c.t))), thickest: Math.max(...design.columns.map((c) => Math.min(c.b, c.t))) });
-    at("sheets-out");
-    const set = buildDrawingSet(layout, design, loaded.walls, inputs, { project: "walk", date: "-" });
     row.sheetsOut = set.sheets.length;
     at("checks");
-    const q: any = runQuality({ layout, design, inputs, set, walls: loaded.walls, drawing: loaded.drawing } as any), checks: any[] = q.report?.checks ?? [];
-    Object.assign(row, { checks: checks.length, fail: checks.filter((c) => c.verdict === "fail").map((c) => c.id).join(","), review: checks.filter((c) => c.verdict === "review" || c.verdict === "warn").length });
+    const read = { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: usesArchitectsColumns(loaded) ? loaded.archColumns : [], rooms: loaded.rooms };
+    const checks = runQuality({ layout: whole.layout, design, inputs, set, bbs, read }).report.checks;
+    Object.assign(row, { checks: checks.length, fail: checks.filter((c) => c.verdict === "fail").map((c) => c.id).join(","), review: checks.filter((c) => c.verdict === "review" || c.verdict === "warn").length, notRun: checks.filter((c) => c.verdict === "not-run").map((c) => c.id).join(",") });
     at("export");
     const dxf = drawingSetDxf(set.sheets, { lang: "en" }), back = parseDxf(dxf, { trustHeader: true });
     Object.assign(row, { dxfKB: Math.round(dxf.length / 1024), backLines: back.segments.length, backTexts: back.texts.length });
     if (back.segments.length < 100) { row.stage = stage; return end("FAIL", "the DXF written reads back nearly empty"); }
     at("model");
-    row.members = buildModel(layout, design, inputs).members.length;
+    row.members = buildModel(whole.layout, design, inputs).members.length;
     row.stage = "done";
     const fails = String(row.fail ?? ""), scale = !!row.doubt, bad = (row.badColumns as number) > 0;
     return end(fails || scale || bad ? "REVIEW" : "PASS", fails ? "checks not passed: " + fails : scale ? "the drawing's size is in doubt" : bad ? "columns not passing their check" : "");

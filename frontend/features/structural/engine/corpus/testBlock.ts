@@ -26,18 +26,21 @@ export interface BlockOptions {
   at?: { x: number; y: number };
   /** the drawing's unit: mm (the default), cm or m — the numbers written are divided, and the header says which */
   unit?: "mm" | "cm" | "m";
+  /** drawn turned by this angle, degrees */
+  turn?: number;
 }
 
 export function testBlockDxf(o: BlockOptions = {}): string {
   const ox = o.at?.x ?? 0, oy = o.at?.y ?? 0, k = o.unit === "m" ? 1000 : o.unit === "cm" ? 10 : 1, code = o.unit === "m" ? 6 : o.unit === "cm" ? 5 : 4;
   const n = (v: number) => String(Math.round((v / k) * 1e6) / 1e6);
-  const line = (x1: number, y1: number, x2: number, y2: number, layer: string) => `0\nLINE\n8\n${layer}\n10\n${n(x1 + ox)}\n20\n${n(y1 + oy)}\n30\n0\n11\n${n(x2 + ox)}\n21\n${n(y2 + oy)}\n31\n0\n`;
+  const r = ((o.turn ?? 0) * Math.PI) / 180, X = (x: number, y: number) => n(x * Math.cos(r) - y * Math.sin(r) + ox), Y = (x: number, y: number) => n(x * Math.sin(r) + y * Math.cos(r) + oy);
+  const line = (x1: number, y1: number, x2: number, y2: number, layer: string) => `0\nLINE\n8\n${layer}\n10\n${X(x1, y1)}\n20\n${Y(x1, y1)}\n30\n0\n11\n${X(x2, y2)}\n21\n${Y(x2, y2)}\n31\n0\n`;
   let ents = "";
   for (const w of WALLS) {
     const h = w.t / 2;
     if (w.y1 === w.y2) ents += line(w.x1 - h, w.y1 - h, w.x2 + h, w.y2 - h, "A-WALL") + line(w.x1 - h, w.y1 + h, w.x2 + h, w.y2 + h, "A-WALL");
     else ents += line(w.x1 - h, w.y1 - h, w.x2 - h, w.y2 + h, "A-WALL") + line(w.x1 + h, w.y1 - h, w.x2 + h, w.y2 + h, "A-WALL");
   }
-  for (const d of DOORS) ents += `0\nARC\n8\nA-DOOR\n10\n${n(d.x + ox)}\n20\n${n(d.y + oy)}\n30\n0\n40\n${n(d.r)}\n50\n${d.start}\n51\n${d.end}\n`;
+  for (const d of DOORS) ents += `0\nARC\n8\nA-DOOR\n10\n${X(d.x, d.y)}\n20\n${Y(d.x, d.y)}\n30\n0\n40\n${n(d.r)}\n50\n${d.start + (o.turn ?? 0)}\n51\n${d.end + (o.turn ?? 0)}\n`;
   return `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n${code}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${ents}0\nENDSEC\n0\nEOF\n`;
 }

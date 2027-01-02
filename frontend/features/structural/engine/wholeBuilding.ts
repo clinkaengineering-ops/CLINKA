@@ -9,7 +9,7 @@ import { applyFloorEdits, type EditedFloors, type FloorSource } from "./floorEdi
 import { openHall } from "./openHalls";
 import { outlineEdges } from "./walls";
 import { roofOverRooms, roofPlan, withRoofPosts } from "./roofRooms";
-import { finishLayout, layoutWithEdits, type Loaded } from "./planLayout";
+import { finishLayout, layoutWithEdits, optionsWithPockets, type Loaded } from "./planLayout";
 import { proposeWithSystems } from "./systemChoice";
 import { designStructure } from "./design";
 import { buildDrawingSet, type DrawingSet } from "./drawings";
@@ -33,6 +33,14 @@ export interface BuildingPlans {
   floorCounts: Record<number, number>;
   /** the mezzanine halls the engineer said have a slab, by sheet */
   hallSlab: Record<number, boolean>;
+}
+
+/** the options with the balcony set into a corner of the floors above, when they all have one plan (pocketCorner.ts) */
+export function withFloorPockets(p: Pick<BuildingPlans, "raw" | "floors" | "designFloor" | "answers"> & { loaded: Loaded | null }, plain: LayoutOptions, inputs: DesignInputs): LayoutOptions {
+  const { raw, loaded, floors, designFloor, answers } = p;
+  const own = designFloor >= 0 && floors[designFloor].kind === "ground" ? floors.filter((f, i) => f.sameAs === i && i !== floors[designFloor].sameAs && f.kind !== "roof") : [];
+  if (!raw || !loaded || !plain.settled || own.length !== 1 || !["upper", "typical"].includes(own[0].kind)) return plain;
+  return optionsWithPockets(loaded, applyAnswers(cropToSheet(raw.drawing, raw.sheets[own[0].sheet]), answers[String(own[0].sheet)]), inputs, plain);
 }
 
 /** the floors laid over the design floor (the roof plan is not a floor to check) */

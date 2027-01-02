@@ -83,7 +83,7 @@ import { SystemCompareCard } from "./SystemCompareCard";
 import { StandOutCard, type StandFloor } from "./StandOutCard";
 import { setStand } from "../engine/standOut";
 import { trySystem } from "../engine/systemCompare";
-import { designExtras, groundPlanOf, otherPlans, roomsCeiling, throughFloors, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
+import { designExtras, groundPlanOf, otherPlans, roomsCeiling, throughFloors, withFloorPockets, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { factsOfPlan, preCheck } from "../engine/preCheck";
@@ -110,12 +110,12 @@ import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
 import { isSpecialFloor } from "../engine/typicalFloor";
 import { autoColumns, axisColumns, completeArchitectColumns } from "../engine/autoColumns";
-import { settledColumns } from "../engine/planFit";
+import { proposalOptions, settledOn, usesArchitectsColumns } from "../engine/planOptions";
 import type { LayoutOptions } from "../engine/layout";
 import { lessFence } from "../engine/fence";
 import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, onStoreys } from "../engine/floorEdits";
 import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setLiftCore, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
-import { finishLayout, layoutWithEdits, optionsWithPockets, readPlan, withoutCores, type Loaded } from "../engine/planLayout";
+import { finishLayout, layoutWithEdits, readPlan, withoutCores, type Loaded } from "../engine/planLayout";
 
 type Stage = "upload" | "scan" | "sheet" | "inputs" | "result";
 /** the parts of the result under the plan */
@@ -131,13 +131,6 @@ type Edits = LayoutEdits;
 /** how long each design took, ms: a design that is quick is done again after every edit, a slow one when asked */
 const designTime = new WeakMap<object, number>();
 const QUICK_DESIGN_MS = 1500;
-/** the options with the balcony set into a corner of the floors above, when they all have one plan (pocketCorner.ts) */
-function withFloorPockets(p: Pick<BuildingPlans, "raw" | "floors" | "designFloor" | "answers"> & { loaded: Loaded | null }, plain: LayoutOptions, inputs: DesignInputs): LayoutOptions {
-  const { raw, loaded, floors, designFloor, answers } = p;
-  const own = designFloor >= 0 && floors[designFloor].kind === "ground" ? floors.filter((f, i) => f.sameAs === i && i !== floors[designFloor].sameAs && f.kind !== "roof") : [];
-  if (!raw || !loaded || !plain.settled || own.length !== 1 || !["upper", "typical"].includes(own[0].kind)) return plain;
-  return optionsWithPockets(loaded, applyAnswers(cropToSheet(raw.drawing, raw.sheets[own[0].sheet]), answers[String(own[0].sheet)]), inputs, plain);
-}
 /** a number for each object, the same as long as it is the same one */
 const objectKeys = new WeakMap<object, number>();
 let objectCount = 0;
@@ -427,7 +420,7 @@ export function StructuralAssistantPage() {
     setAnswers(said);
     setPlain({ key, drawing });
     setReviewTab(key);
-    setUseArch(plan.archColumns.length >= 4 && !plan.partColumns);
+    setUseArch(usesArchitectsColumns(plan));
     setLoaded(plan);
     setEditsRaw(NO_EDITS);
     setHistory([]);
@@ -737,7 +730,7 @@ export function StructuralAssistantPage() {
   const keptAxes = !!loaded?.axes?.names && onOldPlacing(edits, 4), archAxes = keptAxes ? undefined : loaded?.axes ?? undefined;
   // straight axes that leave a column in a corridor or a slab past the façade: those columns go into the walls (planFit.ts)
   const canSettle = useMemo(
-    () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes, ...(oldFloor ? { oldFloor } : {}), ...(oldSloped ? { oldSloped } : {}) }, loaded.openings) : null),
+    () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledOn(loaded, inputs, { archAxes, oldFloor, oldSloped }) : null),
     [loaded, stage, architectCols, colMode, inputs, archAxes, oldFloor, oldSloped],
   );
   // a project the engineer had edited before that was done keeps its columns, and is told (P-140)
@@ -779,7 +772,7 @@ export function StructuralAssistantPage() {
   const plainOpts = useMemo(
     () =>
       loaded
-        ? {
+        ? proposalOptions(loaded, { archAxes, keptAxes: keptAxes && !architectCols, oldAxes, oldFloor, oldSloped }, {
             archColumns: architectCols
               ? fillHoles && holesToFill > 0
                 ? completed
@@ -787,11 +780,8 @@ export function StructuralAssistantPage() {
               : colMode !== "axes" && wallColumns.length >= 4
                 ? wallColumns
                 : settled?.archColumns,
-            ...(settled ? { settled: settled.settled } : {}), ...(keptPlaces ? { keptPlaces } : {}),
-            edges: loaded.edges,
-            offAxisWalls: loaded.offAxis, steps: loaded.steps,
-            archAxes, ...(keptAxes && !architectCols ? { keptAxes } : {}), ...(oldAxes ? { oldAxes } : {}), ...(oldFloor ? { oldFloor } : {}), ...(oldSloped ? { oldSloped } : {}),
-          }
+            settled: settled?.settled, keptPlaces,
+          })
         : {},
     [loaded, architectCols, drawnCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces, archAxes, keptAxes, oldAxes, oldFloor, oldSloped],
   );
@@ -998,7 +988,7 @@ export function StructuralAssistantPage() {
   }, [layout, inputs, editedFloors, through, groundOwn]);
   const trySlabSystem = (system: SlabSystem) => {
     const i = { ...inputs, system };
-    const again = settled && loaded ? settledColumns(loaded.walls, loaded.doors, i, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes, ...(oldFloor ? { oldFloor } : {}), ...(oldSloped ? { oldSloped } : {}) }, loaded.openings) : null;
+    const again = settled && loaded ? settledOn(loaded, i, { archAxes, oldFloor, oldSloped }) : null;
     return trySystem(plans!, deferredEdits, settled && loaded ? withFloorPockets({ raw, loaded, floors, designFloor, answers }, { ...plainOpts, archColumns: again?.archColumns, settled: again?.settled }, i) : baseOpts, i, system);
   };
   /** what the comparison was made of: all but the system itself — another building, other answers or edits, and it is made again */
