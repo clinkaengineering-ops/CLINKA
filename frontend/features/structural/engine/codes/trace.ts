@@ -364,13 +364,15 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
 
   // Transfer beams under planted columns: a preliminary size by statics
   for (const tb of design.transfers ?? []) {
-    const d = tb.h - BEAM_COVER - 22, qu = tb.ok ? (tb.vu * 1000) / (tb.b0 * d) : 0;
+    const d = tb.h - BEAM_COVER - 22, qu = tb.ok ? (tb.vu * 1000) / (tb.b0 * d) : 0, far = (Math.round(tb.span / 100) / 10).toFixed(1);
+    // (one that no section carries was written as a shear stress of 0 against 2.86, "failing": P-396)
+    const why = tb.ok ? null : tb.why === "no-support" ? { en: "no column under it to rest on", ar: "لا يوجد تحتها عمود ترتكز عليه" } : { en: `no depth up to 2.50 m carries it over ${far} m`, ar: `لا يكفيها عمق حتى 2.50 م على بحر ${far} م` };
     out.push({
       rule: method("transferBeam"),
-      subject: { en: `transfer beam ${tb.id} under column ${tb.column}${tb.cantilever ? " (cantilever)" : ""}`, ar: `كمرة التحويل ${tb.id} تحت العمود ${tb.column}${tb.cantilever ? " (كابولي)" : ""}` },
+      subject: { en: `transfer beam ${tb.id} under column ${tb.column}${tb.cantilever ? " (cantilever)" : ""}${why ? ` — ${why.en}` : ""}`, ar: `كمرة التحويل ${tb.id} تحت العمود ${tb.column}${tb.cantilever ? " (كابولي)" : ""}${why ? ` — ${why.ar}` : ""}` },
       inputs: { "P kN": tb.P, "w kN/m": tb.wu, "span mm": tb.span, "a mm": tb.at, supports: tb.supports.filter(Boolean).join(" ") || "none" },
       output: tb.ok ? { b: tb.b0, h: tb.h, "M kN·m": tb.mu, "V kN": tb.vu, bottom: tb.bottom.label, top: tb.top.label, stirrups: tb.stirrups, deep: tb.deep ? "yes: strut and tie" : "no" } : { result: tb.why ?? "no section" },
-      check: { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: tb.ok },
+      check: tb.ok ? { demand: r2(qu), capacity: r2(qmax), unit: "N/mm²", ok: true } : { demand: tb.P, capacity: 0, unit: "kN", ok: false },
     });
   }
 

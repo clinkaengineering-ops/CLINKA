@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { designTransferBeams } from "./transferBeams";
 import { proposeLayout } from "./layout";
 import { designStructure } from "./design";
+import { traceDesign } from "./codes/trace";
 import { TEST_INPUTS } from "./testInputs";
 import type { Segment, Wall } from "./types";
 
@@ -54,6 +55,15 @@ describe("the transfer beam under a planted column", () => {
   it("a short heavy one is flagged deep: a strut and tie, not a beam", () => {
     const tb = designTransferBeams(L, r, inputs, [{ id: mid.id, share: 1 }])[0];
     expect(tb.deep).toBe(tb.span / tb.h < 4);
+  });
+
+  it("P-396: one that nothing carries is written with its reason and its load, not as a shear stress of 0", () => {
+    const none = designTransferBeams(L, r, inputs, L.columns.map((c) => ({ id: c.id, share: 0.5 })));
+    const said = traceDesign({ ...r, transfers: [none[0], { ...none[1], why: "too-heavy", span: 13695 }] }, inputs).filter((x) => x.subject.en.startsWith("transfer beam "));
+    expect(said).toHaveLength(2);
+    expect(said[0].subject.en).toContain("no column under it to rest on");
+    expect(said[1].subject.en).toContain("no depth up to 2.50 m carries it over 13.7 m");
+    said.forEach((x, k) => expect(x.check).toEqual({ demand: none[k].P, capacity: 0, unit: "kN", ok: false }));
   });
 
   it("no column to carry it to: said, never sized", () => {
