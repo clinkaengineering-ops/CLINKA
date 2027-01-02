@@ -3,7 +3,7 @@
 //
 // How each is measured — said on the sheet, because a quantity is only as good as its rule:
 //  · slabs by their real area × thickness (a ribbed slab: the topping and its ribs), every floor counted;
-//  · beams by what hangs BELOW the slab (a hidden beam in a ribbed slab: the solid band less the ribs it replaces);
+//  · beams by what hangs BELOW the slab, between the faces of their columns (a hidden beam in a ribbed slab: the solid band less the ribs it replaces);
 //  · columns by their section × the storey height, through the slab (the joint is counted in the column);
 //  · foundations by their plan × depth; the plain concrete by its own plan × thickness;
 //  · formwork: slab soffits, the two sides and the soffit of dropped beams, the four faces of columns, the sides of
@@ -14,9 +14,12 @@ import { siteConcrete } from "./siteWorks";
 import type { BarSchedule } from "./bbs";
 import type { ColumnTypeLevels } from "./levels";
 import type { FootingDesign, RaftDesign } from "./footings";
-import { PC_PROJECTION, PC_THICKNESS } from "./footings";
+import { PC_THICKNESS, plainUnder } from "./footings";
+import { endSupports } from "./clearSpan";
+import { sectionInStorey } from "./levels";
+import type { PileFoundation } from "./piles";
 import type { TieBeamDesign } from "./tieBeams";
-import type { BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign } from "./types";
+import type { BeamDesign, DesignInputs, DesignResult, Layout, SlabDesign, Wall } from "./types";
 import { storeyHeights } from "./storeys";
 import { columnsStanding, realFloors } from "./floorSet";
 import { ribbedConcrete } from "./hourdi";
@@ -56,7 +59,8 @@ const blocksPerM2 = (s: SlabDesign) => (s.kind === "ribbed" && s.rib ? (s.rib.di
 /** share of a ribbed panel that carries blocks (the rest is solid next to the beams) */
 const BLOCK_SHARE = 0.85;
 
-function floor(slabs: SlabDesign[], beams: BeamDesign[]) {
+/** `inColumns`: how much of a beam's length is in the columns at its ends, mm — their concrete already (DL-21) */
+function floor(slabs: SlabDesign[], beams: BeamDesign[], inColumns: (id: string) => number) {
   let slabC = 0, slabF = 0, beamC = 0, beamF = 0, blocks = 0;
   const avgT = slabs.length ? slabs.reduce((s, x) => s + x.thickness, 0) / slabs.length : 0;
   const ribbed = slabs.find((s) => s.kind === "ribbed");
@@ -69,7 +73,7 @@ function floor(slabs: SlabDesign[], beams: BeamDesign[]) {
   // no blocks in the beams' own width
   if (ribbed?.rib?.solidShare !== undefined && slabF > 0) blocks *= Math.max(0, 1 - beams.reduce((s, b) => s + (b.fill ? (b.b / 1000) * (b.length / 1000) * (b.hidden ? 1 : 0.5) : 0), 0) / slabF);
   for (const b of beams) {
-    const L = b.length / 1000, w = b.b / 1000;
+    const L = Math.max(0, b.length - inColumns(b.id)) / 1000, w = b.b / 1000;
     if (b.hidden) {
       // a solid band in the slab's depth: what it adds over the ribbed slab it replaces (nothing in a solid slab)
       if (ribbed) beamC += w * L * Math.max(0, b.h / 1000 - slabConcretePerM2(ribbed));
@@ -85,17 +89,19 @@ function floor(slabs: SlabDesign[], beams: BeamDesign[]) {
 
 export function buildingQuantities(
   layout: Layout, design: DesignResult, inputs: DesignInputs,
-  parts: { levels: ColumnTypeLevels[]; footings: FootingDesign[]; raft: RaftDesign | null; ties: TieBeamDesign[] },
+  parts: { levels: ColumnTypeLevels[]; footings: FootingDesign[]; raft: RaftDesign | null; ties: TieBeamDesign[]; piles?: PileFoundation | null; walls?: Wall[] },
   bbs?: BarSchedule,
 ): BuildingQuantities {
   const n = Math.max(1, inputs.floors);
   const sum = { slabC: 0, slabF: 0, beamC: 0, beamF: 0, blocks: 0 };
   let balC = 0, balF = 0;
   // every floor of the building with its own plan (floorSet.ts): slabs, beams, the beams off the grid, the balconies
-  const byFloor: BuildingQuantities["byFloor"] = [];
+  const byFloor: BuildingQuantities["byFloor"] = [], colType = new Map(design.columns.map((c) => [c.id, c.type]));
   for (const fl of realFloors(layout, design, inputs, parts.levels)) {
     const times = fl.slabs.length, d = fl.design;
-    const f = floor(d.slabs, d.beams);
+    // (the columns under each of its slabs, by their section in that storey)
+    const within = new Map(fl.layout.beams.map((b) => [b.id, fl.slabs.reduce((s, at) => s + endSupports(fl.layout, (id) => sectionInStorey(parts.levels, colType.get(id) ?? "", Math.max(1, at)), b, parts.walls ?? []).reduce((q, e) => q + (e?.into ?? 0), 0), 0) / times]));
+    const f = floor(d.slabs, d.beams, (id) => within.get(id) ?? 0);
     const drops = dropQuantities(d.punching); // the drop panels under a flat slab
     f.slabC += drops.concrete; f.slabF += drops.sides;
     for (const sb of d.slopedBeams ?? []) {
@@ -149,13 +155,13 @@ export function buildingQuantities(
   let footC = 0, footF = 0, pc = 0, raftC = 0;
   if (parts.raft) {
     raftC = parts.raft.area * (parts.raft.h / 1000);
-    pc += parts.raft.area * (PC_THICKNESS / 1000);
+    pc += (parts.raft.pcArea ?? parts.raft.area) * (PC_THICKNESS / 1000); // to its own outline, as the foundation plan draws it
   } else
     for (const f of parts.footings) {
-      const L = f.L / 1000, B = f.B / 1000, p = PC_PROJECTION / 1000;
+      const L = f.L / 1000, B = f.B / 1000, under = plainUnder(!!parts.piles), p = under.out / 1000;
       footC += L * B * (f.h / 1000);
       footF += 2 * (L + B) * (f.h / 1000);
-      pc += (L + 2 * p) * (B + 2 * p) * (PC_THICKNESS / 1000);
+      pc += (L + 2 * p) * (B + 2 * p) * (under.t / 1000);
     }
   let tieC = 0, tieF = 0;
   for (const t of parts.ties) {

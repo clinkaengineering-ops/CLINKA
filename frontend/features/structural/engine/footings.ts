@@ -91,6 +91,9 @@ export interface RaftPunch {
   /** the earthquake (or the wind) governs: the load present with it, kN, and the column's moment, kN·m */
   quake?: { p: number; m: number };
 }
+/** the plain concrete under a foundation: how far it stands out and its thickness, mm (under a pile cap a blinding layer only) */
+export const plainUnder = (piles: boolean) => (piles ? { out: 100, t: 100 } : { out: PC_PROJECTION, t: PC_THICKNESS });
+
 export interface RaftDesign {
   /** bounding box of the raft, mm (the raft itself follows the building: outline) */
   x0: number; y0: number; x1: number; y1: number;
@@ -127,6 +130,8 @@ export interface RaftDesign {
   punching: RaftPunch[];
   /** raft area, m² (the building outline grown by the projection) */
   area: number;
+  /** the plain concrete's area under it, to its own outline, m² */
+  pcArea?: number;
   /** edges of the raft and of the plain concrete under it (mm) */
   outline: { a: { x: number; y: number }; b: { x: number; y: number } }[];
   pcOutline: { a: { x: number; y: number }; b: { x: number; y: number } }[];
@@ -448,7 +453,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
     qQuake = qAverage + Math.max(0, ...corners.map((c) => tilt(c) + Math.max(Math.abs(bendingPressure(shape, mx, 0, c)), Math.abs(bendingPressure(shape, 0, my, c)))));
   }
   const punching: RaftPunch[] = design.columns.map((c) => { const k = punchOf(c, qu, d), q = Math.max(0, k.q); return { id: c.id, type: c.type, b: c.b, t: c.t, p: Math.round(load(c)), q, qc: k.qc, ratio: q / k.qc, edge: k.edge, ...("quake" in k ? { quake: k.quake } : {}) }; }).sort((a, b) => b.ratio - a.ratio);
-  const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: topMesh, extra, ...(crack ? { crack } : {}), ...(springs ? { springs } : {}), qWork, qAverage, ...(whole3d ? { weight: Math.round(pSum) } : {}), eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, punching, area: A, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
+  const made: RaftDesign = { ...(qQuake !== undefined ? { qQuake } : {}), ...u.box, h, bottom, top: topMesh, extra, ...(crack ? { crack } : {}), ...(springs ? { springs } : {}), qWork, qAverage, ...(whole3d ? { weight: Math.round(pSum) } : {}), eccentricity: { x: Math.round(ex), y: Math.round(ey), factor }, span, punching, area: A, pcArea: pc.area, outline: u.edges, pcOutline: pc.edges, projection, ...(coreSelf > 0 ? { core: coreSelf } : {}) };
   RAFT_MODELS.set(made, { rects: plate, cols: onRaft, E, ks: subgradeModulus(Math.max(50, inputs.soilBearing)) });
   return made;
 }

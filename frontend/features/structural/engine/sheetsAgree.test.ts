@@ -1,7 +1,8 @@
-// The sheets, the files and the schedule say the same thing (audit of January 2027: DL-10, 11, 16, 17, 18, 20, 23).
+// The sheets, the files and the schedule say the same thing (audit of January 2027: DL-07, 10, 11, 16, 17, 18, 20, 23).
 import { describe, expect, it } from "vitest";
 import { readme } from "../components/deliverable";
 import { MAX_BAR, barSchedule, barScheduleCsv } from "./bbs";
+import { columnRect, columnOrientation } from "./orientation";
 import { designStructure } from "./design";
 import { arLabel, buildDrawingSet } from "./drawings";
 import { proposeLayout } from "./layout";
@@ -23,6 +24,31 @@ type Text = { k: "text"; en: string; ar: string };
 const texts = (s: { items: { k: string }[] }) => s.items.filter((i) => i.k === "text") as unknown as Text[];
 const solid = make({ system: "solid" }), flat = make({ system: "flat" });
 const key = (k: string) => k;
+
+describe("DL-07: a beam is drawn between the faces of its real columns", () => {
+  it("the span written is from axis to axis, the clear one is less the columns, and the picture has the clear one's length", () => {
+    let met = 0;
+    for (const s of solid.set.sheets.filter((q) => q.title.en.startsWith("BEAMS DETAILS"))) for (const t of texts(s)) {
+      const m = /^L = ([\d.]+) m between axes, ([\d.]+) m clear$/.exec(t.en);
+      if (!m) continue;
+      met++;
+      // by hand: the beams of that length, each less what its two columns take of it
+      const clear = solid.layout.beams.filter((b) => (b.length / 1000).toFixed(2) === m[1]).map((b) => {
+        const k = b.axis === "X" ? "x" : "y", [p, q] = [b.a, b.b].sort((u, v) => u[k] - v[k]);
+        const face = (at: typeof p, side: 1 | -1) => {
+          const c = solid.layout.columns.find((z) => Math.hypot(z.at.x - at.x, z.at.y - at.y) < 400)!, d = solid.design.columns.find((z) => z.id === c.id)!;
+          const r = columnRect(c, d.b, d.t, columnOrientation(c, walls));
+          return side === 1 ? (k === "x" ? r.maxX : r.maxY) : k === "x" ? r.minX : r.minY;
+        };
+        return ((face(q, -1) - face(p, 1)) / 1000).toFixed(2);
+      });
+      expect(clear).toContain(m[2]);
+      expect(Number(m[2])).toBeLessThan(Number(m[1]) - 0.2);
+      expect(t.ar).toContain("الصافي");
+    }
+    expect(met).toBeGreaterThan(0);
+  });
+});
 
 describe("DL-11: one mark for an element on the Arabic sheets", () => {
   it("no Latin mark of a column, a beam, a footing, a tie beam or a wall", () => {

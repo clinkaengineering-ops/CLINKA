@@ -313,5 +313,12 @@
     "what": "a post at the tip: is read from its box, and weighs on the slab",
     "reason": "A balcony with a post or a wall on it is now made thick enough for the sag of its tip (P-338), so the two slabs compared were no longer of one thickness. Both are now compared on a 200 mm slab instead of 150: the same comparison, to the same tolerance.",
     "approvedBy": "CLINKA, 2027-01-01 (told which test, what was changed in it and why, with the figures of the structural safety fixes before and after on sixteen buildings, and answered: agreed, accept)"
+  },
+  {
+    "date": "2027-01-02",
+    "kind": "test-changed",
+    "what": "a beam detail sheet in the CAD file > every elevation is the beam's true length, whatever scale it was drawn at",
+    "reason": "The test asked for the beam's concrete to be drawn as long as its span between axes. The sheet now draws it between the faces of its real columns, and writes both lengths. The test measures the clear length from the columns' own boxes, to the same tolerance.",
+    "approvedBy": "CLINKA, 2027-01-02 (told that the old test asks for the beam to be drawn from axis to axis, for example 5.00 m, where it is right between the columns' faces, 4.50 m, with both lengths written, and answered: fine, change the test)"
   }
 ]
