@@ -289,4 +289,5 @@ export const KNOWN_DEFECTS: KnownDefect[] = [
   fixed("P-361", "bbs", "6d7a79e", "the bars of a slab with a cut corner were those of the whole rectangle round it", "counts and lengths came from the panel's box", "quantitiesTrue.test.ts", "the bottom mesh of a slab with a cut corner is that of its own area"),
   fixed("P-362", "quantities", "6d7a79e", "the plain concrete under pile caps was counted 30 cm thick where the sheets draw a 10 cm blinding, and under a raft it stopped at the raft's edge", "the quantities had figures of their own for it", "quantitiesTrue.test.ts", "under pile caps it is the 10 cm blinding the sheets draw"),
   fixed("P-363", "quantities", "6d7a79e", "the concrete where a beam enters its columns was counted in both", "beams were measured from axis to axis", "quantitiesTrue.test.ts", "no concrete of a beam is counted in its column too"),
+  fixed("P-364", "bbs", "f0baad6", "a footing had one bar more in the schedule than in its detail", "the schedule spread the bars over the whole width, the detail between the covers", "quantitiesTrue.test.ts", "a footing's bars are as many as its detail shows"),
 ];
