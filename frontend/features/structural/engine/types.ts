@@ -49,7 +49,7 @@ export interface ParsedDrawing {
   drawnScale?: number;
   scaleFrom?: "dimensions" | "header" | "engineer";
   /** the size cannot be trusted and nothing in the file settles it: a door leaf as read, mm, and the factor that would make the doors door-sized */
-  scaleDoubt?: { door: number; factor?: number };
+  scaleDoubt?: { door: number; factor?: number; /** the file it is of, where several were read together (multiFile.ts) */ file?: string };
   /** a door leaf as read, mm (three doors and more) */
   doorLeaf?: number;
   bounds: { min: Pt; max: Pt };

@@ -22,6 +22,8 @@ export interface ArchColumn {
    * (anticlockwise positive). `w` and `h` are then its own sides, not the box round it.
    */
   angle?: number;
+  /** its outline does not say that it is this rectangle: a side is missing, or it fills clearly less than its box (an L). Asked about. */
+  odd?: "open" | "part";
 }
 
 /**
@@ -73,6 +75,28 @@ const fillsBox = (pts: Pt[], w: number, h: number) => {
   pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; a += (p.x - pts[0].x) * (q.y - pts[0].y) - (q.x - pts[0].x) * (p.y - pts[0].y); });
   return Math.abs(a / 2) > 0.95 * w * h;
 };
+/**
+ * What a plain outline says against being the whole of its box (RD-06): "open" when an end of it meets no other side,
+ * "part" when it closes on clearly less than the box round it. One of many lines (two columns touching, a hatch) is not judged.
+ */
+function oddOutline(g: Segment[], w: number, h: number): ArchColumn["odd"] {
+  const sides = g.filter((s) => Math.hypot(s.a.x - s.b.x, s.a.y - s.b.y) > 30);
+  if (sides.length < 2 || sides.length > 8) return undefined;
+  const near = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) < 30, ring: Pt[] = [sides[0].a, sides[0].b], rest = sides.slice(1);
+  const ends = sides.flatMap((s, i) => [s.a, s.b].map((p) => ({ p, i })));
+  const loose = ends.filter(({ p, i }) => !ends.some((o) => o.i !== i && near(o.p, p)));
+  if (loose.length) return sides.length <= 3 ? "open" : undefined;
+  while (rest.length) {
+    const end = ring[ring.length - 1], i = rest.findIndex((s) => near(s.a, end) || near(s.b, end));
+    if (i < 0) return undefined;
+    const [s] = rest.splice(i, 1);
+    ring.push(near(s.a, end) ? s.b : s.a);
+  }
+  let a = 0;
+  ring.forEach((p, i) => { const q = ring[(i + 1) % ring.length]; a += (p.x - ring[0].x) * (q.y - ring[0].y) - (q.x - ring[0].x) * (p.y - ring[0].y); });
+  return Math.abs(a / 2) < 0.85 * w * h ? "part" : undefined;
+}
+
 /** the corners of an outline drawn as separate sides, one after the other; null when they do not make one ring of four */
 function ringOf(g: Segment[]): Pt[] | null {
   const same = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) < 30, rest = [...g], ring = [g[0].a, g[0].b];
@@ -251,14 +275,15 @@ function columnsOn(d: ParsedDrawing, layers: Set<string>, asBefore = false): Arc
     if (!wall && (w < 150 || h < 150 || w > 2500 || h > 2500 || Math.max(w, h) / Math.min(w, h) > 8)) continue;
     // a big square on the column layer is an elevator shaft or light well, not a column
     if (w > 1200 && h > 1200) continue;
-    out.push({ at: turned ? turned.at : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, w: Math.round(w / 10) * 10, h: Math.round(h / 10) * 10, ...(turned ? { angle: turned.angle } : {}) });
+    const odd = asBefore || turned ? undefined : oddOutline(g, w, h);
+    out.push({ at: turned ? turned.at : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, w: Math.round(w / 10) * 10, h: Math.round(h / 10) * 10, ...(turned ? { angle: turned.angle } : {}), ...(odd ? { odd } : {}) });
   }
-  // round columns: circles on the column layer (Ø 25–100 cm)
+  // round columns: circles on the column layer (Ø 25–150 cm; over 1.0 m it is asked about: readingReview.ts)
   for (const a of d.arcs) {
     if (!layers.has(a.layer)) continue;
     let sw = (a.end - a.start) % 360;
     if (sw <= 0) sw += 360;
-    if (sw < 300 || a.r < 125 || a.r > 500) continue;
+    if (sw < 300 || a.r < 125 || a.r > (asBefore ? 500 : 750)) continue;
     const dia = Math.round((2 * a.r) / 50) * 50;
     out.push({ at: { ...a.c }, w: dia, h: dia, round: true });
   }

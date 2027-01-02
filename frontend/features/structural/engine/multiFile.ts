@@ -4,15 +4,26 @@
 // and the ground floor by their titles as it does for a multi-sheet file.
 import { moveSymbols } from "./symbols";
 import type { ParsedDrawing } from "./types";
-import type { Sheet } from "./sheets";
+import { findSheets, type Sheet } from "./sheets";
 
-export function combineDrawings(items: { title: string; drawing: ParsedDrawing }[]): { drawing: ParsedDrawing; sheets: Sheet[] } {
+/**
+ * The sheets of one of the files. A file that holds several titled plans is not one plan (RD-08: two floors side by side
+ * were designed as one building); any other stays whole, under the file's name, as its sender meant it.
+ */
+function sheetsOf(title: string, d: ParsedDrawing): Sheet[] {
+  const found = findSheets(d), named = new Set(found.map((s) => s.title).filter(Boolean));
+  if (found.length > 1 && named.size > 1) return found.map((s) => ({ ...s, title: s.title || title }));
+  return [{ id: 0, min: d.bounds.min, max: d.bounds.max, title, segments: d.segments.length, plan: true }];
+}
+
+/** `said`: the engineer answered about the file's size */
+export function combineDrawings(items: { title: string; drawing: ParsedDrawing; said?: boolean }[]): { drawing: ParsedDrawing; sheets: Sheet[] } {
   const out: ParsedDrawing = { segments: [], arcs: [], texts: [], fills: [], layers: [], unitScale: 1, unitSource: "header", bounds: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } } };
   const sheets: Sheet[] = [];
   const layers = new Set<string>();
   let x = 0;
   let minY = Infinity, maxY = -Infinity;
-  items.forEach(({ title, drawing: d }, i) => {
+  items.forEach(({ title, drawing: d, said }) => {
     const w = d.bounds.max.x - d.bounds.min.x, h = d.bounds.max.y - d.bounds.min.y;
     const dx = x - d.bounds.min.x, dy = -d.bounds.min.y; // every file starts at y = 0
     const P = (p: { x: number; y: number }) => ({ x: p.x + dx, y: p.y + dy });
@@ -23,7 +34,9 @@ export function combineDrawings(items: { title: string; drawing: ParsedDrawing }
     for (const m of d.dims ?? []) (out.dims ??= []).push({ ...m, a: P(m.a), b: P(m.b) });
     if (d.symbols) out.symbols = [...(out.symbols ?? []), ...moveSymbols(d.symbols, P)];
     d.layers.forEach((l) => layers.add(l));
-    sheets.push({ id: i, min: { x, y: 0 }, max: { x: x + w, y: h }, title, segments: d.segments.length, plan: true });
+    for (const s of sheetsOf(title, d)) sheets.push({ ...s, id: sheets.length, min: P(s.min), max: P(s.max) });
+    // the first file whose size is in doubt: asked about by its name (RD-09)
+    if (d.scaleDoubt && !said && !out.scaleDoubt) { out.scaleDoubt = { ...d.scaleDoubt, file: title }; out.doorLeaf = d.doorLeaf; }
     minY = Math.min(minY, 0);
     maxY = Math.max(maxY, h);
     x += w + Math.max(w, h) * 0.25; // a clear gap between the files

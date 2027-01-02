@@ -27,7 +27,7 @@ export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onSt
    * The size the drawing was read at (engine/drawingScale.ts): the building's extent, mm; a door leaf, mm; the factor
    * applied and what gave it; the doubt, when the doors are not door-sized; `can`: the file can be read again at another size.
    */
-  scale?: { w: number; h: number; door?: number; applied?: number; from?: string; doubt?: { door: number; factor?: number }; said: boolean; can: boolean } | null;
+  scale?: { w: number; h: number; door?: number; applied?: number; from?: string; doubt?: { door: number; factor?: number; file?: string }; said: boolean; can: boolean } | null;
   onScale?: (f: number | "as-is") => void;
 }) {
   const { t } = useI18n();
@@ -62,7 +62,7 @@ export function BuildingConfirmCard({ read, open, asked, inputs, setInputs, onSt
           {scale.applied !== undefined && <p className="mt-1 text-xs text-teal-700 dark:text-teal-300" data-testid="bc-scale-applied">{t(`st.bc.scale.from.${scale.from ?? "engineer"}`, { f: scale.applied >= 1 ? `1:${+scale.applied.toFixed(2)}` : `${+(1 / scale.applied).toFixed(2)}:1` })}</p>}
           {scale.doubt && !scale.said && (
             <div className="mt-2 text-xs">
-              <p className="font-semibold text-red-700 dark:text-red-300">{t("st.bc.scale.q", { d: m(scale.doubt.door) })}</p>
+              <p className="font-semibold text-red-700 dark:text-red-300">{scale.doubt.file ? `${t("st.bc.scale.file", { f: scale.doubt.file })} ` : ""}{t("st.bc.scale.q", { d: m(scale.doubt.door) })}</p>
               <div className="mt-1.5 flex flex-wrap gap-2">
                 {scale.can && scale.doubt.factor !== undefined && <button type="button" onClick={() => onScale?.(scale.doubt!.factor!)} className={`${BTN} ${ON}`}>{t("st.bc.scale.use", { d: m(scale.doubt.door * scale.doubt.factor), w: m(scale.w * scale.doubt.factor), h: m(scale.h * scale.doubt.factor) })}</button>}
                 <button type="button" onClick={() => onScale?.("as-is")} className={`${BTN} ${OFF}`}>{t("st.bc.scale.asIs", { d: m(scale.doubt.door) })}</button>

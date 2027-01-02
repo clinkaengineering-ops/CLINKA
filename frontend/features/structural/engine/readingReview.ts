@@ -21,7 +21,7 @@ export type Shape =
 /** one thing the platform read, where it is */
 export interface Mark { id: string; kind: MarkKind; shape: Shape; /** a tread's stair: not a wall, and neither is any line beside it in there */ stair?: { min: Pt; max: Pt } }
 /** why it is asked about */
-export type AskReason = "treads" | "layer" | "loose" | "circle" | "hall" | "size" | "missed";
+export type AskReason = "treads" | "layer" | "loose" | "circle" | "hall" | "size" | "missed" | "outline" | "part";
 export interface Ask { mark: Mark; reason: AskReason; layer?: string }
 export interface ReadingReview { marks: Mark[]; asks: Ask[] }
 
@@ -137,7 +137,9 @@ export function reviewReading(p: ReadPlan): ReadingReview {
   }
   for (const c of p.archColumns) {
     const m = add("column", `column:${r(c.at.x / 10)},${r(c.at.y / 10)}`, { t: "box", at: c.at, w: c.w, h: c.h, ...(c.angle ? { angle: c.angle } : {}) });
-    if (Math.min(c.w, c.h) < 200 || Math.max(c.w, c.h) > 1500) asks.push({ mark: m, reason: "size" });
+    // a side missing, or an L taken as the whole of its box (RD-06): before the size, which says less
+    if (c.odd) asks.push({ mark: m, reason: c.odd === "open" ? "outline" : "part" });
+    else if ((c.round && c.w > 1000) || Math.min(c.w, c.h) < 200 || Math.max(c.w, c.h) > 1500) asks.push({ mark: m, reason: "size" });
   }
   return { marks, asks };
 }

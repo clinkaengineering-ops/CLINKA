@@ -412,6 +412,8 @@ export interface PdfScale {
   source: "title" | "dims" | "spans" | "doors" | "stairs" | "walls" | "none";
   /** two independent clues agree, or the sheet says it: no need to ask */
   sure: boolean;
+  /** the scale the doors say, where the sheet's title says another (RD-10) */
+  against?: number;
 }
 
 /**
@@ -429,6 +431,10 @@ export function detectPdfScale(pages: PdfPage[]): PdfScale & { title: number | n
   const byDoors = title ? null : scaleFromDoors(pages);
   const spans = scaleFromSpans(pages, title ?? byDoors?.scale ?? walls ?? 100);
   if (spans?.sure && !(title && Math.abs(spans.scale / title - 1) < 0.015)) return { scale: spans.scale, source: "spans", sure: true, title };
+  // the title is the sheet's as it was made; printed on another paper its doors say so, and it is asked (RD-10)
+  const swings = title ? scaleFromDoors(pages) : null;
+  if (title && swings && Math.max(swings.scale / title, title / swings.scale) > 1.2)
+    return walls === swings.scale ? { scale: swings.scale, source: "doors", sure: false, title, against: swings.scale } : { scale: title, source: "title", sure: false, title, against: swings.scale };
   if (title) return { scale: title, source: "title", sure: true, title };
   // the doors: their swings have a known size (sure when the wall thickness agrees, or many doors)
   const doors = byDoors;

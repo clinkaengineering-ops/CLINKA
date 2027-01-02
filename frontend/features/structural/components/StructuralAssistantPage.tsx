@@ -201,8 +201,8 @@ interface DrawingRecord {
 interface DesignFigures { revision: string; concrete: number; steel: number }
 /** the design data of a building nothing was said of yet: the essential part (code, zone, soil, materials) is empty, and asked */
 const newInputs = (): DesignInputs => ({ ...DEFAULT_INPUTS, ...PRESETS.villa, buildingType: "villa", system: suggestedSystem("villa") });
-interface SourcePdf { name: string; pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user"; sure: boolean; title: number | null }
-interface SourceFile { name: string; pdf?: { pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user" | "siblings"; sure: boolean }; drawing: ParsedDrawing }
+interface SourcePdf { name: string; pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user"; sure: boolean; title: number | null; against?: number }
+interface SourceFile { name: string; pdf?: { pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user" | "siblings"; sure: boolean; against?: number }; drawing: ParsedDrawing; /** the file as read, to be read again at another size */ text?: string; /** the engineer answered about its size */ said?: boolean }
 /** …and what the engineer said and did */
 interface StateRecord {
   /** what the design came to when this was saved: another result when it is opened again is said (absent in older projects) */
@@ -535,7 +535,7 @@ export function StructuralAssistantPage() {
       return null;
     }
     const s = detectPdfScale(pages);
-    return { pages, scale: s.scale, how: s.source, sure: s.sure, title: s.title };
+    return { pages, scale: s.scale, how: s.source, sure: s.sure, title: s.title, ...(s.against ? { against: s.against } : {}) };
   };
   /** The engineer corrects the PDF's scale: read it again at that scale. */
   /** the file, as a project of this browser */
@@ -616,11 +616,13 @@ export function StructuralAssistantPage() {
   const loadFiles = (list: NonNullable<typeof files>) => {
     setFiles(list);
     setPdf(null);
+    setScaleSaid(false);
+    setCanRescale(true);
     setGroundFile(null);
     setGroundSheet(null);
     setPicking(false);
     forgetLayerRoles();
-    const { drawing, sheets } = combineDrawings(list.map((x) => ({ title: fileTitle(x.name), drawing: x.drawing })));
+    const { drawing, sheets } = combineDrawings(list.map((x) => ({ title: fileTitle(x.name), drawing: x.drawing, said: x.said })));
     const name = list.map((x) => x.name).join(" + ");
     openProjectSheets(name, drawing, sheets);
   };
@@ -649,11 +651,11 @@ export function StructuralAssistantPage() {
         if (/\.pdf$/i.test(file.name)) {
           const r = await readPdf(file);
           if (!r) return; // the error is on screen
-          out.push({ name: file.name, pdf: { pages: r.pages, scale: r.scale, how: r.how, sure: r.sure }, drawing: parseDxf(pdfToDxf(r.pages, r.scale), { trustHeader: true }) });
+          out.push({ name: file.name, pdf: { pages: r.pages, scale: r.scale, how: r.how, sure: r.sure, ...(r.against ? { against: r.against } : {}) }, drawing: parseDxf(pdfToDxf(r.pages, r.scale), { trustHeader: true }) });
         } else {
           const text = await toDxfText(file);
           if (text === null) return;
-          out.push({ name: file.name, drawing: parseDxf(text) });
+          out.push({ name: file.name, drawing: parseDxf(text), text });
         }
       }
       // files of one project are plotted at one scale: a file with no clue of its
@@ -662,6 +664,7 @@ export function StructuralAssistantPage() {
       const sure = [...new Set(out.filter((x) => x.pdf?.sure && x.pdf.how !== "spans").map((x) => x.pdf!.scale))];
       if (sure.length === 1) {
         for (const x of out) {
+          if (x.pdf?.against) continue; // (its own doors say another: it is asked about)
           if (x.pdf && !x.pdf.sure && x.pdf.scale !== sure[0]) {
             x.pdf = { ...x.pdf, scale: sure[0], how: "siblings", sure: true };
             x.drawing = parseDxf(pdfToDxf(x.pdf.pages, sure[0]), { trustHeader: true });
@@ -860,11 +863,19 @@ export function StructuralAssistantPage() {
   }, [raw, loaded, scan, scaleSaid, pdf, canRescale]);
   /** read the file again at the size the engineer gave; "as-is": it is right as read */
   const sayScale = (f: number | "as-is") => {
+    // several files: the one asked about is read again, or is right as read; then the next one in doubt is asked about
+    const of = raw?.drawing.scaleDoubt?.file, at = files && of ? files.findIndex((x) => fileTitle(x.name) === of && !x.said) : -1;
+    if (files && at >= 0) {
+      const more = files.some((q, k) => k !== at && q.drawing.scaleDoubt && !q.said);
+      if (f === "as-is" && !more) { setScaleSaid(true); return; }
+      loadFiles(files.map((q, k) => (k === at ? { ...q, said: true, ...(f !== "as-is" && q.text ? { drawing: parseDxf(q.text, { factor: f }) } : {}) } : q)));
+      return;
+    }
     const s = sourceRef.current;
     if (f === "as-is" || !s) { setScaleSaid(true); return; }
     load(s.name, s.text, { ...s.opts, factor: f });
   };
-  const buildingRead = useMemo(() => ({ map: storeysRead, groundApart: groundApart(floors, designFloor), pool: poolDrawn, scale: { doubt: !!scaleRead?.doubt, said: scaleSaid } }), [storeysRead, floors, designFloor, poolDrawn, scaleRead, scaleSaid]);
+  const buildingRead = useMemo(() => ({ map: storeysRead, groundApart: groundApart(floors, designFloor), pool: poolDrawn, scale: pdf ? { doubt: !!pdf.against, said: pdf.how === "user" } : { doubt: !!scaleRead?.doubt, said: scaleSaid } }), [storeysRead, floors, designFloor, poolDrawn, scaleRead, scaleSaid, pdf]);
   const buildingOpen = useMemo(() => buildingQuestions(buildingRead, inputs), [buildingRead, inputs]);
   /** the engineer pressed "design" with one of them open: they are shown as what stops the design */
   const [buildingAsked, setBuildingAsked] = useState(false);
@@ -2276,7 +2287,8 @@ export function StructuralAssistantPage() {
                   </button>
                 )}
               </span>
-              {pdf.title && pdf.title !== pdf.scale && pdf.how !== "user" && (
+              {pdf.against && pdf.title && pdf.how !== "user" && <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300" data-testid="pdf-against">{t("st.pdf.doorsDiffer", { t: pdf.title, s: pdf.against })}</span>}
+                {!pdf.against && pdf.title && pdf.title !== pdf.scale && pdf.how !== "user" && (
                 <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300">{t("st.pdf.titleDiffers", { t: pdf.title, s: pdf.scale })}</span>
               )}
               {pdfScaleOpen && <span className="mb-2 mt-1 block text-xs text-slate-500">{t("st.pdf.hint")}</span>}
