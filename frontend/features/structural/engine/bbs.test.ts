@@ -33,8 +33,8 @@ describe("bar bending schedule", () => {
     const plain = barSchedule(layout, r, inputs, levels);
     const f = set.footings[0];
     const row = s.rows.find((k) => k.element === "footing" && k.mark === f.type && k.bar === "bottom-x")!;
-    // bars along L spread over B: count/m × B + 1; length L − cover + two legs of h/2
-    expect(row.perMember).toBe(Math.ceil(f.meshL.count * (f.B / 1000)) + 1);
+    // bars along L spread over B less the cover at its two ends, as the footing's detail draws them; length L − cover + two legs of h/2
+    expect(row.perMember).toBe(Math.ceil((f.meshL.count * (f.B - 100)) / 1000) + 1);
     expect(row.length).toBeCloseTo(f.L / 1000 - 0.1 + f.h / 1000, 2);
     expect(row.members).toBe(set.footings.filter((g) => g.type === f.type).length);
     expect(row.times).toBe(1);

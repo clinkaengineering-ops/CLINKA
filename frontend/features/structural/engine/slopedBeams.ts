@@ -550,3 +550,6 @@ function crossing(a: Pt, b: Pt, c: Pt, d: Pt): number | null {
   const t = ((c.x - a.x) * sy - (c.y - a.y) * sx) / den, v = ((c.x - a.x) * ry - (c.y - a.y) * rx) / den;
   return t >= 0 && t <= 1 && v >= 0 && v <= 1 ? t : null;
 }
+
+/** No steel was found for its section: the bars in its design only hold the place (the sheets and the bar schedule leave them out). */
+export const undesigned = (b: { ok: boolean; stirrups: string }) => !b.ok && b.stirrups === "—";

@@ -33,9 +33,9 @@ const KIND: Record<Pattern, { sap: string; etabs: string }> = {
   WY: { sap: "Wind", etabs: "Wind" },
 };
 
-/** the model with the earthquake's and the wind's combinations beside the gravity ones — those the beams are designed for (none for a building held by core walls: they are not in this model) */
+/** the model with the earthquake's and the wind's combinations beside the gravity ones — those the beams are designed for, with the concrete walls in the model as the analysis has them (DL-02) */
 export function withLateralCombos(model: BuildingModel, design: DesignResult, inputs: DesignInputs): BuildingModel {
-  const more = withCode(inputs.profile, () => lateralCombos(design));
+  const more = withCode(inputs.profile, () => lateralCombos(design, model.walled));
   return { ...model, combos: [...model.combos, ...more.map((factors, k) => ({ name: `LAT${k + 1}`, factors }))] };
 }
 

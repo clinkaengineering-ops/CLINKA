@@ -6,6 +6,7 @@ import { designStructure } from "./design";
 import { buildDrawingSet, type DrawingSheet, type Item } from "./drawings";
 import { drawingSetDxf, sheetSvg } from "./sheetRender";
 import { beamSchedule } from "./schedules";
+import { columnOrientation, columnRect } from "./orientation";
 import { TEST_INPUTS } from "./testInputs";
 import type { DesignInputs, Pt, Segment, Wall } from "./types";
 
@@ -32,7 +33,16 @@ describe("a beam detail sheet in the CAD file", () => {
   const types = beamSchedule(r).filter((t) => t.ok).slice(0, 4);
   it("every elevation is the beam's true length, whatever scale it was drawn at", () => {
     const beamLines = horizontal(lines(dxf, "BEAM"));
-    for (const t of types) expect(has(beamLines, t.maxLength), `${t.type} ${t.maxLength}`).toBe(true);
+    // its concrete is seen between the faces of its columns: the axis length less what the two columns at its ends take of it
+    for (const t of types) {
+      const clear = L.beams.filter((b) => r.beams.find((d) => d.id === b.id)?.type === t.type && Math.abs(b.length - t.maxLength) < 1).map((b) => {
+        const k = b.axis === "X" ? "x" : "y", [p, q] = [b.a, b.b].sort((u, v) => u[k] - v[k]);
+        const box = (at: Pt) => { const c = L.columns.find((z) => Math.hypot(z.at.x - at.x, z.at.y - at.y) < 400)!, d = r.columns.find((z) => z.id === c.id)!; return columnRect(c, d.b, d.t, columnOrientation(c, hall)); };
+        return k === "x" ? box(q).minX - box(p).maxX : box(q).minY - box(p).maxY;
+      });
+      expect(clear.length, t.type).toBeGreaterThan(0);
+      expect(clear.some((v) => v < t.maxLength && has(beamLines, v)), `${t.type} ${clear}`).toBe(true);
+    }
   });
   it("every section's stirrup is the true size: the beam's width less the cover each side", () => {
     const steel = horizontal(lines(dxf, "STEEL"));

@@ -341,5 +341,19 @@
     "what": "L-shaped",
     "reason": "The code allows its simple earthquake method for a regular building only (ECP 201-2011, 8-6-3-2 and 8-6-3-3), and nothing asked whether the building is one (AN-04). The L-shaped building's record of that rule is now for review. None of its quantities changed.",
     "approvedBy": "CLINKA, 2027-01-02 (told that five old tests stand against the corrections: four take a building of uneven shape or storeys to have no remark at all, and one counts a footing bar more than the sheet draws; told what each becomes and that the rest of what they check stays, and answered: change the five)"
+  },
+  {
+    "date": "2027-01-02",
+    "kind": "test-changed",
+    "what": "a beam detail sheet in the CAD file > every elevation is the beam's true length, whatever scale it was drawn at",
+    "reason": "The test asked for the beam's concrete to be drawn as long as its span between axes. The sheet now draws it between the faces of its real columns, and writes both lengths. The test measures the clear length from the columns' own boxes, to the same tolerance.",
+    "approvedBy": "CLINKA, 2027-01-02 (told that the old test asks for the beam to be drawn from axis to axis, for example 5.00 m, where it is right between the columns' faces, 4.50 m, with both lengths written, and answered: fine, change the test)"
+  },
+  {
+    "date": "2027-01-02",
+    "kind": "test-changed",
+    "what": "bar bending schedule > the foundations once: footing meshes by hand, tie beams",
+    "reason": "The test counted a footing's bars over its whole width; the detail on the sheet spreads them between the covers at its two ends, one bar fewer. The schedule now counts as the sheet draws, and the test with it.",
+    "approvedBy": "CLINKA, 2027-01-02 (told that five old tests stand against the corrections: four take a building of uneven shape or storeys to have no remark at all, and one counts a footing bar more than the sheet draws; told what each becomes and that the rest of what they check stays, and answered: change the five)"
   }
 ]

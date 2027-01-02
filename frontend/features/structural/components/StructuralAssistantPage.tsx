@@ -83,7 +83,7 @@ import { SystemCompareCard } from "./SystemCompareCard";
 import { StandOutCard, type StandFloor } from "./StandOutCard";
 import { setStand } from "../engine/standOut";
 import { trySystem } from "../engine/systemCompare";
-import { designExtras, groundPlanOf, otherPlans, roomsCeiling, throughFloors, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
+import { designExtras, groundPlanOf, otherPlans, roomsCeiling, throughFloors, withFloorPockets, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { factsOfPlan, preCheck } from "../engine/preCheck";
@@ -96,6 +96,7 @@ import { buildPackage } from "./deliverable";
 import { buildingSchedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
 import { columnLevels } from "../engine/levels";
+import { reportNames } from "../engine/elementNames";
 import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, PanelSystem, SlabSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
@@ -109,12 +110,12 @@ import { loadPdfPages } from "./pdfLoad";
 import { combineDrawings, fileTitle } from "../engine/multiFile";
 import { isSpecialFloor } from "../engine/typicalFloor";
 import { autoColumns, axisColumns, completeArchitectColumns } from "../engine/autoColumns";
-import { settledColumns } from "../engine/planFit";
+import { proposalOptions, settledOn, usesArchitectsColumns } from "../engine/planOptions";
 import type { LayoutOptions } from "../engine/layout";
 import { lessFence } from "../engine/fence";
 import { applyFloorEdits, designPlanOn, freeOn, gridOfLayout, onGrid, onStoreys } from "../engine/floorEdits";
 import { addAxisAt, deleteAxisAt, deleteElements, drawColumnOn, drawElement, moveAxisTo, patchColumn, patchElement, setColumnTop, setLiftCore, setPanelSystem, toggleColumnAt, toggleGridBeam, type DeleteOp, type EditContext } from "../engine/editOps";
-import { finishLayout, layoutWithEdits, optionsWithPockets, readPlan, withoutCores, type Loaded } from "../engine/planLayout";
+import { finishLayout, layoutWithEdits, readPlan, withoutCores, type Loaded } from "../engine/planLayout";
 
 type Stage = "upload" | "scan" | "sheet" | "inputs" | "result";
 /** the parts of the result under the plan */
@@ -130,13 +131,6 @@ type Edits = LayoutEdits;
 /** how long each design took, ms: a design that is quick is done again after every edit, a slow one when asked */
 const designTime = new WeakMap<object, number>();
 const QUICK_DESIGN_MS = 1500;
-/** the options with the balcony set into a corner of the floors above, when they all have one plan (pocketCorner.ts) */
-function withFloorPockets(p: Pick<BuildingPlans, "raw" | "floors" | "designFloor" | "answers"> & { loaded: Loaded | null }, plain: LayoutOptions, inputs: DesignInputs): LayoutOptions {
-  const { raw, loaded, floors, designFloor, answers } = p;
-  const own = designFloor >= 0 && floors[designFloor].kind === "ground" ? floors.filter((f, i) => f.sameAs === i && i !== floors[designFloor].sameAs && f.kind !== "roof") : [];
-  if (!raw || !loaded || !plain.settled || own.length !== 1 || !["upper", "typical"].includes(own[0].kind)) return plain;
-  return optionsWithPockets(loaded, applyAnswers(cropToSheet(raw.drawing, raw.sheets[own[0].sheet]), answers[String(own[0].sheet)]), inputs, plain);
-}
 /** a number for each object, the same as long as it is the same one */
 const objectKeys = new WeakMap<object, number>();
 let objectCount = 0;
@@ -200,8 +194,8 @@ interface DrawingRecord {
 interface DesignFigures { revision: string; concrete: number; steel: number }
 /** the design data of a building nothing was said of yet: the essential part (code, zone, soil, materials) is empty, and asked */
 const newInputs = (): DesignInputs => ({ ...DEFAULT_INPUTS, ...PRESETS.villa, buildingType: "villa", system: suggestedSystem("villa") });
-interface SourcePdf { name: string; pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user"; sure: boolean; title: number | null }
-interface SourceFile { name: string; pdf?: { pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user" | "siblings"; sure: boolean }; drawing: ParsedDrawing }
+interface SourcePdf { name: string; pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user"; sure: boolean; title: number | null; against?: number }
+interface SourceFile { name: string; pdf?: { pages: PdfPage[]; scale: number; how: PdfScale["source"] | "user" | "siblings"; sure: boolean; against?: number }; drawing: ParsedDrawing; /** the file as read, to be read again at another size */ text?: string; /** the engineer answered about its size */ said?: boolean }
 /** …and what the engineer said and did */
 interface StateRecord {
   /** what the design came to when this was saved: another result when it is opened again is said (absent in older projects) */
@@ -426,7 +420,7 @@ export function StructuralAssistantPage() {
     setAnswers(said);
     setPlain({ key, drawing });
     setReviewTab(key);
-    setUseArch(plan.archColumns.length >= 4 && !plan.partColumns);
+    setUseArch(usesArchitectsColumns(plan));
     setLoaded(plan);
     setEditsRaw(NO_EDITS);
     setHistory([]);
@@ -534,7 +528,7 @@ export function StructuralAssistantPage() {
       return null;
     }
     const s = detectPdfScale(pages);
-    return { pages, scale: s.scale, how: s.source, sure: s.sure, title: s.title };
+    return { pages, scale: s.scale, how: s.source, sure: s.sure, title: s.title, ...(s.against ? { against: s.against } : {}) };
   };
   /** The engineer corrects the PDF's scale: read it again at that scale. */
   /** the file, as a project of this browser */
@@ -615,11 +609,13 @@ export function StructuralAssistantPage() {
   const loadFiles = (list: NonNullable<typeof files>) => {
     setFiles(list);
     setPdf(null);
+    setScaleSaid(false);
+    setCanRescale(true);
     setGroundFile(null);
     setGroundSheet(null);
     setPicking(false);
     forgetLayerRoles();
-    const { drawing, sheets } = combineDrawings(list.map((x) => ({ title: fileTitle(x.name), drawing: x.drawing })));
+    const { drawing, sheets } = combineDrawings(list.map((x) => ({ title: fileTitle(x.name), drawing: x.drawing, said: x.said })));
     const name = list.map((x) => x.name).join(" + ");
     openProjectSheets(name, drawing, sheets);
   };
@@ -648,11 +644,11 @@ export function StructuralAssistantPage() {
         if (/\.pdf$/i.test(file.name)) {
           const r = await readPdf(file);
           if (!r) return; // the error is on screen
-          out.push({ name: file.name, pdf: { pages: r.pages, scale: r.scale, how: r.how, sure: r.sure }, drawing: parseDxf(pdfToDxf(r.pages, r.scale), { trustHeader: true }) });
+          out.push({ name: file.name, pdf: { pages: r.pages, scale: r.scale, how: r.how, sure: r.sure, ...(r.against ? { against: r.against } : {}) }, drawing: parseDxf(pdfToDxf(r.pages, r.scale), { trustHeader: true }) });
         } else {
           const text = await toDxfText(file);
           if (text === null) return;
-          out.push({ name: file.name, drawing: parseDxf(text) });
+          out.push({ name: file.name, drawing: parseDxf(text), text });
         }
       }
       // files of one project are plotted at one scale: a file with no clue of its
@@ -661,6 +657,7 @@ export function StructuralAssistantPage() {
       const sure = [...new Set(out.filter((x) => x.pdf?.sure && x.pdf.how !== "spans").map((x) => x.pdf!.scale))];
       if (sure.length === 1) {
         for (const x of out) {
+          if (x.pdf?.against) continue; // (its own doors say another: it is asked about)
           if (x.pdf && !x.pdf.sure && x.pdf.scale !== sure[0]) {
             x.pdf = { ...x.pdf, scale: sure[0], how: "siblings", sure: true };
             x.drawing = parseDxf(pdfToDxf(x.pdf.pages, sure[0]), { trustHeader: true });
@@ -733,7 +730,7 @@ export function StructuralAssistantPage() {
   const keptAxes = !!loaded?.axes?.names && onOldPlacing(edits, 4), archAxes = keptAxes ? undefined : loaded?.axes ?? undefined;
   // straight axes that leave a column in a corridor or a slab past the façade: those columns go into the walls (planFit.ts)
   const canSettle = useMemo(
-    () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledColumns(loaded.walls, loaded.doors, inputs, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes, ...(oldFloor ? { oldFloor } : {}), ...(oldSloped ? { oldSloped } : {}) }, loaded.openings) : null),
+    () => (loaded && stage === "result" && !architectCols && colMode === "axes" ? settledOn(loaded, inputs, { archAxes, oldFloor, oldSloped }) : null),
     [loaded, stage, architectCols, colMode, inputs, archAxes, oldFloor, oldSloped],
   );
   // a project the engineer had edited before that was done keeps its columns, and is told (P-140)
@@ -775,7 +772,7 @@ export function StructuralAssistantPage() {
   const plainOpts = useMemo(
     () =>
       loaded
-        ? {
+        ? proposalOptions(loaded, { archAxes, keptAxes: keptAxes && !architectCols, oldAxes, oldFloor, oldSloped }, {
             archColumns: architectCols
               ? fillHoles && holesToFill > 0
                 ? completed
@@ -783,11 +780,8 @@ export function StructuralAssistantPage() {
               : colMode !== "axes" && wallColumns.length >= 4
                 ? wallColumns
                 : settled?.archColumns,
-            ...(settled ? { settled: settled.settled } : {}), ...(keptPlaces ? { keptPlaces } : {}),
-            edges: loaded.edges,
-            offAxisWalls: loaded.offAxis, steps: loaded.steps,
-            archAxes, ...(keptAxes && !architectCols ? { keptAxes } : {}), ...(oldAxes ? { oldAxes } : {}), ...(oldFloor ? { oldFloor } : {}), ...(oldSloped ? { oldSloped } : {}),
-          }
+            settled: settled?.settled, keptPlaces,
+          })
         : {},
     [loaded, architectCols, drawnCols, colMode, wallColumns, fillHoles, holesToFill, completed, settled, keptPlaces, archAxes, keptAxes, oldAxes, oldFloor, oldSloped],
   );
@@ -859,11 +853,19 @@ export function StructuralAssistantPage() {
   }, [raw, loaded, scan, scaleSaid, pdf, canRescale]);
   /** read the file again at the size the engineer gave; "as-is": it is right as read */
   const sayScale = (f: number | "as-is") => {
+    // several files: the one asked about is read again, or is right as read; then the next one in doubt is asked about
+    const of = raw?.drawing.scaleDoubt?.file, at = files && of ? files.findIndex((x) => fileTitle(x.name) === of && !x.said) : -1;
+    if (files && at >= 0) {
+      const more = files.some((q, k) => k !== at && q.drawing.scaleDoubt && !q.said);
+      if (f === "as-is" && !more) { setScaleSaid(true); return; }
+      loadFiles(files.map((q, k) => (k === at ? { ...q, said: true, ...(f !== "as-is" && q.text ? { drawing: parseDxf(q.text, { factor: f }) } : {}) } : q)));
+      return;
+    }
     const s = sourceRef.current;
     if (f === "as-is" || !s) { setScaleSaid(true); return; }
     load(s.name, s.text, { ...s.opts, factor: f });
   };
-  const buildingRead = useMemo(() => ({ map: storeysRead, groundApart: groundApart(floors, designFloor), pool: poolDrawn, scale: { doubt: !!scaleRead?.doubt, said: scaleSaid } }), [storeysRead, floors, designFloor, poolDrawn, scaleRead, scaleSaid]);
+  const buildingRead = useMemo(() => ({ map: storeysRead, groundApart: groundApart(floors, designFloor), pool: poolDrawn, scale: pdf ? { doubt: !!pdf.against, said: pdf.how === "user" } : { doubt: !!scaleRead?.doubt, said: scaleSaid } }), [storeysRead, floors, designFloor, poolDrawn, scaleRead, scaleSaid, pdf]);
   const buildingOpen = useMemo(() => buildingQuestions(buildingRead, inputs), [buildingRead, inputs]);
   /** the engineer pressed "design" with one of them open: they are shown as what stops the design */
   const [buildingAsked, setBuildingAsked] = useState(false);
@@ -986,7 +988,7 @@ export function StructuralAssistantPage() {
   }, [layout, inputs, editedFloors, through, groundOwn]);
   const trySlabSystem = (system: SlabSystem) => {
     const i = { ...inputs, system };
-    const again = settled && loaded ? settledColumns(loaded.walls, loaded.doors, i, { edges: loaded.edges, offAxisWalls: loaded.offAxis, steps: loaded.steps, archAxes, ...(oldFloor ? { oldFloor } : {}), ...(oldSloped ? { oldSloped } : {}) }, loaded.openings) : null;
+    const again = settled && loaded ? settledOn(loaded, i, { archAxes, oldFloor, oldSloped }) : null;
     return trySystem(plans!, deferredEdits, settled && loaded ? withFloorPockets({ raw, loaded, floors, designFloor, answers }, { ...plainOpts, archColumns: again?.archColumns, settled: again?.settled }, i) : baseOpts, i, system);
   };
   /** what the comparison was made of: all but the system itself — another building, other answers or edits, and it is made again */
@@ -1566,6 +1568,7 @@ export function StructuralAssistantPage() {
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
   // what is taken down carries the design it was made from: in its name, and in the first row of a table
   const outName = revision ? `${baseName}-${revision}` : baseName;
+  const bbsNotes = { arMark: outLang === "ar" ? arLabel : undefined, piles: drawingSet?.piles };
   const withRev = (csv: string) => (revision ? withRevision(csv, revision, new Date().toISOString().slice(0, 10)) : csv);
 
   /** The calculation report, built only from the engine's records (print → PDF). */
@@ -1586,6 +1589,7 @@ export function StructuralAssistantPage() {
         warnings: warnKinds.map(([k, ids]) => tOut(`st.warn.${k}`, { id: ids.join(outLang === "ar" ? "، " : ", ") })),
         assumptions: assumptions.map((a) => tOut(`st.assume.${a.key}`, { v: unitsText(String(a.value), outLang) })),
         foundation: drawingSet ?? undefined,
+        ...(layout ? { names: reportNames(layout, design, inputs), columns: levels } : {}),
       },
       outLang,
     );
@@ -1633,13 +1637,14 @@ export function StructuralAssistantPage() {
     setPacking(0);
     try {
       // the columns storey by storey, then every floor's own beams and slabs, in one file
-    const csv = [{ name: `${baseName}-schedules.csv`, text: layout ? withRev(buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang)) : "" }];
-      if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design))) });
-      if (qualityCtx) csv.push({ name: `${baseName}-quality-report.csv`, text: withRev(qualityCsv(runQuality(qualityCtx), (k) => tOut(k), outLang, drawingSet?.sheets.length ?? 0)) });
+    const csv = [{ name: `${outName}-schedules.csv`, text: layout ? withRev(buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang)) : "" }];
+      if (bbs) csv.push({ name: `${outName}-bar-schedule.csv`, text: withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design), bbsNotes)) });
+      if (qualityCtx) csv.push({ name: `${outName}-quality-report.csv`, text: withRev(qualityCsv(runQuality(qualityCtx), (k) => tOut(k), outLang, drawingSet?.sheets.length ?? 0)) });
       const blob = await buildPackage({
         set: drawingSet,
         lang: outLang,
-        baseName,
+        baseName: outName,
+        revision: revision || undefined,
         title: project.trim() || loaded.sheetTitle || baseName,
         reportHtml: reportHtml(),
         csv,
@@ -2272,7 +2277,8 @@ export function StructuralAssistantPage() {
                   </button>
                 )}
               </span>
-              {pdf.title && pdf.title !== pdf.scale && pdf.how !== "user" && (
+              {pdf.against && pdf.title && pdf.how !== "user" && <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300" data-testid="pdf-against">{t("st.pdf.doorsDiffer", { t: pdf.title, s: pdf.against })}</span>}
+                {!pdf.against && pdf.title && pdf.title !== pdf.scale && pdf.how !== "user" && (
                 <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300">{t("st.pdf.titleDiffers", { t: pdf.title, s: pdf.scale })}</span>
               )}
               {pdfScaleOpen && <span className="mb-2 mt-1 block text-xs text-slate-500">{t("st.pdf.hint")}</span>}
@@ -2948,7 +2954,7 @@ export function StructuralAssistantPage() {
                   variant="secondary"
                   disabled={blocked}
                   title={blocked ? t("st.anom.blocked") : undefined}
-                  onClick={() => guard(() => download(`${outName}-bar-schedule.csv`, withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design))), "text/csv;charset=utf-8"))}
+                  onClick={() => guard(() => download(`${outName}-bar-schedule.csv`, withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design), bbsNotes)), "text/csv;charset=utf-8"))}
                 >
                   {t("st.bbs.download")}
                 </Button>
@@ -3042,7 +3048,7 @@ export function StructuralAssistantPage() {
               </span>
             </Card>
         {drawingSet && !blocked && pending && <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.sheets")}</p>}
-        {drawingSet && !blocked && !pending && <DrawingSheets set={drawingSet} stamp={stamped} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
+        {drawingSet && !blocked && !pending && <DrawingSheets set={drawingSet} stamp={stamped} baseName={outName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
           {drawingSet && (
           <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
             <input type="checkbox" className="mt-1" checked={learn} onChange={(e) => setLearn(e.target.checked)} />

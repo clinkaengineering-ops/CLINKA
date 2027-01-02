@@ -14,9 +14,13 @@
 import { statusLines, type CheckStatus } from "./checkStatus";
 import { BEAM_HANGERS, sideBarsOf } from "./beamDetailing";
 import { edgeTops, flatStrips, openingTrimmers } from "./slabDetailing";
-import { starterBars } from "./foundationDetailing";
+import { barsAcross, starterBars } from "./foundationDetailing";
 import { crossTies, extraBars, tieZones } from "./columnDetailing";
 import { columnBarLayout } from "./drawings";
+import type { PileFoundation } from "./piles";
+import { undesigned } from "./slopedBeams";
+import { panelRuns } from "./panelRuns";
+import { beamsOverSupports, endTop, slabsOverSupports } from "./supportTops";
 import { storeyHeights } from "./storeys";
 import type { BarSet, DesignInputs, DesignResult, Layout } from "./types";
 import { BEAM_COVER, withCode } from "./codes/active";
@@ -44,6 +48,10 @@ export interface BbsRow {
   mark: string;
   /** a beam's rows: which members of its type they are for — length (m), and does the beam run on past each end */
   run?: { L: number; cs: boolean; ce: boolean };
+  /** top bars over the support at the end of `mark`, that run on into the next beam: the two beams' ids, of every such support */
+  over?: [string, string][];
+  /** a solid slab's top bars: the panel they run on into over the beam, or the outer side they stand along */
+  slabTop?: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
   bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter" | "cross-tie" | "hanger-stirrup" | "strip-top" | "strip-bottom" | "trimmer" | "end-vertical" | "horizontal" | "punching-stirrup" | "punching-inner" | "punching-bar";
   dia: number;
@@ -117,18 +125,20 @@ function barScheduleImpl(
   const layoutBeam = new Map(layout.beams.map((b) => [b.id, b]));
 
   // ---- beams: one row set per member (spans differ), grouped by type and span
-  const beamGroups = new Map<string, { mark: string; n: number; L: number; b: (typeof design.beams)[number]; cs: boolean; ce: boolean }>();
+  const beamGroups = new Map<string, { mark: string; n: number; L: number; b: (typeof design.beams)[number]; cs: boolean; ce: boolean; ids: string[] }>();
+  // one bar over each support, listed with the beam before it (supportTops.ts: the sheets draw the same one)
+  const overs = beamsOverSupports(layout, design.beams, design.columns), overEnd = new Map(overs.map((o) => [o.prev, o])), overStart = new Set(overs.map((o) => o.next));
   for (const b of design.beams) {
     const lb = layoutBeam.get(b.id);
     const cs = !!lb?.contStart, ce = !!lb?.contEnd;
     const key = `${b.type}|${Math.round(b.length / 50)}|${cs}|${ce}`;
     const g = beamGroups.get(key);
-    if (g) g.n++;
-    else beamGroups.set(key, { mark: b.type, n: 1, L: b.length / 1000, b, cs, ce });
+    if (g) { g.n++; g.ids.push(b.id); }
+    else beamGroups.set(key, { mark: b.type, n: 1, L: b.length / 1000, b, cs, ce, ids: [b.id] });
   }
   // the rows of a type together, B1 before B2 before B10: the sheets give a type its rows as one range of numbers
   const byType = [...beamGroups.values()].sort((p, q) => p.mark.localeCompare(q.mark, "en", { numeric: true }));
-  for (const { mark, n, L, b, cs, ce } of byType) {
+  for (const { mark, n, L, b, cs, ce, ids } of byType) {
     const bars = (s: BarSet) => s.count;
     const anchor = (dia: number) => (lap * dia) / 1000; // m
     // a bar longer than 12 m cannot be supplied: such a run is several bars, lapped
@@ -142,10 +152,13 @@ function barScheduleImpl(
     // side bars of a deep beam, full length (the SIDE column of the beam schedule)
     const side = sideBarsOf(b.h, b.side);
     if (side && (b.side || !b.hidden)) { const s = supplied(L + anchor(side.dia), anchor(side.dia)); add({ element: "beam", mark, run: { L, cs, ce }, bar: "side", dia: side.dia, shape: "straight", perMember: side.count * s.pieces, members: n, length: s.each }); }
-    // top bars over the supports: L/4 into this span at continuous ends, L/5 at the ends, + anchorage
+    // top bars: at the ends where the beam stops (L/5 into it, hooked in the column), and over the support at its end where it runs on
     if (!b.hidden || b.top.area > 0) {
-      const ends = [cs ? L / 4 : L / 5, ce ? L / 4 : L / 5];
-      for (const reach of ends) add({ element: "beam", mark, run: { L, cs, ce }, bar: "top", dia: b.top.dia, shape: "hooked", perMember: bars(b.top), members: n, length: reach + anchor(b.top.dia) / 2 + (HOOK * b.top.dia) / 1000 });
+      for (const [cont, alone] of [[cs, ids.filter((id) => !overStart.has(id)).length], [ce, ids.filter((id) => !overEnd.has(id)).length]] as const)
+        if (alone) add({ element: "beam", mark, run: { L, cs, ce }, bar: "top", dia: b.top.dia, shape: "hooked", perMember: bars(b.top), members: alone, length: endTop(L * 1000, cont, b.top.dia, lap).length / 1000 });
+      const kinds = new Map<string, { o: (typeof overs)[number]; over: [string, string][] }>();
+      for (const id of ids) { const o = overEnd.get(id); if (!o) continue; const k = `${o.bars.label}|${o.length}`, was = kinds.get(k); if (was) was.over.push([o.prev, o.next]); else kinds.set(k, { o, over: [[o.prev, o.next]] }); }
+      for (const { o, over } of kinds.values()) add({ element: "beam", mark, run: { L, cs, ce }, over, bar: "top", dia: o.bars.dia, shape: "straight", perMember: o.bars.count, members: over.length, length: o.length / 1000 });
     }
     // closed stirrups along the span
     const st = stirrupOf(b.stirrups);
@@ -169,14 +182,15 @@ function barScheduleImpl(
 
   // ---- beams under sloped walls: bottom and top bars run the whole beam, stirrups along it
   for (const sb of design.slopedBeams ?? []) {
+    if (undesigned(sb)) continue; // no bars were found for it: its sheet says so, and nothing is ordered
     const L = sb.length / 1000;
     const anchor = (dia: number) => (lap * dia) / 1000;
-    // a 12 m bar is lapped once for every 12 m of beam
-    const full = (dia: number) => L + anchor(dia) * (1 + Math.floor(L / 12)) + (2 * HOOK * dia) / 1000;
-    add({ element: "beam", mark: sb.id, bar: "bottom", dia: sb.bottom.dia, shape: "hooked", perMember: sb.bottom.count, members: 1, length: full(sb.bottom.dia) });
-    add({ element: "beam", mark: sb.id, bar: "top", dia: sb.top.dia, shape: "hooked", perMember: sb.top.count, members: 1, length: full(sb.top.dia) });
+    // a run longer than a bar that can be bought is made of several, lapped (as the beams of the axes)
+    const run = (dia: number, hooks: number) => { const s = supplied(L + anchor(dia) + (hooks * HOOK * dia) / 1000, anchor(dia)); return { members: s.pieces, length: s.each }; };
+    add({ element: "beam", mark: sb.id, bar: "bottom", dia: sb.bottom.dia, shape: "hooked", perMember: sb.bottom.count, ...run(sb.bottom.dia, 2) });
+    add({ element: "beam", mark: sb.id, bar: "top", dia: sb.top.dia, shape: "hooked", perMember: sb.top.count, ...run(sb.top.dia, 2) });
     const side = sideBarsOf(sb.h);
-    if (side) add({ element: "beam", mark: sb.id, bar: "side", dia: side.dia, shape: "straight", perMember: side.count, members: 1, length: L + anchor(side.dia) * (1 + Math.floor(L / 12)) });
+    if (side) add({ element: "beam", mark: sb.id, bar: "side", dia: side.dia, shape: "straight", perMember: side.count, ...run(side.dia, 0) });
     const st = stirrupOf(sb.stirrups);
     add({ element: "beam", mark: sb.id, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil(st.perM * L) + 1, members: 1, length: (2 * (sb.b0 + sb.h) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * st.dia) / 1000 });
   }
@@ -221,6 +235,7 @@ function barScheduleImpl(
     }
   }
 
+  const slabTops = slabsOverSupports(layout.slabs, design.slabs);
   // ---- slabs: per panel (bars per metre × panel width)
   for (const s of design.slabs) {
     const panel = layout.slabs.find((p) => p.id === s.id);
@@ -228,21 +243,24 @@ function barScheduleImpl(
     const wx = (panel.max.x - panel.min.x) / 1000, wy = (panel.max.y - panel.min.y) / 1000;
     const shortIsX = wx <= wy;
     const [shortL, longL] = shortIsX ? [wx, wy] : [wy, wx];
+    /** the bars along X or Y, `whole` of them of the full length in a rectangle; in a panel with an outline of its own cut to it */
+    const runs = (along: "x" | "y", perM: number, whole: number) => (panel.poly ? panelRuns(panel.poly, along, 1000 / perM).map((r) => ({ n: r.count, run: r.run / 1000 })) : [{ n: whole, run: along === "x" ? wx : wy }]);
     if (s.kind === "ribbed" && s.rib) {
       // two bars per rib along the rib direction(s), ribs every 0.5 m
       const dirs = s.rib.dir === "both" ? ["X", "Y"] : [s.rib.dir];
       const bar = s.bottomShort;
       for (const d of dirs) {
-        const span = d === "X" ? wx : wy, across = d === "X" ? wy : wx;
-        add({ element: "rib", mark: s.id, bar: "rib", dia: bar.dia, shape: "bent", perMember: 2 * Math.max(1, Math.floor(across / (s.rib.spacing / 1000))), members: 1, length: span + (lap * bar.dia) / 1000 });
+        const across = d === "X" ? wy : wx;
+        for (const r of runs(d === "X" ? "x" : "y", 1000 / s.rib.spacing, Math.max(1, Math.floor(across / (s.rib.spacing / 1000)))))
+          add({ element: "rib", mark: s.id, bar: "rib", dia: bar.dia, shape: "bent", perMember: 2 * r.n, members: 1, length: r.run + (lap * bar.dia) / 1000 });
       }
       // extra top bars over the continuous supports: every rib, 0.3 of the span each side
       if (s.rib.topBar) {
         const tb = s.rib.topBar;
         for (const d0 of dirs) {
-          const across = d0 === "X" ? wy : wx, span = d0 === "X" ? wx : wy;
-          const ribs = Math.max(1, Math.floor(across / (s.rib.spacing / 1000)));
-          add({ element: "rib", mark: s.id, bar: "top", dia: tb.dia, shape: "straight", perMember: tb.count * ribs, members: 1, length: 0.6 * span + (lap * tb.dia) / 1000 });
+          const across = d0 === "X" ? wy : wx;
+          for (const r of runs(d0 === "X" ? "x" : "y", 1000 / s.rib.spacing, Math.max(1, Math.floor(across / (s.rib.spacing / 1000)))))
+            add({ element: "rib", mark: s.id, bar: "top", dia: tb.dia, shape: "straight", perMember: tb.count * r.n, members: 1, length: 0.6 * r.run + (lap * tb.dia) / 1000 });
         }
       }
       // cross ribs: the main rib's bottom bars, half of them on top; behind a balcony the top bars are the balcony's own
@@ -251,8 +269,8 @@ function barScheduleImpl(
       if (s.rib.crossAt?.length) add({ element: "rib", mark: s.id, bar: "rib", dia: bar.dia, shape: "straight", perMember: 2 * s.rib.crossAt.length, members: 1, length: long + (lap * bar.dia) / 1000 });
       // mesh in the topping over the blocks, both ways
       const m = s.top;
-      add({ element: "rib", mark: s.id, bar: "top-edges", dia: m.dia, shape: "straight", perMember: Math.ceil(m.count * wy) + 1, members: 1, length: wx + (lap * m.dia) / 1000 });
-      add({ element: "rib", mark: s.id, bar: "top-edges", dia: m.dia, shape: "straight", perMember: Math.ceil(m.count * wx) + 1, members: 1, length: wy + (lap * m.dia) / 1000 });
+      for (const [d, across] of [["x", wy], ["y", wx]] as const) for (const r of runs(d, m.count, Math.ceil(m.count * across) + 1))
+        add({ element: "rib", mark: s.id, bar: "top-edges", dia: m.dia, shape: "straight", perMember: r.n, members: 1, length: r.run + (lap * m.dia) / 1000 });
       continue;
     }
     const perWidth = (set: BarSet, width: number) => Math.ceil(set.count * width) + 1;
@@ -261,27 +279,32 @@ function barScheduleImpl(
       // column strips' own bars added to them — at the bottom from line to line, on top over the columns (P-216)
       const st = flatStrips(panel, layout.slabs), over = (lap * 1) / 1000;
       for (const [d, run, across] of [["x", wx, wy], ["y", wy, wx]] as const) {
-        for (const [bar, m] of [[`bottom-${d}`, s.strips.msBot], [`top-${d}`, s.strips.msTop]] as const)
-          add({ element: "slab", mark: s.id, bar, dia: m.dia, shape: "straight", perMember: perWidth(m, across), members: 1, length: run + over * m.dia });
+        for (const [bar, m] of [[`bottom-${d}`, s.strips.msBot], [`top-${d}`, s.strips.msTop]] as const) for (const r of runs(d, m.count, perWidth(m, across)))
+          add({ element: "slab", mark: s.id, bar, dia: m.dia, shape: "straight", perMember: r.n, members: 1, length: r.run + over * m.dia });
         add({ element: "slab", mark: s.id, bar: "strip-bottom", dia: s.strips.csBot.dia, shape: "straight", perMember: Math.ceil((s.strips.csBot.count * st.width) / 1000), members: 1, length: run + over * s.strips.csBot.dia });
       }
       for (const t of st.tops)
         add({ element: "slab", mark: s.id, bar: "strip-top", dia: s.strips.csTop.dia, shape: t.hooked ? "hooked" : "straight", perMember: Math.ceil((s.strips.csTop.count * st.width) / 1000), members: 1, length: t.length / 1000 + (t.hooked ? (2 * HOOK * s.strips.csTop.dia) / 1000 : 0) });
       continue;
     }
-    add({ element: "slab", mark: s.id, bar: shortIsX ? "bottom-x" : "bottom-y", dia: s.bottomShort.dia, shape: "straight", perMember: perWidth(s.bottomShort, longL), members: 1, length: shortL + (lap * s.bottomShort.dia) / 1000 });
-    add({ element: "slab", mark: s.id, bar: shortIsX ? "bottom-y" : "bottom-x", dia: s.bottomLong.dia, shape: "straight", perMember: perWidth(s.bottomLong, shortL), members: 1, length: longL + (lap * s.bottomLong.dia) / 1000 });
-    // top bars over each continuous edge, a quarter of the span across it into this panel
-    const edges: [boolean, number, number][] = [
-      [panel.cont.left, wy, wx], [panel.cont.right, wy, wx], [panel.cont.bottom, wx, wy], [panel.cont.top, wx, wy],
-    ];
+    for (const [d, m, across] of [[shortIsX ? "x" : "y", s.bottomShort, longL], [shortIsX ? "y" : "x", s.bottomLong, shortL]] as ["x" | "y", BarSet, number][]) for (const r of runs(d, m.count, perWidth(m, across)))
+      add({ element: "slab", mark: s.id, bar: `bottom-${d}`, dia: m.dia, shape: "straight", perMember: r.n, members: 1, length: r.run + (lap * m.dia) / 1000 });
+    // top bars over each beam it runs on over: one bar from this slab into the next, listed with the slab before it
+    // (supportTops.ts: the bar the slab sheet draws), its ends bent down
+    for (const t of slabTops.filter((q) => q.a === s.id)) add({ element: "slab", mark: s.id, bar: "top-edges", slabTop: t.b, dia: t.bars.dia, shape: "hooked", perMember: perWidth(t.bars, t.along / 1000), members: 1, length: (2 * t.reach + 2 * HOOK * t.bars.dia) / 1000 });
+    // where what it runs on into is not a solid slab (ribs have top bars of their own): its own bars, anchored past the beam
+    const edges: [boolean, number, number][] = (["left", "right", "bottom", "top"] as const).map((side) => {
+      const X = side === "left" || side === "right", back = { left: "right", bottom: "top" } as const;
+      const shared = slabTops.reduce((a, t) => a + ((t.a === s.id && t.side === side) || (t.b === s.id && (side === "left" || side === "bottom") && t.side === back[side]) ? t.along : 0), 0) / 1000;
+      return [panel.cont[side], (X ? wy : wx) - shared, X ? wx : wy];
+    });
     for (const [cont, edgeLen, spanAcross] of edges) {
-      if (!cont) continue;
+      if (!cont || edgeLen < 0.3) continue;
       add({ element: "slab", mark: s.id, bar: "top-edges", dia: s.top.dia, shape: "hooked", perMember: perWidth(s.top, edgeLen), members: 1, length: spanAcross / 4 + (lap * s.top.dia) / 2000 + (HOOK * s.top.dia) / 1000 });
     }
     // the top steel along the outer edges (slabDetailing.ts: what the slab sheet shows): hooked at both ends
     for (const e of edgeTops(panel, s))
-      add({ element: "slab", mark: s.id, bar: "top-outer", dia: e.bars.dia, shape: "hooked", perMember: perWidth(e.bars, e.edge / 1000), members: 1, length: e.reach / 1000 + (2 * HOOK * e.bars.dia) / 1000 });
+      add({ element: "slab", mark: s.id, bar: "top-outer", slabTop: e.side, dia: e.bars.dia, shape: "hooked", perMember: perWidth(e.bars, e.edge / 1000), members: 1, length: e.reach / 1000 + (2 * HOOK * e.bars.dia) / 1000 });
   }
   // ---- the bars round the openings, top and bottom, as the slab sheet draws them
   for (const t of openingTrimmers(layout, design.slabs))
@@ -393,6 +416,7 @@ function barScheduleImpl(
     const S = design.site, before = rows.length, bent = (dia: number) => (lap * dia + 2 * HOOK * dia) / 1000, long = (L: number, dia: number) => supplied(L, (lap * dia) / 1000);
     const mat = (element: "wall" | "slab", mark: string, bar: "vertical" | "bottom" | "top", b: { count: number; dia: number }, spread: number, length: number) => add({ element, mark, bar, dia: b.dia, shape: "hooked", perMember: Math.ceil(b.count * spread) + 1, members: 1, length });
     for (const w of S.walls) {
+      if (!w.ok) continue; // not adequate: the bars in its design only hold the place (DL-03)
       mat("wall", w.mark, "vertical", w.earth, w.length, w.Hw / 1000 + bent(w.earth.dia)); mat("wall", w.mark, "vertical", w.inner, w.length, w.Hw / 1000 + bent(w.inner.dia));
       { const r = long(w.length, w.horizontal.dia); add({ element: "wall", mark: w.mark, bar: "bottom-x", dia: w.horizontal.dia, shape: "straight", perMember: 2 * (Math.ceil((w.horizontal.count * w.Hw) / 1000) + 1) * r.pieces, members: 1, length: r.each }); }
     }
@@ -402,6 +426,7 @@ function barScheduleImpl(
       { const r = long(wide, s.spread.dia); add({ element: "slab", mark, bar: "bottom-x", dia: s.spread.dia, shape: "straight", perMember: 2 * (Math.ceil(s.spread.count * L) + 1) * r.pieces, members: 1, length: r.each }); }
     };
     const beam = (g: NonNullable<typeof S.pool>["beams"][number]) => {
+      if (!g.ok) return;
       const L = g.span / 1000, sq = stirrupOf(g.stirrups);
       for (const [bar, b] of [["bottom", g.bottom], ["top", g.top]] as const) add({ element: "beam", mark: g.mark, bar, dia: b.dia, shape: "hooked", perMember: b.count, members: 1, length: L + bent(b.dia) });
       const side = sideBarsOf(g.h);
@@ -435,13 +460,13 @@ function barScheduleImpl(
       else ftypes.set(f.type, { f, n: 1 });
     }
     for (const { f, n } of ftypes.values()) {
-      const L = f.L / 1000, B = f.B / 1000, leg = f.h / 2000, c = 0.1;
-      add({ element: "footing", mark: f.type, bar: "bottom-x", dia: f.meshL.dia, shape: "hooked", perMember: Math.ceil(f.meshL.count * B) + 1, members: n, length: L - c + 2 * leg });
-      add({ element: "footing", mark: f.type, bar: "bottom-y", dia: f.meshB.dia, shape: "hooked", perMember: Math.ceil(f.meshB.count * L) + 1, members: n, length: B - c + 2 * leg });
+      const L = f.L / 1000, B = f.B / 1000, leg = f.h / 2000, c = 0.1, acrossB = (q: BarSet) => barsAcross(q.count, f.B - 100), acrossL = (q: BarSet) => barsAcross(q.count, f.L - 100);
+      add({ element: "footing", mark: f.type, bar: "bottom-x", dia: f.meshL.dia, shape: "hooked", perMember: acrossB(f.meshL), members: n, length: L - c + 2 * leg });
+      add({ element: "footing", mark: f.type, bar: "bottom-y", dia: f.meshB.dia, shape: "hooked", perMember: acrossL(f.meshB), members: n, length: B - c + 2 * leg });
       // combined footing: top mesh along L (the hogging between the columns), distribution across
       if (f.top) {
-        add({ element: "footing", mark: f.type, bar: "top", dia: f.top.dia, shape: "hooked", perMember: Math.ceil(f.top.count * B) + 1, members: n, length: L - c + 2 * leg });
-        add({ element: "footing", mark: f.type, bar: "top", dia: f.meshB.dia, shape: "straight", perMember: Math.ceil(f.meshB.count * L) + 1, members: n, length: B - c });
+        add({ element: "footing", mark: f.type, bar: "top", dia: f.top.dia, shape: "hooked", perMember: acrossB(f.top), members: n, length: L - c + 2 * leg });
+        add({ element: "footing", mark: f.type, bar: "top", dia: f.meshB.dia, shape: "straight", perMember: acrossL(f.meshB), members: n, length: B - c });
       }
     }
     // the columns' starter bars in the footings / the raft (foundationDetailing.ts: what the detail sheets show)
@@ -544,15 +569,18 @@ const cell = (v: string | number) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
+/** What the file says besides its rows: the mark the Arabic sheets write beside each, and the piles, whose steel has no row. */
+export interface BbsFileNotes { arMark?: (mark: string) => string; piles?: PileFoundation | null }
 /** CSV of the bar schedule (BOM so Excel shows Arabic). */
-export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, floors: number, checks?: CheckStatus): string {
+export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, floors: number, checks?: CheckStatus, more: BbsFileNotes = {}): string {
+  const mark = (m: string) => { const ar = more.arMark?.(m) ?? m; return ar === m ? m : `${m} = ${ar}`; };
   const out: (string | number)[][] = [];
   if (checks) { const st = statusLines(checks); out.push([st.ar]); out.push([st.en]); out.push([]); }
   out.push([label("st.bbs.title")]);
   out.push(["No.", label("st.bbs.element"), label("st.bbs.mark"), label("st.bbs.bar"), "Φ", label("st.bbs.shape"), "a×b mm", label("st.bbs.perMember"), label("st.bbs.members"), label("st.bbs.length"), label("st.bbs.totalLength"), label("st.bbs.weight"), label("st.bbs.times"), label("st.bbs.weightAll")]);
   for (const r of s.rows)
     out.push([
-      r.no ?? "", label(`st.bbs.el.${r.element}`), r.mark, label(`st.bbs.b.${r.bar}`), r.dia, label(`st.bbs.sh.${r.shape}`), r.dims ?? "",
+      r.no ?? "", label(`st.bbs.el.${r.element}`), mark(r.mark), label(`st.bbs.b.${r.bar}`), r.dia, label(`st.bbs.sh.${r.shape}`), r.dims ?? "",
       r.perMember, r.members, r.length.toFixed(2), (r.perMember * r.members * r.length).toFixed(1), r.weight.toFixed(1),
       r.times ?? 1, (r.weight * (r.times ?? 1)).toFixed(1),
     ]);
@@ -561,5 +589,10 @@ export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, flo
   out.push(["Φ", label("st.bbs.weightT")]);
   for (const d of s.byDiameter) out.push([d.dia, (d.kg / 1000).toFixed(2)]);
   out.push([label("st.bbs.total"), (s.totalKg / 1000).toFixed(2)]);
+  if (more.piles) {
+    const n = more.piles.caps.reduce((q, c) => q + c.piles.length, 0);
+    out.push([], [`NOT IN THIS FILE: the steel of the ${n} piles. Their length is the soil report's; their bars are on the foundation sheet.`]);
+    out.push([`غير مدرج في هذا الملف: حديد الخوازيق وعددها ${n}. طولها يحدده تقرير التربة، وتسليحها في لوحة الأساسات.`]);
+  }
   return "﻿" + out.map((r) => r.map(cell).join(",")).join("\r\n");
 }

@@ -3,7 +3,7 @@
 import { sideBarsOf } from "./beamDetailing";
 import { toSide } from "./siteRead";
 import { columnName } from "./elementNames";
-import { AREA, Pen, arLabel, frame, wrapNotes, type DrawingSheet, type SheetMeta } from "./drawings";
+import { AREA, Pen, arLabel, frame, markWeak, wrapNotes, type DrawingSheet, type SheetMeta } from "./drawings";
 import { lapDiameters } from "./codes/active";
 import { barMarks, withMarks } from "./barMarks";
 
@@ -358,8 +358,16 @@ function poolSheet(meta: SheetMeta, site: SiteInputs, layout: Layout, d: SiteDes
 
 /** the pool's own sheet, for a building with no other works round it (P-315) */
 export function poolAloneSheet(meta: SheetMeta, layout: Layout, pool: PoolInput, design: SiteDesign, no: string, stubs: PoolStub[] = []): DrawingSheet {
-  return poolSheet(meta, poolSite(pool), layout, { ...design, sheets: { pool: no } }, no, stubs);
+  return markWeak(poolSheet(meta, poolSite(pool), layout, { ...design, sheets: { pool: no } }, no, stubs), weakOn(design).pool);
 }
+
+/** what of each sheet's elements does not carry its loads */
+const weakOn = (d: SiteDesign) => ({
+  walls: d.walls.filter((w) => !w.ok).map((w) => v(w.mark, w.mark)),
+  ramp: d.ramp && !d.ramp.ok ? [v("RAMP", "المنحدر")] : [],
+  bridges: d.bridges.flatMap((b) => [...(b.ok ? [] : [v(b.mark, b.mark)]), ...(b.beam && !b.beam.ok ? [v(b.beam.mark, b.beam.mark)] : [])]),
+  pool: d.pool && !d.pool.ok ? [v("POOL", "حمام السباحة"), ...d.pool.beams.filter((b) => !b.ok).map((b) => v(b.mark, b.mark))] : [],
+});
 
 /** the sheets of the site works, numbered on from `next` */
 export function siteSheets(meta: SheetMeta, layout: Layout, site: SiteInputs, design: SiteDesign, raftH: number, inputs: DesignInputs, first: number, stubs: PoolStub[] = []): DrawingSheet[] {
@@ -368,5 +376,5 @@ export function siteSheets(meta: SheetMeta, layout: Layout, site: SiteInputs, de
   if (design.bridges.length) make.push(["bridges", (d, no) => bridgeSheet(meta, site, layout, d, no)]);
   if (design.pool) make.push(["pool", (d, no) => poolSheet(meta, site, layout, d, no, stubs)]);
   const no = (i: number) => `S-${String(first + i).padStart(2, "0")}`, d: SiteDesign = { ...design, sheets: Object.fromEntries(make.map(([key], i) => [key, no(i + 1)])) };
-  return [sitePlan(meta, layout, site, d, no(0)), ...make.map(([, f], i) => f(d, no(i + 1)))];
+  return [sitePlan(meta, layout, site, d, no(0)), ...make.map(([key, f], i) => markWeak(f(d, no(i + 1)), weakOn(design)[key]))];
 }
