@@ -19,6 +19,8 @@ export interface ColumnLevel {
   t: number;
   bars: BarSet;
   ties: string;
+  /** the largest ultimate load of the type's columns in its lowest storey, kN */
+  pu?: number;
 }
 
 export interface ColumnTypeLevels {
@@ -162,7 +164,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
       // shallower than the width (the drift widening can make b > 400)
       let t = start === 1 || base.some((c) => c.full) ? baseT : Math.max(b, Math.min(baseT, Math.max(PRACTICE_MIN_COLUMN_LENGTH, archT, needT)));
       while (t < baseT && steelFor(t) > PREFERRED_MAX_STEEL * b * t) t = Math.min(baseT, t + 50);
-      return { start, end, steelFor, t };
+      return { start, end, steelFor, t, pu };
     });
     // Going up a column never grows: a storey is at least as deep as every storey above it.
     for (let k = groups.length - 2; k >= 0; k--) groups[k].t = Math.max(groups[k].t, groups[k + 1].t);
@@ -180,7 +182,7 @@ function columnLevelsImpl(layout: Layout, design: DesignResult, inputs: DesignIn
       if (gr.start === 1 && bars.area < base[0].bars.area) bars = base[0].bars;
       const ties = `Φ${TIE_DIA} @ ${columnTieSpacing(bars.dia, b)}`;
       // every type gets the same floor ranges so the schedule lines up
-      below = { fromFloor: gr.start, toFloor: gr.end, b, t, bars, ties };
+      below = { fromFloor: gr.start, toFloor: gr.end, b, t, bars, ties, pu: Math.round(gr.pu) };
       row.levels.push(below);
     }
   }

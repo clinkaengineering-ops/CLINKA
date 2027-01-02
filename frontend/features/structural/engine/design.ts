@@ -232,7 +232,7 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
   if (!ok) notes.push("increase-thickness");
   if (oneWay && !pl) notes.push("one-way");
 
-  return { id: p.id, la, lb, ...(p.area !== undefined ? { area: p.area } : {}), ...(plate ? { plate } : {}), type: oneWay && !pl ? "one-way" : "two-way", thickness: t, wu, bottomShort, bottomLong, top, ok, notes };
+  return { id: p.id, la, lb, ...(p.area !== undefined ? { area: p.area } : {}), ...(plate ? { plate } : {}), moments: { short: Math.round(mShort * 10) / 10, long: Math.round(mLong * 10) / 10, top: Math.round(mNeg * 10) / 10 }, type: oneWay && !pl ? "one-way" : "two-way", thickness: t, wu, bottomShort, bottomLong, top, ok, notes };
 }
 
 /** Equivalent uniform slab load (kN/m) a beam receives from one panel edge. */

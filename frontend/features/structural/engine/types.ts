@@ -442,6 +442,8 @@ export interface SlabDesign {
   top: BarSet;
   ok: boolean;
   notes: string[];
+  /** the design moments of a solid panel, kN·m/m: bottom along its short and its long side, top over its supports */
+  moments?: { short: number; long: number; top: number };
   /** how this panel is built */
   kind?: "solid" | "ribbed" | "flat";
   /** hourdi: ribs */

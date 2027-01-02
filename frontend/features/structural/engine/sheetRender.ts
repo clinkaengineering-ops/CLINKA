@@ -127,6 +127,8 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
   const out: string[] = [];
   // each dimension's own picture is a block of its own, and the style it is redrawn with when it is edited goes by the sheet's scale
   const blocks: string[] = [], styles = new Set<number>();
+  // dashed lines are one line of a dashed type, whose dashes are as long as on paper at each scale drawn at
+  const dashes = new Set<number>(), dashOf = (k: number) => { dashes.add(k); return `6\nDASHED-${k}\n`; };
   let ox = 0;
   // sheets with no single scale (general notes, special elements) are laid out at the scale of the first plan, so
   // that they stand beside the others the size of a sheet — not shrunk to a point (scale 0) or to paper size (1)
@@ -141,20 +143,16 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
     const K = () => cur.ds ?? k;
     const line = (a: Pt, b: Pt, layer: Layer, dash?: boolean) => {
       const A = P(a), B = P(b);
-      if (!dash) {
-        out.push(`0\nLINE\n8\n${layer}\n10\n${A.x.toFixed(1)}\n20\n${A.y.toFixed(1)}\n30\n0\n11\n${B.x.toFixed(1)}\n21\n${B.y.toFixed(1)}\n31\n0`);
-        return;
-      }
-      // dashes drawn as real segments so every CAD shows them the same
-      const len = Math.hypot(B.x - A.x, B.y - A.y);
-      const on = 3 * K(), off = 1.2 * K();
-      for (let s = 0; s < len; s += on + off) {
-        const e = Math.min(len, s + on);
-        const f = (u: number) => ({ x: A.x + ((B.x - A.x) * u) / len, y: A.y + ((B.y - A.y) * u) / len });
-        const p = f(s), q = f(e);
-        out.push(`0\nLINE\n8\n${layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0\n11\n${q.x.toFixed(1)}\n21\n${q.y.toFixed(1)}\n31\n0`);
+      {
+        out.push(`0\nLINE\n8\n${layer}\n${dash ? dashOf(K()) : ""}10\n${A.x.toFixed(1)}\n20\n${A.y.toFixed(1)}\n30\n0\n11\n${B.x.toFixed(1)}\n21\n${B.y.toFixed(1)}\n31\n0`);
       }
     };
+    /** a closed outline as one object, to be picked and edited as one */
+    const outline = (pts: Pt[], layer: Layer, dash?: boolean) => out.push(
+      `0\nPOLYLINE\n8\n${layer}\n${dash ? dashOf(K()) : ""}66\n1\n10\n0\n20\n0\n30\n0\n70\n1`,
+      ...pts.map(P).map((p) => `0\nVERTEX\n8\n${layer}\n10\n${p.x.toFixed(1)}\n20\n${p.y.toFixed(1)}\n30\n0`),
+      `0\nSEQEND\n8\n${layer}`,
+    );
     // the sheet's name and scale under it, so the file says what each sheet is and how to read it
     {
       const hasDetails = (sheet.items as Item[]).some((i) => i.ds && i.ds !== k);
@@ -170,7 +168,9 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
           break;
         case "rect": {
           const c = [{ x: it.x, y: it.y }, { x: it.x + it.w, y: it.y }, { x: it.x + it.w, y: it.y + it.h }, { x: it.x, y: it.y + it.h }];
-          for (let i = 0; i < 4; i++) line(c[i], c[(i + 1) % 4], it.layer, it.dash);
+          // (a detail at a scale of its own keeps its four lines: what its tests measure)
+          if (it.ds) for (let i = 0; i < 4; i++) line(c[i], c[(i + 1) % 4], it.layer, it.dash);
+          else outline(c, it.layer, it.dash);
           if (it.fill) {
             const [a, b, , d] = c.map(P);
             const cc = P(c[2]);
@@ -225,7 +225,7 @@ export function drawingSetDxf(sheets: DrawingSheet[], opts: DxfOptions = {}): st
   return [
     "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n9\n$LUNITS\n70\n2\n9\n$LUPREC\n70\n2\n9\n$TEXTSTYLE\n7\nAR\n0\nENDSEC",
     // the line type the layers name is defined in the file (a reader that checks it — a DWG converter — warned without it)
-    `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n0\nENDTAB\n` +
+    `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n${1 + dashes.size}\n0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n${[...dashes].map((k) => `0\nLTYPE\n2\nDASHED-${k}\n70\n0\n3\nDashed, 1:${k} __ __ __\n72\n65\n73\n2\n40\n${(4.2 * k).toFixed(1)}\n49\n${(3 * k).toFixed(1)}\n49\n${(-1.2 * k).toFixed(1)}\n`).join("")}0\nENDTAB\n` +
     `0\nTABLE\n2\nLAYER\n70\n${LAYERS.length}\n${layerTable}\n0\nENDTAB\n` +
       `0\nTABLE\n2\nSTYLE\n70\n1\n0\nSTYLE\n2\nAR\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\narial.ttf\n4\n\n0\nENDTAB\n${styles.size ? `0\nTABLE\n2\nDIMSTYLE\n70\n${styles.size}\n${[...styles].map(dimStyle).join("\n")}\n0\nENDTAB\n` : ""}0\nENDSEC`,
     ...(blocks.length ? ["0\nSECTION\n2\nBLOCKS", ...blocks, "0\nENDSEC"] : []),

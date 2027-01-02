@@ -356,7 +356,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
           ? { "rib bars": s.rib!.bars, "top over the beams": s.rib!.top ?? "—", "cross ribs": s.rib!.cross ?? 0, "solid from the beam mm": s.rib!.zones ? (["left", "right", "bottom", "top"] as const).map((k) => `${k} ${solidFrom(s.rib!, k)}`).join(", ") : (s.rib!.solidStrip ?? 300), "topping mesh": s.top.label }
           : flat
             ? { "column strip top": s.strips!.csTop.label, "column strip bottom": s.strips!.csBot.label, "middle strip top": s.strips!.msTop.label, "middle strip bottom": s.strips!.msBot.label }
-            : { "bottom, short way": s.bottomShort.label, "bottom, long way": s.bottomLong.label, top: s.top.label },
+            : { ...(s.moments ? { "M short kN·m/m": s.moments.short, "M long kN·m/m": s.moments.long, "M top kN·m/m": s.moments.top } : {}), "bottom, short way": s.bottomShort.label, "bottom, long way": s.bottomLong.label, top: s.top.label },
         ...(s.ok ? {} : { check: { demand: 1, capacity: 0, unit: s.notes.join(", ") || "not carried", ok: false } }),
       });
     }

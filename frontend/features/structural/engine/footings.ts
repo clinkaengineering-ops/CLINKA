@@ -7,6 +7,7 @@ import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types
 import { flexureSteel } from "./design";
 import { faceForces, footActions, forStrength, punchingWithMoment, quakeAxial, soilWithQuake, strengthPressure, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
 import { DEAD_FACTOR, family, WORKING_DIVISOR, seismicAxial, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
+import { checkFooting, type FootingCheck } from "./footingCheck";
 import { CRACK_LIMIT, crackWidth } from "./crackWidth";
 import { FOOTING_COVER } from "./foundationDetailing";
 import { raftMoments, subgradeModulus, type RaftColumn } from "./raftSprings";
@@ -35,6 +36,8 @@ export interface FootingDesign {
   top?: BarSet;
   /** the soil under it with the earthquake's moments (absent: no lateral design, or a basement) */
   quake?: FootingQuake;
+  /** a footing that stands alone: its strength on the size and the bars it has (footingCheck.ts) */
+  check?: FootingCheck;
   /** it stands under a lift's or a stair's concrete walls (coreFooting.ts): the ultimate load they bring, kN */
   core?: number;
 }
@@ -626,6 +629,8 @@ export function designFootings(
   for (const f of out) {
     const act = pairOf(f.id) ? undefined : quake.get(f.id);
     if (act) f.quake = soilWithQuake(f, puOf.get(f.id)!, f.pWork, act, q);
+    const c = design.columns.find((k) => k.id === f.id)!;
+    f.check = checkFooting(f, { b: c.b, t: c.t, pu: puOf.get(f.id)! }, inputs, act);
   }
   // (the columns carry every floor whole: of the walls' load only their own weight is over and above it)
   const needArea = [...out.map((f) => f.pWork), ...[...byCore.values()].map((k) => k.self / WORKING_DIVISOR)].reduce((s, p) => s + (1.1 * p) / q, 0);

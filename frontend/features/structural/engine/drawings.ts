@@ -326,23 +326,26 @@ export function frame(pen: Pen, meta: SheetMeta, no: string, title: { en: string
   lines.forEach((l, i) => pen.text({ x: cx, y: y - 10 - i * 6 }, 2.8, l.en, l.ar, "TITLE"));
 }
 
+/** what stands out past the outer axes (foundations): `real` mm of the building and `paper` mm of its own dimensions; the axis dimensions go beyond it */
+interface Past { real: number; paper: number }
+
 /** Chooses the plan scale and returns a real-mm → paper-mm mapping. */
-function planMapping(layout: Layout, area: { x0: number; y0: number; x1: number; y1: number }) {
+function planMapping(layout: Layout, area: { x0: number; y0: number; x1: number; y1: number }, past: Past = { real: 0, paper: 0 }) {
   const xs = layout.grid.x.map((g) => g.pos), ys = layout.grid.y.map((g) => g.pos);
   const minX = xs[0], maxX = xs[xs.length - 1], minY = ys[0], maxY = ys[ys.length - 1];
   const W = maxX - minX, H = maxY - minY;
   const aw = area.x1 - area.x0 - 90, ah = area.y1 - area.y0 - 90; // room for bubbles & dims on all four sides
-  const scale = SCALES.find((s) => W / s <= aw && H / s <= ah) ?? SCALES[SCALES.length - 1];
+  const scale = SCALES.find((s) => { const more = 2 * (past.real / s + past.paper); return W / s + more <= aw && H / s + more <= ah; }) ?? SCALES[SCALES.length - 1];
   const ox = area.x0 + 45 + (aw - W / scale) / 2;
   const oy = area.y0 + 45 + (ah - H / scale) / 2;
   const P = (p: Pt): Pt => ({ x: ox + (p.x - minX) / scale, y: oy + (p.y - minY) / scale });
-  return { P, scale, minX, maxX, minY, maxY };
+  return { P, scale, minX, maxX, minY, maxY, past: past.real / scale + past.paper };
 }
 
 function drawGrid(pen: Pen, layout: Layout, m: ReturnType<typeof planMapping>) {
   const xs = layout.grid.x, ys = layout.grid.y;
-  const top = m.P({ x: m.minX, y: m.maxY }).y, bottom = m.P({ x: m.minX, y: m.minY }).y;
-  const left = m.P({ x: m.minX, y: m.minY }).x, right = m.P({ x: m.maxX, y: m.minY }).x;
+  const top = m.P({ x: m.minX, y: m.maxY }).y + m.past, bottom = m.P({ x: m.minX, y: m.minY }).y - m.past;
+  const left = m.P({ x: m.minX, y: m.minY }).x - m.past, right = m.P({ x: m.maxX, y: m.minY }).x + m.past;
   const ext = 30, r = 4;
   // stagger close bubbles into rows
   const rowsOf = (pos: number[]) => {
@@ -551,10 +554,10 @@ function drawBeams(pen: Pen, layout: Layout, design: DesignResult, m: ReturnType
  * Places a plan and its schedule on the sheet: schedule beside the plan, or
  * under it for long buildings — whichever lets the plan be drawn bigger.
  */
-function arrange(layout: Layout, tableHeight: number) {
+function arrange(layout: Layout, tableHeight: number, past?: Past) {
   const side = { ...AREA, x1: AREA.x0 + (AREA.x1 - AREA.x0) * 0.62 };
   const below = { ...AREA, y0: AREA.y0 + tableHeight };
-  const ms = planMapping(layout, side), mb = planMapping(layout, below);
+  const ms = planMapping(layout, side, past), mb = planMapping(layout, below, past);
   if (mb.scale < ms.scale) {
     return { planArea: below, m: mb, box: { x: AREA.x0 + 4, yTop: AREA.y0 + tableHeight - 4, w: (AREA.x1 - AREA.x0) * 0.6 } };
   }
@@ -668,7 +671,11 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
   // the tables' own height: the footings', then the tie beams' and their sections (the notes stand beside them)
   const tieTypes = new Set(ties.map((t) => t.type)).size;
   const tables = ((raft ? 6 : footingTypes) + 1) * 8 + 55, tieRoom = !raft && !piles && ties.length ? (tieTypes + 1) * 8 + 17 + 22 + Math.max(...ties.map((t) => t.h)) / 20 : 0;
-  const { planArea, m, box } = arrange(layout, tieRoom ? (footingTypes + 1) * 8 + 21 + tieRoom : tables);
+  // the axis dimensions stand past the outer footings and their own dimensions, not across them (DL-22)
+  const gx = layout.grid.x.map((g) => g.pos), gy = layout.grid.y.map((g) => g.pos), pcOut = plainUnder(!!piles).out;
+  const ends = raft ? raft.pcOutline.flatMap((s) => [s.a, s.b]) : footings.flatMap((f) => { const hx = (f.orient === "X" ? f.L : f.B) / 2 + pcOut, hy = (f.orient === "X" ? f.B : f.L) / 2 + pcOut; return [{ x: f.at.x - hx, y: f.at.y - hy }, { x: f.at.x + hx, y: f.at.y + hy }]; });
+  const past: Past = { real: Math.max(0, ...ends.flatMap((p) => [gx[0] - p.x, p.x - gx[gx.length - 1], gy[0] - p.y, p.y - gy[gy.length - 1]])), paper: raft ? 0 : 5 };
+  const { planArea, m, box } = arrange(layout, tieRoom ? (footingTypes + 1) * 8 + 21 + tieRoom : tables, past);
   const title = { en: "FOUNDATION PLAN", ar: "لوحة الأساسات" };
   frame(pen, meta, "S-02", title, `1:${m.scale}`);
   drawGrid(pen, layout, m);
@@ -777,21 +784,29 @@ function foundationSheet(meta: SheetMeta, layout: Layout, design: DesignResult, 
       // edges from the column axis both ways (m), under it and beside it
       {
         const ax = m.P({ x: f.at.x, y: f.at.y });
-        const DH = 1.5, ty = c.y - 2.2, tx = c.x - 2.2;
+        // beyond the plain concrete's line, under it and beside it — or above it and on the other side where a neighbour stands there
+        const DH = 2.5, gap = 1.4, room = gap + DH + 0.8;
+        const taken = (x0: number, y0: number, x1: number, y1: number) => footings.some((g) => {
+          if (g === f) return false;
+          const gX = (g.orient === "X" ? g.L : g.B) / 2, gY = (g.orient === "X" ? g.B : g.L) / 2, p = m.P({ x: g.at.x - gX, y: g.at.y - gY }), q = m.P({ x: g.at.x + gX, y: g.at.y + gY });
+          return p.x < x1 && x0 < q.x && p.y < y1 && y0 < q.y;
+        });
+        const up = taken(c.x, a.y - room, d.x, a.y) && !taken(c.x, b.y, d.x, b.y + room), aside = taken(a.x - room, c.y, a.x, d.y) && !taken(b.x, c.y, b.x + room, d.y);
+        const ty = up ? b.y + gap : a.y - gap, tx = aside ? b.x + gap : a.x - gap, sy = up ? ty + 0.5 : ty - DH * 0.72 - 0.5, sx = aside ? tx + DH * 0.72 + 0.5 : tx - 0.5;
         const tickAt = (q: Pt) => pen.line({ x: q.x - 0.5, y: q.y - 0.5 }, { x: q.x + 0.5, y: q.y + 0.5 }, "DIM");
         const w = (hx / 1000).toFixed(2), v = (hy / 1000).toFixed(2), H = { at: ty, way: "H" as const, past: 0, tick: 0.5, s: w, h: DH }, V = { at: tx, way: "V" as const, past: 0, tick: 0.5, s: v, h: DH };
         pen.dimensions([
-          { ...H, a: { x: c.x, y: ty }, b: { x: ax.x, y: ty }, text: { x: (c.x + ax.x) / 2, y: ty - DH - 0.4 } }, { ...H, a: { x: ax.x, y: ty }, b: { x: d.x, y: ty }, text: { x: (ax.x + d.x) / 2, y: ty - DH - 0.4 } },
-          { ...V, a: { x: tx, y: c.y }, b: { x: tx, y: ax.y }, text: { x: tx - 0.4, y: (c.y + ax.y) / 2 } }, { ...V, a: { x: tx, y: ax.y }, b: { x: tx, y: d.y }, text: { x: tx - 0.4, y: (ax.y + d.y) / 2 } },
+          { ...H, a: { x: c.x, y: ty }, b: { x: ax.x, y: ty }, text: { x: (c.x + ax.x) / 2, y: sy } }, { ...H, a: { x: ax.x, y: ty }, b: { x: d.x, y: ty }, text: { x: (ax.x + d.x) / 2, y: sy } },
+          { ...V, a: { x: tx, y: c.y }, b: { x: tx, y: ax.y }, text: { x: sx, y: (c.y + ax.y) / 2 } }, { ...V, a: { x: tx, y: ax.y }, b: { x: tx, y: d.y }, text: { x: sx, y: (ax.y + d.y) / 2 } },
         ], () => {
         pen.line({ x: c.x, y: ty }, { x: d.x, y: ty }, "DIM");
         for (const xx of [c.x, ax.x, d.x]) tickAt({ x: xx, y: ty });
-        pen.text({ x: (c.x + ax.x) / 2, y: ty - DH - 0.4 }, DH, (hx / 1000).toFixed(2), undefined, "DIM");
-        pen.text({ x: (ax.x + d.x) / 2, y: ty - DH - 0.4 }, DH, (hx / 1000).toFixed(2), undefined, "DIM");
+        pen.text({ x: (c.x + ax.x) / 2, y: sy }, DH, (hx / 1000).toFixed(2), undefined, "DIM");
+        pen.text({ x: (ax.x + d.x) / 2, y: sy }, DH, (hx / 1000).toFixed(2), undefined, "DIM");
         pen.line({ x: tx, y: c.y }, { x: tx, y: d.y }, "DIM");
         for (const yy of [c.y, ax.y, d.y]) tickAt({ x: tx, y: yy });
-        pen.text({ x: tx - 0.4, y: (c.y + ax.y) / 2 }, DH, (hy / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
-        pen.text({ x: tx - 0.4, y: (ax.y + d.y) / 2 }, DH, (hy / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
+        pen.text({ x: sx, y: (c.y + ax.y) / 2 }, DH, (hy / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
+        pen.text({ x: sx, y: (ax.y + d.y) / 2 }, DH, (hy / 1000).toFixed(2), undefined, "DIM", { rot: 90 });
         });
       }
     }
@@ -3372,7 +3387,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     [w("Governs X / Y", "الحاكم X / Y"), w(`${L.governs.x} / ${L.governs.y}`, `${L.governs.x === "seismic" ? "زلازل" : "رياح"} / ${L.governs.y === "seismic" ? "زلازل" : "رياح"}`)],
     [w("Drift X / Y (limit)", "الإزاحة النسبية X / Y (الحد)"), `${L.drift.x} / ${L.drift.y} (${L.drift.limit})`],
     [w("Eccentricity X / Y", "اللامركزية X / Y"), L.walls.length || L.torsion ? `${L.eccentricity.x} / ${L.eccentricity.y}` : w("not calculated", "غير محسوبة")],
-    ...(L.torsion ? [[w("Twist: most loaded column", "اللَّيّ: أكثر الأعمدة تأثراً"), L.torsion.worst.id ? `${L.torsion.worst.id}  ×${L.torsion.worst.factor}` : "×1.00"] as [{ en: string; ar: string }, string]] : []),
+    ...(L.torsion ? [[w("Twist: most loaded column", "اللَّيّ: أكثر الأعمدة تأثراً"), L.torsion.worst.id ? w(`${L.torsion!.worst.id} (${columnName(layout, L.torsion!.worst.id).en})  ×${L.torsion.worst.factor}`, `${L.torsion!.worst.id} (${columnName(layout, L.torsion!.worst.id).ar})  ×${L.torsion.worst.factor}`) : "×1.00"] as [{ en: string; ar: string }, { en: string; ar: string } | string]] : []),
     [L.analysed ? w("Frames' share of the ground shear X / Y", "نصيب الإطارات من القص عند الأرض X / Y") : w("Frames' share of stiffness X / Y", "نصيب الإطارات من الجساءة X / Y"), `${Math.round(L.frameShare.x * 100)}% / ${Math.round(L.frameShare.y * 100)}%`],
     [w("Max column moment (frame action)", "أقصى عزم عمود من الإطارات"), `${L.columnMoment} kN.m`],
   ], w("SEISMIC & WIND DATA", "بيانات الزلازل والرياح"));

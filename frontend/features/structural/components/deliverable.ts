@@ -30,11 +30,12 @@ export interface PackageInput {
   onProgress?: (done: number, total: number) => void;
 }
 
-const DPI = 150;
+// the sheets' pictures in the PDF: at 150 the smallest letters were six points high (DL-18); less only where a device cannot draw that large
+const DPIS = [300, 220, 150];
 
 /** one sheet drawn by the browser (exact Arabic shaping) into a JPEG */
-async function sheetJpeg(svg: string): Promise<{ jpeg: Uint8Array; px: number; py: number }> {
-  const px = Math.round((PAPER.w / 25.4) * DPI), py = Math.round((PAPER.h / 25.4) * DPI);
+async function sheetJpeg(svg: string, dpi: number): Promise<{ jpeg: Uint8Array; px: number; py: number }> {
+  const px = Math.round((PAPER.w / 25.4) * dpi), py = Math.round((PAPER.h / 25.4) * dpi);
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
   try {
     const img = new Image();
@@ -47,11 +48,14 @@ async function sheetJpeg(svg: string): Promise<{ jpeg: Uint8Array; px: number; p
     const canvas = document.createElement("canvas");
     canvas.width = px;
     canvas.height = py;
-    const g = canvas.getContext("2d")!;
+    const g = canvas.getContext("2d");
+    if (!g) throw new Error("canvas");
     g.fillStyle = "#fff";
     g.fillRect(0, 0, px, py);
     g.drawImage(img, 0, 0, px, py);
-    const blob = await new Promise<Blob>((ok, bad) => canvas.toBlob((b) => (b ? ok(b) : bad(new Error("jpeg"))), "image/jpeg", 0.9));
+    // a canvas larger than the device allows draws nothing and does not say so
+    if (g.getImageData(0, 0, 1, 1).data[3] !== 255) throw new Error("canvas");
+    const blob = await new Promise<Blob>((ok, bad) => canvas.toBlob((b) => (b ? ok(b) : bad(new Error("jpeg"))), "image/jpeg", 0.85));
     canvas.width = canvas.height = 0; // free the memory at once
     return { jpeg: new Uint8Array(await blob.arrayBuffer()), px, py };
   } finally {
@@ -60,6 +64,18 @@ async function sheetJpeg(svg: string): Promise<{ jpeg: Uint8Array; px: number; p
 }
 
 const csvOf = (rows: (string | number)[][]) => "\uFEFF" + rows.map((r) => r.map((v) => (typeof v === "number" ? String(v) : `"${v.replace(/"/g, '""')}"`)).join(",")).join("\r\n");
+
+/** what is wrong with a package's files before it is closed: a file that is empty, cut short, or not there (exported for its test) */
+export function packageProblems(files: ZipEntry[], sheets: number): string[] {
+  const out: string[] = [], of = (end: string) => files.filter((f) => f.name.endsWith(end));
+  for (const f of files) if (!f.data.length) out.push(`empty: ${f.name}`);
+  for (const end of [".dxf", ".pdf", "-calc-report.html", ".e2k", ".s2k"]) if (!of(end).length) out.push(`missing: ${end}`);
+  if (of(".svg").length !== sheets) out.push(`sheets: ${of(".svg").length} of ${sheets}`);
+  for (const f of of(".dxf")) if (typeof f.data !== "string" || !f.data.trimEnd().endsWith("EOF")) out.push(`cut short: ${f.name}`);
+  for (const f of of("-calc-report.html")) if (typeof f.data !== "string" || !f.data.includes("</html>")) out.push(`cut short: ${f.name}`);
+  if (new Set(files.map((f) => f.name)).size !== files.length) out.push("two files of one name");
+  return out;
+}
 
 /** the package's own list: every file with its size, and what should be in it and is not (exported for its test) */
 export function readme(p: Pick<PackageInput, "title" | "design" | "revision">, folder: string, files: { name: string; size: number }[]): string {
@@ -132,10 +148,14 @@ export async function buildPackage(p: PackageInput): Promise<Blob> {
   if (dwg) entries.push({ name: `${folder}1-drawings/${p.baseName}-structural.dwg`, data: dwg });
   tick();
   const pages: Parameters<typeof imagesPdf>[0] = [];
+  let at = 0;
   for (const s of p.set.sheets) {
     const svg = sheetSvg(s, p.lang);
     entries.push({ name: `${folder}1-drawings/svg/${named(`${s.no}.svg`)}`, data: svg });
-    const img = await sheetJpeg(svg);
+    let img: Awaited<ReturnType<typeof sheetJpeg>> | null = null;
+    while (!img) {
+      try { img = await sheetJpeg(svg, DPIS[at]); } catch (e) { if (++at >= DPIS.length) throw e; }
+    }
     pages.push({ ...img, wMm: PAPER.w, hMm: PAPER.h });
     tick();
     await new Promise((r) => setTimeout(r, 0)); // let the page breathe
@@ -162,6 +182,8 @@ export async function buildPackage(p: PackageInput): Promise<Blob> {
   }
   tick();
   entries.push({ name: `${folder}README.txt`, data: "\uFEFF" + readme(p, folder, entries.map((e) => ({ name: e.name, size: size(e.data) }))) });
+  const wrong = packageProblems(entries, p.set.sheets.length);
+  if (wrong.length) throw new Error(`package: ${wrong.join("; ")}`);
   const zip = makeZip(entries);
   return new Blob([zip.buffer as ArrayBuffer], { type: "application/zip" });
 }

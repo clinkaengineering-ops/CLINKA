@@ -96,6 +96,7 @@ import { buildPackage } from "./deliverable";
 import { buildingSchedulesCsv } from "../engine/schedules";
 import { barSchedule, barScheduleCsv } from "../engine/bbs";
 import { columnLevels } from "../engine/levels";
+import { reportNames } from "../engine/elementNames";
 import { sampleVillaDxf } from "../engine/sampleVilla";
 import type { DesignInputs, Layout, PanelSystem, SlabSystem, ParsedDrawing, Pt, Wall } from "../engine/types";
 import { PlanCanvas, type CanvasMode, type EditTool } from "./PlanCanvas";
@@ -1587,6 +1588,7 @@ export function StructuralAssistantPage() {
         warnings: warnKinds.map(([k, ids]) => tOut(`st.warn.${k}`, { id: ids.join(outLang === "ar" ? "، " : ", ") })),
         assumptions: assumptions.map((a) => tOut(`st.assume.${a.key}`, { v: unitsText(String(a.value), outLang) })),
         foundation: drawingSet ?? undefined,
+        ...(layout ? { names: reportNames(layout, design, inputs), columns: levels } : {}),
       },
       outLang,
     );

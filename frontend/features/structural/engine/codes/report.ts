@@ -4,13 +4,15 @@
 // Nothing is written into the report that the engine did not compute.
 import { checkStatus } from "../checkStatus";
 import type { DesignInputs, DesignResult } from "../types";
-import { withCode } from "./active";
+import { columnAxial, withCode } from "./active";
 import { METHOD_LABEL, mixedCodeNote } from "./methods";
 import { ALL_ASSUMPTIONS, PROFILES, ruleById, verificationSummary } from "./index";
 import type { CalcRecord, RuleInfo, RuleStatus } from "./types";
 import { editionLabel, unitsText, validationDetail } from "../validationText";
 import type { DrawingSet } from "../drawings";
 import { arLabel } from "../drawings";
+import type { ReportNames } from "../elementNames";
+import { floorRange, type ColumnTypeLevels } from "../levels";
 
 type Lang = "ar" | "en";
 type T = { en: string; ar: string };
@@ -32,6 +34,10 @@ export interface ReportNotes {
   assumptions: string[];
   /** the foundations of the drawing set (system, schedule, soil pressure) */
   foundation?: Pick<DrawingSet, "foundation" | "footings" | "raft" | "piles" | "ties">;
+  /** members named by the axes they stand on, as the sheets name them; without it, by the engine's numbers */
+  names?: ReportNames;
+  /** the columns of every storey, as the schedule on the sheets has them */
+  columns?: ColumnTypeLevels[];
 }
 
 const esc = (s: unknown) =>
@@ -199,8 +205,9 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
   <h2>${Lat ? 5 : 4}. ${tr("Calculation steps and checks", "خطوات الحساب والفحوص")}</h2>
   <table>
     <thead><tr><th>#</th><th>${tr("Element", "العنصر")}</th><th>${tr("Rule / equation / reference", "القاعدة / المعادلة / المرجع")}</th><th>${tr("Inputs", "المدخلات")}</th><th>${tr("Results", "النتائج")}</th><th>${tr("Check", "الفحص")}</th></tr></thead>
-    <tbody>${records.map((r, i) => recordRow(r, lang, i + 1)).join("")}</tbody>
+    <tbody>${records.map((r, i) => recordRow(notes.names ? { ...r, subject: notes.names.subject(r.subject) } : r, lang, i + 1)).join("")}</tbody>
   </table>
+  ${notes.columns?.length ? columnSection(notes.columns, inputs, lang) : ""}
 
   ${design.geometry ? `<h2>${tr("Geometry check before the analysis", "التحقق الهندسي قبل التحليل")}</h2>
   <p class="muted">${tr(
@@ -225,7 +232,7 @@ function buildCalcReportImpl(design: DesignResult, inputs: DesignInputs, meta: R
     .join("")}
   </tbody></table>` : ""}
 
-  ${notes.foundation ? foundationSection(notes.foundation, inputs, lang) : ""}
+  ${notes.foundation ? foundationSection(notes.foundation, inputs, lang, notes.names) : ""}
 
   ${design.slopedBeams?.length ? slopedSection(design.slopedBeams, lang) : ""}
 
@@ -330,7 +337,38 @@ function slopedSection(beams: NonNullable<DesignResult["slopedBeams"]>, lang: La
 }
 
 /** The foundations: the system the platform proposed and why, the soil pressure, and the schedule. */
-function foundationSection(f: NonNullable<ReportNotes["foundation"]>, inputs: DesignInputs, lang: Lang): string {
+/** Every column type in every storey range: its load against what its section and bars carry (the records hold the lowest storey alone). */
+function columnSection(rows: ColumnTypeLevels[], inputs: DesignInputs, lang: Lang): string {
+  const tr = (en: string, ar: string) => (lang === "ar" ? ar : en);
+  const line = (r: ColumnTypeLevels, l: ColumnTypeLevels["levels"][number]) => {
+    const cap = columnAxial(inputs.fcu, inputs.fy, l.b * l.t, l.bars.area), ok = l.pu! <= cap * 1.001;
+    return `<tr><td>${esc(lang === "ar" ? arLabel(r.type) : r.type)}</td><td dir="ltr">${floorRange(l)}</td><td dir="ltr">${l.b / 10} × ${l.t / 10}</td><td>${esc(lang === "ar" ? arLabel(l.bars.label) : l.bars.label)}</td><td dir="ltr" class="${ok ? "ok" : "bad"}">${l.pu} ${ok ? "≤" : ">"} ${Math.round(cap)}</td></tr>`;
+  };
+  return `<h3>${tr("Columns, storey by storey", "الأعمدة دورًا بدور")}</h3>
+  <table data-columns><thead><tr><th>${tr("Type", "النموذج")}</th><th>${tr("Storeys (1 = the lowest)", "الأدوار (1 = الأسفل)")}</th><th>${tr("Section (cm)", "القطاع (سم)")}</th><th>${tr("Bars", "التسليح")}</th><th>${tr("Ultimate load ≤ axial capacity (kN)", "الحمل النهائي ≤ المقاومة المحورية (كن)")}</th></tr></thead><tbody>
+  ${rows.flatMap((r) => r.levels.filter((l) => l.pu !== undefined).map((l) => line(r, l))).join("")}
+  </tbody></table>
+  <p class="muted">${tr("The heaviest column of each type in the lowest storey of each range. The bars also carry the moments of the frames and of the earthquake or the wind; those are not in this table.", "أثقل عمود من كل نموذج في أسفل دور من كل مجموعة. ويقاوم التسليح أيضًا عزوم الإطارات والزلازل أو الرياح، وهي غير مبينة في هذا الجدول.")}</p>`;
+}
+
+/** Each type of footing that stands alone: punching, shear and bending of its hardest pressed one. */
+function footingChecks(list: DrawingSet["footings"], lang: Lang, names?: ReportNames): string {
+  const tr = (en: string, ar: string) => (lang === "ar" ? ar : en);
+  const alone = list.filter((x) => x.check);
+  if (!alone.length) return "";
+  const use = (x: (typeof alone)[number]) => { const k = x.check!; return Math.max(k.punch.stress / k.punch.allowed, k.oneWay.stress / k.oneWay.allowed, k.bendL.need / k.bendL.given, k.bendB.need / k.bendB.given); };
+  const worst = [...new Set(alone.map((x) => x.type))].sort((a, b) => a.localeCompare(b, "en", { numeric: true })).map((t) => alone.filter((x) => x.type === t).reduce((m, x) => (use(x) > use(m) ? x : m)));
+  const cell = (a: number, b: number, digits: number, more = "") => `<td dir="ltr" class="${a <= b * 1.001 ? "ok" : "bad"}">${more}${a.toFixed(digits)} ${a <= b * 1.001 ? "≤" : ">"} ${b.toFixed(digits)}</td>`;
+  const joined = list.length - alone.length;
+  return `<h3>${tr("Strength of the footings", "مقاومة القواعد")}</h3>
+  <table data-footing-checks><thead><tr><th>${tr("Type", "النموذج")}</th><th>${tr("At column", "عند العمود")}</th><th>Pu (kN)</th><th>${tr("Punching at d/2 (N/mm²)", "القص الثاقب عند d/2 (ن/مم²)")}</th><th>${tr("Shear at d (N/mm²)", "القص عند d (ن/مم²)")}</th><th>${tr("Along L: moment (kN·m/m); steel needed ≤ given (mm²/m)", "في اتجاه L: العزم (كن.م/م)؛ الحديد المطلوب ≤ الموجود (مم²/م)")}</th><th>${tr("Along B", "في اتجاه B")}</th></tr></thead><tbody>
+  ${worst.map((x) => { const k = x.check!, n = names?.column(x.id); return `<tr><td>${esc(lang === "ar" ? arLabel(x.type) : x.type)}</td><td>${esc(n ? L(lang, n) : x.id)}${k.quake ? " *" : ""}</td><td dir="ltr">${Math.round(k.pu)}</td>${cell(k.punch.stress, k.punch.allowed, 2)}${cell(k.oneWay.stress, k.oneWay.allowed, 2)}${cell(k.bendL.need, k.bendL.given, 0, `${Math.round(k.bendL.m)}; `)}${cell(k.bendB.need, k.bendB.given, 0, `${Math.round(k.bendB.m)}; `)}</tr>`; }).join("")}
+  </tbody></table>
+  <p class="muted">${tr("The hardest pressed footing of each type, concrete alone in punching and shear; the steel needed includes the least the code allows.", "أكثر قاعدة إجهادًا من كل نموذج، بمقاومة الخرسانة وحدها في القص الثاقب والقص؛ والحديد المطلوب يشمل الحد الأدنى في الكود.")}${worst.some((x) => x.check!.quake) ? ` ${tr("* with the earthquake's or the wind's moment at the column's foot where it governs.", "* مع عزم الزلازل أو الرياح عند قاعدة العمود حيث يحكم.")}` : ""}${joined ? ` ${tr(`${joined} joined or core footing(s) are not in this table: check them by hand.`, `عدد ${joined} من القواعد المشتركة أو قواعد القلب غير مدرج في هذا الجدول: تُراجع يدويًا.`)}` : ""}</p>`;
+}
+
+function foundationSection(f: NonNullable<ReportNotes["foundation"]>, inputs: DesignInputs, lang: Lang, names?: ReportNames): string {
+  const at = (id: string) => esc(names ? L(lang, names.column(id)) : lang === "ar" ? arLabel(id) : id);
   const tr = (en: string, ar: string) => (lang === "ar" ? ar : en);
   const lab = (s: string) => esc(lang === "ar" ? arLabel(s) : s);
   const m = (v: number) => (v / 1000).toFixed(2);
@@ -370,10 +408,10 @@ function foundationSection(f: NonNullable<ReportNotes["foundation"]>, inputs: De
     const over = r.punching.filter((p) => p.ratio > 1), atEdge = r.punching.some((p) => p.edge);
     const punching = `<h3>${tr("Punching of the raft round each column", "القص الثاقب للبشة عند كل عمود")}</h3>
   <table data-raft-punching><thead><tr><th>${tr("Column", "العمود")}</th><th>${tr("Section (cm)", "القطاع (سم)")}</th><th>${tr("Governing case", "الحالة الحاكمة")}</th><th>${tr("Load (kN)", "الحمل (كن)")}</th><th>${tr("Moment (kN·m)", "العزم (كن.م)")}</th><th>${tr("Stress (N/mm²)", "الإجهاد (ن/مم²)")}</th><th>${tr("Strength (N/mm²)", "المقاومة (ن/مم²)")}</th><th>${tr("Ratio", "النسبة")} <span dir="ltr">(≤ 1)</span></th></tr></thead><tbody>
-  ${r.punching.map((p) => `<tr><td>${lab(p.id)}${p.type ? ` (${lab(p.type)})` : ""}${p.edge ? " *" : ""}</td><td dir="ltr">${p.b / 10} × ${p.t / 10}</td><td>${p.quake ? tr("With the earthquake or the wind", "مع الزلازل أو الرياح") : tr("Vertical loads", "الأحمال الرأسية")}</td><td dir="ltr">${p.quake?.p ?? p.p}</td><td dir="ltr">${p.quake?.m ?? "—"}</td><td dir="ltr">${p.q.toFixed(2)}</td><td dir="ltr">${p.qc.toFixed(2)}</td><td dir="ltr" class="${p.ratio > 1 ? "bad" : "ok"}">${(p.ratio > 1 ? Math.ceil(p.ratio * 100 - 1e-9) / 100 : p.ratio).toFixed(2)}</td></tr>`).join("")}
+  ${r.punching.map((p) => `<tr><td>${at(p.id)}${p.type ? ` (${lab(p.type)})` : ""}${p.edge ? " *" : ""}</td><td dir="ltr">${p.b / 10} × ${p.t / 10}</td><td>${p.quake ? tr("With the earthquake or the wind", "مع الزلازل أو الرياح") : tr("Vertical loads", "الأحمال الرأسية")}</td><td dir="ltr">${p.quake?.p ?? p.p}</td><td dir="ltr">${p.quake?.m ?? "—"}</td><td dir="ltr">${p.q.toFixed(2)}</td><td dir="ltr">${p.qc.toFixed(2)}</td><td dir="ltr" class="${p.ratio > 1 ? "bad" : "ok"}">${(p.ratio > 1 ? Math.ceil(p.ratio * 100 - 1e-9) / 100 : p.ratio).toFixed(2)}</td></tr>`).join("")}
   </tbody></table>
   <p class="muted">${tr("At d/2 from the column's face with the raft's final thickness, concrete only, less the net soil pressure inside the section.", "عند مسافة d/2 من وجه العمود بالسُمك النهائي للبشة، بمقاومة الخرسانة وحدها، بعد خصم ضغط التربة الصافي داخل القطاع.")}${atEdge ? ` ${tr("* the raft's edge is near this column: the section has fewer than four sides.", "* حرف اللبشة قريب من هذا العمود: القطاع الحرج أقل من أربعة أضلاع.")}` : ""} ${tr("With the earthquake or the wind, the column's moment is taken one way at a time, by the share the shear carries, as for a footing of its own. Not in it: the small moment the vertical loads bring to the column's foot. Each column is taken alone, also where it joins a concrete wall or stands close to another.", "مع الزلازل أو الرياح يؤخذ عزم العمود في كل اتجاه على حدة بالنسبة التي ينقلها القص، كما في القواعد المنفصلة. لا يشمل: العزم الصغير الناتج من الأحمال الرأسية عند قاعدة العمود. ويُحسب كل عمود منفردًا، حتى لو اتصل بحائط خرساني أو تقارب مع عمود آخر.")}</p>
-  ${over.length ? `<p class="bad">${tr("NOT ADEQUATE in punching at", "غير كافية في القص الثاقب عند")}: ${over.map((p) => lab(p.id)).join(tr(", ", "، "))}</p>` : ""}`;
+  ${over.length ? `<p class="bad">${tr("NOT ADEQUATE in punching at", "غير كافية في القص الثاقب عند")}: ${over.map((p) => at(p.id)).join(tr(", ", "، "))}</p>` : ""}`;
     return `${head}
   <table><tbody>
     <tr><th style="width:38%">${tr("Thickness / area", "السُمك / المساحة")}</th><td><span dir="ltr">${r.h / 10} cm / ${Math.round(r.area)} m²</span></td></tr>
@@ -396,5 +434,6 @@ function foundationSection(f: NonNullable<ReportNotes["foundation"]>, inputs: De
     const p = (1.1 * worst) / ((x.L / 1000) * (x.B / 1000));
     return `<tr><td>${lab(x.type)}</td><td class="num">${f.footings.filter((g) => g.type === x.type).length}</td><td dir="ltr">${m(x.L)} × ${m(x.B)} × ${m(x.h)}</td><td dir="ltr">${Math.round(worst)}</td><td dir="ltr" class="${p > q * 1.001 ? "bad" : "ok"}">${Math.round(p)} ≤ ${Math.round(q)}</td><td>${lab(x.meshL.label)} / ${lab(x.meshB.label)}</td><td>${x.top ? lab(x.top.label) : "—"}</td></tr>`;
   }).join("")}
-  </tbody></table>`;
+  </tbody></table>
+  ${footingChecks(f.footings, lang, names)}`;
 }
