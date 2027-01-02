@@ -162,6 +162,7 @@ export function DrawingSheets({ set, stamp, baseName, onDownload, onPackage, pac
             {dwg === "busy" ? t("st.sheets.dwgBusy") : t("st.sheets.dwg")}
           </Button>
         </div>
+        <p className="mt-2 text-xs text-slate-500" data-testid="dxf-is-clean">{t("st.sheets.dxfClean")}</p>
         {dwg === "failed" && <p className="mt-2 text-sm text-rose-600">{t("st.sheets.dwgFailed")}</p>}
         <p className="mt-3 text-slate-600 dark:text-slate-300">{t("st.sheets.dxfNote")}</p>
       </details>

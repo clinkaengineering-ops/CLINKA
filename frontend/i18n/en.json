@@ -3536,6 +3536,7 @@
   "st.warn.free-slab-rough": "{id} part(s) of a drawn slab's bays could not be taken out: the slab there is counted as the whole bay, more than you drew (the safe side for load). Review its outline.",
   "st.sheets.dwg": "Download DWG",
   "st.sheets.dwgBusy": "Preparing DWG…",
+  "st.sheets.dxfClean": "The DXF file is the clean original and opens in AutoCAD directly. The DWG is converted from it by another program, and AutoCAD's AUDIT may list errors in it that it repairs by itself. Use the DXF if you will edit the drawing or send it on.",
   "st.sheets.dwgFailed": "The DWG file could not be prepared now. Use the DXF file: it opens in AutoCAD directly.",
   "st.bbs.b.punching-stirrup": "Punching stirrups (outer)",
   "st.bbs.b.punching-inner": "Punching stirrups (inner)",

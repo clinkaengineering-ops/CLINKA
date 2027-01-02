@@ -50,6 +50,8 @@ export interface BbsRow {
   run?: { L: number; cs: boolean; ce: boolean };
   /** top bars over the support at the end of `mark`, that run on into the next beam: the two beams' ids, of every such support */
   over?: [string, string][];
+  /** a solid slab's top bars: the panel they run on into over the beam, or the outer side they stand along */
+  slabTop?: string;
   /** what the bar is, e.g. "bottom", "top over supports", "ties" */
   bar: "bottom" | "top" | "hanger" | "stirrup" | "vertical" | "tie" | "bottom-x" | "bottom-y" | "top-x" | "top-y" | "chair" | "top-edges" | "top-outer" | "rib" | "side" | "starter" | "cross-tie" | "hanger-stirrup" | "strip-top" | "strip-bottom" | "trimmer" | "end-vertical" | "horizontal" | "punching-stirrup" | "punching-inner" | "punching-bar";
   dia: number;
@@ -289,7 +291,7 @@ function barScheduleImpl(
       add({ element: "slab", mark: s.id, bar: `bottom-${d}`, dia: m.dia, shape: "straight", perMember: r.n, members: 1, length: r.run + (lap * m.dia) / 1000 });
     // top bars over each beam it runs on over: one bar from this slab into the next, listed with the slab before it
     // (supportTops.ts: the bar the slab sheet draws), its ends bent down
-    for (const t of slabTops.filter((q) => q.a === s.id)) add({ element: "slab", mark: s.id, bar: "top-edges", dia: t.bars.dia, shape: "hooked", perMember: perWidth(t.bars, t.along / 1000), members: 1, length: (2 * t.reach + 2 * HOOK * t.bars.dia) / 1000 });
+    for (const t of slabTops.filter((q) => q.a === s.id)) add({ element: "slab", mark: s.id, bar: "top-edges", slabTop: t.b, dia: t.bars.dia, shape: "hooked", perMember: perWidth(t.bars, t.along / 1000), members: 1, length: (2 * t.reach + 2 * HOOK * t.bars.dia) / 1000 });
     // where what it runs on into is not a solid slab (ribs have top bars of their own): its own bars, anchored past the beam
     const edges: [boolean, number, number][] = (["left", "right", "bottom", "top"] as const).map((side) => {
       const X = side === "left" || side === "right", back = { left: "right", bottom: "top" } as const;
@@ -302,7 +304,7 @@ function barScheduleImpl(
     }
     // the top steel along the outer edges (slabDetailing.ts: what the slab sheet shows): hooked at both ends
     for (const e of edgeTops(panel, s))
-      add({ element: "slab", mark: s.id, bar: "top-outer", dia: e.bars.dia, shape: "hooked", perMember: perWidth(e.bars, e.edge / 1000), members: 1, length: e.reach / 1000 + (2 * HOOK * e.bars.dia) / 1000 });
+      add({ element: "slab", mark: s.id, bar: "top-outer", slabTop: e.side, dia: e.bars.dia, shape: "hooked", perMember: perWidth(e.bars, e.edge / 1000), members: 1, length: e.reach / 1000 + (2 * HOOK * e.bars.dia) / 1000 });
   }
   // ---- the bars round the openings, top and bottom, as the slab sheet draws them
   for (const t of openingTrimmers(layout, design.slabs))

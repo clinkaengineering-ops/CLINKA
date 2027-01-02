@@ -36,7 +36,7 @@ import { undesigned } from "./slopedBeams";
 import { endSupports } from "./clearSpan";
 import { beamsOverSupports, endTop, slabPairTop } from "./supportTops";
 import { wallDetailSheets } from "./wallSheets";
-import { barSchedule } from "./bbs";
+import { barSchedule, type BbsRow } from "./bbs";
 import { EM_PER_CAP, estimateWidth } from "./cadArabic";
 import { END_ZONE, middleStirrups, stirrupsShown } from "./stirrupZones";
 import { BAR_MARK_HEAD, BAR_TAG_NOTE, barMarks, barTag, floorBarMarks, floorBarTag, floorPrefix, onFloor, withBarSchedule, withMarks } from "./barMarks";
@@ -194,11 +194,12 @@ export class Pen {
     this.items.push({ k: "text", at, h, en, ar, layer, align: o.align ?? "c", rot: o.rot, bold: o.bold, arRight: o.arRight, ltr: o.ltr, ...this.scope });
   }
   /** the numbers of a label's bars in the bar schedule (barMarks.ts), a text of its own after the label just written */
-  tag(no: string, ar = no) {
+  tag(no: string, ar = no, gap = 4) {
     const of = this.items[this.items.length - 1];
     if (!no || of?.k !== "text") return;
     const w = Math.max(estimateWidth(of.en, of.h / EM_PER_CAP), estimateWidth(of.ar ?? of.en, of.h / EM_PER_CAP));
-    this.text({ x: of.at.x + (of.align === "l" ? w : w / 2) + 4, y: of.at.y }, of.h, no.trim(), ar.trim(), of.layer, { align: "l", ltr: no === ar });
+    const past = (of.align === "l" ? w : w / 2) + gap;
+    this.text(of.rot === 90 ? { x: of.at.x, y: of.at.y + past } : { x: of.at.x + past, y: of.at.y }, of.h, no.trim(), ar.trim(), of.layer, { align: "l", ltr: no === ar, rot: of.rot });
   }
   /** An engineering label: Arabic version from arLabel, always left to right. */
   label(at: Pt, h: number, en: string, layer: Layer, o: { align?: "l" | "c" | "r"; rot?: number; bold?: boolean } = {}) {
@@ -994,6 +995,13 @@ function slabSheet(
     return { x0: Math.min(q0.x, q1.x), x1: Math.max(q0.x, q1.x), y0: Math.min(q0.y, q1.y), y1: Math.max(q0.y, q1.y) };
   });
   const meshShown = new Set<string>();
+  // each bar's number in the schedule beside its label (DL-12): a bar over a beam belongs to two panels, and the panel's
+  // mark alone left two rows to choose from
+  let tagged = false;
+  const slabTag = (ids: string[], bar: string, also: (r: BbsRow) => boolean = () => true) => {
+    const no = barTag((r) => r.element === "slab" && r.bar === bar && ids.some((id) => r.mark === floorPrefix() + id) && also(r));
+    if (no) { tagged = true; pen.tag(no, no, 1); }
+  };
   for (const p of layout.slabs) {
     const s = sd.get(p.id);
     if (!s) continue;
@@ -1103,6 +1111,7 @@ function slabSheet(
       pen.line({ x: in0, y: yBar }, { x: in1, y: yBar }, "SLAB-BOT");
       pen.line({ x: in1, y: yBar }, { x: in1, y: yBar + hook }, "SLAB-BOT");
       pen.label({ x: (c0 + c1) / 2, y: yBar + 0.8 }, Math.min(2.8, wy / 5), lx, "SLAB-BOT");
+      slabTag([p.id], "bottom-x");
     }
     // bottom bar along Y
     const hk = Math.min(1.6, wx * 0.1);
@@ -1112,6 +1121,7 @@ function slabSheet(
       pen.line({ x: xBar, y: in0 }, { x: xBar, y: in1 }, "SLAB-BOT");
       pen.line({ x: xBar, y: in1 }, { x: xBar - hk, y: in1 }, "SLAB-BOT");
       pen.label({ x: xBar - 1, y: (c0 + c1) / 2 + (c1 - c0) * 0.15 }, Math.min(2.8, wx / 5), ly, "SLAB-BOT", { rot: 90 });
+      slabTag([p.id], "bottom-y");
     }
     // the slab thickness in a diamond (cm), as Egyptian sheets mark it, with the panel name
     const ds = Math.min(2.4, wx / 8, wy / 8);
@@ -1160,6 +1170,7 @@ function slabSheet(
     const en = `${top.label} TOP EXTRA L=${L}`, ar = `${arLabel(top.label)} إضافي علوي ل=${L} م`;
     if (bm.axis === "X") pen.text({ x: p2.x + 1, y: (p1.y + p2.y) / 2 }, 2, en, ar, "SLAB-TOP", { rot: 90 });
     else pen.text({ x: (p1.x + p2.x) / 2, y: p1.y + 1 }, 2, en, ar, "SLAB-TOP");
+    slabTag([sides[0]], "top-edges", (r) => r.slabTop === sides[1]);
   }
   // ---- top steel along the outer edges (slabDetailing.ts): one bar symbol at each outer side of a solid panel,
   // from the edge into the slab, hooked down into the beam, with its steel and its length
@@ -1186,8 +1197,10 @@ function slabSheet(
       const mid = { x: (P0.x + P1.x) / 2, y: (P0.y + P1.y) / 2 };
       if (acrossX) pen.text({ x: mid.x, y: mid.y + 0.7 }, 1.7, en, ar, "SLAB-TOP", { ltr: true });
       else pen.text({ x: mid.x + 2.2, y: mid.y }, 1.7, en, ar, "SLAB-TOP", { rot: 90, ltr: true });
+      slabTag([p.id], "top-outer", (r) => r.slabTop === e.side);
     }
   }
+  if (tagged) pen.text({ x: planArea.x0 + 2, y: AREA.y0 + 2 }, 2.2, BAR_TAG_NOTE.en, BAR_TAG_NOTE.ar, "TEXT", { align: "l" });
   // the drop panels of a flat slab: their outline under the slab (dashed), their size and what they add to its thickness
   for (const p of design.punching ?? []) {
     if (!p.panel) continue;
@@ -3387,7 +3400,7 @@ function lateralSheet(meta: SheetMeta, layout: Layout, design: DesignResult, wal
     [w("Governs X / Y", "الحاكم X / Y"), w(`${L.governs.x} / ${L.governs.y}`, `${L.governs.x === "seismic" ? "زلازل" : "رياح"} / ${L.governs.y === "seismic" ? "زلازل" : "رياح"}`)],
     [w("Drift X / Y (limit)", "الإزاحة النسبية X / Y (الحد)"), `${L.drift.x} / ${L.drift.y} (${L.drift.limit})`],
     [w("Eccentricity X / Y", "اللامركزية X / Y"), L.walls.length || L.torsion ? `${L.eccentricity.x} / ${L.eccentricity.y}` : w("not calculated", "غير محسوبة")],
-    ...(L.torsion ? [[w("Twist: most loaded column", "اللَّيّ: أكثر الأعمدة تأثراً"), L.torsion.worst.id ? w(`${L.torsion!.worst.id} (${columnName(layout, L.torsion!.worst.id).en})  ×${L.torsion.worst.factor}`, `${L.torsion!.worst.id} (${columnName(layout, L.torsion!.worst.id).ar})  ×${L.torsion.worst.factor}`) : "×1.00"] as [{ en: string; ar: string }, { en: string; ar: string } | string]] : []),
+    ...(L.torsion ? [[w("Twist: most loaded column", "اللَّيّ: أكثر الأعمدة تأثراً"), L.torsion.worst.id ? w(`${L.torsion!.worst.id} (${columnName(layout, L.torsion!.worst.id).en})  ×${L.torsion.worst.factor}`, `${arLabel(L.torsion!.worst.id)} (${columnName(layout, L.torsion!.worst.id).ar})  ×${L.torsion.worst.factor}`) : "×1.00"] as [{ en: string; ar: string }, { en: string; ar: string } | string]] : []),
     [L.analysed ? w("Frames' share of the ground shear X / Y", "نصيب الإطارات من القص عند الأرض X / Y") : w("Frames' share of stiffness X / Y", "نصيب الإطارات من الجساءة X / Y"), `${Math.round(L.frameShare.x * 100)}% / ${Math.round(L.frameShare.y * 100)}%`],
     [w("Max column moment (frame action)", "أقصى عزم عمود من الإطارات"), `${L.columnMoment} kN.m`],
   ], w("SEISMIC & WIND DATA", "بيانات الزلازل والرياح"));
