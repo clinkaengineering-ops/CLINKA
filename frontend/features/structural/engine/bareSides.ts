@@ -32,7 +32,9 @@ export function markBareSides(layout: Layout, system: DesignInputs["system"]): L
   const inside = (q: Pt, me: SlabPanel) => layout.slabs.some((o) => o !== me && q.x > o.min.x && q.x < o.max.x && q.y > o.min.y && q.y < o.max.y);
   const found: string[] = [];
   const slabs = layout.slabs.map((p) => {
-    if (!solid(p) || (p.irregular && !p.poly)) return p;
+    // (a cut panel with no outline is known by its area only: its box is not its shape, and the check of outlines stopped the
+    // whole 3-D analysis over it. Its load that reaches no beam is told of by the model)
+    if (!solid(p) || ((p.irregular || p.cutFactor !== undefined) && !p.poly)) return p;
     const poly = p.poly ?? [p.min, { x: p.max.x, y: p.min.y }, p.max, { x: p.min.x, y: p.max.y }];
     const out: Pt[] = [], free: boolean[] = [];
     let any = false;

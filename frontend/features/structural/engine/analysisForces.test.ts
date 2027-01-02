@@ -7,6 +7,7 @@ import { concreteE, fyd, withCode } from "./codes/active";
 import { designStructure } from "./design";
 import { soilWithQuake, QUAKE_WORKING } from "./footingQuake";
 import { designFootings, load } from "./footings";
+import { checkGeometry } from "./geometryCheck";
 import { hangerStirrups } from "./landingBeam";
 import { proposeLayout } from "./layout";
 import { irregularities, largestSetBack, storeyStiffness } from "./regularity";
@@ -104,6 +105,11 @@ describe("AN-07: a side of a slab with no beam under it", () => {
     // along the bare side the slab spans like a strip between its two neighbours
     expect(Math.max(now.d.plate!.mX, now.d.plate!.mY)).toBeGreaterThan(0);
     expect(now.as).toBeGreaterThan(was.as);
+  });
+  it("a cut slab known by its area only is not given its box for an outline", () => {
+    const half: Layout = { ...cut, slabs: cut.slabs.map((p) => (p.id === bare.id ? { ...p, cutFactor: 0.4, area: (((p.max.x - p.min.x) * (p.max.y - p.min.y)) / 1e6) * 0.4 } : p)) };
+    expect(markBareSides(half, "solid").slabs.find((p) => p.id === bare.id)!.poly).toBeUndefined();
+    expect(checkGeometry(markBareSides(half, "solid")).items.find((q) => q.id === "slab-outlines")!.status).not.toBe("fail");
   });
   it("the validation fails where load is missing", () => {
     const v = designStructure(cut, inputs).validation!.items.find((q) => q.id === "model-3d")!;
