@@ -6,7 +6,7 @@
 // The signs are lost where the modes are combined, so a member keeps the sign the simple method gives it and the greater of
 // the two figures (dynamicEnds): the design is never less than it was.
 import type { BuildingModel } from "./buildingModel";
-import { SpaceFrame, type Ends3, type Frame3Result } from "./frame3d";
+import { SpaceFrame, type Ends3 } from "./frame3d";
 
 const G = 9.81;
 /** viscous damping the spectra are drawn for */
@@ -39,7 +39,7 @@ export interface ModalResult {
   /** the greatest shear of each storey, from the lowest floor that moves, scaled, kN */
   shears: { x: number[]; y: number[] };
   /** the greatest end forces of a member under the earthquake along X or Y, scaled: no signs, each the combination of the modes */
-  ends: (member: number, dir: "x" | "y") => { i: number[]; j: number[]; L: number };
+  ends: (member: number, dir: "x" | "y") => { i: number[]; j: number[] };
   /** the greatest drift of each storey as a part of its height, elastic, scaled */
   drift: { x: number[]; y: number[] };
 }
@@ -75,9 +75,10 @@ export function modalSpectrum(model: BuildingModel, floors: FloorMass[], sd: (T:
   const frame = solver ?? new SpaceFrame(model.nodes, model.members, model.diaphragms);
   const master = moving.map((f) => model.diaphragms[f.storey].master), DOF = [0, 1, 5];
   // each floor pushed by 1 kN along X, along Y, and turned by 1 kN·m
-  const unit: Frame3Result[] = Array.from({ length: n }, (_, k) => { const load = [0, 0, 0, 0, 0, 0]; load[DOF[k % 3]] = 1; return frame.solve({ nodal: new Map([[master[Math.floor(k / 3)], load]]) }); });
+  const cases = Array.from({ length: n }, (_, k) => { const load = [0, 0, 0, 0, 0, 0]; load[DOF[k % 3]] = 1; return new Map([[master[Math.floor(k / 3)], load]]); });
+  const solved = frame.solveNodal(cases), unit = solved.u;
   const mass = Array.from({ length: n }, (_, k) => { const f = moving[Math.floor(k / 3)]; return (f.w / G) * (k % 3 === 2 ? f.r * f.r : 1); });
-  const flex = unit.map((_, r) => unit.map((u) => u.disp[master[Math.floor(r / 3)]][DOF[r % 3]]));
+  const flex = unit.map((_, r) => unit.map((u) => u[6 * master[Math.floor(r / 3)] + DOF[r % 3]]));
   const eig = symmetricEigen(flex.map((row, r) => row.map((_, c) => ((Math.sqrt(mass[r] * mass[c]) * (flex[r][c] + flex[c][r])) / 2)))).filter((e) => e.value > 0 && Number.isFinite(e.value));
   if (!eig.length) return null;
   const total = moving.reduce((s, f) => s + f.w / G, 0);
@@ -98,19 +99,21 @@ export function modalSpectrum(model: BuildingModel, floors: FloorMass[], sd: (T:
   const up = (b: number, v: number) => (b > 0 ? Math.max(1, (LEAST_OF_STATIC * v) / b) : 1), scale = { x: up(base.x, statics.x), y: up(base.y, statics.y) };
   const k0 = (dir: "x" | "y") => (dir === "x" ? 0 : 1);
   // the combination written once for the floors' forces: a response r to the unit cases is √(rᵀ·Q·r)
-  const quad = [0, 1].map((d) => { const f = forces[d], half = rho.map((row) => unit.map((_, k) => row.reduce((s, p, j) => s + p * f[j][k], 0))); return unit.map((_, a) => unit.map((__, b) => f.reduce((s, q, i) => s + q[a] * half[i][b], 0))); });
+  const quad = [0, 1].map((d) => { const f = forces[d], half = rho.map((row) => unit.map((_, k) => row.reduce((s, p, j) => s + p * f[j][k], 0))); const q = new Float64Array(n * n); for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) { let s = 0; for (let i = 0; i < f.length; i++) s += f[i][a] * half[i][b]; q[a * n + b] = s; } return q; });
   /** a response read off the unit cases, combined over the modes */
-  const respond = (dir: "x" | "y", read: (u: Frame3Result) => number) => {
-    const r = unit.map(read), q = quad[k0(dir)];
+  const respond = (dir: "x" | "y", r: ArrayLike<number>, at = 0) => {
+    const q = quad[k0(dir)];
     let s = 0;
-    for (let a = 0; a < n; a++) { let t = 0; const row = q[a]; for (let b = 0; b < n; b++) t += row[b] * r[b]; s += r[a] * t; }
+    for (let a = 0; a < n; a++) { let t = (q[a * n + a] * r[at + a]) / 2; for (let b = a + 1, k = a * n + b; b < n; b++, k++) t += q[k] * r[at + b]; s += 2 * r[at + a] * t; } // (Q is symmetric)
     return scale[dir] * Math.sqrt(Math.max(0, s));
   };
+  const twelve = new Float64Array(12 * n);
+  let held = -1; // the member those figures are of
   const storeyShears = (dir: "x" | "y") => moving.map((_, k) => scale[dir] * shearOf(k0(dir), k));
-  const drifts = (dir: "x" | "y") => moving.map((f) => { const d = k0(dir), up1 = model.diaphragms[f.storey].master, low = f.storey > 0 ? model.diaphragms[f.storey - 1] : null; return respond(dir, (u) => u.disp[up1][d] - (low?.slaves.length ? u.disp[low.master][d] : 0)) / model.storeys[f.storey].height; });
+  const drifts = (dir: "x" | "y") => moving.map((f) => { const d = k0(dir), up1 = model.diaphragms[f.storey].master, low = f.storey > 0 ? model.diaphragms[f.storey - 1] : null; return respond(dir, unit.map((u) => u[6 * up1 + d] - (low?.slaves.length ? u[6 * low.master + d] : 0))) / model.storeys[f.storey].height; });
   return {
     modes, needed, base, scale, shears: { x: storeyShears("x"), y: storeyShears("y") }, drift: { x: drifts("x"), y: drifts("y") },
-    ends: (member, dir) => { const at = (e: "i" | "j") => [0, 1, 2, 3, 4, 5].map((d) => respond(dir, (u) => (u.ends[member] as Ends3)[e][d])); return { i: at("i"), j: at("j"), L: unit[0].ends[member].L }; },
+    ends: (member, dir) => { if (held !== member) { solved.ends(member, twelve); held = member; } const at = (from: number) => [0, 1, 2, 3, 4, 5].map((d) => respond(dir, twelve, (from + d) * n)); return { i: at(0), j: at(6) }; },
   };
 }
 
@@ -123,10 +126,12 @@ export interface DynamicFound { periods: number[]; needed: number; base: { x: nu
 export function dynamicEnds(model: BuildingModel, asked: DynamicAsked, solver: SpaceFrame, simple: { x: Ends3[]; y: Ends3[] }): { found: DynamicFound; ends: { x: Ends3[]; y: Ends3[] } } | null {
   const r = modalSpectrum(model, asked.floors, asked.sd, asked.statics, solver);
   if (!r) return null;
-  const more = (dir: "x" | "y") => simple[dir].map((e, k) => {
-    const m = r.ends(k, dir), up = (v: number, by: number) => (Math.abs(v) >= by ? v : (v < 0 ? -1 : 1) * by);
+  const more = (dir: "x" | "y", k: number) => {
+    const e = simple[dir][k], m = r.ends(k, dir), up = (v: number, by: number) => (Math.abs(v) >= by ? v : (v < 0 ? -1 : 1) * by);
     return { ...e, i: e.i.map((v, d) => up(v, m.i[d])) as Ends3["i"], j: e.j.map((v, d) => up(v, m.j[d])) as Ends3["j"] };
-  });
+  };
+  const ends = { x: [] as Ends3[], y: [] as Ends3[] };
+  simple.x.forEach((_, k) => { ends.x.push(more("x", k)); ends.y.push(more("y", k)); });
   const moving = asked.floors.filter((f) => f.w > 0 && model.diaphragms[f.storey]?.slaves.length), by = (v: number[]) => new Map(moving.map((f, k) => [f.storey, v[k]]));
-  return { found: { periods: r.modes.map((m) => m.T), needed: r.needed, base: r.base, scale: r.scale, drift: { x: by(r.drift.x), y: by(r.drift.y) } }, ends: { x: more("x"), y: more("y") } };
+  return { found: { periods: r.modes.map((m) => m.T), needed: r.needed, base: r.base, scale: r.scale, drift: { x: by(r.drift.x), y: by(r.drift.y) } }, ends };
 }

@@ -395,6 +395,33 @@ export class SpaceFrame {
     return { fe: fixedEndStrips(sx, sy, sz, L, shearShare(m, m.Iz, L), shearShare(m, m.Iy, L)), qy: sy };
   }
 
+  /**
+   * Many cases of loads at the nodes alone, members unloaded: each case's displacements (6 per node), and a member's end
+   * forces in all of them at once — 12 rows (i, then j, local) of one figure a case. For sums over cases (modal.ts).
+   */
+  solveNodal(cases: Map<number, number[]>[]): { u: Float64Array[]; ends: (member: number, into: Float64Array) => void } {
+    const size = this.nodes.length * 6, n = cases.length;
+    const u = cases.map((c) => {
+      const b = new Float64Array(this.sky.n), out = new Float64Array(size);
+      c.forEach((v, i) => v.forEach((x, d) => { const e = this.dofOf[6 * i + d]; if (e >= 0) b[e] += x; }));
+      const x = this.sky.solve(b);
+      for (let g = 0; g < size; g++) { const e = this.dofOf[g]; if (e >= 0) out[g] = x[e]; }
+      return out;
+    });
+    const local = new Float64Array(12);
+    return {
+      u,
+      ends: (idx, into) => {
+        const { R, k } = this.geo[idx], m = this.members[idx], at = [6 * m.i, 6 * m.i + 3, 6 * m.j, 6 * m.j + 3];
+        for (let c = 0; c < n; c++) {
+          const v = u[c];
+          for (let t = 0; t < 4; t++) for (let r = 0; r < 3; r++) local[3 * t + r] = R[r][0] * v[at[t]] + R[r][1] * v[at[t] + 1] + R[r][2] * v[at[t] + 2];
+          for (let r = 0; r < 12; r++) { const row = k[r]; let s = 0; for (let q = 0; q < 12; q++) s += row[q] * local[q]; into[r * n + c] = s; }
+        }
+      },
+    };
+  }
+
   solve(lc: LoadCase3 = {}): Frame3Result {
     const { nodes, members } = this;
     const F = new Float64Array(nodes.length * 6);
