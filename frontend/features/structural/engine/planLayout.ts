@@ -26,6 +26,7 @@ import { sayArchApart } from "./edgeLines";
 import { withStands } from "./standOut";
 import { staleEdits } from "./editIdentity";
 import { beamRuns } from "./slopedBeams";
+import { readAxisNames, type AxisNames } from "./axisNames";
 import { askedLifts, withLiftCores } from "./liftCore";
 import { applyFreeOpenings, bakeFreeAxes, openingKey, resolveFreeColumns, slopedKey, type FreeElements } from "./freeElements";
 import { applySlabCuts } from "./slabCuts";
@@ -77,6 +78,8 @@ export interface Loaded {
   rooms: { at: { x: number; y: number }; text: string }[];
   /** the architect's axes: on a layer named for them, or known by their bubbles (then with their names) */
   axes: FoundAxes | null;
+  /** what he calls them, whichever way they were found (axisNames.ts); absent when nothing is written */
+  axisNames?: AxisNames;
   /** how many windows the architect placed as blocks he named so (symbols.ts); absent when none */
   windows?: number;
 }
@@ -98,7 +101,7 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
   const onlyNow = archColumns.every((c) => !before.some((o) => Math.hypot(o.at.x - c.at.x, o.at.y - c.at.y) < 100));
   const house = withoutFenceLayer(drawing);
   const walls = detectWalls(house), at = archColumns.map((c) => c.at), sloped = withoutOuterRing(offAxisWalls(house), walls, at), read = { walls, edges: outlineEdges(house), offAxis: [...sloped, ...glazedFacades(house, at, walls, sloped)] };
-  const plot = lessFence(read, archColumns.map((c) => c.at)), windows = namedWindows(drawing).length;
+  const plot = lessFence(read, archColumns.map((c) => c.at)), windows = namedWindows(drawing).length, axisNames = readAxisNames(drawing);
   return {
     name, sheetTitle, drawing,
     ...read,
@@ -114,6 +117,7 @@ export function readPlan(name: string, sheetTitle: string, drawing: ParsedDrawin
     stairs, roundStairs, steps, unreadStairs: findUnreadStairs(drawing, [...stairs, ...roundStairs, ...steps]),
     rooms: roomNames(drawing),
     axes: findAxes(drawing),
+    ...(axisNames ? { axisNames } : {}),
     ...(windows ? { windows } : {}),
   };
 }

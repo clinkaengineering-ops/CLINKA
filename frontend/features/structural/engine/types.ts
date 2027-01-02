@@ -363,6 +363,8 @@ export interface Layout {
   coresUnread?: boolean;
   /** a project edited while a lift's name was taken as proof of concrete walls: its floors are still read so */
   assumedShafts?: boolean;
+  /** the architect's names of his axes, for the floors to carry too (axisNames.ts) */
+  axisNames?: import("./axisNames").AxisNames;
   /** the columns were moved off the straight axes into the walls (planFit.ts) */
   settled?: import("./planFit").Settled;
   /** stairs found on the architect's plan */

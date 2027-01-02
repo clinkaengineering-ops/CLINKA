@@ -18,6 +18,7 @@ export const openPlan = (name: string, title: string, sheet: ParsedDrawing): Loa
 export interface Kept { archAxes?: LayoutOptions["archAxes"]; keptAxes?: boolean; oldAxes?: boolean; oldFloor?: boolean; oldSloped?: boolean }
 const walls = (l: Loaded, k: Kept): LayoutOptions => ({
   edges: l.edges, offAxisWalls: l.offAxis, steps: l.steps, archAxes: k.archAxes,
+  ...(l.axisNames ? { axisNames: l.axisNames } : {}),
   ...(k.oldFloor ? { oldFloor: true } : {}), ...(k.oldSloped ? { oldSloped: true } : {}),
 });
 

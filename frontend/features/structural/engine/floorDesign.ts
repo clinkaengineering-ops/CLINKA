@@ -434,7 +434,7 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
     walls = [...walls, ...more.under.walls.filter((w) => at(mid(w)) && !walls.some((v) => v.orientation === w.orientation && Math.hypot(mid(v).x - mid(w).x, mid(v).y - mid(w).y) < 300))];
   }
   const free = more.edits?.free;
-  const base0 = proposeWithSystems(more.standing?.walls ?? check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), ...(design.settled ? { settled: design.settled } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also, ...(pocket && !more.only ? { notInside: pocket } : {}), ...(more.only ?? more.cells ? { cells: more.only ?? more.cells } : {}),
+  const base0 = proposeWithSystems(more.standing?.walls ?? check.walls, detectDoors(d), inputs, { gridX, gridY, ...(design.guests ? { guests: design.guests } : {}), ...(design.settled ? { settled: design.settled } : {}), ...(design.axisNames ? { axisNames: design.axisNames } : {}), columnOverrides, edges, archColumns, offAxisWalls: offAxis, steps: findSteps(d), alsoInside: more.also, ...(pocket && !more.only ? { notInside: pocket } : {}), ...(more.only ?? more.cells ? { cells: more.only ?? more.cells } : {}),
     // the engineer's edits of this floor (floorEdits.ts)
     ...(more.edits?.beams && Object.keys(more.edits.beams).length ? { beamOverrides: more.edits.beams } : {}),
     ...(free?.beams?.length ? { freeBeams: free.beams } : {}),
