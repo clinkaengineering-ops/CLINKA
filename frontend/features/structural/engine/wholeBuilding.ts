@@ -81,6 +81,18 @@ export function storeysOfPlans(p: Pick<BuildingPlans, "floors" | "designFloor" |
   if (k >= 0 && floorCounts[floors[repeats].sheet] === undefined) out[k] += Math.max(0, total - out.reduce((a, v) => a + v, 0));
   return out;
 }
+/**
+ * The storeys built with another floor's plan because their own could not be laid over the building: each such plan once,
+ * and the plan that was used. Nothing said so but a cell of the floors' table (MS-19).
+ */
+export function builtOnAnother(p: Pick<BuildingPlans, "floors" | "designFloor">, through: Through | null): { titles: string[]; used: string } | null {
+  const { floors, designFloor } = p;
+  if (!through || designFloor < 0) return null;
+  const kind = floors[designFloor].sameAs;
+  const titles = checkedFloorsOf(floors).filter((f, k) => f.sameAs !== kind && floors.indexOf(f) === f.sameAs && f.kind !== "basement" && f.repeats === undefined && !through.floors[k]?.check).map((f) => f.title || "—");
+  return titles.length ? { titles: [...new Set(titles)], used: floors[designFloor].title || "—" } : null;
+}
+
 export type Through = NonNullable<ReturnType<typeof throughFloors>>;
 
 export interface OtherPlan {

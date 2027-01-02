@@ -41,7 +41,7 @@ export interface QualityContext {
     /** drawn by the engineer over a picture: there are no lines to hold it against */
     traced?: boolean;
     /** what the file's other sheets say of this building (buildingFloors.ts); absent for a file of one plan */
-    file?: { storeys: StoreyDoubt | null; /** the sections or the plans say how many storeys there are */ told: boolean; titles: ReturnType<typeof titlesAgainstLevels>; columns: FloorColumnsDiffer[]; /** floors whose own columns could be compared */ compared: number };
+    file?: { storeys: StoreyDoubt | null; /** the sections or the plans say how many storeys there are */ told: boolean; titles: ReturnType<typeof titlesAgainstLevels>; columns: FloorColumnsDiffer[]; /** floors whose own columns could be compared */ compared: number; /** floors built with another's plan: their own could not be laid over the building */ unread?: string[] };
   };
   /** what the engineer still has to answer about the reading, and about unusual results */
   openAsks?: number;
@@ -300,6 +300,7 @@ export const RULES: Rule[] = [
     run: (c) => {
       const f = c.read?.file;
       if (!f) return notNeeded("one plan only: nothing to compare with");
+      if (f.unread?.length) return { verdict: "review", detail: `built with another floor's plan, their own could not be laid over the building: ${f.unread.join(", ")}` };
       if (!f.compared) return notRun("no other floor's plan draws the building's columns");
       if (!f.columns.length) return { verdict: "pass", detail: `${f.compared} floors compared` };
       return {

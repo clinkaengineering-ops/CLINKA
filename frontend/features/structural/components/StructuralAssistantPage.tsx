@@ -83,7 +83,7 @@ import { SystemCompareCard } from "./SystemCompareCard";
 import { StandOutCard, type StandFloor } from "./StandOutCard";
 import { setStand } from "../engine/standOut";
 import { trySystem } from "../engine/systemCompare";
-import { designExtras, groundPlanOf, otherPlans, roomsCeiling, throughFloors, withFloorPockets, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
+import { designExtras, groundPlanOf, otherPlans, roomsCeiling, throughFloors, builtOnAnother, withFloorPockets, withRoomPosts, type BuildingPlans } from "../engine/wholeBuilding";
 import { projectKeyOfFile } from "../plans/plans";
 import { blocksDesign, planDoubt } from "../engine/planCheck";
 import { factsOfPlan, preCheck } from "../engine/preCheck";
@@ -1485,6 +1485,8 @@ export function StructuralAssistantPage() {
   const [plantedAck, setPlantedAck] = useState(false);
   const plantedKey = through?.planted.join(",") ?? "";
   useEffect(() => setPlantedAck(false), [plantedKey]);
+  /** storeys built with another floor's plan: their own could not be laid over the building */
+  const stoodIn = plans ? builtOnAnother(plans, through) : null, stoodInKey = `floor-stood-in:${stoodIn?.titles.join(",") ?? ""}`;
   const notices: Notice[] = [
     ...anomalies.map((a): Notice => {
       // (a floor that loses much more of its slab is a new question)
@@ -1503,6 +1505,9 @@ export function StructuralAssistantPage() {
     }),
     ...(through?.planted.length
       ? [{ key: "planted", title: t("st.floors.planted.title", { n: through.planted.length }), why: t("st.nt.planted.why"), fix: t("st.nt.planted.fix"), ids: through.planted, ackText: t("st.floors.planted.ack"), acked: plantedAck, onAck: setPlantedAck }]
+      : []),
+    ...(stoodIn
+      ? [{ key: stoodInKey, title: t("st.nt.floor-stood-in", { f: stoodIn.titles.join("، "), u: stoodIn.used }), why: t("st.nt.floor-stood-in.why"), fix: t("st.nt.floor-stood-in.fix"), ids: [], ackText: t("st.nt.ack"), acked: anomalyAck.includes(stoodInKey), onAck: (v: boolean) => setAnomalyAck((s) => (v ? [...s, stoodInKey] : s.filter((k) => k !== stoodInKey))) }]
       : []),
   ];
   const openNotices = notices.filter((n) => !n.acked).length;
@@ -1528,7 +1533,7 @@ export function StructuralAssistantPage() {
   const qualityCtx = useMemo<QualityContext | null>(() => (layout && design && loaded ? {
     layout, design, inputs, set: drawingSet, bbs,
     read: { drawing: loaded.drawing, walls: loaded.walls, doors: loaded.doors, archColumns: architectCols ? drawnCols : [], rooms: loaded.rooms, traced: !!scan,
-      ...(floors.length > 1 ? { file: { storeys: storeysDoubt, told: !!levelsRead || floors.some((f) => f.kind === "upper"), titles: titlesDoubt, columns: through ? columnsAgainstPlans(layout, through.floors) : [], compared: through?.floors.filter((f) => f.check?.method === "columns" && (f.check.drawn?.length ?? 0) >= 4).length ?? 0 } } : {}) },
+      ...(floors.length > 1 ? { file: { storeys: storeysDoubt, told: !!levelsRead || floors.some((f) => f.kind === "upper"), titles: titlesDoubt, columns: through ? columnsAgainstPlans(layout, through.floors) : [], compared: through?.floors.filter((f) => f.check?.method === "columns" && (f.check.drawn?.length ?? 0) >= 4).length ?? 0, unread: (plans && builtOnAnother(plans, through)?.titles) || [] } } : {}) },
     openAsks, openNotices, bareFloorMeant, doubt: doubt && !planAck ? "not like a floor plan" : null, stale: pending || redesigning, approved: approvedNow,
   } : null), [layout, design, inputs, drawingSet, bbs, loaded, architectCols, drawnCols, scan, openAsks, openNotices, bareFloorMeant, doubt, planAck, pending, redesigning, approvedNow]);
   // what the quality system found goes on every output: the sheets are stamped again, and nothing leaves before it is

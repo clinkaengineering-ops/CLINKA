@@ -523,6 +523,8 @@ function hangingEnds(l: Layout, off: { a: Pt; b: Pt; thickness: number }[]): str
   return [...out];
 }
 
+/** an architect's column this far from the crossing it is stood on is said, mm */
+const MOVED = 100;
 function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: LayoutOptions, added: Set<string>, restOn: Set<string> = new Set(), girders: Set<string> = new Set(), needs: Set<string> = new Set(), decide: Set<string> = new Set(), toWalls = false): Layout {
   const warnings: string[] = [];
   // toilet cubicles' partitions load the slab (below) and nothing else: no axis, no beam, no column by them
@@ -602,6 +604,9 @@ function layoutOnce(walls: Wall[], doors: Door[], inputs: DesignInputs, opts: La
     archByNode.set(`${i},${j}`, c);
   }
   if (!opts.settled && left) warnings.push(`arch-columns-left:${left}`);
+  // each stands on the crossing of its rows' mean lines: the ones that are not where the architect drew them are said (MS-15)
+  const moved = opts.settled ? [] : [...archByNode].map(([k, c]) => { const [i, j] = k.split(",").map(Number); return Math.hypot(xs[i] - c.at.x, ys[j] - c.at.y); }).filter((d) => d > MOVED);
+  if (moved.length) warnings.push(`arch-columns-moved:${moved.length} (${Math.round(Math.max(...moved) / 10)})`);
   if (!opts.settled && joined.size) warnings.push(`arch-columns-joined:${[...joined].join("، ")}`);
   const archAt = (x: number, y: number) => archByNode.get(`${xs.indexOf(x)},${ys.indexOf(y)}`);
 
