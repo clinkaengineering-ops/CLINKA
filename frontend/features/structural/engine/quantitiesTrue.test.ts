@@ -68,6 +68,13 @@ describe("plain concrete", () => {
 describe("footings and beams", () => {
   const b = make(plain, {});
 
+  it("a footing's bars are as many as its detail shows", () => {
+    for (const f of b.set.footings) for (const [bar, m, across] of [["bottom-x", f.meshL, f.B], ["bottom-y", f.meshB, f.L]] as const) {
+      const row = b.rows.find((r) => r.element === "footing" && r.mark === f.type && r.bar === bar)!;
+      expect(row.perMember).toBe(Math.ceil((m.count * (across - 100)) / 1000) + 1);
+    }
+  });
+
   it("no concrete of a beam is counted in its column too", () => {
     const at = (id: string, storey: number) => b.set.levels.find((l) => l.type === b.design.columns.find((c) => c.id === id)!.type)!.levels.find((l) => l.fromFloor <= storey && storey <= l.toFloor)!;
     const t = b.design.slabs.reduce((s, q) => s + q.thickness, 0) / b.design.slabs.length;
