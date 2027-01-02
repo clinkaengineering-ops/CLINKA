@@ -65,6 +65,12 @@ export function designCategory(sds: number, sd1: number, riskIV = false): Sdc {
 }
 
 /**
+ * The redundancy factor (SBC 301-CR-18 12.3.4): 1.0 in categories B and C; 1.3 in D, unless every storey is shown to keep
+ * its strength with a part of it lost (Table 12-4) — that is not checked here, so 1.3. On strength alone: drift and P-delta are without it.
+ */
+export const redundancy = (sdc: Sdc) => (sdc === "D" ? 1.3 : 1);
+
+/**
  * R and Cd of the lateral system the category calls for (frames, or a building
  * frame with RC walls). SBC 301-CR-18 Table 12-1 lowers ASCE 7's values:
  * special RC moment frame 6½ (ASCE 8), intermediate 4 (5), ordinary 2½ (3);

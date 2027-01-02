@@ -507,6 +507,8 @@ export interface FloorColumnCheck {
   title: string;
   /** null: the plan could not be laid over the design floor with confidence */
   check: GroundCheck | null;
+  /** how many storeys of the building it stands for (a basement: none); absent: not known */
+  storeys?: number;
   problems: { id: string; issue: ColumnIssue }[];
 }
 

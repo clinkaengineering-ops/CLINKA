@@ -10,7 +10,7 @@
 import { lateralCombos, type ModelResults, type Pattern } from "./buildingModel";
 import { COLUMN_MIN_STEEL, barCentre, blockDepthRatio, columnAxial, columnFyd, columnStressBlock, eccentricFactor, family, minEccentricity, profileId } from "./codes/active";
 import { FRAME_MIN_SHARE } from "./codes/assumptions";
-import type { LateralResult } from "./lateral";
+import { quakeUp, type LateralResult } from "./lateral";
 import type { ColumnDesign, DesignResult } from "./types";
 
 /** forces that act together on a column at one storey, ultimate: kN (compression +) and kN·m along its long and its short side */
@@ -31,7 +31,7 @@ const bothWays = (L: LateralResult) => family !== "ACI" || !L.sbc || ["D", "E", 
 export function columnCombos(design: DesignResult, walled: boolean): Partial<Record<Pattern, number>>[] {
   const L = design.lateral;
   if (!L) return [];
-  const so = { EQX: Math.max(1, L.secondOrder?.x ?? 1), EQY: Math.max(1, L.secondOrder?.y ?? 1) };
+  const by = quakeUp(L), so = { EQX: by.x, EQY: by.y };
   return lateralCombos(design, walled).flatMap((f) => {
     const other = f.EQX ? "EQY" : f.EQY ? "EQX" : null;
     return other && bothWays(L) ? [1, -1].map((s) => ({ ...f, [other]: s * CROSS * so[other] })) : [f];

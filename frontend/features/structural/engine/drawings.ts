@@ -3277,8 +3277,8 @@ function notesSheet(meta: SheetMeta, design: DesignResult, inputs: DesignInputs,
     );
   } else if (L?.sbc) {
     notes.push({
-      en: `Earthquake: ${codeNames().loads}, SDS = ${L.sbc.sds}g, SD1 = ${L.sbc.sd1}g, category ${L.sbc.sdc}, ${L.sbc.system} (R = ${L.R}, Cd = ${L.sbc.Cd}), Cs = ${L.sbc.cs}; wind ${inputs.windSpeed} m/s (3-s gust).`,
-      ar: `الزلازل: ${codeNames().loads}، SDS = ${L.sbc.sds}g، SD1 = ${L.sbc.sd1}g، الفئة ${L.sbc.sdc}، R = ${L.R}، Cd = ${L.sbc.Cd}، Cs = ${L.sbc.cs}؛ الرياح ${inputs.windSpeed} م/ث (هبة 3 ث).`,
+      en: `Earthquake: ${codeNames().loads}, SDS = ${L.sbc.sds}g, SD1 = ${L.sbc.sd1}g, category ${L.sbc.sdc}, ${L.sbc.system} (R = ${L.R}, Cd = ${L.sbc.Cd})${L.sbc.rho ? `, redundancy factor ${L.sbc.rho}` : ""}, Cs = ${L.sbc.cs}; wind ${inputs.windSpeed} m/s (3-s gust).`,
+      ar: `الزلازل: ${codeNames().loads}، SDS = ${L.sbc.sds}g، SD1 = ${L.sbc.sd1}g، الفئة ${L.sbc.sdc}، R = ${L.R}، Cd = ${L.sbc.Cd}${L.sbc.rho ? `، معامل الاحتياط الإنشائي ρ = ${L.sbc.rho}` : ""}، Cs = ${L.sbc.cs}؛ الرياح ${inputs.windSpeed} م/ث (هبة 3 ث).`,
     });
   } else if (L) {
     notes.push({

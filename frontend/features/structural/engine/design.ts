@@ -24,6 +24,7 @@ import type {
 } from "./types";
 import { atStorey, swayOf, type Sway } from "./bracing";
 import { blocksApart, floorSequence, galleryFloor, shareFloorSlabs, unbracedHeights, type OtherFloorLayout } from "./floorDesign";
+import { wideOnColumns } from "./frameWidth";
 import { settleFlat } from "./flatPlate";
 import { settleTwist } from "./balconyBeams";
 import { settleFaces } from "./columnFace";
@@ -1483,6 +1484,8 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
     if (all.length) result = { ...result, warnings: [...result.warnings.filter((w) => !own.includes(w)), `column-section-grown:${all.join(",")}`] };
   }
   if (driftGrown.size) result = { ...result, warnings: [...result.warnings, `columns-stiffened-drift:${[...driftGrown].join(",")}`] };
+  // the frames alone carry the earthquake: a beam wider than its column, as it came out, can hold does not work with it as analysed (ECP 203 p. 6-81)
+  if (family === "ECP" && result.lateral && !result.lateral.walls.length) { const wide = wideOnColumns(layout, result); if (wide.length) result = { ...result, warnings: [...result.warnings, `frame-wide-beams:${wide.join("، ")}`] }; }
   result = withStirrupZones(layout, result, inputs);
   return { ...result, records: traceDesign(result, inputs), validation: validateDesign(layout, result, inputs), geometry };
 }

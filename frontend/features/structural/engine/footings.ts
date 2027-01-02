@@ -5,6 +5,7 @@ import { punchAtEdge, raftReach } from "./raftPunching";
 import { standingPockets } from "./pocketCorner";
 import type { BarSet, Column, DesignInputs, DesignResult, Layout } from "./types";
 import { flexureSteel } from "./design";
+import { quakeUp } from "./lateral";
 import { faceForces, footActions, forStrength, punchingWithMoment, quakeAxial, soilWithQuake, strengthPressure, QUAKE_WORKING, type FootingQuake } from "./footingQuake";
 import { DEAD_FACTOR, family, WORKING_DIVISOR, seismicAxial, concreteE, lapDiameters, punchingQcupFooting, shearQcu, slabMinSteel } from "./codes/active";
 import { CRACK_LIMIT, crackWidth } from "./crackWidth";
@@ -442,7 +443,7 @@ export function designRaft(whole: Layout, wholeDesign: DesignResult, inputs: Des
   // the whole building overturned by the earthquake or the wind, either way: more at the edge, working level
   let qQuake: number | undefined;
   if (design.lateral) {
-    const Lt = design.lateral, so = Math.max(1, Lt.secondOrder?.x ?? 1, Lt.secondOrder?.y ?? 1);
+    const Lt = design.lateral, by = quakeUp(Lt), so = Math.max(by.x, by.y);
     const over = (f: (s: (typeof Lt.storeys)[number]) => number, k: number) => Lt.storeys.reduce((q, s) => q + f(s) * (s.z + h / 1000), 0) * k;
     const mx = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wx, 1)), my = Math.max(over((s) => s.fx, so / QUAKE_WORKING), over((s) => s.wy, 1));
     qQuake = qAverage + Math.max(0, ...corners.map((c) => tilt(c) + Math.max(Math.abs(bendingPressure(shape, mx, 0, c)), Math.abs(bendingPressure(shape, 0, my, c)))));

@@ -104,6 +104,9 @@ export interface CoreDesign {
   ok: boolean;
 }
 
+/** what the earthquake's forces are multiplied by for strength, each way: the second order, and the redundancy factor */
+export const quakeUp = (L: Partial<Pick<LateralResult, "secondOrder" | "sbc">>) => { const rho = L.sbc?.rho ?? 1; return { x: rho * Math.max(1, L.secondOrder?.x ?? 1), y: rho * Math.max(1, L.secondOrder?.y ?? 1) }; };
+
 export interface LateralResult {
   /** the walls, the drift and the columns' moments are from the 3-D analysis with the walls in it (wallDesign.ts) */
   analysed?: boolean;
@@ -124,7 +127,7 @@ export interface LateralResult {
   governs: { x: "seismic" | "wind"; y: "seismic" | "wind" };
   storeys: StoreyForce[];
   /** SBC 301 / ASCE 7 only: design accelerations, category, system */
-  sbc?: { sds: number; sd1: number; sdc: SBC.Sdc; system: string; Cd: number; cs: number; given: boolean };
+  sbc?: { sds: number; sd1: number; sdc: SBC.Sdc; system: string; Cd: number; cs: number; given: boolean; /** the redundancy factor on the earthquake's forces for strength (category D: 1.3, AN-08) */ rho?: number };
   /** EN 1998-1 only: ground, spectrum, ductility class */
   ec8?: { agR: number; ground: EC8.GroundType; S: number; TC: number; q: number; ductility: "DCL" | "DCM"; lambda: number; veryLow: boolean };
   walls: WallDesign[];
@@ -365,7 +368,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     driftAmp = sys.Cd / gI;
     driftLim = SBC.driftLimit(inputs.buildingType);
     kDist = SBC.distributionK(T);
-    sbc = { sds: Math.round(acc.sds * 1000) / 1000, sd1: Math.round(acc.sd1 * 1000) / 1000, sdc, system: sys.name, Cd: sys.Cd, cs: Math.round(cs * 10000) / 10000, given };
+    sbc = { sds: Math.round(acc.sds * 1000) / 1000, sd1: Math.round(acc.sd1 * 1000) / 1000, sdc, system: sys.name, Cd: sys.Cd, cs: Math.round(cs * 10000) / 10000, given, ...(SBC.redundancy(sdc) > 1 ? { rho: SBC.redundancy(sdc) } : {}) };
     if (sdc === "D") warnings.push("sbc-special-detailing");
     else if (sdc === "C") warnings.push("detailing-not-drawn"); // (P-229)
     // the equivalent lateral force procedure: regular buildings, T < 3.5 Ts
@@ -424,7 +427,9 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
   const windY = storeys.reduce((s, f) => s + f.wy, 0);
   // Factored lateral loads: seismic 1.0·S (with 1.12D + αL); wind 0.8·1.6·W.
   // …the seismic ones multiplied by the second-order factor when the storeys' stability asks for it (the wind's are not)
-  const soX = Math.max(1, opts.secondOrder?.x ?? 1), soY = Math.max(1, opts.secondOrder?.y ?? 1);
+  const pdX = Math.max(1, opts.secondOrder?.x ?? 1), pdY = Math.max(1, opts.secondOrder?.y ?? 1);
+  // …and by the redundancy factor of the American family's category D (AN-08); the drift is without it
+  const soX = pdX * (sbc?.rho ?? 1), soY = pdY * (sbc?.rho ?? 1);
   const vX = Math.max(soX * Fb, WIND_FACTOR * windX), vY = Math.max(soY * Fb, WIND_FACTOR * windY);
   const mX = Math.max(soX * storeys.reduce((s, f) => s + f.fx * f.z, 0), WIND_FACTOR * storeys.reduce((s, f) => s + f.wx * f.z, 0));
   const mY = Math.max(soY * storeys.reduce((s, f) => s + f.fx * f.z, 0), WIND_FACTOR * storeys.reduce((s, f) => s + f.wy * f.z, 0));
@@ -614,7 +619,7 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     baseShearSeismic: Math.round(Fb),
     baseShearWind: { x: Math.round(windX), y: Math.round(windY) },
     governs: { x: soX * Fb >= WIND_FACTOR * windX ? "seismic" : "wind", y: soY * Fb >= WIND_FACTOR * windY ? "seismic" : "wind" },
-    ...(soX > 1 || soY > 1 ? { secondOrder: { x: soX, y: soY } } : {}),
+    ...(pdX > 1 || pdY > 1 ? { secondOrder: { x: pdX, y: pdY } } : {}),
     storeys: storeys.map((s) => ({ ...s, w: Math.round(s.w), fx: Math.round(s.fx), wx: Math.round(s.wx), wy: Math.round(s.wy) })),
     ...(sbc ? { sbc } : {}),
     ...(ec8 ? { ec8 } : {}),

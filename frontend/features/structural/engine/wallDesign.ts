@@ -8,7 +8,7 @@ import { lateralCombos, type ModelResults, type Pattern } from "./buildingModel"
 import { compareWithDesign } from "./buildingModel";
 import { CONCRETE_UNIT } from "./codes/active";
 import { FRAME_MIN_SHARE } from "./codes/assumptions";
-import { barArea, wallEnds, wallWeb, type CoreDesign, type LateralResult, type WallDesign } from "./lateral";
+import { barArea, quakeUp, wallEnds, wallWeb, type CoreDesign, type LateralResult, type WallDesign } from "./lateral";
 import type { DesignInputs, DesignResult } from "./types";
 import { wallFramePlan } from "./wallFrame";
 import { centroidOf, designSection, type SectionForce, type SectionLeg } from "./wallSection";
@@ -66,7 +66,7 @@ export function designWalls(res: ModelResults, design: DesignResult, inputs: Des
     cores.push({ legs: g.map((i) => L.walls[i].id), mx: Math.round(mx), my: Math.round(my), use: Math.round(d.use * 100) / 100, ok: d.ok });
   }
 
-  const base = { X: 0, Y: 0 }, soX = L.secondOrder?.x ?? 1, soY = L.secondOrder?.y ?? 1;
+  const base = { X: 0, Y: 0 }, { x: soX, y: soY } = quakeUp(L);
   base.X = Math.max(1, soX * L.baseShearSeismic, L.baseShearWind.x); base.Y = Math.max(1, soY * L.baseShearSeismic, L.baseShearWind.y);
   const walls: WallDesign[] = L.walls.map((w) => {
     const { vu, mu } = forces.get(w.id)!, web = wallWeb(vu, w.length, w.thickness, inputs.fcu, inputs.fy);

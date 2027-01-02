@@ -48,8 +48,8 @@ export function withRoomPosts(p: BuildingPlans, plain: Layout, inputs: DesignInp
 export function throughFloors(p: BuildingPlans, layout: Layout, inputs: DesignInputs) {
   const { raw, floors, designFloor } = p;
   if (!raw || floors.length < 2 || designFloor < 0) return null;
-  const kind = floors[designFloor].sameAs;
-  return columnsThroughFloors(
+  const kind = floors[designFloor].sameAs, storeys = storeysOfPlans(p, inputs.floors);
+  const through = columnsThroughFloors(
     layout,
     p.loaded.walls,
     checkedFloorsOf(floors).map((f) => {
@@ -58,6 +58,20 @@ export function throughFloors(p: BuildingPlans, layout: Layout, inputs: DesignIn
     }),
     inputs.site,
   );
+  return { ...through, floors: through.floors.map((f, k) => ({ ...f, storeys: storeys[k] })) };
+}
+
+/** How many storeys each of the checked plans stands for, bottom to top: a basement none, the floor that repeats what the others leave. */
+export function storeysOfPlans(p: Pick<BuildingPlans, "floors" | "designFloor" | "floorCounts">, total: number): number[] {
+  const { floors, designFloor, floorCounts } = p, checked = checkedFloorsOf(floors), repeats = repeatedFloor(floors, designFloor) ?? designFloor;
+  const many = (f: FloorPlan) => {
+    if (f.kind === "basement" || f.repeats !== undefined) return 0;
+    const first = f.sameAs, said = floorCounts[floors[first]?.sheet ?? f.sheet];
+    return said === undefined ? 1 : floors.indexOf(f) === first ? said : 0; // (said for the first of the plans that are one floor)
+  };
+  const out = checked.map(many), k = checked.indexOf(floors[repeats]);
+  if (k >= 0 && floorCounts[floors[repeats].sheet] === undefined) out[k] += Math.max(0, total - out.reduce((a, v) => a + v, 0));
+  return out;
 }
 export type Through = NonNullable<ReturnType<typeof throughFloors>>;
 
@@ -126,6 +140,9 @@ export function plantedColumns(through: Through | null, floors: number): { id: s
   return (through?.planted ?? []).map((id) => {
     let top = -1;
     through!.floors.forEach((f, k) => { if (f.problems.some((q) => q.id === id && q.issue === "planted")) top = k; });
+    // the storeys it does not stand in, by what each plan stands for: the share of the plans is not the share of the storeys (MS-16)
+    const under = through!.floors.slice(0, top + 1);
+    if (floors > 1 && top >= 0 && under.every((f) => f.storeys !== undefined)) return { id, share: 1 - Math.min(floors - 1, Math.max(1, under.reduce((a, f) => a + f.storeys!, 0))) / floors };
     const total = Math.max(1, through!.floors.length);
     return { id, share: Math.min(1, Math.max(1 / Math.max(1, floors), 1 - (top + 1) / total)) };
   });

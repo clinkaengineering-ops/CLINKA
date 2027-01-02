@@ -8,6 +8,7 @@
 // gets smaller going up keeps its section, or its side along the sway grows. The building is analysed again after each step.
 import type { ModelResults } from "./buildingModel";
 import type { LateralResult } from "./lateral";
+import { storeySway } from "./twistSway";
 import type { ColumnDesign } from "./types";
 
 type Way = "X" | "Y";
@@ -16,10 +17,7 @@ export interface StoreyDrift { storey: number; way: Way; drift: number }
 /** every storey's drift under the earthquake, over its height, as the code asks for it (with the code's factors) */
 export function storeyDrifts(res: ModelResults, amp: number): StoreyDrift[] {
   const { model } = res;
-  return (["X", "Y"] as const).flatMap((way) => {
-    const disp = res.byPattern[way === "X" ? "EQX" : "EQY"].disp, d = way === "X" ? 0 : 1;
-    return model.diaphragms.map((g, s) => ({ storey: s, way, drift: (Math.abs(disp[g.master][d] - (s > 0 ? disp[model.diaphragms[s - 1].master][d] : 0)) / model.storeys[s].height) * amp }));
-  });
+  return (["X", "Y"] as const).flatMap((way) => model.diaphragms.map((_, s) => ({ storey: s, way, drift: storeySway(res, way, s) * amp })));
 }
 
 /** the lateral design with the drift the analysis found in place of the simple method's */

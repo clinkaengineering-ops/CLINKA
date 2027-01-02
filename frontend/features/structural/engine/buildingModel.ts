@@ -33,6 +33,8 @@ import { shearDepth, beamStirrups, mostStirrups } from "./stirrups";
 import { ARM_STIFF, wallFramePlan } from "./wallFrame";
 import { ACCIDENTAL_ECCENTRICITY, CRACKED } from "./codes/assumptions";
 import { standingWeight } from "./standingWeight";
+import { quakeUp } from "./lateral";
+import { raiseTwist, storeySway, twistOf, type TwistUp } from "./twistSway";
 
 export type Pattern = "DEAD" | "SDL" | "LIVE" | "EQX" | "EQY" | "WX" | "WY" | "TQX" | "TQY";
 export const PATTERNS: Pattern[] = ["DEAD", "SDL", "LIVE", "EQX", "EQY", "WX", "WY", "TQX", "TQY"];
@@ -86,6 +88,10 @@ export interface BuildingModel {
   diaphragms: Diaphragm[];
   /** the concrete walls are in the frame: the earthquake and the wind are shared by the analysis itself */
   walled?: boolean;
+  /** the code asks for more where the floors turn (the American family's category C and up: twistSway.ts) */
+  twistAsked?: boolean;
+  /** …and what the analysis found: Ax of each floor, already in the torque's loads */
+  twistUp?: TwistUp;
   /** the walls drawn as one piece of concrete, by their marks: joined round their corners */
   joined?: Set<string>;
   /** E, G (kN/m²), concrete strength (MPa) and unit weight (kN/m³) */
@@ -689,6 +695,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     members,
     diaphragms,
     ...(walls.length ? { walled: true, joined } : {}),
+    ...(family === "ACI" && L && L.baseShearSeismic > 0 && ["C", "D"].includes(L.sbc?.sdc ?? "") ? { twistAsked: true } : {}),
     material: { E, G, fc: inputs.fcu, unit: CONCRETE_UNIT, name: `CONC${inputs.fcu}` },
     loads,
     combos,
@@ -712,6 +719,12 @@ export interface ModelResults {
 export function analyzeModel(model: BuildingModel): ModelResults {
   const frame = new SpaceFrame(model.nodes, model.members, model.diaphragms);
   const byPattern = Object.fromEntries(PATTERNS.map((p) => [p, frame.solve({ strips: model.loads[p].strips, nodal: model.loads[p].nodal })])) as Record<Pattern, Frame3Result>;
+  // the floors turn too much: the torque of the accidental eccentricity is raised, once, and solved again (AN-08)
+  if (model.twistAsked && !model.twistUp) {
+    model.twistUp = twistOf({ model, byPattern });
+    raiseTwist(model, model.twistUp);
+    for (const [way, p] of [["X", "TQX"], ["Y", "TQY"]] as const) if (model.twistUp[way]) byPattern[p] = frame.solve({ strips: model.loads[p].strips, nodal: model.loads[p].nodal });
+  }
   const combine = (factors: Partial<Record<Pattern, number>>) => {
     const fs = (Object.entries(factors) as [Pattern, number][]).filter(([, f]) => f);
     const ends = model.members.map((_, k) => {
@@ -787,11 +800,11 @@ export function lateralCombos(design: DesignResult, walled = false): Partial<Rec
   if (!L || (L.walls.length && !walled)) return [];
   const out: Partial<Record<Pattern, number>>[] = [];
   const add = (dl: number, ll: number, lat: Partial<Record<Pattern, number>>) => out.push({ DEAD: dl, SDL: dl, ...(ll ? { LIVE: ll } : {}), ...lat });
-  const eq = L.baseShearSeismic > 0, sds = L.sbc?.sds ?? 0;
+  const eq = L.baseShearSeismic > 0, sds = L.sbc?.sds ?? 0, by = quakeUp(L);
   for (const sign of [1, -1]) {
     if (eq) for (const p of ["EQX", "EQY"] as const) for (const turn of [1, -1]) {
       const tq = p === "EQX" ? "TQX" : "TQY";
-      const f = sign * Math.max(1, (p === "EQX" ? L.secondOrder?.x : L.secondOrder?.y) ?? 1);
+      const f = sign * (p === "EQX" ? by.x : by.y);
       if (family === "ACI") { add(1.2 + 0.2 * sds, 1, { [p]: f, [tq]: turn * f }); add(0.9 - 0.2 * sds, 0, { [p]: f, [tq]: turn * f }); }
       else if (family === "EC") add(1, 0.3, { [p]: f, [tq]: turn * f });
       else { add(1.12, 0.5, { [p]: f, [tq]: turn * f }); add(0.9, 0, { [p]: f, [tq]: turn * f }); }
@@ -886,15 +899,7 @@ export function compareWithDesign(res: ModelResults, design: DesignResult): Mode
   const g = gi >= 0 && design.basement ? beamChecks([gi], design.basement.beams, "GF") : none;
   // drift: storey by storey at the masters
   const drift = { x: 0, y: 0 };
-  for (const [p, d] of [["EQX", 0], ["EQY", 1]] as const) {
-    const disp = res.byPattern[p].disp;
-    model.diaphragms.forEach((dg, si) => {
-      const below = si > 0 ? disp[model.diaphragms[si - 1].master][d] : 0;
-      const dr = Math.abs(disp[dg.master][d] - below) / model.storeys[si].height;
-      if (d === 0) drift.x = Math.max(drift.x, dr);
-      else drift.y = Math.max(drift.y, dr);
-    });
-  }
+  model.diaphragms.forEach((_, si) => { drift.x = Math.max(drift.x, storeySway(res, "X", si)); drift.y = Math.max(drift.y, storeySway(res, "Y", si)); });
   // equilibrium of the gravity patterns
   const applied = (["DEAD", "SDL", "LIVE"] as Pattern[]).reduce((s, p) => {
     let tot = 0;
@@ -1202,14 +1207,14 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     // and what the earthquake adds to it or takes off it (the concrete walls are in the model with the frames)
     const quakeN = new Map<string, number>(), quakeSigned = new Map<string, { x: [number, number]; y: [number, number] }>();
     if (cur.lateral && (!cur.lateral.walls.length || model.walled) && cur.lateral.baseShearSeismic > 0) {
-      const so = cur.lateral.secondOrder;
+      const so = quakeUp(cur.lateral);
       model.members.forEach((m, k) => {
         if (m.kind !== "column" || m.storey !== 0) return;
         const N = (p: Pattern) => Math.abs(finalRes.byPattern[p].ends[k].i[0]);
-        quakeN.set(m.ref, Math.round(Math.max((so?.x ?? 1) * (N("EQX") + N("TQX")), (so?.y ?? 1) * (N("EQY") + N("TQY")))));
+        quakeN.set(m.ref, Math.round(Math.max(so.x * (N("EQX") + N("TQX")), so.y * (N("EQY") + N("TQY")))));
         // (the same with their signs, the force's own and its twist's, for a footing that several columns share: AN-09)
         const S = (p: Pattern, k2: number) => k2 * finalRes.byPattern[p].ends[k].i[0];
-        quakeSigned.set(m.ref, { x: [S("EQX", so?.x ?? 1), S("TQX", so?.x ?? 1)], y: [S("EQY", so?.y ?? 1), S("TQY", so?.y ?? 1)] });
+        quakeSigned.set(m.ref, { x: [S("EQX", so.x), S("TQX", so.x)], y: [S("EQY", so.y), S("TQY", so.y)] });
       });
     }
     // the transfer beams' own forces, and what their ends give the columns that hold them (under and over the beam)

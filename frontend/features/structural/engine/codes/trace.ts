@@ -474,7 +474,7 @@ function traceDesignImpl(design: DesignResult, inputs: DesignInputs): CalcRecord
   } else if (L?.sbc) {
     const s = L.sbc;
     out.push({ rule: (s.given ? loadRules().given : loadRules().site).id, subject: { en: "site", ar: "الموقع" }, inputs: { SS: inputs.ss ?? 0, S1: inputs.s1 ?? 0, site: inputs.siteClass ?? "D" }, output: { SDS: s.sds, SD1: s.sd1 } });
-    out.push({ rule: loadRules().sdc.id, subject: { en: "building", ar: "المبنى" }, inputs: { SDS: s.sds, SD1: s.sd1 }, output: { category: s.sdc, system: s.system, R: L.R, Cd: s.Cd } });
+    out.push({ rule: loadRules().sdc.id, subject: { en: "building", ar: "المبنى" }, inputs: { SDS: s.sds, SD1: s.sd1 }, output: { category: s.sdc, system: s.system, R: L.R, Cd: s.Cd, ...(s.rho ? { rho: s.rho } : {}) } });
     out.push({ rule: loadRules().period.id, subject: { en: "building", ar: "المبنى" }, inputs: { H: L.height, walls: L.walls.length ? "yes" : "no" }, output: { Ta: L.period } });
     out.push({ rule: loadRules().cs.id, subject: { en: "building", ar: "المبنى" }, inputs: { SDS: s.sds, SD1: s.sd1, T: L.period, R: L.R, Ie: L.importance, W: L.weight }, output: { Cs: s.cs, V: L.baseShearSeismic, windX: L.baseShearWind.x, windY: L.baseShearWind.y } });
     out.push({
