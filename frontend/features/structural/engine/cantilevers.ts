@@ -158,8 +158,8 @@ const ROOM_WALL = 200;
  * same shape as a parapet with its returns, and was taken for one: a metre of parapet on the tip where a wall of the
  * storey's height stands (RD-13). `balconies`: as they were found.
  */
-export function standingOut(walls: Wall[], layout: Layout, storey: number, balconies: Cantilever[]): { balconies: Cantilever[]; rooms: Cantilever[] } {
-  const thick = findProjections(walls, layout, storey, [], true).filter((c) => (c.wall?.t ?? 0) >= ROOM_WALL);
+export function standingOut(walls: Wall[], layout: Layout, storey: number, balconies: Cantilever[], floor: FloorPast[] = []): { balconies: Cantilever[]; rooms: Cantilever[] } {
+  const thick = findProjections(walls, layout, storey, [], true, floor).filter((c) => (c.wall?.t ?? 0) >= ROOM_WALL);
   const along = (c: Cantilever): [number, number] => (c.side.endsWith("Y") ? [c.min.x, c.max.x] : [c.min.y, c.max.y]);
   const isRoom = (b: Cantilever) => thick.some((c) => {
     if (c.beamId !== b.beamId || c.side !== b.side || Math.abs(c.projection - b.projection) > 300) return false;
@@ -167,8 +167,11 @@ export function standingOut(walls: Wall[], layout: Layout, storey: number, balco
     return Math.min(p[1], q[1]) - Math.max(p[0], q[0]) >= 0.8 * (q[1] - q[0]);
   });
   const kept = balconies.filter((b) => !isRoom(b));
-  return { balconies: kept, rooms: findProjections(walls, layout, storey, kept, true) };
+  return { balconies: kept, rooms: findProjections(walls, layout, storey, kept, true, floor) };
 }
+
+/** along this stretch of a side, mm, the floor is known to go on past the last axis: its own walls enclose it */
+export interface FloorPast { side: Cantilever["side"]; from: number; to: number }
 
 /** the walls of one line of a façade, with its windows and doors between them, mm */
 const RUN_GAP = 3000;
@@ -184,9 +187,10 @@ const MIN_BESIDE = 300;
  * floor's own walls: a run of them parallel to an outer beam and outside it, closed at both ends by walls that come
  * back to the beam. The slab is carried from the beam, with that wall on its tip taken at its full height (a balcony's
  * parapet is drawn the same way, and is lighter). `windowed`: a bay whose corner is a window or cut off is a bay too: its
- * side may stop short of the outer wall, or at one end be a turn of that wall alone.
+ * side may stop short of the outer wall, or at one end be a turn of that wall alone. `floor`: where the floor is known to
+ * go on, the outer wall alone is enough: a corner all of glass draws no side.
  */
-export function findProjections(walls: Wall[], layout: Layout, storey: number, known: Cantilever[] = [], windowed = false): Cantilever[] {
+export function findProjections(walls: Wall[], layout: Layout, storey: number, known: Cantilever[] = [], windowed = false, floor: FloorPast[] = []): Cantilever[] {
   const cellIn = (i: number, j: number) => !!layout.inside[i]?.[j];
   const out: Cantilever[] = [];
   for (const bm of layout.beams) {
@@ -229,14 +233,17 @@ export function findProjections(walls: Wall[], layout: Layout, storey: number, k
       return turn ? { at, joined: false } : null;
     };
     let best: Cantilever | null = null;
+    const side: Cantilever["side"] = X ? (sign > 0 ? "+Y" : "-Y") : sign > 0 ? "+X" : "-X", sure = floor.filter((f) => f.side === side);
+    /** the end of a run is where the floor is known to be */
+    const within = (at: number) => (sure.some((f) => at >= f.from - 300 && at <= f.to + 300) ? { at, joined: true } : null);
     for (const r of runs) {
-      const s0 = sideNear(r, r.a), s1 = sideNear(r, r.b);
+      const s0 = sideNear(r, r.a) ?? within(r.a), s1 = sideNear(r, r.b) ?? within(r.b);
       if (!s0 || !s1 || !(s0.joined || s1.joined)) continue;
       const lo = Math.max(Math.min(r.a, s0.at), from), hi = Math.min(Math.max(r.b, s1.at), to);
       if (hi - lo < 1000 || (best && best.projection >= r.off)) continue;
       const tip = line + sign * r.off, l = Math.min(line, tip), h = Math.max(line, tip);
       best = {
-        id: "", beamId: bm.id, side: X ? (sign > 0 ? "+Y" : "-Y") : sign > 0 ? "+X" : "-X",
+        id: "", beamId: bm.id, side,
         min: X ? { x: lo, y: l } : { x: l, y: lo }, max: X ? { x: hi, y: h } : { x: h, y: hi },
         projection: Math.round(r.off), length: Math.round(hi - lo), projects: true, wall: { t: r.t, h: storey },
       };
