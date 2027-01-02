@@ -55,7 +55,7 @@ export interface PlatePanel {
 /** Is this panel one the rectangle coefficients do not fit? */
 export function isPlatePanel(p: SlabPanel): boolean {
   // a rectangle with a free edge is not the rectangle the coefficients are for (those are held on four sides)
-  return !!p.poly && p.poly.length >= 3 && (p.cutFactor !== undefined || !!p.irregular) && (shapeName(p.poly) !== "rectangle" || !!p.edgeFree?.some(Boolean));
+  return !!p.poly && p.poly.length >= 3 && (p.cutFactor !== undefined || !!p.irregular || !!p.edgeFree?.some(Boolean)) && (shapeName(p.poly) !== "rectangle" || !!p.edgeFree?.some(Boolean));
 }
 
 const CACHE = new WeakMap<Pt[], Map<string, PlatePanel | null>>();

@@ -683,7 +683,7 @@ export function designFootings(
     // the rectangle stays where it is while the soil carries its harder side; past that it is centred under the loads
     const edge = ((1.1 * members.reduce((s, f) => s + f.pWork, 0)) / (((x1 - x0) / 1000) * ((y1 - y0) / 1000))) * harderSide(members, r);
     if (members.length > PAD_COLUMNS) return towardsLoads(members, r);
-    return members.some((f) => pairOf(f.id) || f.core) || edge > q ? underLoads(members, r) : r;
+    return members.some((f) => pairOf(f.id) || f.core) || edge > q || !soilUnder(members, r).ok ? underLoads(members, r) : r;
   };
   /** the pressure under a joined footing's harder corner ÷ its average: its columns' loads do not meet at its middle (P-104) */
   const harderSide = (members: FootingDesign[], r: R) => {
@@ -691,19 +691,30 @@ export function designFootings(
     return 1 + off("x", r.x0, r.x1) + off("y", r.y0, r.y1);
   };
   /** the earthquake's moments of a joined footing's columns together, along its own sides (L along X) */
-  const quakeOf = (members: FootingDesign[]) => {
+  // …and the couple their axial forces make about its middle: the earthquake lifts one column and presses the other (AN-09)
+  const signed = new Map(design.columns.flatMap((c) => (c.quakeSigned && quake.has(c.id) ? [[c.id, c.quakeSigned] as const] : [])));
+  const quakeOf = (members: FootingDesign[], mid: { x: number; y: number }) => {
     const acts = members.flatMap((f) => { const a = quake.get(f.id); return a ? [{ f, a }] : []; });
-    return acts.length ? {
-      mL: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mL : k.a.mB), 0), mB: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mB : k.a.mL), 0),
-      n: Math.max(...acts.map((k) => k.a.n)), storey: acts[0].a.storey, up: acts[0].a.up,
-    } : null;
+    if (!acts.length) return null;
+    const own = { mL: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mL : k.a.mB), 0), mB: acts.reduce((m, k) => m + (k.f.orient === "X" ? k.a.mB : k.a.mL), 0), n: Math.max(...acts.map((k) => k.a.n)), storey: acts[0].a.storey, up: acts[0].a.up };
+    const pairs = acts.filter((k) => signed.has(k.f.id));
+    if (pairs.length < 2) return own;
+    // (a lift's or a stair's walls on the same footing: their own axial force has no sign here, so it is added)
+    const rest = acts.filter((k) => !signed.has(k.f.id)).reduce((m, k) => Math.max(m, k.a.n), 0);
+    let n = 0, cX = 0, cY = 0;
+    for (const way of ["x", "y"] as const) {
+      const sum = (arm: (f: FootingDesign) => number) => [0, 1].reduce((t, q) => t + Math.abs(pairs.reduce((s, k) => s + signed.get(k.f.id)![way][q] * arm(k.f), 0)), 0);
+      n = Math.max(n, sum(() => 1)); cX = Math.max(cX, sum((f) => (f.at.x - mid.x) / 1000)); cY = Math.max(cY, sum((f) => (f.at.y - mid.y) / 1000));
+    }
+    return { ...own, mL: own.mL + cX, mB: own.mB + cY, n: n + rest };
   };
+  const midOf = (r: R) => ({ x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 });
   /** the footing of such a pair: centred under its columns' loads (one carries far more), and wide enough for the earthquake */
   const underLoads = (members: FootingDesign[], r: R): R => {
     const w = members.reduce((s, f) => s + f.pWork, 0), h = Math.max(...members.map((f) => f.h));
     const cx = members.reduce((s, f) => s + f.pWork * f.at.x, 0) / w, cy = members.reduce((s, f) => s + f.pWork * f.at.y, 0) / w;
     let L = up(2 * Math.max(cx - r.x0, r.x1 - cx), 50), B = up(2 * Math.max(cy - r.y0, r.y1 - cy), 50);
-    const act = quakeOf(members);
+    const act = quakeOf(members, { x: cx, y: cy });
     for (let k = 0; act && k < 120; k++) {
       const s = soilWithQuake({ L, B, h }, w * WORKING_DIVISOR, w, act, q);
       if (s.ok) break;
@@ -714,7 +725,7 @@ export function designFootings(
   };
   /** the soil under a rectangle with its columns' loads where they are, and the earthquake's moments of them all */
   const soilUnder = (members: FootingDesign[], r: R) => {
-    const w = members.reduce((s, f) => s + f.pWork, 0), h = Math.max(...members.map((f) => f.h)), act = quakeOf(members);
+    const w = members.reduce((s, f) => s + f.pWork, 0), h = Math.max(...members.map((f) => f.h)), act = quakeOf(members, midOf(r));
     const e = (k: "x" | "y", mid: number) => (members.reduce((s, f) => s + f.pWork * f.at[k], 0) / w - mid) / 1000, ex = e("x", (r.x0 + r.x1) / 2), ey = e("y", (r.y0 + r.y1) / 2);
     const off = { mL: Math.abs(ex) * w * QUAKE_WORKING, mB: Math.abs(ey) * w * QUAKE_WORKING };
     const box = { L: r.x1 - r.x0, B: r.y1 - r.y0, h }, all = soilWithQuake(box, w * WORKING_DIVISOR, w, { mL: off.mL + (act?.mL ?? 0), mB: off.mB + (act?.mB ?? 0), n: act?.n ?? 0, storey: act?.storey ?? 3 }, q);
@@ -772,7 +783,7 @@ export function designFootings(
     const at = { x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 };
     const sumPu = members.reduce((s, f) => s + f.pWork * WORKING_DIVISOR, 0);
     // the earthquake's moments of all its columns together, along its own sides
-    const sum = quakeOf(members), walls = members.filter((f) => f.core), big = members.length > PAD_COLUMNS;
+    const sum = quakeOf(members, at), walls = members.filter((f) => f.core), big = members.length > PAD_COLUMNS;
     // (bent all over for the pressure of its harder side)
     const rest = (sumPu / ((L / 1000) * (B / 1000))) * harderSide(members, r);
     // with a lift's or a stair's walls on it their moment presses one side harder: bent for that pressure all over

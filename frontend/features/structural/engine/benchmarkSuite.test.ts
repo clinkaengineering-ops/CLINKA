@@ -56,7 +56,7 @@ function fromDrawing(d: ParsedDrawing, inputs: DesignInputs = { ...TEST_INPUTS, 
 
 const item = (r: DesignResult, id: string) => r.validation!.items.find((i) => i.id === id);
 /** the invariants every sound building must hold */
-function sound(name: string, L: Layout, r: DesignResult) {
+function sound(name: string, L: Layout, r: DesignResult, irregular: string[] = []) {
   const why = (s: string) => `${name}: ${s}`;
   expect(L.columns.length, why("columns")).toBeGreaterThanOrEqual(4);
   expect(L.slabs.length, why("slabs")).toBeGreaterThan(0);
@@ -71,7 +71,9 @@ function sound(name: string, L: Layout, r: DesignResult) {
   expect(sb.worstStorey, why("every storey balances")).toBeLessThan(0.01);
   expect(sb.verdict, why(`second-order: theta ${sb.theta}`)).not.toBe("unstable");
   expect(r.slabs.every((s) => s.ok), why("slabs carry their moments")).toBe(true);
-  expect(r.records!.filter((x) => x.check && !x.check.ok).map((x) => `${x.rule} ${x.subject.en}`), why("calculation records")).toEqual([]);
+  // the code's simple earthquake method is for a regular building: one that is not is told so, and why, and nothing else fails
+  expect(r.lateral!.reasons ?? [], why("irregular")).toEqual(irregular);
+  expect(r.records!.filter((x) => x.check && !x.check.ok).map((x) => `${x.rule} ${x.subject.en}`), why("calculation records")).toEqual(irregular.length ? ["ECP201.seismic.staticLimits building"] : []);
 }
 
 describe("benchmark: buildings on their axes", () => {
@@ -84,7 +86,7 @@ describe("benchmark: buildings on their axes", () => {
   it("an L-shaped building: the notch is outside, the slabs cover the L and nothing else", () => {
     // 12 × 12 with the upper right 6 × 6 missing
     const { L, r } = build([wall(0, 0, 12000, 0), wall(12000, 0, 12000, 6000), wall(6000, 6000, 12000, 6000), wall(6000, 6000, 6000, 12000), wall(0, 12000, 6000, 12000), wall(0, 0, 0, 12000), wall(6000, 0, 6000, 6000), wall(0, 6000, 6000, 6000)]);
-    sound("L-shape", L, r);
+    sound("L-shape", L, r, ["plan-shape"]);
     const area = L.slabs.reduce((s, p) => s + (p.area ?? ((p.max.x - p.min.x) * (p.max.y - p.min.y)) / 1e6), 0);
     expect(area).toBeCloseTo(108, 0); // 144 − 36
     expect(L.columns.some((c) => c.at.x > 6500 && c.at.y > 6500)).toBe(false); // none in the notch
@@ -95,7 +97,7 @@ describe("benchmark: buildings on their axes", () => {
   it("storeys of different heights: the model stands at the real levels and still balances", () => {
     const inputs = { ...TEST_INPUTS, floors: 4, storeyHeights: [3600, 2800, 3200, 3000] };
     const { L, r } = build(hallWalls, [], inputs);
-    sound("uneven storeys", L, r);
+    sound("uneven storeys", L, r, ["soft-storey"]); // 2.8 m under 3.2 m: under three quarters of its stiffness
     expect(r.lateral!.height).toBe(12.6);
     expect(r.model3d!.stability!.storeys.map((s) => s.height)).toEqual([3.6, 2.8, 3.2, 3]);
   });

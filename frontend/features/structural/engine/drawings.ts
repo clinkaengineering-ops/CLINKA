@@ -2816,7 +2816,8 @@ function specialSheet(meta: SheetMeta, design: DesignResult, no: string): Drawin
         [v("Shell thickness", "سمك القشرة"), `${d.t / 10} cm`],
         [v("Mesh both ways", "شبكة في الاتجاهين"), `${d.mesh} mm²/m`],
         [v("Hoop steel near the base", "حديد حلقي عند القاعدة"), `${d.hoopSteel} mm²/m`],
-        [v("Ring beam", "الكمرة الحلقية"), `${d.ring.b / 10}×${d.ring.h / 10} cm — ${d.ring.bars}`],
+        [v("Ring beam", "الكمرة الحلقية"), `${d.ring.b / 10}×${d.ring.h / 10} cm${d.ring.face ? "" : ` — ${d.ring.bars}`}`],
+        ...(d.ring.face ? [[v("Ring: top bars / bottom bars", "الحلقة: حديد علوي / سفلي"), `${d.ring.face} / ${d.ring.face}`], [v("Ring: stirrups and twist", "الحلقة: الكانات واللَّيّ"), v("by the engineer", "يصممها المهندس")]] : []),
         [v("Ring tension", "شد الحلقة"), `${d.ring.T} kN`],
         [v("Load per column", "الحمل على العمود"), `${sp.dome!.perColumn} kN × ${sp.dome!.columns.length}`],
       ], v("DOME", "القبة"));

@@ -19,6 +19,7 @@ import { slabLevels, storeyHeights } from "./storeys";
 import { columnLevels, sectionInStorey } from "./levels";
 import { balconiesWeight, coreWeight, slopedBeamsWeight, websConcrete } from "./seismicWeight";
 import { designSlopedBeams } from "./slopedBeams";
+import { irregularities, storeyStiffness } from "./regularity";
 import type { DesignInputs, DesignResult, Layout, Pt } from "./types";
 
 import { floorSequence } from "./floorDesign";
@@ -32,6 +33,8 @@ export { ECP201, designSpectrum };
 export type { SeismicZone, SoilClass };
 
 export interface LateralOptions {
+  /** a column of the building stands on a beam and does not reach the foundations (transferBeams.ts) */
+  planted?: boolean;
   /** the least thickness tried for the walls of a shaft known by its opening alone, mm */
   wallThickness?: number;
   zone: SeismicZone;
@@ -386,6 +389,23 @@ export function designLateral(layout: Layout, design: DesignResult, inputs: Desi
     // Static method limits (regular buildings, T1 ≤ 4·TC and ≤ 2 s).
     if (T > Math.min(4 * TC, 2)) reasons.push("period");
     if (n > 10) reasons.push("height");
+    // …of a regular building: in plan and in elevation (regularity.ts, AN-04)
+    const floorOf = Array.from({ length: n }, (_, i) => { const k = i === n - 1 ? design.roof?.floor ?? null : seqW[i] ?? null; return k === null ? null : others[k]; });
+    const frame = (way: "X" | "Y") => floorOf.map((f, i) => {
+      const here = f ? new Set(Object.values(f.ids)) : null, lay = f?.layout ?? layout, size = new Map((f ?? design).beams.map((b) => [b.id, b]));
+      const columns = design.columns.reduce((s, c) => {
+        if (here && !here.has(c.id)) return s;
+        const z = sectionInStorey(sections, c.type, i + 1) ?? c, lo = Math.min(z.b, z.t) / 1000, hi = Math.max(z.b, z.t) / 1000, strong = (lo * hi ** 3) / 12, weak = (hi * lo ** 3) / 12;
+        const a = layout.columns.find((q) => q.id === c.id)?.arch;
+        return s + (!a || a.round || Math.abs(a.w - a.h) < 1 ? (strong + weak) / 2 : a.w > a.h === (way === "X") ? strong : weak);
+      }, 0);
+      const beams = lay.beams.reduce((s, b) => { const d = size.get(b.id); return d && b.axis === way && b.length > 0 ? s + ((d.b / 1000) * (d.h / 1000) ** 3) / 12 / (b.length / 1000) : s; }, 0);
+      return { columns, beams, height: hs[i] };
+    });
+    reasons.push(...irregularities({
+      floors: floorOf.map((f) => f?.layout ?? layout), weights: wSlab, planted: !!opts.planted,
+      ...(hasCore || design.system === "flat" ? {} : { stiffness: [storeyStiffness(frame("X"), inputs.fcu), storeyStiffness(frame("Y"), inputs.fcu)] }),
+    }));
   }
 
   // Storey forces: Fi = Fb·zi·Wi / Σ zj·Wj ; wind per storey on the facade.

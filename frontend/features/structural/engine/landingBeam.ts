@@ -13,7 +13,7 @@
 // stirrups the carrying beam needs for its own shear.
 import type { BarSet, DesignInputs } from "./types";
 import { beamStirrups, stirrupGrade } from "./stirrups";
-import { BEAM_COVER, CONCRETE_UNIT, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, gravityUltimate, shearQmax, stirrupFyd } from "./codes/active";
+import { BEAM_COVER, CONCRETE_UNIT, BEAM_TOP_SHARE, beamFloorSteel, beamMinSteel, fyd, gravityUltimate, shearQmax, stirrupFyd } from "./codes/active";
 import { beamBars, flexureSteel } from "./design";
 import { beamDeflection } from "./deflection";
 
@@ -73,12 +73,13 @@ export function designLandingBeam(slab: { span: number; wd: number; wl: number }
 export interface Hangers { count: number; dia: number; label: string }
 /**
  * Closed two-leg stirrups that hang a reaction (kN, ultimate) up into the carrying beam: their legs carry all of
- * it at the stirrup steel's design stress. Never fewer than two.
+ * it at the stirrup steel's design stress — the steel's own, not the larger figure a code's shear truss uses (EN 1992: DS-01).
+ * Never fewer than two.
  */
 export function hangerStirrups(reaction: number): Hangers {
-  const fyd = stirrupFyd(stirrupGrade());
+  const stress = Math.min(fyd(stirrupGrade()), stirrupFyd(stirrupGrade()));
   for (const dia of [8, 10, 12, 16]) {
-    const count = Math.max(2, Math.ceil((reaction * 1000) / (2 * area(dia) * fyd)));
+    const count = Math.max(2, Math.ceil((reaction * 1000) / (2 * area(dia) * stress)));
     if (count <= 6 || dia === 16) return { count, dia, label: `${count}Φ${dia}` };
   }
   return { count: 2, dia: 8, label: "2Φ8" };

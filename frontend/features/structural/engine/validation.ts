@@ -37,6 +37,8 @@ export interface ValidationResult {
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const toSteel = () => BEAM_COVER + 18; // mm, beam cover + stirrup + half bar (same as the bar layout drawn)
 
+/** the share of the slabs' load that may be missing from the model: the rounding of its stations */
+const LOST_LOAD = 0.01;
 export function validateDesign(layout: Layout, design: DesignResult, inputs: DesignInputs) : ValidationResult {
   return withCode(inputs.profile, () => validateDesignImpl(layout, design, inputs));
 }
@@ -373,9 +375,10 @@ function validateDesignImpl(layout: Layout, design: DesignResult, inputs: Design
       "model-3d",
       "3-D analysis of the whole building (as ETABS / SAP2000): equilibrium, design ≥ 95 % of its forces",
       "تحليل ثلاثي الأبعاد للمبنى كاملاً (كما في ETABS / SAP2000): الاتزان، والتصميم ≥ 95% من قواه",
-      Math.abs(m3.equilibrium - 1) > 0.001 || m3.failed.length ? "fail" : under ? "review" : "pass",
+      // (the reactions can only equal the loads that are in the model: what of the slabs' load is not in it is asked apart)
+      Math.abs(m3.equilibrium - 1) > 0.001 || m3.failed.length || (m3.unplaced?.share ?? 0) > LOST_LOAD ? "fail" : under ? "review" : "pass",
       `${m3.dof} DOF, reactions / loads = ${m3.equilibrium.toFixed(4)}; before the check: lowest design/3-D ${pct(minBefore)}; ` +
-        `raised by the check: ${[...m3.upgraded.columns, ...m3.upgraded.beams].join(", ") || "none"}; after: ${a.columns.count} columns, ${a.beamsPos.count} beams, all ≥ 95%${under ? ` except ${under}` : ""}`,
+        `raised by the check: ${[...m3.upgraded.columns, ...m3.upgraded.beams].join(", ") || "none"}; after: ${a.columns.count} columns, ${a.beamsPos.count} beams, all ≥ 95%${under ? ` except ${under}` : ""}${m3.unplaced ? `; slabs' load that reached no beam: ${(100 * m3.unplaced.share).toFixed(1)}% (${m3.unplaced.slabs.join(", ")})` : ""}`,
     );
   }
 

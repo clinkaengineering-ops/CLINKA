@@ -215,9 +215,10 @@ export function designSlab(p: SlabPanel, t: number, inputs: DesignInputs): SlabD
     const D = (concreteE(inputs.fcu) * 1000 * (t / 1000) ** 3) / (12 * (1 - 0.2 * 0.2)); // kN·m, uncracked
     plate = { shape: pl.shape, mX: Math.round(mX * 10) / 10, mY: Math.round(mY * 10) / 10, mNeg: Math.round(mNeg * 10) / 10, wElastic: Math.round(((pl.wUnit * wu) / D) * 1000 * 10) / 10, equilibrium: Math.round(pl.equilibrium * 1000) / 1000, triangles: pl.triangles, continuityKnown: pl.continuityKnown, wells: p.wells?.length ?? 0 };
     notes.push("plate-analysis");
-  } else if (isPlatePanel(p) || (p.cutFactor !== undefined && !p.poly)) notes.push("rectangle-assumed"); // no outline to analyse: designed as its rectangle, on the safe side
+  } else if (p.edgeFree?.some(Boolean)) notes.push("rectangle-assumed", "free-side"); // a bare side and no plate analysis: the rectangle is not on the safe side
+  else if (isPlatePanel(p) || (p.cutFactor !== undefined && !p.poly)) notes.push("rectangle-assumed"); // no outline to analyse: designed as its rectangle, on the safe side
 
-  let ok = true;
+  let ok = !notes.includes("free-side");
   const need = (m: number, dd: number) => {
     const as = flexureSteel(m, 1000, dd, inputs.fcu, inputs.fy);
     if (as === null) {
@@ -1185,6 +1186,7 @@ function designStructureImpl(layout: Layout, inputs: DesignInputs, building: Bui
   if (!layout.slabs.length) return r;
   const lateralOf = (d: DesignResult, secondOrder?: { x: number; y: number }, wallThickness?: number) =>
     designLateral(layout, d, inputs, {
+      planted: !!building.planted?.length,
       secondOrder,
       wallThickness,
       onRoof,

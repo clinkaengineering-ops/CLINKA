@@ -95,6 +95,8 @@ export interface BuildingModel {
   combos: { name: string; factors: Partial<Record<Pattern, number>> }[];
   /** slab panels per floor with their loads, for the area loads of the export */
   panels: { storey: number; panel: SlabPanel; dead: number; sdl: number; live: number; mode: "two-way" | "one-way-x" | "one-way-y"; /** its design */ slab?: SlabDesign }[];
+  /** slabs' load that found no beam to go to: its share of all the slabs' load, and the slabs it is from (AN-07) */
+  unplaced?: { share: number; slabs: string[] };
   notes: string[];
 }
 
@@ -250,21 +252,25 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   const add = (nd: ModelNode) => nodes.push(nd) - 1;
   for (const [k, p] of pts)
     if (p.column) nodeAt.set(`-1|${k}`, add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: 0, plan: planLabel.get(k)!, storey: -1, fix: [true, true, true, true, true, true] }));
-  // centre of mass of the floor: centroid of the slab panels
-  let ax = 0, ay = 0, area = 0;
-  for (const s of layout.slabs) {
-    const a = ((s.max.x - s.min.x) / 1000) * ((s.max.y - s.min.y) / 1000);
-    ax += a * (s.min.x + s.max.x) / 2000;
-    ay += a * (s.min.y + s.max.y) / 2000;
-    area += a;
-  }
-  const cm = area ? { x: ax / area, y: ay / area } : { x: 0, y: 0 };
+  // centre of mass of each floor: the centroid of its own slab panels (the design floor's was used for every storey, and the
+  // earthquake of a tower over a wider base pushed beside the tower: AN-05)
+  const centreOf = (slabs: Layout["slabs"]) => {
+    let ax = 0, ay = 0, area = 0;
+    for (const s of slabs) {
+      const a = ((s.max.x - s.min.x) / 1000) * ((s.max.y - s.min.y) / 1000);
+      ax += a * (s.min.x + s.max.x) / 2000;
+      ay += a * (s.min.y + s.max.y) / 2000;
+      area += a;
+    }
+    return area ? { x: ax / area, y: ay / area } : null;
+  };
+  const mid = centreOf(layout.slabs) ?? { x: 0, y: 0 };
   const diaphragms: Diaphragm[] = [];
   // the ground floor's slab over a basement leans on the retaining walls all round it: it does not sway (AN-01)
   const holdsFloor = (st: ModelStorey): Pick<ModelNode, "fix"> | undefined => (st.kind === "ground" && design.basement ? { fix: [true, true, false, false, false, true] } : undefined);
   storeys.forEach((st, si) => {
     const slaves: number[] = [];
-    const held = !!holdsFloor(st);
+    const held = !!holdsFloor(st), cm = centreOf(variant(st).lay.slabs) ?? mid;
     for (const [k, p] of pts) {
       const i = add({ id: `N${nodes.length + 1}`, x: p.x / 1000, y: p.y / 1000, z: st.z, plan: planLabel.get(k)!, storey: si, ...holdsFloor(st) });
       nodeAt.set(`${si}|${k}`, i);
@@ -466,8 +472,10 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
 
   // --- loads
   const loads = Object.fromEntries(PATTERNS.map((p) => [p, { strips: new Map<number, Strip[]>(), nodal: new Map<number, number[]>() }])) as BuildingModel["loads"];
+  let sent = 0; // kN, of every strip so far: what a panel sends is what it adds to this
   const addStrip = (p: Pattern, m: number, s: Strip) => {
     if (Math.abs(s.wa) < 1e-9 && Math.abs(s.wb) < 1e-9) return;
+    sent += ((s.wa + s.wb) / 2) * (s.b - s.a);
     const l = loads[p].strips.get(m) ?? [];
     l.push(s);
     loads[p].strips.set(m, l);
@@ -481,11 +489,16 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
   members.forEach((m) => { delete m.wz; m.As = (5 / 6) * m.A; }); // the loads live in the patterns only; every section is a rectangle, deforming in shear too
 
   const panels: BuildingModel["panels"] = [];
+  /** the slabs' load, what of it found no beam, and whose it was (AN-07) */
+  const placed = { want: 0, short: 0, slabs: new Set<string>() };
   storeys.forEach((st, si) => {
     const v = variant(st);
     const byId = new Map(v.slabs.map((s) => [s.id, s]));
     const vgX = v.lay.grid.x.map((g) => g.pos), vgY = v.lay.grid.y.map((g) => g.pos);
+    let from = sent, last: { id: string; want: number } | null = null;
+    const settle = () => { if (last) { placed.want += last.want; const short = last.want - (sent - from); if (short > 0.01 * last.want) { placed.short += short; placed.slabs.add(last.id); } } from = sent; last = null; };
     for (const p of v.lay.slabs) {
+      settle();
       const sd = byId.get(p.id);
       // (the walls a flat slab's design spreads over the floor stand here on their own lines, below: not twice)
       const dead = slabDead(sd, st.live, (st.slabThickness / 1000) * CONCRETE_UNIT + st.cover) - (sd?.walls ?? 0);
@@ -496,6 +509,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
       const mode: "two-way" | "one-way-x" | "one-way-y" =
         ribs === "X" ? "one-way-x" : ribs === "Y" ? "one-way-y" : sd?.kind !== "flat" && long / Math.max(1e-9, short) > 2 ? (lx < ly ? "one-way-x" : "one-way-y") : "two-way";
       const bay = bayGroup(p, vgX, vgY);
+      last = { id: p.id, want: (self + st.cover + st.live) * (p.area !== undefined && (p.irregular || p.cutFactor !== undefined) ? Math.min(p.area, lx * ly) : lx * ly) };
       panels.push({ storey: si, panel: p, dead: r2(self), sdl: r2(st.cover), live: st.live, mode, ...(sd ? { slab: sd } : {}) });
       // A panel designed from its own plate analysis (slabPlate.ts) loads the model as it loads its beams in the
       // design: each side sends the share of the panel's load that the plate's reactions give it, spread along
@@ -594,6 +608,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
         }
       }
     }
+    settle();
     // walls on the beams (the roof: the parapet on the outline)
     const wallBy = new Map(v.walls.beams.map((b) => [b.id, b]));
     const above = storeys[si + 1]?.height ?? st.height;
@@ -678,6 +693,7 @@ function buildModelImpl(layout: Layout, design: DesignResult, inputs: DesignInpu
     loads,
     combos,
     panels,
+    ...(placed.slabs.size ? { unplaced: { share: placed.short / placed.want, slabs: [...placed.slabs] } } : {}),
     notes,
   };
 }
@@ -934,6 +950,8 @@ export interface Model3dCheck {
   comparison: ModelComparison;
   /** what the analysis finds in each transfer beam, by the column it carries */
   transfers?: Map<string, import("./transferBeams").TransferForces>;
+  /** slabs' load that reached no beam of the model */
+  unplaced?: BuildingModel["unplaced"];
   notes: string[];
 }
 
@@ -1182,13 +1200,16 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
     // the load each column brings to its foundation: never less than the 3-D analysis found at its foot
     const foot = new Map(afterCmp.columns.map((x) => [x.id, x.model]));
     // and what the earthquake adds to it or takes off it (the concrete walls are in the model with the frames)
-    const quakeN = new Map<string, number>();
+    const quakeN = new Map<string, number>(), quakeSigned = new Map<string, { x: [number, number]; y: [number, number] }>();
     if (cur.lateral && (!cur.lateral.walls.length || model.walled) && cur.lateral.baseShearSeismic > 0) {
       const so = cur.lateral.secondOrder;
       model.members.forEach((m, k) => {
         if (m.kind !== "column" || m.storey !== 0) return;
         const N = (p: Pattern) => Math.abs(finalRes.byPattern[p].ends[k].i[0]);
         quakeN.set(m.ref, Math.round(Math.max((so?.x ?? 1) * (N("EQX") + N("TQX")), (so?.y ?? 1) * (N("EQY") + N("TQY")))));
+        // (the same with their signs, the force's own and its twist's, for a footing that several columns share: AN-09)
+        const S = (p: Pattern, k2: number) => k2 * finalRes.byPattern[p].ends[k].i[0];
+        quakeSigned.set(m.ref, { x: [S("EQX", so?.x ?? 1), S("TQX", so?.x ?? 1)], y: [S("EQY", so?.y ?? 1), S("TQY", so?.y ?? 1)] });
       });
     }
     // the transfer beams' own forces, and what their ends give the columns that hold them (under and over the beam)
@@ -1219,7 +1240,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
         inBeam.set(tb.column, { pos: Math.ceil(f.pos), neg: Math.ceil(f.neg), v: Math.ceil(f.v) });
       }
     }
-    cur = { ...cur, weight: standingWeight(model, layout, cur), columns: cur.columns.map((k) => ({ ...k, ...(held.has(k.id) ? { transferM: held.get(k.id)! } : {}), axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0), ...(quakeN.has(k.id) ? { quakeN: quakeN.get(k.id)! } : {}) })) };
+    cur = { ...cur, weight: standingWeight(model, layout, cur), columns: cur.columns.map((k) => ({ ...k, ...(held.has(k.id) ? { transferM: held.get(k.id)! } : {}), axial: Math.max(k.axial ?? k.pu / 1.1, foot.get(k.id) ?? 0), ...(quakeN.has(k.id) ? { quakeN: quakeN.get(k.id)!, quakeSigned: quakeSigned.get(k.id)! } : {}) })) };
     return {
       results: finalRes,
       design: cur,
@@ -1236,6 +1257,7 @@ export function check3d(layout: Layout, design: DesignResult, inputs: DesignInpu
         stability,
         comparison: afterCmp,
         ...(inBeam.size ? { transfers: inBeam } : {}),
+        ...(finalRes.model.unplaced ? { unplaced: finalRes.model.unplaced } : {}),
         notes: afterCmp.notes,
       },
     };

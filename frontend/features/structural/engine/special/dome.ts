@@ -18,6 +18,7 @@
 // the membrane theory leaves out.
 
 import { CONCRETE_UNIT, concreteE, fyd, gravityUltimate } from "../codes/active";
+import { beamBars, flexureSteel } from "../design";
 
 export interface DomeInput {
   /** base diameter (the span of the dome), mm */
@@ -55,7 +56,8 @@ export interface DomeDesign {
   mesh: number;
   hoopSteel: number;
   /** ring beam: tension, section, steel */
-  ring: { T: number; b: number; h: number; as: number; bars: string; bending: number };
+  /** (`face`: on columns, the bars of its top and the same at its bottom — the bending between the columns with half the tension) */
+  ring: { T: number; b: number; h: number; as: number; bars: string; bending: number; face?: string };
   /** total weight on the ring (ultimate), kN, and per support */
   total: number;
   perSupport: number;
@@ -109,8 +111,16 @@ export function designDome(i: DomeInput): DomeDesign {
   let b = 300, h = 500;
   while (asRing / (b * h) > 0.025 && h < 1200) { h += 100; if (h >= 800) b = 400; }
   while (bending > 0 && (bending * 1e6) / (0.12 * i.fcu * b * (h - 50) ** 2) > 1 && h < 1500) h += 50;
+  // on columns the ring bends too, up over them and down between them: each face takes that bending and half the tension
+  // (the bending was worked out, used for the depth, and given no steel: AN-10)
+  const half = (T * 1000) / fyd(i.fy) / 2, bend = (hh: number) => flexureSteel(bending, b, hh - 50, i.fcu, i.fy);
+  while (bending > 0 && (bend(h) === null || bend(h)! + half > 0.02 * b * (h - 50)) && h < 1500) h += 50;
+  const need = bending > 0 ? bend(h) : 0;
+  const face = bending > 0 ? beamBars(Math.max((need ?? 0.02 * b * (h - 50)) + half, asRing / 2), b) : null;
   const n = Math.max(6, Math.ceil(asRing / area(16) / 2) * 2);
-  const bars = `${n}Φ16`;
+  const bars = face ? `2×(${face.label})` : `${n}Φ16`;
+  if (face) notes.push("dome-ring-shear"); // its shear and the twist of a curved beam: the engineer's
+  if (need === null) notes.push("dome-ring-weak");
   if (i.rise < i.span / 10) notes.push("dome-flat"); // a very flat dome thrusts hard and buckles: not a membrane shell
 
   return {
@@ -120,9 +130,9 @@ export function designDome(i: DomeInput): DomeDesign {
     stress: Math.round(stress * 100) / 100, stressAllowed: Math.round(stressAllowed * 10) / 10,
     buckling: { load: Math.round(wu * 100) / 100, allowed: Math.round(allowedOf(t) * 100) / 100, ok: bucklingOk },
     mesh: Math.round(mesh), hoopSteel: Math.round(hoopSteel),
-    ring: { T: Math.round(T), b, h, as: Math.round(asRing), bars, bending: Math.round(bending) },
+    ring: { T: Math.round(T), b, h, as: Math.round(face ? 2 * face.area : asRing), bars, bending: Math.round(bending), ...(face ? { face: face.label } : {}) },
     total: Math.round(total), perSupport: i.supports > 0 ? Math.round(total / i.supports) : 0,
-    ok: bucklingOk && stress <= stressAllowed && !notes.includes("dome-flat"),
+    ok: bucklingOk && stress <= stressAllowed && !notes.includes("dome-flat") && !notes.includes("dome-ring-weak"),
     notes,
   };
 }

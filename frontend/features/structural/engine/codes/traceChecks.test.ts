@@ -61,6 +61,8 @@ describe("every check of the design leaves a calculation record tied to its rule
 
   it("no record fails on a sound design, and every record names a rule", () => {
     expect(r.records!.every((x) => typeof x.rule === "string" && x.rule.length > 3)).toBe(true);
-    expect(r.records!.filter((x) => x.check && !x.check.ok).map((x) => `${x.rule} ${x.subject.en}`)).toEqual([]);
+    // (a column of it stands on a beam: the code's simple earthquake method is not for it, and it is told so)
+    expect(r.lateral!.reasons).toContain("planted");
+    expect(r.records!.filter((x) => x.check && !x.check.ok).map((x) => `${x.rule} ${x.subject.en}`)).toEqual(["ECP201.seismic.staticLimits building"]);
   });
 });

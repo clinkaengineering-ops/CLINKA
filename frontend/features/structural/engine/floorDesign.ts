@@ -25,6 +25,7 @@ import type { LayoutEdits } from "./edits";
 import { applyFreeOpenings } from "./freeElements";
 import { asShafts } from "./liftCore";
 import { applySlabCuts } from "./slabCuts";
+import { markBareSides } from "./bareSides";
 import { isPerimeterBeam, markWetPanels } from "./systems";
 import { removeVoidPanels } from "./openings";
 import { findShafts } from "./archColumns";
@@ -471,7 +472,7 @@ export function layoutOfFloor(design: Layout, check: GroundCheck, inputs: Design
     if (bare) edged.warnings = [...edged.warnings, `terrace-bare:${bare}`];
   }
   const cut = free?.cuts?.length || free?.slabs?.length ? applySlabCuts(edged, free.cuts) : edged, cutOut = more.lowest && !more.only ? openEntrances(cut, inputs.site) : cut;
-  const layout0 = withStairTrimmers(yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut), inputs.system), layout1 = more.only || more.standing ? layout0 : sayPanelLevels(layout0, placedLevels(d)), layout2 = more.lowest && !more.only ? sayYardCover(layout1, check.walls, roomNames(on), inputs.site) : layout1, layout = more.only || more.standing ? layout2 : sayUnread(layout2, d, inputs, plot, free?.stands?.length ? (l) => !!standFor(l, free.stands) : undefined);
+  const layout0 = markBareSides(withStairTrimmers(yieldToDrawn(more.edits?.systems && inputs.system !== "flat" ? applySystemChoices(cutOut, more.edits.systems) : cutOut), inputs.system), inputs.system), layout1 = more.only || more.standing ? layout0 : sayPanelLevels(layout0, placedLevels(d)), layout2 = more.lowest && !more.only ? sayYardCover(layout1, check.walls, roomNames(on), inputs.site) : layout1, layout = more.only || more.standing ? layout2 : sayUnread(layout2, d, inputs, plot, free?.stands?.length ? (l) => !!standFor(l, free.stands) : undefined);
   const ids: Record<string, string> = {};
   for (const c of layout.columns) {
     const b = at.get(`${c.xi},${c.yi}`);

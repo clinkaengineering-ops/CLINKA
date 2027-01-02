@@ -72,7 +72,7 @@ export function walkDrawing(text: string, name: string, opts: { move?: { x: numb
     if (opts.only === "layout") { row.stage = "layout-only"; return end("PASS"); }
     at("design");
     const design = designStructure(layout, inputs);
-    Object.assign(row, { rc: design.quantities.concrete, steel: (design.quantities as any).steel ?? null, badColumns: design.columns.filter((c) => !c.ok).length, badBeams: design.beams.filter((b) => !b.ok).length, warnings: design.warnings.length, biggest: Math.max(...design.columns.map((c) => Math.max(c.b, c.t))), thickest: Math.max(...design.columns.map((c) => Math.min(c.b, c.t))) });
+    Object.assign(row, { rc: design.quantities.concrete, steel: (design.quantities as any).steel ?? null, badColumns: design.columns.filter((c) => !c.ok).length, badBeams: design.beams.filter((b) => !b.ok).length, warnings: design.warnings.length, warnKinds: [...new Set(design.warnings.map((w) => w.split(":")[0]))].join(","), biggest: Math.max(...design.columns.map((c) => Math.max(c.b, c.t))), thickest: Math.max(...design.columns.map((c) => Math.min(c.b, c.t))) });
     at("sheets-out");
     const set = buildDrawingSet(layout, design, loaded.walls, inputs, { project: "walk", date: "-" });
     row.sheetsOut = set.sheets.length;

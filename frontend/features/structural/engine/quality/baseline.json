@@ -189,7 +189,7 @@
   "foundation": "11 footings",
   "concrete of a floor (m³)": 28.7,
   "steel of a floor (t)": 3.41,
-  "checks not passed": "columns-floors=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
+  "checks not passed": "calc-ECP201.seismic.staticLimits=review columns-floors=not-run geo-not-0=not-run in-plan=not-run in-scale=not-run plan-fit=not-run rec-asks=not-run rec-columns=not-run rec-walls=not-run rv-approved=review rv-notices=not-run storeys-file=not-run"
  },
  "sloped corner": {
   "columns": 15,

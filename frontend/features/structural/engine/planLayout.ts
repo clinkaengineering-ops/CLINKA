@@ -29,6 +29,7 @@ import { beamRuns } from "./slopedBeams";
 import { withLiftCores } from "./liftCore";
 import { applyFreeOpenings, bakeFreeAxes, openingKey, resolveFreeColumns, slopedKey, type FreeElements } from "./freeElements";
 import { applySlabCuts } from "./slabCuts";
+import { markBareSides } from "./bareSides";
 import { isEdited, type LayoutEdits } from "./edits";
 import { applySystemChoices, choiceOf, proposeWithSystems } from "./systemChoice";
 import { columnsOfPartOnly } from "./autoColumns";
@@ -149,7 +150,7 @@ export function finishLayout(l: Layout, ld: Loaded, inputs: DesignInputs, free?:
   const done = removeVoidPanels(markWetPanels({ ...l, warnings, openings: lift.openings, roundStairs: round, minarets, ...(lift.cores ? { cores: lift.cores } : {}), ...(lift.coresUnread ? { coresUnread: true } : {}), ...(domes.length ? { domes } : {}), stairs: stairsWithin(st.inside, l), steps, unreadStairs: ld.unreadStairs, cantilevers: withStands(l, findCantilevers(ld.drawing, l), free?.stands) }, ld.rooms));
   // where a sloped wall is the slab's edge: the pieces outside the grid and the panels it cuts
   // …and the pieces the engineer cut out of the slabs, out of the outlines that leaves (slabCuts.ts)
-  return { ...withStairTrimmers(withFaces(standAlong(applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), ld.walls), ld.walls, inputs, windowsOf(ld)), inputs.system), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
+  return { ...markBareSides(withStairTrimmers(withFaces(standAlong(applySlabCuts(applySlabEdges(done, ld.offAxis, ld.edges, inputs, ld.walls, keepBeams), free?.cuts), ld.walls), ld.walls, inputs, windowsOf(ld)), inputs.system), inputs.system), drawingUnits: { source: ld.drawing.unitSource, scale: ld.drawing.unitScale } };
 }
 
 
