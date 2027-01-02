@@ -66,6 +66,11 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          // half a year of HTTPS only (browsers ignore it on plain http, so local work is not touched)
+          { key: "Strict-Transport-Security", value: "max-age=15552000" },
+          // what the site never does: plug-ins, a moved base address, being framed. Scripts and pictures are not listed
+          // here: the sign-in with Google and the files' store load their own, and a wrong list would stop them
+          { key: "Content-Security-Policy", value: "object-src 'none'; base-uri 'self'; frame-ancestors 'none'" },
         ],
       },
     ];

@@ -3,7 +3,7 @@
 // gets DXF bytes back and reads them itself. Nothing is stored: the file
 // lives in a private temp folder only while it is converted.
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chown, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import ApiError from "../../utils/ApiError";
@@ -47,6 +47,21 @@ export function converterEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proce
   return Object.fromEntries(Object.entries(env).filter(([k]) => kept.test(k))) as NodeJS.ProcessEnv;
 }
 
+/**
+ * Who the converter runs as. In the server's container the site runs as root, and the converter reads files of unknown
+ * origin: there it runs as "nobody", who owns nothing but its own temporary folder. Elsewhere (Windows, a server that is
+ * not root) it runs as the site does.
+ */
+const NOBODY = 65534;
+export function converterUser(uid: number | undefined = process.getuid?.()): { uid?: number; gid?: number } {
+  return uid === 0 ? { uid: NOBODY, gid: NOBODY } : {};
+}
+/** hands the converter's folder over to it: made by root, nobody else could write in it */
+async function handOver(dir: string): Promise<void> {
+  const who = converterUser();
+  if (who.uid !== undefined) await chown(dir, who.uid, who.gid!);
+}
+
 /** the largest file the converter may hand back: the text of a 40 MB drawing, with room */
 const OUTPUT_MAX_BYTES = 600 * 1024 * 1024;
 async function readOutput(file: string): Promise<Buffer> {
@@ -58,7 +73,7 @@ function run(bin: string, args: string[], cwd: string): Promise<{ code: number |
   return new Promise((resolve, reject) => {
     // Runs inside the temp folder with plain file names: the converter cannot
     // open paths with non-ASCII folder names on Windows.
-    execFile(bin, args, { cwd, env: converterEnv(), timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, _stdout, stderr) => {
+    execFile(bin, args, { cwd, ...converterUser(), env: converterEnv(), timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, _stdout, stderr) => {
       if (err && (err as NodeJS.ErrnoException).code === "ENOENT") return reject(new ApiError(503, "DWG conversion is not available on this server yet."));
       if (err && err.killed) return reject(new ApiError(504, "The drawing took too long to convert."));
       // dwg2dxf returns non-zero for warnings too; the output file decides.
@@ -90,7 +105,7 @@ function isTooOld(bin: string): Promise<boolean> {
   let p = tooOld.get(bin);
   if (!p) {
     p = new Promise<boolean>((resolve) => {
-      execFile(bin, ["--version"], { env: converterEnv(), timeout: 15_000, windowsHide: true }, (_err, stdout, stderr) => resolve(converterTooOld(`${stdout ?? ""} ${stderr ?? ""}`)));
+      execFile(bin, ["--version"], { ...converterUser(), env: converterEnv(), timeout: 15_000, windowsHide: true }, (_err, stdout, stderr) => resolve(converterTooOld(`${stdout ?? ""} ${stderr ?? ""}`)));
     });
     tooOld.set(bin, p);
   }
@@ -122,6 +137,7 @@ export async function convertDxfToDwg(buf: Buffer, bin = process.env.DXF2DWG_PAT
     } catch {
       throw new ApiError(503, "The converter is busy. Please try again in a minute.");
     }
+    await handOver(dir);
     await run(bin, ["-y", "-o", "out.dwg", "in.dxf"], dir);
     let dwg: Buffer;
     try {
@@ -156,6 +172,7 @@ export async function convertDwgToDxf(buf: Buffer, bin = process.env.DWG2DXF_PAT
       // e.g. the server's disk is full
       throw new ApiError(503, "The converter is busy. Please try again in a minute.");
     }
+    await handOver(dir);
     await run(bin, ["-y", "-o", "out.dxf", "in.dwg"], dir);
     let dxf: Buffer;
     try {

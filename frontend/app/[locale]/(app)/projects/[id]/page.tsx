@@ -1,5 +1,6 @@
 import { jsonForScript } from "@/lib/jsonLd";
 import { Metadata } from "next";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { ProjectDetailPanel } from "@/features/projects/components/ProjectDetailPanel";
 import { resolveApiBaseUrl } from "@/lib/apiBaseUrl";
@@ -9,21 +10,24 @@ interface Props {
   params: Promise<{ id: string; locale: string }>;
 }
 
+/** null: there is no such project (or it is not public). A server that is busy or down is an error, not a missing page. */
 async function getProject(id: string): Promise<Project | null> {
-  const baseUrl = resolveApiBaseUrl();
-  try {
-    const res = await fetch(`${baseUrl}/projects/${id}`, { cache: "no-store" });
-    if (!res.ok) return null;
-    const json = await res.json();
-    return json.data;
-  } catch {
-    return null;
-  }
+  const res = await fetch(`${resolveApiBaseUrl()}/projects/${id}`, { cache: "no-store", headers: await visitorHeaders() });
+  if (res.status >= 500 || res.status === 429) throw new Error(`The project could not be read now (${res.status})`);
+  if (!res.ok) return null;
+  const json = await res.json();
+  return json.data;
+}
+
+/** the visitor's own address, so that the API's limit counts each visitor and not the whole site as one */
+async function visitorHeaders(): Promise<Record<string, string>> {
+  const from = (await headers()).get("x-forwarded-for");
+  return from ? { "x-forwarded-for": from } : {};
 }
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const params = await props.params;
-  const project = await getProject(params.id);
+  const project = await getProject(params.id).catch(() => null);
 
   if (!project) {
     return { title: "Project Not Found" };

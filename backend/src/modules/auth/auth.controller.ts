@@ -221,7 +221,7 @@ export async function forgotPasswordController(
   try {
     const { email } = forgotPasswordSchema.parse(req.body);
     await forgotPassword(email);
-    res.status(200).json(ApiResponse(200, "Reset link sent to your email"));
+    res.status(200).json(ApiResponse(200, "If this address has an account, a reset link was sent to it"));
   } catch (error) {
     next(error);
   }

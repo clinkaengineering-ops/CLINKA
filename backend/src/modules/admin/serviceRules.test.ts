@@ -10,7 +10,7 @@ import { deleteUploadFile, getAuthenticatedCloudinaryDownloadUrl } from "../../c
 import { authenticate, optionalAuthenticate, type AuthRequest } from "../../middlewares/auth.middleware";
 import { logSystemEvent } from "../../utils/auditLogger";
 import { sendBrandedEmail } from "../../utils/sendEmail";
-import { converterEnv } from "../cad/cad.service";
+import { converterEnv, converterUser } from "../cad/cad.service";
 import { formatUsd, maskAccount } from "../payments/payments.service";
 import { deleteProject, getProjectById } from "../projects/project.service";
 import { rejectRequest } from "../structural/structural.service";
@@ -146,5 +146,13 @@ describe("files", () => {
     const destroy = jest.spyOn(cloudinary.uploader, "destroy").mockResolvedValue({ result: "ok" } as never);
     await deleteUploadFile(signed);
     expect(destroy).toHaveBeenCalledWith("documents/abc.pdf", expect.objectContaining({ resource_type: "raw", type: "authenticated" }));
+  });
+});
+
+describe("PL-24: who the converter runs as", () => {
+  it("on a server that is root, as a user who owns nothing; elsewhere as the site does", () => {
+    expect(converterUser(0)).toEqual({ uid: 65534, gid: 65534 });
+    expect(converterUser(1000)).toEqual({});
+    expect(converterUser(undefined)).toEqual(process.getuid?.() === 0 ? { uid: 65534, gid: 65534 } : {});
   });
 });
