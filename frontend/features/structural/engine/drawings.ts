@@ -1603,7 +1603,7 @@ function columnDetailSheet(meta: SheetMeta, levels: ColumnTypeLevels[], inputs: 
   pen.line({ x: x0, y: top - 5 }, { x: AREA.x1, y: top - 5 }, "TABLE");
   levels.forEach((r, i) => {
     const rowTop = top - 6 - i * ch;
-    pen.text({ x: x0 + labelW / 2, y: rowTop - ch / 2 }, 4, `${r.type}`, `${r.type}`, "TEXT", { bold: true });
+    pen.text({ x: x0 + labelW / 2, y: rowTop - ch / 2 }, 4, r.type, arLabel(r.type), "TEXT", { bold: true });
     pen.text({ x: x0 + labelW / 2, y: rowTop - ch / 2 - 5 }, 2.4, `(${r.count})`, `(عدد ${r.count})`, "TEXT");
     if (i > 0) pen.line({ x: x0, y: rowTop }, { x: AREA.x1, y: rowTop }, "TABLE");
     groups.forEach((g0, j) => {
@@ -2028,7 +2028,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     const L = f.L * k, B = f.B * k, h = f.h * k, pc = PCP * k, pcT = PCT * k;
     const cap = capOf.get(f.id);
     const nPiles = cap ? ` — ${cap.piles.length} ${cap.piles.length === 1 ? "pile" : "piles"}` : "", nPilesAr = cap ? ` — ${cap.piles.length} خازوق` : "";
-    pen.text({ x: cx0 + cw / 2, y: cyTop - 6 }, 4, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} cm (${footings.filter((g) => g.type === f.type).length})${nPiles}`, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} سم (عدد ${footings.filter((g) => g.type === f.type).length})${nPilesAr}`, "TEXT", { bold: true });
+    pen.text({ x: cx0 + cw / 2, y: cyTop - 6 }, 4, `${f.type} — ${f.L / 10}×${f.B / 10}×${f.h / 10} cm (${footings.filter((g) => g.type === f.type).length})${nPiles}`, `${arLabel(f.type)} — ${f.L / 10}×${f.B / 10}×${f.h / 10} سم (عدد ${footings.filter((g) => g.type === f.type).length})${nPilesAr}`, "TEXT", { bold: true });
     // plan (left half of the cell)
     const px = cx0 + cw / 2, py = cyTop - 14 - (B + 2 * pc) / 2;
     pen.rect(px - L / 2 - pc, py - B / 2 - pc, L + 2 * pc, B + 2 * pc, "PC", { dash: true });
@@ -2152,7 +2152,7 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     };
     dots(Math.min(t0.bottom.count, 5), sy + 2.5);
     dots(Math.min(t0.top.count, 5), sy + bh - 2.5);
-    pen.text({ x: sx + bw / 2, y: sy - 4 }, 2.4, `${t0.type} ${t0.b / 10}×${t0.h / 10} — 1:20`, `${t0.type} ${t0.b / 10}×${t0.h / 10} — 1:20`, "TEXT", { bold: true });
+    pen.text({ x: sx + bw / 2, y: sy - 4 }, 2.4, `${t0.type} ${t0.b / 10}×${t0.h / 10} — 1:20`, `${arLabel(t0.type)} ${t0.b / 10}×${t0.h / 10} — 1:20`, "TEXT", { bold: true });
     pen.end();
     const notes = [
       v("Tie beams join every two neighbouring footings at their top; their bars run into the column starter zone a lap length.", "الميدات تربط كل قاعدتين متجاورتين من الأعلى؛ ويمتد تسليحها داخل منطقة قضبان انتظار العمود بطول وصلة."),
@@ -2164,7 +2164,6 @@ function footingDetailSheet(meta: SheetMeta, design: DesignResult, inputs: Desig
     wrapNotes(pen, x, sy - 10, tieW, notes, 2.4);
     pen.line({ x: AREA.x0 + tieW + 5, y: AREA.y0 }, { x: AREA.x0 + tieW + 5, y: AREA.y1 }, "TABLE");
   }
-  if (footings.length && new Set(footings.map((f) => f.type)).size > 6) pen.text({ x: AREA.x0 + tieW + 12, y: AREA.y0 + 2 }, 2.4, "Details for the first 6 footing types; the others follow the schedule on the foundation plan.", "التفاصيل لأول 6 أنواع قواعد، والباقي حسب الجدول في لوحة الأساسات.", "TEXT", { align: "l", arRight: AREA.x1 - 2 });
   void inputs;
   return { no, title, scale: sc, items: pen.items, concrete: pen.concrete, ...(pen.dims.length ? { dims: pen.dims } : {}) };
 }
@@ -2667,7 +2666,7 @@ function beamPanel(pen: Pen, design: DesignResult, x: number, yTop: number, w: n
     if (continuous) {
       pen.text({ x: bx0 + span + sup * 1.5, y: by + h + 7 }, 2.6, "(c) Top bars over support (see schedule): L/4 each side", "(ج) تسليح علوي فوق الركيزة (حسب الجدول): ربع البحر من كل جانب", "SLAB-TOP");
     }
-    pen.text({ x: bx0 + sup + span / 2, y: by - 9 }, 2.4, "Stirrups (see schedule): one spacing along the span, designed for the largest shear", "كانات (حسب الجدول): بتقسيط واحد على طول البحر، مصممة على أكبر قص", "TEXT");
+    pen.text({ x: bx0 + sup + span / 2, y: by - 9 }, 2.4, "Stirrups (see schedule): where two are given (a/b), the first in the end quarters of the span, the second in its middle half", "كانات (حسب الجدول): عند ذكر تقسيطين (أ/ب) فالأول في ربعي البحر عند الركيزتين، والثاني في نصفه الأوسط", "TEXT");
     return top - 52;
   };
   y = diagram(y - 6, true);

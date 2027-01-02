@@ -17,6 +17,7 @@ import { edgeTops, flatStrips, openingTrimmers } from "./slabDetailing";
 import { starterBars } from "./foundationDetailing";
 import { crossTies, extraBars, tieZones } from "./columnDetailing";
 import { columnBarLayout } from "./drawings";
+import type { PileFoundation } from "./piles";
 import { undesigned } from "./slopedBeams";
 import { beamsOverSupports, endTop, slabsOverSupports } from "./supportTops";
 import { storeyHeights } from "./storeys";
@@ -181,12 +182,12 @@ function barScheduleImpl(
     if (undesigned(sb)) continue; // no bars were found for it: its sheet says so, and nothing is ordered
     const L = sb.length / 1000;
     const anchor = (dia: number) => (lap * dia) / 1000;
-    // a 12 m bar is lapped once for every 12 m of beam
-    const full = (dia: number) => L + anchor(dia) * (1 + Math.floor(L / 12)) + (2 * HOOK * dia) / 1000;
-    add({ element: "beam", mark: sb.id, bar: "bottom", dia: sb.bottom.dia, shape: "hooked", perMember: sb.bottom.count, members: 1, length: full(sb.bottom.dia) });
-    add({ element: "beam", mark: sb.id, bar: "top", dia: sb.top.dia, shape: "hooked", perMember: sb.top.count, members: 1, length: full(sb.top.dia) });
+    // a run longer than a bar that can be bought is made of several, lapped (as the beams of the axes)
+    const run = (dia: number, hooks: number) => { const s = supplied(L + anchor(dia) + (hooks * HOOK * dia) / 1000, anchor(dia)); return { members: s.pieces, length: s.each }; };
+    add({ element: "beam", mark: sb.id, bar: "bottom", dia: sb.bottom.dia, shape: "hooked", perMember: sb.bottom.count, ...run(sb.bottom.dia, 2) });
+    add({ element: "beam", mark: sb.id, bar: "top", dia: sb.top.dia, shape: "hooked", perMember: sb.top.count, ...run(sb.top.dia, 2) });
     const side = sideBarsOf(sb.h);
-    if (side) add({ element: "beam", mark: sb.id, bar: "side", dia: side.dia, shape: "straight", perMember: side.count, members: 1, length: L + anchor(side.dia) * (1 + Math.floor(L / 12)) });
+    if (side) add({ element: "beam", mark: sb.id, bar: "side", dia: side.dia, shape: "straight", perMember: side.count, ...run(side.dia, 0) });
     const st = stirrupOf(sb.stirrups);
     add({ element: "beam", mark: sb.id, bar: "stirrup", dia: st.dia, shape: "stirrup", perMember: Math.ceil(st.perM * L) + 1, members: 1, length: (2 * (sb.b0 + sb.h) - 8 * BEAM_COVER) / 1000 + (2 * HOOK * st.dia) / 1000 });
   }
@@ -562,15 +563,18 @@ const cell = (v: string | number) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
+/** What the file says besides its rows: the mark the Arabic sheets write beside each, and the piles, whose steel has no row. */
+export interface BbsFileNotes { arMark?: (mark: string) => string; piles?: PileFoundation | null }
 /** CSV of the bar schedule (BOM so Excel shows Arabic). */
-export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, floors: number, checks?: CheckStatus): string {
+export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, floors: number, checks?: CheckStatus, more: BbsFileNotes = {}): string {
+  const mark = (m: string) => { const ar = more.arMark?.(m) ?? m; return ar === m ? m : `${m} = ${ar}`; };
   const out: (string | number)[][] = [];
   if (checks) { const st = statusLines(checks); out.push([st.ar]); out.push([st.en]); out.push([]); }
   out.push([label("st.bbs.title")]);
   out.push(["No.", label("st.bbs.element"), label("st.bbs.mark"), label("st.bbs.bar"), "Φ", label("st.bbs.shape"), "a×b mm", label("st.bbs.perMember"), label("st.bbs.members"), label("st.bbs.length"), label("st.bbs.totalLength"), label("st.bbs.weight"), label("st.bbs.times"), label("st.bbs.weightAll")]);
   for (const r of s.rows)
     out.push([
-      r.no ?? "", label(`st.bbs.el.${r.element}`), r.mark, label(`st.bbs.b.${r.bar}`), r.dia, label(`st.bbs.sh.${r.shape}`), r.dims ?? "",
+      r.no ?? "", label(`st.bbs.el.${r.element}`), mark(r.mark), label(`st.bbs.b.${r.bar}`), r.dia, label(`st.bbs.sh.${r.shape}`), r.dims ?? "",
       r.perMember, r.members, r.length.toFixed(2), (r.perMember * r.members * r.length).toFixed(1), r.weight.toFixed(1),
       r.times ?? 1, (r.weight * (r.times ?? 1)).toFixed(1),
     ]);
@@ -579,5 +583,10 @@ export function barScheduleCsv(s: BarSchedule, label: (k: string) => string, flo
   out.push(["Φ", label("st.bbs.weightT")]);
   for (const d of s.byDiameter) out.push([d.dia, (d.kg / 1000).toFixed(2)]);
   out.push([label("st.bbs.total"), (s.totalKg / 1000).toFixed(2)]);
+  if (more.piles) {
+    const n = more.piles.caps.reduce((q, c) => q + c.piles.length, 0);
+    out.push([], [`NOT IN THIS FILE: the steel of the ${n} piles. Their length is the soil report's; their bars are on the foundation sheet.`]);
+    out.push([`غير مدرج في هذا الملف: حديد الخوازيق وعددها ${n}. طولها يحدده تقرير التربة، وتسليحها في لوحة الأساسات.`]);
+  }
   return "﻿" + out.map((r) => r.map(cell).join(",")).join("\r\n");
 }

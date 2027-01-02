@@ -1566,6 +1566,7 @@ export function StructuralAssistantPage() {
   const baseName = loaded?.name.replace(/\.[^.]+$/, "") ?? "plan";
   // what is taken down carries the design it was made from: in its name, and in the first row of a table
   const outName = revision ? `${baseName}-${revision}` : baseName;
+  const bbsNotes = { arMark: outLang === "ar" ? arLabel : undefined, piles: drawingSet?.piles };
   const withRev = (csv: string) => (revision ? withRevision(csv, revision, new Date().toISOString().slice(0, 10)) : csv);
 
   /** The calculation report, built only from the engine's records (print → PDF). */
@@ -1633,13 +1634,14 @@ export function StructuralAssistantPage() {
     setPacking(0);
     try {
       // the columns storey by storey, then every floor's own beams and slabs, in one file
-    const csv = [{ name: `${baseName}-schedules.csv`, text: layout ? withRev(buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang)) : "" }];
-      if (bbs) csv.push({ name: `${baseName}-bar-schedule.csv`, text: withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design))) });
-      if (qualityCtx) csv.push({ name: `${baseName}-quality-report.csv`, text: withRev(qualityCsv(runQuality(qualityCtx), (k) => tOut(k), outLang, drawingSet?.sheets.length ?? 0)) });
+    const csv = [{ name: `${outName}-schedules.csv`, text: layout ? withRev(buildingSchedulesCsv(layout, design, inputs, levels, (k) => tOut(k), outLang)) : "" }];
+      if (bbs) csv.push({ name: `${outName}-bar-schedule.csv`, text: withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design), bbsNotes)) });
+      if (qualityCtx) csv.push({ name: `${outName}-quality-report.csv`, text: withRev(qualityCsv(runQuality(qualityCtx), (k) => tOut(k), outLang, drawingSet?.sheets.length ?? 0)) });
       const blob = await buildPackage({
         set: drawingSet,
         lang: outLang,
-        baseName,
+        baseName: outName,
+        revision: revision || undefined,
         title: project.trim() || loaded.sheetTitle || baseName,
         reportHtml: reportHtml(),
         csv,
@@ -2948,7 +2950,7 @@ export function StructuralAssistantPage() {
                   variant="secondary"
                   disabled={blocked}
                   title={blocked ? t("st.anom.blocked") : undefined}
-                  onClick={() => guard(() => download(`${outName}-bar-schedule.csv`, withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design))), "text/csv;charset=utf-8"))}
+                  onClick={() => guard(() => download(`${outName}-bar-schedule.csv`, withRev(barScheduleCsv(bbs, (k) => tOut(k), inputs.floors, checkStatus(design), bbsNotes)), "text/csv;charset=utf-8"))}
                 >
                   {t("st.bbs.download")}
                 </Button>
@@ -3042,7 +3044,7 @@ export function StructuralAssistantPage() {
               </span>
             </Card>
         {drawingSet && !blocked && pending && <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">{t("st.pending.sheets")}</p>}
-        {drawingSet && !blocked && !pending && <DrawingSheets set={drawingSet} stamp={stamped} baseName={baseName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
+        {drawingSet && !blocked && !pending && <DrawingSheets set={drawingSet} stamp={stamped} baseName={outName} onDownload={download} onPackage={downloadPackage} packing={packing} guard={guard} locked={!sampleLoaded && !isCounted(projectKey)} outLang={outLang} onOutLang={setOutLang} />}
           {drawingSet && (
           <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
             <input type="checkbox" className="mt-1" checked={learn} onChange={(e) => setLearn(e.target.checked)} />

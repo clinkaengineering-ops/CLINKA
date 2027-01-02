@@ -40,6 +40,9 @@ export function stageHashes(p: { walls: Wall[]; segments: number; inputs: Design
   };
 }
 
+/** The rules the sheets and the schedules are made by: written anew whenever one of them changes, so that two sets that differ never have one number. */
+export const RULES_VERSION = "2027.01.02";
+
 /**
  * The name of a design: the same on every sheet, report and file made from it, and another as soon as anything that was
  * designed is not what it was (P-279: a file taken down yesterday said nothing of the design it was made from). Made from
@@ -49,9 +52,9 @@ export function revisionOf(p: { inputs: DesignInputs; layout: Layout; design: De
   const d = p.design as unknown as Record<string, unknown>, part = (v: unknown) => { try { return of(v); } catch { return "-"; } };
   // (the 3D analysis is a result of the same data, and large: its checks stand for it)
   const result = Object.keys(d).sort().filter((k) => k !== "model3d" && k !== "otherFloors").map((k) => k + part(d[k]));
-  const floors = (p.design.otherFloors ?? []).map((f) => { const o = f as unknown as { title?: string; design?: Record<string, unknown> }; return [o.title, part(o.design?.beams), part(o.design?.slabs), part(o.design?.columns)]; });
+  const floors = (p.design.otherFloors ?? []).map((f) => [f.title, f.count, f.slabThickness, part(f.beams), part(f.slabs), part(f.cantilevers), part(f.slopedBeams)]);
   const model3d = p.design.model3d ? part([p.design.model3d.equilibrium, p.design.model3d.comparison]) : "";
-  return `R-${hash([of(p.inputs), of([p.layout.columns, p.layout.beams, p.layout.slabs, p.layout.openings]), result.join(), of(floors), model3d].join("|")).toUpperCase()}`;
+  return `R-${hash([RULES_VERSION, of(p.inputs), of([p.layout.columns, p.layout.beams, p.layout.slabs, p.layout.openings]), result.join(), of(floors), model3d].join("|")).toUpperCase()}`;
 }
 /** A table for Excel with the design it was made from in its first row. */
 export function withRevision(csv: string, revision: string, date: string): string {
