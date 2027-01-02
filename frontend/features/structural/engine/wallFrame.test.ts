@@ -41,6 +41,15 @@ describe("concrete walls in the 3-D frame", () => {
     expect(p.corners).toHaveLength(2);
     expect(p.legs.map((l) => Math.round(l.length)).sort((a, b) => a - b)).toEqual([1875, 1875, 2750]);
   });
+  it("P-394: a short return beside the door keeps its length, and the core with it is not said to carry nothing", () => {
+    // a lift's walls with a return of 0.20 m past its corner, each side of the door: shorter than the wall is thick
+    const C = coreOf(ring(6000, 4000, [0, 0], [2200, 0], [2200, 450], [1950, 450], [1950, 250], [250, 250], [250, 1850], [1950, 1850], [1950, 1650], [2200, 1650], [2200, 2100], [0, 2100]))!;
+    const d = designStructure({ ...held, cores: [C] }, { ...inputs, floors: 2 }), L = d.lateral!, p = wallFramePlan(L.walls);
+    expect(L.walls).toHaveLength(5);
+    for (const l of p.legs) expect(l.length, l.id).toBeGreaterThanOrEqual(300);
+    expect(p.legs.filter((l) => l.length < 400)).toHaveLength(2);
+    for (const c of L.cores!) expect(Number.isFinite(c.use) && c.use > 0).toBe(true);
+  });
   it("legs that nobody drew as one piece are not joined", () => {
     expect(wallFramePlan(design.lateral!.walls, new Set()).corners).toHaveLength(0);
   });

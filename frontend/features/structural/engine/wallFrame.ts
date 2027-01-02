@@ -39,8 +39,11 @@ export function wallFramePlan(walls: Pick<WallDesign, "id" | "a" | "b" | "dir" |
   });
   const legs = walls.map((w, i) => {
     const k = w.dir === "X" ? "x" : "y", mine = corners.filter((c) => c.from.includes(i)).map((c) => c.at), h = w.thickness / 2;
-    const end = (p: Pt, out: -1 | 1): Pt => mine.find((c) => Math.abs(c[k] - p[k]) <= w.thickness) ?? { ...p, [k]: p[k] + out * h };
-    const [lo, hi] = w.a[k] <= w.b[k] ? [w.a, w.b] : [w.b, w.a], a = end(lo, -1), b = end(hi, 1);
+    const [lo, hi] = w.a[k] <= w.b[k] ? [w.a, w.b] : [w.b, w.a];
+    // (a corner is the nearer end's alone: a return beside a door, shorter than the wall is thick, had the same corner at
+    // both its ends and no length, and the whole core then counted as carrying nothing)
+    const end = (p: Pt, other: Pt, out: -1 | 1): Pt => mine.find((c) => Math.abs(c[k] - p[k]) <= w.thickness && Math.abs(c[k] - p[k]) <= Math.abs(c[k] - other[k])) ?? { ...p, [k]: p[k] + out * h };
+    const a = end(lo, hi, -1), b = end(hi, lo, 1);
     return { id: w.id, a, b, at: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, dir: w.dir, length: Math.abs(b[k] - a[k]), t: w.thickness };
   });
   for (const c of corners) {
