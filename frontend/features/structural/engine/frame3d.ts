@@ -211,6 +211,15 @@ function globalK(R: [V3, V3, V3], k: number[][]): number[][] {
   return kg;
 }
 
+/** Σ a[k]·b[m] over `len` terms, four running sums at once: each addition need not wait for the one before it */
+function dot(a: Float64Array, k: number, b: Float64Array, m: number, len: number): number {
+  let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+  const end = k + len, four = end - 3;
+  for (; k < four; k += 4, m += 4) { s0 += a[k] * b[m]; s1 += a[k + 1] * b[m + 1]; s2 += a[k + 2] * b[m + 2]; s3 += a[k + 3] * b[m + 3]; }
+  for (; k < end; k++, m++) s0 += a[k] * b[m];
+  return s0 + s1 + (s2 + s3);
+}
+
 /**
  * Skyline symmetric matrix: column j holds rows first[j] … j. Factorised in
  * place to L D Lᵀ (Crout), then solved for any number of load vectors.
@@ -248,9 +257,7 @@ class Skyline {
       for (let i = fj + 1; i < j; i++) {
         const fi = first[i], pi = ptr[i];
         const lo = Math.max(fi, fj);
-        let s = 0;
-        for (let k = pi + (lo - fi), m = pj + (lo - fj), end = pi + (i - fi); k < end; k++, m++) s += a[k] * a[m];
-        a[pj + (i - fj)] -= s;
+        if (lo < i) a[pj + (i - fj)] -= dot(a, pi + (lo - fi), a, pj + (lo - fj), i - lo);
       }
       // L_ij = g_ij / d_i ; d_j = K_jj − Σ L_ij g_ij
       let d = a[pj + (j - fj)];
@@ -268,10 +275,8 @@ class Skyline {
     const { n, first, ptr, a } = this;
     const x = Float64Array.from(b);
     for (let j = 0; j < n; j++) {
-      const fj = first[j], pj = ptr[j];
-      let s = 0;
-      for (let i = fj; i < j; i++) s += a[pj + (i - fj)] * x[i];
-      x[j] -= s;
+      const fj = first[j];
+      x[j] -= dot(a, ptr[j], x, fj, j - fj);
     }
     for (let j = 0; j < n; j++) x[j] /= a[ptr[j] + (j - first[j])];
     for (let j = n - 1; j >= 0; j--) {
@@ -309,45 +314,40 @@ export class SpaceFrame {
   private geo: { L: number; R: [V3, V3, V3]; k: number[][] }[];
   constructor(public nodes: Node3[], public members: Member3[], public diaphragms: Diaphragm[] = []) {
     const n = nodes.length * 6;
-    this.dofOf = new Int32Array(n).fill(-1);
-    let eq = 0;
     // The equations are numbered column line by column line — every node of one plan position, bottom to top,
     // then the next position along the building's longer side — and the diaphragms' masters last. A column
     // member then joins neighbouring equations and a beam joins nearby ones, so the matrix's profile is a
     // narrow band; numbered floor by floor (as the nodes are listed) every column member reached a whole
     // floor back, and a building of 300 columns took seven seconds an analysis. Only the solver's own
     // numbering changes: nodes, members and results keep their order.
+    // A tower is the other way round: few columns and many floors, and floor by floor is the narrow band. Both are
+    // numbered, and the one with less to eliminate is solved.
     const masters = new Set(diaphragms.map((d) => d.master));
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const nd of nodes) { x0 = Math.min(x0, nd.x); x1 = Math.max(x1, nd.x); y0 = Math.min(y0, nd.y); y1 = Math.max(y1, nd.y); }
     const alongX = x1 - x0 >= y1 - y0;
     const key = (nd: Node3) => { const a = Math.round((alongX ? nd.x : nd.y) * 1000), b = Math.round((alongX ? nd.y : nd.x) * 1000); return [a, b, nd.z] as const; };
-    const order = nodes.map((_, i) => i).sort((p, q) => {
-      const mp = masters.has(p) ? 1 : 0, mq = masters.has(q) ? 1 : 0;
-      if (mp !== mq) return mp - mq;
-      const kp = key(nodes[p]), kq = key(nodes[q]);
-      return kp[0] - kq[0] || kp[1] - kq[1] || kp[2] - kq[2] || p - q;
-    });
-    for (const i of order) {
-      const nd = nodes[i];
-      for (let d = 0; d < 6; d++) if (!nd.fix?.[d]) this.dofOf[6 * i + d] = eq++;
-    }
-    const first = new Int32Array(eq);
-    for (let j = 0; j < eq; j++) first[j] = j;
-    const eqs = (m: Member3) => [...Array(6).keys()].map((d) => this.dofOf[6 * m.i + d]).concat([...Array(6).keys()].map((d) => this.dofOf[6 * m.j + d]));
-    for (const m of members) {
-      const e = eqs(m).filter((v) => v >= 0);
-      const lo = Math.min(...e);
-      for (const v of e) if (lo < first[v]) first[v] = lo;
-    }
-    // the diaphragm constraints couple each slave's UX, UY, RZ with the master's
-    const tie = (d: Diaphragm, s: number) => [6 * s, 6 * s + 1, 6 * s + 5, 6 * d.master, 6 * d.master + 1, 6 * d.master + 5].map((g) => this.dofOf[g]).filter((v) => v >= 0);
-    for (const d of diaphragms)
-      for (const s of d.slaves) {
-        const e = tie(d, s);
-        const lo = Math.min(...e);
+    const number = (order: number[]) => {
+      const dofOf = new Int32Array(n).fill(-1);
+      let eq = 0;
+      for (const i of order) for (let d = 0; d < 6; d++) if (!nodes[i].fix?.[d]) dofOf[6 * i + d] = eq++;
+      const first = Int32Array.from({ length: eq }, (_, j) => j);
+      const reach = (at: number[]) => {
+        const e = at.map((g) => dofOf[g]).filter((v) => v >= 0), lo = Math.min(...e);
         for (const v of e) if (lo < first[v]) first[v] = lo;
-      }
+      };
+      for (const m of members) reach([0, 1, 2, 3, 4, 5].flatMap((d) => [6 * m.i + d, 6 * m.j + d]));
+      // the diaphragm constraints couple each slave's UX, UY, RZ with the master's
+      for (const d of diaphragms) for (const s of d.slaves) reach([6 * s, 6 * s + 1, 6 * s + 5, 6 * d.master, 6 * d.master + 1, 6 * d.master + 5]);
+      return { dofOf, first, eq, work: first.reduce((t, lo, j) => t + (j - lo) ** 2, 0) };
+    };
+    const sorted = (by: (p: number, q: number) => number) => number(nodes.map((_, i) => i).sort((p, q) => by(p, q) || p - q));
+    const last = (p: number, q: number) => (masters.has(p) ? 1 : 0) - (masters.has(q) ? 1 : 0), keys = nodes.map(key);
+    const byLine = sorted((p, q) => last(p, q) || keys[p][0] - keys[q][0] || keys[p][1] - keys[q][1] || keys[p][2] - keys[q][2]);
+    const byFloor = sorted((p, q) => keys[p][2] - keys[q][2] || last(p, q) || keys[p][0] - keys[q][0] || keys[p][1] - keys[q][1]);
+    const { dofOf, first, eq } = byFloor.work < byLine.work ? byFloor : byLine;
+    this.dofOf = dofOf;
+    const eqs = (m: Member3) => [...Array(6).keys()].map((d) => this.dofOf[6 * m.i + d]).concat([...Array(6).keys()].map((d) => this.dofOf[6 * m.j + d]));
     this.sky = new Skyline(eq, first);
     this.geo = members.map((m) => {
       const { L, R } = localAxes(nodes[m.i], nodes[m.j], m.roll ?? 0);
